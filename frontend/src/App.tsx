@@ -46,7 +46,9 @@ function AdminProtectedRoute({ children }: { children: React.ReactNode }) {
     user.roles?.includes('super_admin') ||
     user.roles?.includes('admin') ||
     user.activeRole === 'super_admin' ||
-    user.activeRole === 'admin';
+    user.activeRole === 'admin' ||
+    Boolean(user.adminStaffRole) ||
+    Boolean(user.adminPermissions && user.adminPermissions.length > 0);
   if (!allowed) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-slate-900">

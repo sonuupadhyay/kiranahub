@@ -37,7 +37,8 @@ Set in **Vercel -> Project Settings -> Environment Variables** (Production & Pre
 Never place `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `MONGODB_URI`, or payment/lender secrets in frontend environment variables.
 
 ## 4. SPA Routing & Assets (`frontend/vercel.json`)
-- `"/(.*)" -> "/index.html"` handles direct URL navigation and browser refresh on `/admin/login`, `/admin`, `/admin?tab=...`, and `/dashboard/admin`.
+- **SPA Rewrite (`frontend/vercel.json`):** `"/((?!api(?:/|$)).*)" -> "/index.html"` handles direct URL navigation and browser refresh across `/admin/login`, `/admin`, `/admin?tab=overview`, `/admin/customers`, `/admin/orders`, `/admin/payments`, `/admin/analytics`, `/admin/settings`, and `/dashboard/admin` without rewriting `/api/*` requests.
+- **Production Domain:** `https://kiranahub-admin-seven.vercel.app` (e.g. `https://kiranahub-admin-seven.vercel.app/admin/login`).
 - Required Admin assets bundled under `frontend/dist/`: `favicon.ico`, `site.webmanifest`, `images/admin-auth-bg.jpg`, `images/rashanhub-logo.png`.
 - Backend CORS (`backend/src/app.ts`) allows `https://*.vercel.app` origins with `credentials: true` for Admin cookie/JWT authentication and WebSocket (`/ws`) telemetry.
 

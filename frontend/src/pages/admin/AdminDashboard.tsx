@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { AdminLayout, ADMIN_37_MODULES, hasAdminPermission } from '../../layouts/AdminLayout';
 import { useAppStore } from '../../store/useAppStore';
 import { Card } from '../../components/ui/Primitives';
@@ -7,6 +7,44 @@ import { AdminOverview } from './AdminOverview';
 import { AdminEntitiesAndOrders } from './AdminEntitiesAndOrders';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
+
+const ADMIN_PATH_ALIASES: Record<string, string> = {
+  overview: 'overview',
+  customers: 'customers',
+  'business-buyers': 'business-buyers',
+  shops: 'shops',
+  wholesalers: 'wholesalers',
+  delivery: 'delivery-partners',
+  'delivery-partners': 'delivery-partners',
+  verifications: 'seller-verification',
+  'seller-verification': 'seller-verification',
+  orders: 'b2c-orders',
+  'b2c-orders': 'b2c-orders',
+  'b2b-orders': 'b2b-orders',
+  'purchase-orders': 'purchase-orders',
+  rfqs: 'rfqs',
+  payments: 'payments',
+  refunds: 'refunds',
+  settlements: 'settlements',
+  analytics: 'reports-analytics',
+  reports: 'reports-analytics',
+  'reports-analytics': 'reports-analytics',
+  settings: 'settings',
+};
+
+function resolveTabFromRoute(pathname: string, requestedTab: string | null, fallbackTab: string): string {
+  if (requestedTab && ADMIN_37_MODULES.some((m) => m.id === requestedTab)) {
+    return requestedTab;
+  }
+  const subPath = pathname.replace(/^\/+admin\/?/i, '').replace(/\/+$/, '').toLowerCase();
+  if (subPath) {
+    const mapped = ADMIN_PATH_ALIASES[subPath] || subPath;
+    if (ADMIN_37_MODULES.some((m) => m.id === mapped)) {
+      return mapped;
+    }
+  }
+  return fallbackTab;
+}
 
 const ENTITIES_TABS = new Set([
   'customers',
@@ -38,17 +76,27 @@ const FINANCE_TABS = new Set([
 
 export function AdminDashboard() {
   const user = useAppStore((s) => s.user);
+  const location = useLocation();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
   const firstPermitted = ADMIN_37_MODULES.find((m) => hasAdminPermission(user, m.permission))?.id || 'overview';
-  const initialTab =
-    requestedTab && ADMIN_37_MODULES.some((m) => m.id === requestedTab) ? requestedTab : firstPermitted;
+  const initialTab = resolveTabFromRoute(location.pathname, requestedTab, firstPermitted);
   const [activeTab, setActiveTabState] = useState(initialTab);
   const [toast, setToast] = useState('');
 
+  useEffect(() => {
+    const resolved = resolveTabFromRoute(location.pathname, requestedTab, firstPermitted);
+    setActiveTabState((prev) => (prev === resolved ? prev : resolved));
+  }, [location.pathname, requestedTab, firstPermitted]);
+
   const setActiveTab = (tabId: string) => {
     setActiveTabState(tabId);
-    setSearchParams({ tab: tabId }, { replace: true });
+    if (location.pathname !== '/admin') {
+      navigate(`/admin?tab=${encodeURIComponent(tabId)}`, { replace: true });
+    } else {
+      setSearchParams({ tab: tabId }, { replace: true });
+    }
   };
 
   const notify = (m: string) => {
