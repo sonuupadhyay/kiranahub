@@ -7,7 +7,7 @@ export function sha256(input: string): string {
 }
 
 export function generateOtpCode(): string {
-  return String(crypto.randomInt(100000, 999999));
+  return String(crypto.randomInt(100000, 1000000));
 }
 
 export function generateRef(prefix: string): string {

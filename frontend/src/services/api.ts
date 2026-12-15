@@ -4,6 +4,7 @@ import { useAppStore } from '../store/useAppStore';
 export const api = axios.create({
   baseURL: '/api',
   timeout: 15000,
+  withCredentials: true,
 });
 
 api.interceptors.request.use((config) => {

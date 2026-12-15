@@ -62,7 +62,7 @@ export const authLimiter = rateLimit({
 
 export const otpLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
-  max: env.NODE_ENV === 'test' ? 500 : 8,
+  max: env.NODE_ENV === 'production' ? 8 : env.NODE_ENV === 'test' ? 500 : 60,
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, message: 'OTP rate limit exceeded. Wait 10 minutes.' },

@@ -20,6 +20,7 @@ import lenderRoutes from './modules/finance/lender.routes.js';
 import paymentRoutes from './modules/finance/payments.routes.js';
 import deliveryRoutes from './modules/delivery/delivery.routes.js';
 import adminRoutes from './modules/admin/admin.routes.js';
+import analyticsRoutes from './modules/analytics/analytics.routes.js';
 import uploadRoutes from './modules/uploads/uploads.routes.js';
 
 export function createApp() {
@@ -95,6 +96,7 @@ export function createApp() {
   app.use('/api', paymentRoutes);
   app.use('/api/delivery', deliveryRoutes);
   app.use('/api/admin', adminRoutes);
+  app.use('/api/analytics', analyticsRoutes);
   app.use('/api/uploads', uploadRoutes);
 
   app.use((_req, res) => {

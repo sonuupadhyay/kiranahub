@@ -77,12 +77,18 @@ Status Legend: `[x]` Implemented & Verified | `[~]` Sandbox/Mock Adapter (Creden
 - [x] H3. Refunds & Seller Settlements with UTR reconciliation (`/api/refunds/*`, `/api/admin/settlements/*`)
 - [x] H4. Delivery Partner Portal (registration, verification, pincode job queue, accept, pickup/transit/delivered + proof URL, earnings) (`DeliveryDashboard.tsx`)
 
-### Module I: Super Admin Dashboard
-- [x] I1. KPIs (Customers, Business Buyers, Shops, Wholesalers, Delivery Partners, B2C/B2B GMV, Platform Revenue separated from GMV, Pending Verifications)
-- [x] I2. Seller/Wholesaler/Business/Delivery verification approvals & user suspension
-- [x] I3. Pincodes, Categories, Product Moderation, Orders, Settlements, Credit/Lender Read-Only Monitoring, Configurable Commissions, CMS & Legal Pages, FAQs, Coupons, Audit Logs (`AdminDashboard.tsx`)
+### Module I: Independent Super Admin Portal (37 Modules + Granular RBAC)
+- [x] I1. Independent Enterprise Admin Layout (`AdminLayout.tsx`), Dedicated Admin Auth (`/admin/login` via `AdminLoginPage.tsx`), Port `5175` dedicated mode (`dev:admin` / `VITE_PORTAL_MODE=admin`), zero public shopping chrome inside Admin
+- [x] I2. Granular Staff Roles & Permissions (`super_admin`, `admin`, `operations_manager`, `finance_manager`, `verification_officer`, `support_manager`, `analyst`, custom staff roles) enforced server-side via `requirePermission(...)` (`backend/src/middleware/auth.ts`, `backend/src/models/Enterprise.ts`)
+- [x] I3. Real-time Dashboard Overview (`AdminOverview.tsx`) with 16 KPIs, 6 multi-series analytics visualizations (Recharts), date filters (`7D`/`30D`/`90D`/custom), and CSV export (`/api/analytics/admin`, `/api/analytics/export`)
+- [x] I4. Complete 37-Module Coverage: Dashboard, Customer Management, Business Buyer Management, Retail Shopkeeper Management, Wholesaler Management, Delivery Partner Management, Seller Verification, Pincode Management, Service Area Management, Product Categories, Product Moderation, B2C Orders, B2B Orders, Purchase Orders, RFQ Management, Payment Management, Refund Management, Settlement Management, Shopkeeper Credit Monitoring, Supplier Credit Monitoring, Lender Management, Lender Transactions (read-only underwriting guard), Credit Analytics, Coupons & Promotions, Membership Plans, Versioned Commission Management + Calculation Logs, Subscription Management, Advertising Management, Reviews & Complaints, Reports & Analytics, CMS Management, FAQ Management, Policy Management, Centralized Notification Management (Templates, Delivery Logs, Retries, Role Broadcast), Staff & Role Management, Audit Logs & Domain Event Outbox, System Settings
 
-### Module J: Testing, Scalability & Deployment
-- [x] J1. Automated Vitest + Supertest integration, concurrency, RBAC, Khata, B2B & webhook tests (`5/5` passing)
-- [x] J2. Progressive load benchmark (`loadtest.ts`) + Capacity Planning (`docs/CAPACITY_PLANNING.md`)
-- [x] J3. Dockerfiles, `docker-compose.yml`, GitHub Actions CI, OpenAPI/Swagger (`/api/docs`), and full `docs/*` + `README.md`
+### Module J: Connected Real-Time Event & Notification Backbone
+- [x] J1. Native WebSocket server (`/ws`) + `DomainEventOutbox` (`backend/src/services/events.ts`, `frontend/src/hooks/useRealtimeEvents.ts`) dispatching `ORDER_*`, `PAYMENT_*`, `REFUND_*`, `SELLER_*`, `CREDIT_*`, `RFQ_*`, `QUOTATION_*`, `STOCK_UPDATED`, `SETTLEMENT_COMPLETED`, `COMMISSION_UPDATED`, `NOTIFICATION_DISPATCHED`
+- [x] J2. Centralized `notificationService` with `NotificationTemplate`, user `notificationPrefs`, `dedupeKey` duplicate protection, delivery logs, retry API, and explicit `sandbox` marking for Email/SMS/WhatsApp adapters
+- [x] J3. Role Analytics Dashboards across Customer, Shopkeeper, Wholesaler, and Admin (`/api/analytics/*`, `RoleAnalyticsPanel.tsx`)
+
+### Module K: Testing, Scalability & Deployment
+- [x] K1. Automated Vitest + Supertest integration, concurrency, RBAC, Admin staff permissions, versioned commissions, centralized notifications, analytics, Khata, B2B & webhook tests (`backend/src/tests/api.test.ts`)
+- [x] K2. Progressive load benchmark (`loadtest.ts`) + Capacity Planning (`docs/CAPACITY_PLANNING.md`)
+- [x] K3. Dockerfiles, `docker-compose.yml`, GitHub Actions CI, OpenAPI/Swagger (`/api/docs`), and full `docs/*` + `README.md`

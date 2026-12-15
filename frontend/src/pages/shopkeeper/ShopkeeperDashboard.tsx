@@ -19,6 +19,7 @@ import { DashboardShell, NavTab } from '../../layouts/DashboardShell';
 import { Badge, Button, Card, StatCard, StatusPill } from '../../components/ui/Primitives';
 import { ImageUploadInput } from '../../components/ui/ImageUploadInput';
 import { formatDateIST, formatINR, toPaiseInput } from '../../utils/format';
+import { RoleAnalyticsPanel } from '../../components/RoleAnalyticsPanel';
 
 export function ShopkeeperDashboard() {
   const qc = useQueryClient();
@@ -172,6 +173,7 @@ export function ShopkeeperDashboard() {
               <Button variant="secondary" onClick={() => setActiveTab('orders')}>Process Online Orders</Button>
             </div>
           </Card>
+          <RoleAnalyticsPanel role="shopkeeper" />
         </div>
       )}
 

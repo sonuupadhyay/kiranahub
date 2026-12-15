@@ -8,7 +8,7 @@ import { BusinessProfile, DeliveryPartner, Shop, Wholesaler } from '../../models
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { generateOtpCode, sha256 } from '../../utils/crypto.js';
 import { otpAdapter } from '../../integrations/adapters.js';
-import { authenticate, AuthenticatedRequest, recordAudit } from '../../middleware/auth.js';
+import { authenticate, AuthenticatedRequest, recordAudit, resolveAdminPermissions } from '../../middleware/auth.js';
 import { authLimiter, otpLimiter, validate } from '../../middleware/security.js';
 
 const router = Router();
@@ -21,17 +21,32 @@ function signAccessToken(user: { _id: unknown; activeRole: RoleName; roles: Role
   );
 }
 
+const REFRESH_COOKIE_NAME = 'refreshToken';
+
+function setRefreshCookie(res: Response, rawRefresh: string, rememberDevice = true) {
+  res.cookie(REFRESH_COOKIE_NAME, rawRefresh, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: env.NODE_ENV === 'production',
+    path: '/api/auth',
+    ...(rememberDevice ? { maxAge: 30 * 86400 * 1000 } : {}),
+  });
+}
+
 async function createSessionTokens(
   user: { _id: unknown; activeRole: RoleName; roles: RoleName[] },
-  req: Request
+  req: Request,
+  res?: Response,
+  rememberDevice = true
 ) {
+  const ttlDays = rememberDevice ? 30 : 1;
   const accessToken = signAccessToken(user);
   const rawRefresh = jwt.sign(
     { sub: String(user._id), jti: `${Date.now()}-${Math.random()}` },
     env.JWT_REFRESH_SECRET,
-    { expiresIn: `${env.JWT_REFRESH_TTL_DAYS}d` }
+    { expiresIn: `${ttlDays}d` }
   );
-  const expiresAt = new Date(Date.now() + env.JWT_REFRESH_TTL_DAYS * 86400000);
+  const expiresAt = new Date(Date.now() + ttlDays * 86400000);
   await Session.create({
     userId: user._id,
     refreshTokenHash: sha256(rawRefresh),
@@ -39,12 +54,16 @@ async function createSessionTokens(
     ipAddress: req.ip,
     expiresAt,
   });
+  if (res) {
+    setRefreshCookie(res, rawRefresh, rememberDevice);
+  }
   return { accessToken, refreshToken: rawRefresh };
 }
 
 const otpReqSchema = z.object({
   mobile: z.string().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit Indian mobile number'),
   purpose: z.enum(['register', 'login', 'forgot_password', 'verify_action']).default('login'),
+  portal: z.enum(['public', 'admin']).optional(),
 });
 
 router.post(
@@ -52,34 +71,99 @@ router.post(
   otpLimiter,
   validate(otpReqSchema),
   asyncHandler(async (req, res) => {
-    const { mobile, purpose } = req.body;
+    const { mobile, purpose, portal } = req.body;
+    const cooldownSeconds = 60;
+    const expiresInSeconds = 300; // 5 minutes
+    const isDevMockServer = env.NODE_ENV !== 'production' && env.OTP_MODE === 'mock';
+
+    if (!isDevMockServer && env.NODE_ENV !== 'test') {
+      const recent = await OTPRequest.findOne({
+        mobile,
+        purpose,
+        verifiedAt: { $exists: false },
+        invalidatedAt: { $exists: false },
+      }).sort({ createdAt: -1 });
+      if (recent) {
+        const elapsedSec = Math.floor((Date.now() - (recent as unknown as { createdAt: Date }).createdAt.getTime()) / 1000);
+        if (elapsedSec < cooldownSeconds) {
+          throw new AppError(
+            429,
+            `Please wait ${cooldownSeconds - elapsedSec}s before requesting another OTP`,
+            'OTP_COOLDOWN',
+            { retryAfterSeconds: cooldownSeconds - elapsedSec }
+          );
+        }
+      }
+    }
+
+    let adminUserId: unknown = undefined;
+    if (portal === 'admin') {
+      const user = await User.findOne({ mobile }).select('_id roles status activeRole');
+      if (!user || user.status !== 'active' || (!user.roles.includes('super_admin') && !user.roles.includes('admin'))) {
+        throw new AppError(403, 'Mobile number is not authorized for the Admin portal', 'ADMIN_ACCESS_DENIED');
+      }
+      adminUserId = user._id;
+    }
+
+    // Invalidate any previous unused OTPs for this mobile & purpose
+    await OTPRequest.updateMany(
+      { mobile, purpose, verifiedAt: { $exists: false }, invalidatedAt: { $exists: false } },
+      { invalidatedAt: new Date() }
+    );
+
     const otpCode = generateOtpCode();
-    await OTPRequest.create({
+    const otpRecord = await OTPRequest.create({
       mobile,
       purpose,
       otpHash: sha256(otpCode),
-      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      expiresAt: new Date(Date.now() + expiresInSeconds * 1000),
     });
+
     const delivery = await otpAdapter.sendOtp(mobile, otpCode, purpose);
+
+    if (portal === 'admin' && adminUserId) {
+      await recordAudit({
+        actorId: adminUserId as never,
+        actorRole: 'admin_otp_request',
+        action: 'ADMIN_OTP_GENERATED',
+        resourceType: 'OTPRequest',
+        resourceId: String(otpRecord._id),
+        details: { otpMode: env.OTP_MODE, purpose, mobileLast4: mobile.slice(-4) },
+        req,
+      });
+    }
+
     return ok(
       res,
       {
         mobile,
         purpose,
-        expiresInSeconds: 600,
-        ...(delivery.devModeHint ? { devModeHint: delivery.devModeHint } : {}),
+        otpSessionId: String(otpRecord._id),
+        expiresInSeconds,
+        resendCooldownSeconds: cooldownSeconds,
+        otpMode: isDevMockServer ? 'mock' : 'live',
+        isDevTestMode: isDevMockServer,
+        ...(isDevMockServer && delivery.devOtp ? { devOtp: delivery.devOtp } : {}),
+        ...(isDevMockServer && delivery.devModeHint ? { devModeHint: delivery.devModeHint } : {}),
       },
-      'OTP dispatched successfully'
+      'OTP generated successfully'
     );
   })
 );
 
-async function verifyOtpOrThrow(mobile: string, purpose: string, otpCode: string) {
-  const record = await OTPRequest.findOne({ mobile, purpose, verifiedAt: { $exists: false } }).sort({
-    createdAt: -1,
-  });
+async function verifyOtpOrThrow(mobile: string, purpose: string, otpCode: string, otpSessionId?: string) {
+  const query: Record<string, unknown> = {
+    mobile,
+    purpose,
+    verifiedAt: { $exists: false },
+    invalidatedAt: { $exists: false },
+  };
+  if (otpSessionId) {
+    query._id = otpSessionId;
+  }
+  const record = await OTPRequest.findOne(query).sort({ createdAt: -1 });
   if (!record || record.expiresAt < new Date()) {
-    throw new AppError(400, 'OTP expired or not found', 'OTP_EXPIRED');
+    throw new AppError(400, 'OTP expired or invalidated. Please request a new OTP.', 'OTP_EXPIRED');
   }
   if (record.attempts >= 5) {
     throw new AppError(429, 'Too many wrong OTP attempts', 'OTP_LOCKED');
@@ -167,7 +251,7 @@ router.post(
       isDefault: true,
     });
 
-    const tokens = await createSessionTokens(user, req);
+    const tokens = await createSessionTokens(user, req, res, true);
     await recordAudit({
       actorId: user._id,
       actorRole: user.activeRole,
@@ -200,34 +284,76 @@ const loginSchema = z.object({
   mobile: z.string().regex(/^[6-9]\d{9}$/),
   password: z.string().optional(),
   otpCode: z.string().length(6).optional(),
+  otpSessionId: z.string().optional(),
+  rememberDevice: z.boolean().default(true),
 });
+
+async function verifyPasswordWithLockout(
+  user: InstanceType<typeof User>,
+  password: string,
+  req: Request
+) {
+  if (user.lockedUntil && user.lockedUntil > new Date()) {
+    const mins = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60000);
+    throw new AppError(429, `Too many failed attempts. Account locked for ${mins} min(s).`, 'ACCOUNT_LOCKED');
+  }
+  if (!user.passwordHash || !(await bcrypt.compare(password, user.passwordHash))) {
+    user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
+    if (user.failedLoginAttempts >= 5) {
+      user.lockedUntil = new Date(Date.now() + 15 * 60 * 1000);
+      await user.save();
+      await recordAudit({
+        actorId: user._id,
+        actorRole: user.activeRole,
+        action: 'ACCOUNT_LOCKED',
+        resourceType: 'User',
+        resourceId: String(user._id),
+        details: { reason: '5 consecutive failed password attempts' },
+        req,
+      });
+      throw new AppError(429, 'Account locked for 15 minutes due to repeated failed attempts.', 'ACCOUNT_LOCKED');
+    }
+    await user.save();
+    await recordAudit({
+      actorId: user._id,
+      actorRole: user.activeRole,
+      action: 'USER_LOGIN_FAILED',
+      resourceType: 'User',
+      resourceId: String(user._id),
+      details: { attempt: user.failedLoginAttempts },
+      req,
+    });
+    throw new AppError(401, 'Invalid mobile number or password', 'INVALID_CREDENTIALS');
+  }
+}
 
 router.post(
   '/login',
   authLimiter,
   validate(loginSchema),
   asyncHandler(async (req, res) => {
-    const { mobile, password, otpCode } = req.body;
+    const { mobile, password, otpCode, otpSessionId, rememberDevice } = req.body;
     const user = await User.findOne({ mobile }).select('+passwordHash');
     if (!user || user.status === 'deleted' || user.status === 'suspended') {
       throw new AppError(401, 'Invalid credentials or suspended account', 'INVALID_CREDENTIALS');
     }
 
     if (otpCode) {
-      await verifyOtpOrThrow(mobile, 'login', otpCode);
+      await verifyOtpOrThrow(mobile, 'login', otpCode, otpSessionId);
     } else if (password) {
-      if (!user.passwordHash || !(await bcrypt.compare(password, user.passwordHash))) {
-        throw new AppError(401, 'Invalid mobile number or password', 'INVALID_CREDENTIALS');
-      }
+      await verifyPasswordWithLockout(user, password, req);
     } else {
       throw new AppError(400, 'Provide password or OTP code', 'AUTH_INPUT_REQUIRED');
     }
 
+    user.failedLoginAttempts = 0;
+    user.lockedUntil = undefined;
     user.lastLoginAt = new Date();
     await user.save();
 
     const roleRecords = await UserRole.find({ userId: user._id });
-    const tokens = await createSessionTokens(user, req);
+    const tokens = await createSessionTokens(user, req, res, rememberDevice);
+    const adminAccess = await resolveAdminPermissions(user);
 
     await recordAudit({
       actorId: user._id,
@@ -235,6 +361,7 @@ router.post(
       action: 'USER_LOGIN',
       resourceType: 'User',
       resourceId: String(user._id),
+      details: { method: otpCode ? 'otp' : 'password', rememberDevice },
       req,
     });
 
@@ -246,10 +373,88 @@ router.post(
         email: user.email,
         roles: user.roles,
         activeRole: user.activeRole,
+        adminStaffRole: adminAccess.staffRoleCode,
+        adminPermissions: adminAccess.permissions,
         roleApprovals: roleRecords.map((r) => ({ role: r.role, approvalStatus: r.approvalStatus })),
       },
       ...tokens,
     });
+  })
+);
+
+router.post(
+  '/admin/login',
+  authLimiter,
+  validate(loginSchema),
+  asyncHandler(async (req, res) => {
+    const { mobile, password, otpCode, otpSessionId, rememberDevice } = req.body;
+    const user = await User.findOne({ mobile }).select('+passwordHash');
+    if (!user || user.status === 'deleted' || user.status === 'suspended') {
+      throw new AppError(401, 'Invalid credentials or suspended admin account', 'INVALID_CREDENTIALS');
+    }
+
+    if (!user.roles.includes('super_admin') && !user.roles.includes('admin')) {
+      await recordAudit({
+        actorId: user._id,
+        actorRole: user.activeRole,
+        action: 'ADMIN_LOGIN_DENIED',
+        resourceType: 'User',
+        resourceId: String(user._id),
+        details: { reason: 'Non-admin user attempted admin login' },
+        req,
+      });
+      throw new AppError(403, 'Unauthorized: Account does not have Administrator privileges.', 'ADMIN_ACCESS_DENIED');
+    }
+
+    if (otpCode) {
+      await verifyOtpOrThrow(mobile, 'login', otpCode, otpSessionId);
+    } else if (password) {
+      await verifyPasswordWithLockout(user, password, req);
+    } else {
+      throw new AppError(400, 'Provide password or 6-digit OTP code', 'AUTH_INPUT_REQUIRED');
+    }
+
+    const targetAdminRole: RoleName = user.roles.includes('super_admin') ? 'super_admin' : 'admin';
+    user.activeRole = targetAdminRole;
+    user.failedLoginAttempts = 0;
+    user.lockedUntil = undefined;
+    user.lastLoginAt = new Date();
+    await user.save();
+
+    const [roleRecords, tokens, adminAccess] = await Promise.all([
+      UserRole.find({ userId: user._id }),
+      createSessionTokens(user, req, res, rememberDevice),
+      resolveAdminPermissions(user),
+    ]);
+
+    if (adminAccess.permissions.length === 0) {
+      throw new AppError(403, 'No active admin permissions assigned to this account.', 'ADMIN_ACCESS_DENIED');
+    }
+
+    await recordAudit({
+      actorId: user._id,
+      actorRole: adminAccess.staffRoleCode || targetAdminRole,
+      action: 'ADMIN_LOGIN_SUCCESS',
+      resourceType: 'User',
+      resourceId: String(user._id),
+      details: { method: otpCode ? 'otp' : 'password', rememberDevice, staffRoleCode: adminAccess.staffRoleCode },
+      req,
+    });
+
+    return ok(res, {
+      user: {
+        id: user._id,
+        fullName: user.fullName,
+        mobile: user.mobile,
+        email: user.email,
+        roles: user.roles,
+        activeRole: user.activeRole,
+        adminStaffRole: adminAccess.staffRoleCode,
+        adminPermissions: adminAccess.permissions,
+        roleApprovals: roleRecords.map((r) => ({ role: r.role, approvalStatus: r.approvalStatus })),
+      },
+      ...tokens,
+    }, 'Admin authentication successful');
   })
 );
 
@@ -282,7 +487,7 @@ router.post(
       throw new AppError(401, 'User unavailable', 'USER_UNAVAILABLE');
     }
 
-    const tokens = await createSessionTokens(user, req);
+    const tokens = await createSessionTokens(user, req, res, true);
     return ok(res, tokens, 'Token rotated');
   })
 );
@@ -294,7 +499,42 @@ router.post(
     if (refreshToken) {
       await Session.updateOne({ refreshTokenHash: sha256(refreshToken) }, { revokedAt: new Date() });
     }
+    res.clearCookie(REFRESH_COOKIE_NAME, { path: '/api/auth' });
     return ok(res, { loggedOut: true }, 'Logged out');
+  })
+);
+
+router.get(
+  '/sessions',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const sessions = await Session.find({
+      userId: req.user!._id,
+      revokedAt: { $exists: false },
+      expiresAt: { $gt: new Date() },
+    })
+      .select('userAgent ipAddress expiresAt createdAt')
+      .sort({ createdAt: -1 })
+      .lean();
+    return ok(res, sessions);
+  })
+);
+
+router.post(
+  '/logout-all',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    await Session.updateMany({ userId: req.user!._id, revokedAt: { $exists: false } }, { revokedAt: new Date() });
+    res.clearCookie(REFRESH_COOKIE_NAME, { path: '/api/auth' });
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.user!.activeRole,
+      action: 'ALL_SESSIONS_REVOKED',
+      resourceType: 'Session',
+      resourceId: String(req.user!._id),
+      req,
+    });
+    return ok(res, { revokedAll: true }, 'All active sessions revoked');
   })
 );
 
@@ -315,8 +555,19 @@ router.post(
     if (!user) throw new AppError(404, 'Account not found', 'NOT_FOUND');
 
     user.passwordHash = await bcrypt.hash(newPassword, 12);
+    user.failedLoginAttempts = 0;
+    user.lockedUntil = undefined;
     await user.save();
     await Session.updateMany({ userId: user._id, revokedAt: { $exists: false } }, { revokedAt: new Date() });
+    res.clearCookie(REFRESH_COOKIE_NAME, { path: '/api/auth' });
+    await recordAudit({
+      actorId: user._id,
+      actorRole: user.activeRole,
+      action: 'PASSWORD_RESET_OTP_VERIFIED',
+      resourceType: 'User',
+      resourceId: String(user._id),
+      req,
+    });
 
     return ok(res, { reset: true }, 'Password updated and all sessions invalidated');
   })
@@ -327,12 +578,13 @@ router.get(
   authenticate,
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const user = req.user!;
-    const [roleRecords, shop, wholesaler, businessProfile, deliveryPartner] = await Promise.all([
+    const [roleRecords, shop, wholesaler, businessProfile, deliveryPartner, adminAccess] = await Promise.all([
       UserRole.find({ userId: user._id }),
       Shop.findOne({ ownerId: user._id }),
       Wholesaler.findOne({ ownerId: user._id }),
       BusinessProfile.findOne({ userId: user._id }),
       DeliveryPartner.findOne({ userId: user._id }),
+      resolveAdminPermissions(user),
     ]);
 
     return ok(res, {
@@ -343,6 +595,8 @@ router.get(
         email: user.email,
         roles: user.roles,
         activeRole: user.activeRole,
+        adminStaffRole: adminAccess.staffRoleCode,
+        adminPermissions: adminAccess.permissions,
         notificationPrefs: user.notificationPrefs,
         wishlistProductIds: user.wishlistProductIds,
       },
@@ -370,7 +624,7 @@ router.get(
 router.post(
   '/switch-role',
   authenticate,
-  validate(z.object({ role: z.enum(['customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler', 'delivery_partner', 'super_admin']) })),
+  validate(z.object({ role: z.enum(['customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler', 'delivery_partner', 'admin', 'super_admin']) })),
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const user = req.user!;
     const targetRole = req.body.role as RoleName;

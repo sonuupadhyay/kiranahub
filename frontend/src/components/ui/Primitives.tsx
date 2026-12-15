@@ -62,9 +62,13 @@ export function Badge({
   );
 }
 
-export function Card({ children, className = '' }: { children: React.ReactNode; className?: string }) {
+export function Card({
+  children,
+  className = '',
+  ...props
+}: React.HTMLAttributes<HTMLDivElement> & { children: React.ReactNode; className?: string }) {
   return (
-    <div className={`bg-white rounded-2xl border border-slate-100 shadow-card ${className}`}>
+    <div className={`bg-white rounded-2xl border border-slate-100 shadow-card ${className}`} {...props}>
       {children}
     </div>
   );

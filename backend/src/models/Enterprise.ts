@@ -1,0 +1,390 @@
+import mongoose, { Document, Schema, Types } from 'mongoose';
+
+export const ALL_ADMIN_PERMISSIONS = [
+  'dashboard.view',
+  'customers.manage',
+  'businesses.manage',
+  'shops.manage',
+  'wholesalers.manage',
+  'delivery.manage',
+  'sellers.verify',
+  'pincodes.manage',
+  'categories.manage',
+  'products.moderate',
+  'orders.view',
+  'orders.manage',
+  'rfqs.view',
+  'payments.view',
+  'refunds.manage',
+  'settlements.manage',
+  'credit.monitor',
+  'lenders.view_restricted',
+  'lenders.manage',
+  'promotions.manage',
+  'memberships.manage',
+  'commissions.manage',
+  'subscriptions.manage',
+  'advertising.manage',
+  'reviews.manage',
+  'reports.view',
+  'cms.manage',
+  'notifications.manage',
+  'staff.manage',
+  'audit.view',
+  'settings.manage',
+] as const;
+
+export type AdminPermission = (typeof ALL_ADMIN_PERMISSIONS)[number];
+
+export interface IAdminStaffRole extends Document {
+  code: string;
+  name: string;
+  description: string;
+  permissions: string[];
+  isSystemRole: boolean;
+}
+
+const adminStaffRoleSchema = new Schema<IAdminStaffRole>(
+  {
+    code: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    name: { type: String, required: true, trim: true },
+    description: { type: String, default: '' },
+    permissions: { type: [String], default: [] },
+    isSystemRole: { type: Boolean, default: false },
+  },
+  { timestamps: true }
+);
+
+export const AdminStaffRole = mongoose.model<IAdminStaffRole>('AdminStaffRole', adminStaffRoleSchema);
+
+export interface IAdminStaffAssignment extends Document {
+  userId: Types.ObjectId;
+  staffRoleCode: string;
+  customPermissions: string[];
+  assignedBy?: Types.ObjectId;
+  isActive: boolean;
+}
+
+const adminStaffAssignmentSchema = new Schema<IAdminStaffAssignment>(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
+    staffRoleCode: { type: String, required: true, lowercase: true },
+    customPermissions: { type: [String], default: [] },
+    assignedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    isActive: { type: Boolean, default: true },
+  },
+  { timestamps: true }
+);
+
+export const AdminStaffAssignment = mongoose.model<IAdminStaffAssignment>(
+  'AdminStaffAssignment',
+  adminStaffAssignmentSchema
+);
+
+export interface ICommissionRule extends Document {
+  code: string;
+  name: string;
+  version: number;
+  channel: 'b2c' | 'b2b' | 'pos' | 'khata' | 'lender' | 'advertising' | 'subscription' | 'delivery';
+  revenueType:
+    | 'order_commission'
+    | 'seller_subscription'
+    | 'featured_listing'
+    | 'sponsored_product'
+    | 'delivery_charge'
+    | 'wholesaler_subscription'
+    | 'premium_listing'
+    | 'sponsored_supplier'
+    | 'business_membership'
+    | 'pos_subscription'
+    | 'khata_premium'
+    | 'lender_partnership_fee'
+    | 'advertising';
+  feeMode: 'percentage' | 'fixed';
+  rateBps: number;
+  fixedPaise: number;
+  minFeePaise: number;
+  maxFeePaise?: number;
+  sellerId?: Types.ObjectId;
+  effectiveFrom: Date;
+  effectiveTo?: Date;
+  isActive: boolean;
+  createdBy?: Types.ObjectId;
+}
+
+const commissionRuleSchema = new Schema<ICommissionRule>(
+  {
+    code: { type: String, required: true, uppercase: true, trim: true },
+    name: { type: String, required: true },
+    version: { type: Number, required: true, default: 1 },
+    channel: {
+      type: String,
+      enum: ['b2c', 'b2b', 'pos', 'khata', 'lender', 'advertising', 'subscription', 'delivery'],
+      required: true,
+      index: true,
+    },
+    revenueType: {
+      type: String,
+      enum: [
+        'order_commission',
+        'seller_subscription',
+        'featured_listing',
+        'sponsored_product',
+        'delivery_charge',
+        'wholesaler_subscription',
+        'premium_listing',
+        'sponsored_supplier',
+        'business_membership',
+        'pos_subscription',
+        'khata_premium',
+        'lender_partnership_fee',
+        'advertising',
+      ],
+      default: 'order_commission',
+    },
+    feeMode: { type: String, enum: ['percentage', 'fixed'], default: 'percentage' },
+    rateBps: { type: Number, default: 0, min: 0, max: 5000 },
+    fixedPaise: { type: Number, default: 0, min: 0 },
+    minFeePaise: { type: Number, default: 0, min: 0 },
+    maxFeePaise: { type: Number, min: 0 },
+    sellerId: { type: Schema.Types.ObjectId, index: true },
+    effectiveFrom: { type: Date, default: Date.now },
+    effectiveTo: Date,
+    isActive: { type: Boolean, default: true, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+commissionRuleSchema.index({ code: 1, version: 1 }, { unique: true });
+
+export const CommissionRule = mongoose.model<ICommissionRule>('CommissionRule', commissionRuleSchema);
+
+export interface ICommissionCalculationLog extends Document {
+  orderId?: Types.ObjectId;
+  orderNumber: string;
+  ruleId?: Types.ObjectId;
+  ruleCode: string;
+  ruleVersion: number;
+  channel: string;
+  sellerId?: Types.ObjectId;
+  grossOrderPaise: number;
+  discountPaise: number;
+  taxPaise: number;
+  deliveryChargesPaise: number;
+  platformFeePaise: number;
+  sellerPayablePaise: number;
+  refundPaise: number;
+  netSettlementPaise: number;
+}
+
+const commissionCalcLogSchema = new Schema<ICommissionCalculationLog>(
+  {
+    orderId: { type: Schema.Types.ObjectId, ref: 'Order', index: true },
+    orderNumber: { type: String, required: true, index: true },
+    ruleId: { type: Schema.Types.ObjectId, ref: 'CommissionRule' },
+    ruleCode: { type: String, required: true },
+    ruleVersion: { type: Number, required: true },
+    channel: { type: String, required: true },
+    sellerId: { type: Schema.Types.ObjectId },
+    grossOrderPaise: { type: Number, required: true },
+    discountPaise: { type: Number, default: 0 },
+    taxPaise: { type: Number, default: 0 },
+    deliveryChargesPaise: { type: Number, default: 0 },
+    platformFeePaise: { type: Number, required: true },
+    sellerPayablePaise: { type: Number, required: true },
+    refundPaise: { type: Number, default: 0 },
+    netSettlementPaise: { type: Number, required: true },
+  },
+  { timestamps: true }
+);
+
+export const CommissionCalculationLog = mongoose.model<ICommissionCalculationLog>(
+  'CommissionCalculationLog',
+  commissionCalcLogSchema
+);
+
+export interface IMembershipPlan extends Document {
+  code: string;
+  name: string;
+  targetRole: 'customer' | 'business_buyer' | 'retail_shopkeeper' | 'wholesaler';
+  pricePaise: number;
+  billingCycle: 'monthly' | 'quarterly' | 'yearly';
+  commissionDiscountBps: number;
+  benefits: string[];
+  isActive: boolean;
+}
+
+const membershipPlanSchema = new Schema<IMembershipPlan>(
+  {
+    code: { type: String, required: true, unique: true, uppercase: true },
+    name: { type: String, required: true },
+    targetRole: {
+      type: String,
+      enum: ['customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler'],
+      required: true,
+    },
+    pricePaise: { type: Number, required: true, min: 0 },
+    billingCycle: { type: String, enum: ['monthly', 'quarterly', 'yearly'], default: 'monthly' },
+    commissionDiscountBps: { type: Number, default: 0 },
+    benefits: { type: [String], default: [] },
+    isActive: { type: Boolean, default: true },
+  },
+  { timestamps: true }
+);
+
+export const MembershipPlan = mongoose.model<IMembershipPlan>('MembershipPlan', membershipPlanSchema);
+
+export interface ISellerSubscription extends Document {
+  subscriberId: Types.ObjectId;
+  planId: Types.ObjectId;
+  targetRole: string;
+  status: 'active' | 'paused' | 'cancelled' | 'expired';
+  amountPaidPaise: number;
+  startedAt: Date;
+  expiresAt: Date;
+}
+
+const sellerSubscriptionSchema = new Schema<ISellerSubscription>(
+  {
+    subscriberId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    planId: { type: Schema.Types.ObjectId, ref: 'MembershipPlan', required: true },
+    targetRole: { type: String, required: true },
+    status: { type: String, enum: ['active', 'paused', 'cancelled', 'expired'], default: 'active' },
+    amountPaidPaise: { type: Number, default: 0 },
+    startedAt: { type: Date, default: Date.now },
+    expiresAt: { type: Date, required: true },
+  },
+  { timestamps: true }
+);
+
+export const SellerSubscription = mongoose.model<ISellerSubscription>(
+  'SellerSubscription',
+  sellerSubscriptionSchema
+);
+
+export interface IAdCampaign extends Document {
+  title: string;
+  sellerType: 'shop' | 'wholesaler';
+  sellerId: Types.ObjectId;
+  adType: 'featured_listing' | 'sponsored_product' | 'sponsored_supplier' | 'banner';
+  targetProductId?: Types.ObjectId;
+  budgetPaise: number;
+  spentPaise: number;
+  impressions: number;
+  clicks: number;
+  status: 'pending' | 'active' | 'paused' | 'completed';
+  startDate: Date;
+  endDate: Date;
+}
+
+const adCampaignSchema = new Schema<IAdCampaign>(
+  {
+    title: { type: String, required: true },
+    sellerType: { type: String, enum: ['shop', 'wholesaler'], required: true },
+    sellerId: { type: Schema.Types.ObjectId, required: true },
+    adType: {
+      type: String,
+      enum: ['featured_listing', 'sponsored_product', 'sponsored_supplier', 'banner'],
+      default: 'featured_listing',
+    },
+    targetProductId: { type: Schema.Types.ObjectId, ref: 'Product' },
+    budgetPaise: { type: Number, required: true, min: 0 },
+    spentPaise: { type: Number, default: 0 },
+    impressions: { type: Number, default: 0 },
+    clicks: { type: Number, default: 0 },
+    status: { type: String, enum: ['pending', 'active', 'paused', 'completed'], default: 'active' },
+    startDate: { type: Date, default: Date.now },
+    endDate: { type: Date, required: true },
+  },
+  { timestamps: true }
+);
+
+export const AdCampaign = mongoose.model<IAdCampaign>('AdCampaign', adCampaignSchema);
+
+export interface INotificationTemplate extends Document {
+  event: string;
+  titleTemplate: string;
+  bodyTemplate: string;
+  enabledChannels: ('in_app' | 'email' | 'sms' | 'whatsapp')[];
+  isActive: boolean;
+}
+
+const notificationTemplateSchema = new Schema<INotificationTemplate>(
+  {
+    event: { type: String, required: true, unique: true, uppercase: true },
+    titleTemplate: { type: String, required: true },
+    bodyTemplate: { type: String, required: true },
+    enabledChannels: {
+      type: [String],
+      enum: ['in_app', 'email', 'sms', 'whatsapp'],
+      default: ['in_app'],
+    },
+    isActive: { type: Boolean, default: true },
+  },
+  { timestamps: true }
+);
+
+export const NotificationTemplate = mongoose.model<INotificationTemplate>(
+  'NotificationTemplate',
+  notificationTemplateSchema
+);
+
+export interface INotificationLog extends Document {
+  notificationId?: Types.ObjectId;
+  userId: Types.ObjectId;
+  event: string;
+  channel: 'in_app' | 'email' | 'sms' | 'whatsapp';
+  status: 'delivered' | 'sandbox' | 'failed' | 'retrying';
+  attempts: number;
+  lastError?: string;
+  dedupeKey?: string;
+}
+
+const notificationLogSchema = new Schema<INotificationLog>(
+  {
+    notificationId: { type: Schema.Types.ObjectId, ref: 'Notification' },
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    event: { type: String, required: true },
+    channel: { type: String, enum: ['in_app', 'email', 'sms', 'whatsapp'], required: true },
+    status: { type: String, enum: ['delivered', 'sandbox', 'failed', 'retrying'], default: 'delivered' },
+    attempts: { type: Number, default: 1 },
+    lastError: String,
+    dedupeKey: { type: String, sparse: true, unique: true },
+  },
+  { timestamps: true }
+);
+
+export const NotificationLog = mongoose.model<INotificationLog>('NotificationLog', notificationLogSchema);
+
+export interface IDomainEventOutbox extends Document {
+  eventId: string;
+  eventType: string;
+  aggregateType: string;
+  aggregateId: string;
+  payload: Record<string, unknown>;
+  targetRoles: string[];
+  targetUserIds: string[];
+  status: 'pending' | 'dispatched' | 'dead_letter';
+  attempts: number;
+  lastError?: string;
+  dispatchedAt?: Date;
+}
+
+const domainEventOutboxSchema = new Schema<IDomainEventOutbox>(
+  {
+    eventId: { type: String, required: true, unique: true },
+    eventType: { type: String, required: true, index: true },
+    aggregateType: { type: String, required: true },
+    aggregateId: { type: String, required: true },
+    payload: { type: Schema.Types.Mixed, default: {} },
+    targetRoles: { type: [String], default: [] },
+    targetUserIds: { type: [String], default: [] },
+    status: { type: String, enum: ['pending', 'dispatched', 'dead_letter'], default: 'pending', index: true },
+    attempts: { type: Number, default: 0 },
+    lastError: String,
+    dispatchedAt: Date,
+  },
+  { timestamps: true }
+);
+
+export const DomainEventOutbox = mongoose.model<IDomainEventOutbox>('DomainEventOutbox', domainEventOutboxSchema);

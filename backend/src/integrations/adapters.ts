@@ -1,9 +1,9 @@
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
-import { Notification } from '../models/Platform.js';
 import { Types } from 'mongoose';
 import { generateRef, signHmac, verifyHmac } from '../utils/crypto.js';
 import { applyBps } from '../utils/money.js';
+import { notificationService } from '../services/notifications.js';
 
 /**
  * 1. OTP PROVIDER ADAPTER
@@ -11,14 +11,16 @@ import { applyBps } from '../utils/money.js';
  * response so local testing works without SMS credentials. Never exposed in production.
  */
 export const otpAdapter = {
-  async sendOtp(mobile: string, otpCode: string, purpose: string): Promise<{ delivered: boolean; devModeHint?: string }> {
-    if (env.OTP_MODE === 'mock') {
+  async sendOtp(mobile: string, otpCode: string, purpose: string): Promise<{ delivered: boolean; devModeHint?: string; devOtp?: string }> {
+    const isDevMock = env.NODE_ENV !== 'production' && env.OTP_MODE === 'mock';
+    if (isDevMock) {
       return {
         delivered: true,
-        devModeHint: env.NODE_ENV === 'production' ? undefined : `[DEV MOCK OTP] ${otpCode} for ${purpose}`,
+        devModeHint: `[DEV MOCK OTP] ${otpCode} for ${purpose}`,
+        devOtp: otpCode,
       };
     }
-    // Live SMS gateway hook would go here with provider API keys
+    // Live SMS gateway hook would go here with provider API keys (never log or return raw OTP)
     logger.info({ mobile: mobile.slice(-4), purpose }, 'Live OTP dispatch triggered');
     return { delivered: true };
   },
@@ -35,18 +37,9 @@ export const notificationAdapter = {
     message: string;
     channels?: ('in_app' | 'email' | 'sms' | 'whatsapp')[];
     metadata?: Record<string, unknown>;
+    dedupeKey?: string;
   }) {
-    const channels = params.channels || ['in_app'];
-    const docs = channels.map((channel) => ({
-      userId: params.userId,
-      event: params.event,
-      title: params.title,
-      message: params.message,
-      channel,
-      isRead: false,
-      metadata: params.metadata,
-    }));
-    await Notification.insertMany(docs);
+    return notificationService.dispatch(params);
   },
 };
 

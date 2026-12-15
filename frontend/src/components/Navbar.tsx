@@ -24,7 +24,8 @@ const ROLE_DASHBOARD_MAP: Record<RoleName, { label: string; path: string }> = {
   retail_shopkeeper: { label: 'Shopkeeper + POS + Khata', path: '/dashboard/shopkeeper' },
   wholesaler: { label: 'Wholesaler Dashboard', path: '/dashboard/wholesaler' },
   delivery_partner: { label: 'Delivery Partner Portal', path: '/dashboard/delivery' },
-  super_admin: { label: 'Super Admin Control', path: '/dashboard/admin' },
+  admin: { label: 'Admin Staff Portal', path: '/admin' },
+  super_admin: { label: 'Super Admin Control', path: '/admin' },
 };
 
 export function Navbar() {

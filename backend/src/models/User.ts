@@ -6,6 +6,7 @@ export type RoleName =
   | 'retail_shopkeeper'
   | 'wholesaler'
   | 'delivery_partner'
+  | 'admin'
   | 'super_admin';
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'additional_docs_required' | 'suspended';
@@ -27,6 +28,8 @@ export interface IUser extends Document {
   };
   deletionRequestedAt?: Date;
   lastLoginAt?: Date;
+  failedLoginAttempts: number;
+  lockedUntil?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -39,12 +42,12 @@ const userSchema = new Schema<IUser>(
     passwordHash: { type: String, select: false },
     roles: {
       type: [String],
-      enum: ['customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler', 'delivery_partner', 'super_admin'],
+      enum: ['customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler', 'delivery_partner', 'admin', 'super_admin'],
       default: ['customer'],
     },
     activeRole: {
       type: String,
-      enum: ['customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler', 'delivery_partner', 'super_admin'],
+      enum: ['customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler', 'delivery_partner', 'admin', 'super_admin'],
       default: 'customer',
     },
     status: {
@@ -62,6 +65,8 @@ const userSchema = new Schema<IUser>(
     },
     deletionRequestedAt: Date,
     lastLoginAt: Date,
+    failedLoginAttempts: { type: Number, default: 0 },
+    lockedUntil: Date,
   },
   { timestamps: true }
 );
@@ -82,7 +87,7 @@ const userRoleSchema = new Schema<IUserRole>(
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     role: {
       type: String,
-      enum: ['customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler', 'delivery_partner', 'super_admin'],
+      enum: ['customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler', 'delivery_partner', 'admin', 'super_admin'],
       required: true,
     },
     approvalStatus: {
@@ -130,6 +135,7 @@ export interface IOTPRequest extends Document {
   otpHash: string;
   attempts: number;
   verifiedAt?: Date;
+  invalidatedAt?: Date;
   expiresAt: Date;
 }
 
@@ -144,6 +150,7 @@ const otpRequestSchema = new Schema<IOTPRequest>(
     otpHash: { type: String, required: true },
     attempts: { type: Number, default: 0 },
     verifiedAt: Date,
+    invalidatedAt: Date,
     expiresAt: { type: Date, required: true, index: { expireAfterSeconds: 0 } },
   },
   { timestamps: true }

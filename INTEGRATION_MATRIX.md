@@ -1,0 +1,20 @@
+# INTEGRATION_MATRIX.md — RashanHub 7-Interface Ecosystem Connectivity
+
+**Architecture:** Modular Monolith Express/TypeScript + Shared MongoDB Atlas/Local + Real-Time WebSocket Outbox (`/ws`)
+
+## Cross-Interface Sync Flows
+
+| Flow | Source Interface | Backend Route / Service | Target Persistence Models | Real-Time Domain Event(s) | Consuming Interfaces |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **B2C Order Placement** | Public / Customer | `POST /api/orders/b2c/checkout` -> `calculateOrderCommission` | `Order`, `Inventory` (atomic reserve), `CommissionCalculationLog`, `Payment` | `ORDER_CREATED` | Shopkeeper Orders, Customer Orders, Admin B2C Orders, Admin Analytics |
+| **Order Status & Cancellation** | Shopkeeper / Customer | `PATCH /api/shopkeeper/orders/:id/status`, `POST /api/orders/:id/cancel` | `Order` (`statusHistory[]`), `Inventory` (atomic release) | `ORDER_ACCEPTED`, `ORDER_REJECTED`, `ORDER_DISPATCHED`, `ORDER_DELIVERED`, `ORDER_CANCELLED` | Customer Order Tracking, Delivery Dashboard, Admin Orders |
+| **Delivery Assignment & Proof** | Delivery Partner | `PATCH /api/delivery/jobs/:id` | `Delivery`, `Order`, `DeliveryPartner` | `ORDER_DISPATCHED`, `ORDER_DELIVERED` | Customer Tracking, Shopkeeper/Wholesaler Orders, Admin Logistics |
+| **B2B Bulk Checkout & Slabs** | Business Buyer | `POST /api/b2b/orders/checkout` -> `calculateOrderCommission` | `Order` (`b2b`), `Inventory`, `CommissionCalculationLog`, `SupplierCreditTransaction` | `ORDER_CREATED` | Wholesaler Orders, Business Buyer Orders, Admin B2B Orders |
+| **RFQ & Quotation Negotiation** | Business Buyer ↔ Wholesaler | `POST /api/b2b/rfqs`, `POST /api/b2b/wholesaler/rfqs/:rfqId/quote`, `POST /api/b2b/quotations/:id/respond` | `RFQ`, `Quotation` (`negotiationHistory[]`), `PurchaseOrder` | `RFQ_CREATED`, `QUOTATION_SUBMITTED`, `QUOTATION_ACCEPTED` | Wholesaler RFQs, Business Buyer RFQs/POs, Admin RFQ Management |
+| **Digital Khata (Retail Credit)** | Shopkeeper ↔ Customer | `POST /api/shopkeeper/khata/accounts/:id/credit-sale`, `.../repay`, `POST /api/khata/my/:id/repay` | `ShopkeeperCreditAccount`, `ShopkeeperCreditTransaction` (immutable), `FinancialLedgerEntry` | `CREDIT_GRANTED`, `CREDIT_REPAID` | Customer Khata Tab, Shopkeeper Khata Ledger, Admin Shopkeeper Credit Monitoring |
+| **Supplier Credit (Wholesale)** | Wholesaler ↔ Business Buyer | `POST /api/b2b/supplier-credit/apply`, `PATCH /api/b2b/wholesaler/supplier-credit/:id`, `.../repay` | `SupplierCreditAccount`, `SupplierCreditTransaction` (immutable) | `CREDIT_REPAID` | Business Buyer Credit Tab, Wholesaler Supplier Credit, Admin Supplier Credit Monitoring |
+| **Inventory Stock Adjustment** | Shopkeeper | `POST /api/shopkeeper/inventory/adjust` | `Inventory`, `StockMovement` | `STOCK_UPDATED` | Shopkeeper Inventory, Admin Product Moderation, Marketplace Availability |
+| **Payments & Signed Webhooks** | Customer / Buyer / Gateway | `POST /api/payments/webhook` | `Payment`, `Order`, `FinancialLedgerEntry` | `PAYMENT_VERIFIED` | Buyer Orders, Seller Sales, Admin Payments & Analytics |
+| **Admin Verification & Suspension** | Super Admin / Verification Officer | `PATCH /api/admin/verifications/:type/:id`, `PATCH /api/admin/users/:id/status` | `Shop`, `Wholesaler`, `BusinessProfile`, `DeliveryPartner`, `UserRole`, `AuditLog` | `SELLER_APPROVED`, `SELLER_REJECTED`, `SELLER_SUSPENDED` | Public Store Discovery, Seller Onboarding & Permissions, Admin Audits |
+| **Dynamic Versioned Commissions** | Super Admin / Finance Manager | `POST /api/admin/commissions`, `PATCH /api/admin/commissions/:id/toggle` | `CommissionRule`, `AuditLog` | `COMMISSION_UPDATED` | Future B2C/B2B Checkouts (`CommissionCalculationLog`), Admin Finance |
+| **Centralized Notifications** | Backend Services / Admin Broadcast | `notificationService.dispatch`, `POST /api/admin/notifications/*` | `Notification`, `NotificationLog`, `NotificationTemplate` | `NOTIFICATION_DISPATCHED` | Admin Notification Center, User Notification Bell (`Navbar` & Dashboards) |

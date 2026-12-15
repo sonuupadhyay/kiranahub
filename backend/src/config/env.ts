@@ -16,7 +16,10 @@ const envSchema = z.object({
   JWT_REFRESH_SECRET: z.string().min(16).default('kiranasetu_dev_refresh_secret_1c2b3a4f5e6d7c8b9a'),
   JWT_ACCESS_TTL: z.string().default('15m'),
   JWT_REFRESH_TTL_DAYS: z.coerce.number().int().positive().default(7),
-  CORS_ORIGINS: z.string().default('http://localhost:5173,http://127.0.0.1:5173'),
+  CORS_ORIGINS: z
+    .string()
+    .default('http://localhost:5173,http://127.0.0.1:5173,http://localhost:5175,http://127.0.0.1:5175'),
+  SUPER_ADMIN_MOBILE: z.string().regex(/^[6-9]\d{9}$/).default('8319955741'),
   OTP_MODE: z.enum(['mock', 'live']).default('mock'),
   PAYMENT_MODE: z.enum(['sandbox', 'live']).default('sandbox'),
   PAYMENT_WEBHOOK_SECRET: z.string().min(8).default('kiranasetu_dev_webhook_secret_xyz123'),

@@ -8,6 +8,7 @@ import { UserRole } from '../../models/User.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { commitReservedStockAtomic } from '../orders/b2c.routes.js';
 import { notificationAdapter } from '../../integrations/adapters.js';
+import { publishDomainEvent } from '../../services/events.js';
 
 const router = Router();
 
@@ -154,6 +155,14 @@ router.patch(
         event: 'DELIVERY_UPDATE',
         title: `Order ${order.orderNumber} ${req.body.status.replace(/_/g, ' ')}`,
         message: req.body.note || `Delivery status is now ${req.body.status}`,
+      });
+      await publishDomainEvent({
+        eventType: req.body.status === 'delivered' ? 'ORDER_DELIVERED' : 'ORDER_DISPATCHED',
+        aggregateType: 'Delivery',
+        aggregateId: String(job._id),
+        payload: { orderNumber: order.orderNumber, status: req.body.status },
+        targetRoles: ['super_admin', 'operations_manager'],
+        targetUserIds: [String(order.buyerId)],
       });
     }
 

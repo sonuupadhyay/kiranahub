@@ -7,6 +7,7 @@ import { Order } from '../../models/Orders.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { generateRef, signHmac } from '../../utils/crypto.js';
 import { notificationAdapter, paymentGatewayAdapter } from '../../integrations/adapters.js';
+import { publishDomainEvent } from '../../services/events.js';
 
 const router = Router();
 
@@ -93,6 +94,15 @@ router.post(
       event: 'PAYMENT_SUCCESS',
       title: `Payment Verified (${payment.paymentRef})`,
       message: `Payment of ₹${(payment.amountPaise / 100).toFixed(2)} confirmed.`,
+    });
+
+    await publishDomainEvent({
+      eventType: 'PAYMENT_VERIFIED',
+      aggregateType: 'Payment',
+      aggregateId: String(payment._id),
+      payload: { paymentRef: payment.paymentRef, amountPaise: payment.amountPaise },
+      targetRoles: ['super_admin', 'finance_manager'],
+      targetUserIds: [String(payment.payerId)],
     });
 
     return ok(res, { payment, order }, 'Payment verified server-side');

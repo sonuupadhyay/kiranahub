@@ -18,6 +18,8 @@ import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { applyBps, calculateGstPaise } from '../../utils/money.js';
 import { generateRef } from '../../utils/crypto.js';
 import { notificationAdapter, paymentGatewayAdapter } from '../../integrations/adapters.js';
+import { calculateOrderCommission } from '../../services/commissions.js';
+import { publishDomainEvent } from '../../services/events.js';
 import { commitReservedStockAtomic, releaseInventoryAtomic, reserveInventoryAtomic } from '../orders/b2c.routes.js';
 import { Types } from 'mongoose';
 
@@ -293,9 +295,6 @@ router.post(
       throw new AppError(404, 'Wholesaler unavailable', 'WHOLESALER_UNAVAILABLE');
     }
 
-    const feeSetting = await SystemSetting.findOne({ key: 'b2b_commission_bps' });
-    const b2bFeeBps = typeof feeSetting?.value === 'number' ? feeSetting.value : 150; // 1.5% default
-
     const orderNumber = generateRef('B2B');
     let subtotalPaise = 0;
     let taxPaise = 0;
@@ -360,9 +359,18 @@ router.post(
         body.fulfillmentType === 'buyer_pickup' || subtotalPaise >= wholesaler.freeDeliveryAbovePaise
           ? 0
           : wholesaler.deliveryChargePaise;
-      const platformFeePaise = applyBps(subtotalPaise, b2bFeeBps);
+      const comm = await calculateOrderCommission({
+        channel: 'b2b',
+        sellerId: wholesaler._id,
+        orderNumber,
+        grossOrderPaise: subtotalPaise,
+        discountPaise: 0,
+        taxPaise,
+        deliveryChargesPaise: deliveryFeePaise,
+      });
+      const platformFeePaise = comm.platformFeePaise;
       const totalPaise = subtotalPaise + taxPaise + deliveryFeePaise;
-      const sellerPayablePaise = totalPaise - platformFeePaise;
+      const sellerPayablePaise = comm.sellerPayablePaise;
 
       let paymentStatus: 'pending' | 'authorized' | 'paid' = 'pending';
 
@@ -478,6 +486,15 @@ router.post(
         event: 'NEW_B2B_ORDER',
         title: `New Bulk Order ${orderNumber}`,
         message: `Received B2B order worth ₹${(totalPaise / 100).toFixed(2)}`,
+      });
+
+      await publishDomainEvent({
+        eventType: 'ORDER_CREATED',
+        aggregateType: 'Order',
+        aggregateId: String(order._id),
+        payload: { orderNumber, orderType: 'b2b', totalPaise, sellerId: String(wholesaler._id) },
+        targetRoles: ['super_admin', 'operations_manager'],
+        targetUserIds: [String(req.user!._id), String(wholesaler.ownerId)],
       });
 
       return ok(res, { order, paymentAction }, 'Bulk order placed successfully', 201);
@@ -605,6 +622,15 @@ router.post(
       ...req.body,
       requiredDeliveryDate: new Date(req.body.requiredDeliveryDate),
     });
+
+    await publishDomainEvent({
+      eventType: 'RFQ_CREATED',
+      aggregateType: 'RFQ',
+      aggregateId: String(rfq._id),
+      targetRoles: ['wholesaler', 'super_admin', 'admin', 'operations_manager'],
+      payload: { rfqId: String(rfq._id), rfqNumber: rfq.rfqNumber, productName: rfq.productName },
+    });
+
     return ok(res, rfq, 'RFQ published to wholesalers', 201);
   })
 );
@@ -660,6 +686,15 @@ router.post(
         paymentTerms: quotation.paymentTerms,
         status: 'draft',
       });
+
+      await publishDomainEvent({
+        eventType: 'QUOTATION_ACCEPTED',
+        aggregateType: 'PurchaseOrder',
+        aggregateId: String(po._id),
+        targetRoles: ['wholesaler', 'super_admin', 'admin', 'operations_manager'],
+        payload: { poNumber: po.poNumber, rfqId: String(rfq._id), quotationId: String(quotation._id) },
+      });
+
       return ok(res, { quotation, purchaseOrder: po }, 'Quotation accepted and draft Purchase Order created');
     }
 
@@ -738,6 +773,14 @@ router.post(
       paymentReference: req.body.paymentReference || generateRef('NEFT'),
       notes: 'Business buyer supplier credit repayment',
       createdBy: req.user!._id,
+    });
+    await publishDomainEvent({
+      eventType: 'CREDIT_REPAID',
+      aggregateType: 'SupplierCreditAccount',
+      aggregateId: String(acct._id),
+      targetUserIds: [String(acct.buyerId)],
+      targetRoles: ['wholesaler', 'super_admin', 'admin', 'finance_manager'],
+      payload: { accountId: String(acct._id), txnRef, amountPaise: req.body.amountPaise, outstandingPaise: acct.outstandingPaise },
     });
     return ok(res, { account: acct, transaction: txn }, 'Supplier credit repayment recorded');
   })
@@ -1001,6 +1044,16 @@ router.post(
       rfq.status = 'quoted';
       await rfq.save();
     }
+
+    await publishDomainEvent({
+      eventType: 'QUOTATION_SUBMITTED',
+      aggregateType: 'Quotation',
+      aggregateId: String(quotation._id),
+      targetUserIds: [String(rfq.buyerId)],
+      targetRoles: ['super_admin', 'admin'],
+      payload: { rfqId: String(rfq._id), quotationNumber: quotation.quotationNumber, totalOfferedPaise },
+    });
+
     return ok(res, quotation, 'Quotation submitted', 201);
   })
 );

@@ -10,7 +10,8 @@ const ROLE_HOME: Record<RoleName, string> = {
   retail_shopkeeper: '/dashboard/shopkeeper',
   wholesaler: '/dashboard/wholesaler',
   delivery_partner: '/dashboard/delivery',
-  super_admin: '/dashboard/admin',
+  admin: '/admin',
+  super_admin: '/admin',
 };
 
 const DEMO_USERS = [

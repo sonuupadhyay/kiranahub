@@ -7,6 +7,7 @@ export type RoleName =
   | 'retail_shopkeeper'
   | 'wholesaler'
   | 'delivery_partner'
+  | 'admin'
   | 'super_admin';
 
 export interface AuthUser {
@@ -18,6 +19,8 @@ export interface AuthUser {
   activeRole: RoleName;
   wishlistProductIds?: string[];
   roleApprovals?: { role: RoleName; approvalStatus: string }[];
+  adminStaffRole?: string | null;
+  adminPermissions?: string[];
 }
 
 interface AppState {

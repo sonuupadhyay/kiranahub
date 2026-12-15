@@ -1,0 +1,868 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  Lock,
+  Phone,
+  RefreshCw,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+} from 'lucide-react';
+import { api, getApiError } from '../../services/api';
+import { AuthUser, useAppStore } from '../../store/useAppStore';
+import { Button } from '../../components/ui/Primitives';
+
+type AuthMethod = 'password' | 'otp';
+type ViewMode = 'login' | 'forgot';
+type OtpStage =
+  | 'idle'
+  | 'generating'
+  | 'generated'
+  | 'fetching'
+  | 'detected'
+  | 'verifying'
+  | 'success'
+  | 'redirecting'
+  | 'error';
+
+const SUPER_ADMIN_MOBILE = '8319955741';
+
+const STAGE_LABELS: Record<OtpStage, string> = {
+  idle: '',
+  generating: 'Generating OTP...',
+  generated: 'OTP generated successfully.',
+  fetching: 'Fetching OTP...',
+  detected: 'OTP detected.',
+  verifying: 'Verifying OTP...',
+  success: 'Authentication successful.',
+  redirecting: 'Redirecting to Admin Dashboard...',
+  error: 'Authentication failed.',
+};
+
+const ROLE_LANDING_TAB: Record<string, string> = {
+  super_admin: 'overview',
+  admin: 'overview',
+  operations_manager: 'b2c-orders',
+  finance_manager: 'settlements',
+  verification_officer: 'seller-verification',
+  support_manager: 'reviews-complaints',
+  analyst: 'reports-analytics',
+};
+
+function resolveLandingTab(user: AuthUser): string {
+  const roleKey = user.adminStaffRole || user.activeRole;
+  const preferred = ROLE_LANDING_TAB[roleKey];
+  if (preferred) return preferred;
+  if (user.adminPermissions?.includes('dashboard.view')) return 'overview';
+  if (user.adminPermissions?.includes('orders.view')) return 'b2c-orders';
+  if (user.adminPermissions?.includes('reports.view')) return 'reports-analytics';
+  return 'overview';
+}
+
+export function AdminLoginPage() {
+  const { setAuth } = useAppStore();
+  const navigate = useNavigate();
+
+  const [viewMode, setViewMode] = useState<ViewMode>('login');
+  const [method, setMethod] = useState<AuthMethod>('password');
+  const [mobile, setMobile] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [rememberDevice, setRememberDevice] = useState(true);
+
+  // OTP state
+  const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpSessionId, setOtpSessionId] = useState<string>('');
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [otpExpirySeconds, setOtpExpirySeconds] = useState(0);
+  const [devOtpDisplay, setDevOtpDisplay] = useState('');
+  const [isDevTestMode, setIsDevTestMode] = useState(false);
+  const [otpStage, setOtpStage] = useState<OtpStage>('idle');
+
+  // Forgot password state
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+
+  // Feedback & loading
+  const [loading, setLoading] = useState(false);
+  const [sendingOtp, setSendingOtp] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  const otpRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const otpRequestInFlightRef = useRef(false);
+  const verifyInFlightRef = useRef(false);
+  const timersRef = useRef<number[]>([]);
+
+  const scheduleTimeout = (fn: () => void, ms: number) => {
+    const id = window.setTimeout(fn, ms);
+    timersRef.current.push(id);
+    return id;
+  };
+
+  const clearScheduledTimers = () => {
+    for (const id of timersRef.current) {
+      window.clearTimeout(id);
+    }
+    timersRef.current = [];
+  };
+
+  useEffect(() => {
+    return () => {
+      clearScheduledTimers();
+    };
+  }, []);
+
+  // Resend 60s countdown timer
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const t = window.setInterval(() => setResendCooldown((s) => Math.max(0, s - 1)), 1000);
+    return () => window.clearInterval(t);
+  }, [resendCooldown]);
+
+  // 5-minute OTP expiration timer
+  useEffect(() => {
+    if (otpExpirySeconds <= 0) return;
+    const t = window.setInterval(() => {
+      setOtpExpirySeconds((s) => {
+        if (s <= 1) {
+          setOtpStage('error');
+          setError('OTP expired. Request a fresh OTP to sign in.');
+          return 0;
+        }
+        return s - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [otpExpirySeconds]);
+
+  const cleanMobile = mobile.replace(/\D/g, '').slice(0, 10);
+  const isValidMobile = /^[6-9]\d{9}$/.test(cleanMobile);
+
+  const resetMessages = () => {
+    setError('');
+    setSuccess('');
+  };
+
+  const resetOtpState = () => {
+    clearScheduledTimers();
+    setOtpDigits(['', '', '', '', '', '']);
+    setOtpSent(false);
+    setOtpSessionId('');
+    setResendCooldown(0);
+    setOtpExpirySeconds(0);
+    setDevOtpDisplay('');
+    setIsDevTestMode(false);
+    setOtpStage('idle');
+    verifyInFlightRef.current = false;
+    otpRequestInFlightRef.current = false;
+  };
+
+  const completeAdminAuth = (data: { accessToken: string; refreshToken: string; user: AuthUser }) => {
+    const isAdminUser =
+      data.user.roles?.includes('super_admin') ||
+      data.user.roles?.includes('admin') ||
+      (data.user.adminPermissions && data.user.adminPermissions.length > 0);
+    if (!isAdminUser) {
+      setOtpStage('error');
+      setError('Login failed: This portal is restricted to verified Administrators and Staff.');
+      verifyInFlightRef.current = false;
+      return;
+    }
+
+    setAuth({ accessToken: data.accessToken, refreshToken: data.refreshToken, user: data.user });
+    setOtpStage('success');
+    setSuccess('Authentication successful. Redirecting to Admin Dashboard...');
+    const tab = resolveLandingTab(data.user);
+
+    scheduleTimeout(() => {
+      setOtpStage('redirecting');
+      navigate(`/admin?tab=${tab}`, { replace: true });
+    }, 250);
+  };
+
+  const verifyOtpAndLogin = async (
+    codeOverride?: string,
+    sessionOverride?: string,
+    mobileOverride?: string
+  ) => {
+    if (verifyInFlightRef.current) return;
+    const targetMobile = (mobileOverride ?? cleanMobile).replace(/\D/g, '').slice(0, 10);
+    const code = codeOverride ?? otpDigits.join('');
+    const sessId = sessionOverride ?? otpSessionId;
+
+    if (!/^[6-9]\d{9}$/.test(targetMobile)) {
+      setError('Please enter a valid 10-digit registered admin mobile number.');
+      return;
+    }
+    if (code.length !== 6) {
+      setError('Please enter all 6 digits of the OTP.');
+      return;
+    }
+
+    verifyInFlightRef.current = true;
+    resetMessages();
+    setOtpStage('verifying');
+    setLoading(true);
+    try {
+      const res = await api.post('/auth/admin/login', {
+        mobile: targetMobile,
+        otpCode: code,
+        ...(sessId ? { otpSessionId: sessId } : {}),
+        rememberDevice,
+      });
+      completeAdminAuth(res.data.data);
+    } catch (err) {
+      verifyInFlightRef.current = false;
+      setOtpStage('error');
+      const e = err as { response?: { data?: { code?: string; message?: string } } };
+      const codeKey = e?.response?.data?.code;
+      if (codeKey === 'OTP_EXPIRED') {
+        setError('OTP expired. Please generate a new OTP.');
+      } else if (codeKey === 'INVALID_OTP') {
+        setError('Invalid OTP. Please verify the 6-digit code and try again.');
+      } else {
+        setError(getApiError(err, 'Login failed. Unable to verify OTP.'));
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRequestOtp = async (purpose: 'login' | 'forgot_password', mobileOverride?: string) => {
+    if (otpRequestInFlightRef.current) return;
+    const targetMobile = (mobileOverride ?? cleanMobile).replace(/\D/g, '').slice(0, 10);
+    if (!/^[6-9]\d{9}$/.test(targetMobile)) {
+      setError('Enter a valid 10-digit registered admin mobile number before requesting an OTP.');
+      return;
+    }
+
+    clearScheduledTimers();
+    otpRequestInFlightRef.current = true;
+    verifyInFlightRef.current = false;
+    resetMessages();
+    setSendingOtp(true);
+    setDevOtpDisplay('');
+    setIsDevTestMode(false);
+    setOtpDigits(['', '', '', '', '', '']);
+    setOtpStage('generating');
+
+    try {
+      const res = await api.post('/auth/otp/request', {
+        mobile: targetMobile,
+        purpose,
+        portal: 'admin',
+      });
+      const payload = res.data.data as {
+        otpSessionId?: string;
+        expiresInSeconds?: number;
+        resendCooldownSeconds?: number;
+        isDevTestMode?: boolean;
+        devOtp?: string;
+      };
+
+      const sessId = payload.otpSessionId || '';
+      setOtpSessionId(sessId);
+      setOtpSent(true);
+      setResendCooldown(payload.resendCooldownSeconds ?? 60);
+      setOtpExpirySeconds(payload.expiresInSeconds ?? 300);
+      setOtpStage('generated');
+      setSuccess('OTP generated successfully.');
+
+      // DEVELOPMENT / TEST MODE ONLY: backend explicitly sends devOtp only when NODE_ENV !== 'production' && OTP_MODE === 'mock'
+      if (
+        purpose === 'login' &&
+        import.meta.env.DEV &&
+        payload.isDevTestMode &&
+        payload.devOtp &&
+        /^\d{6}$/.test(payload.devOtp)
+      ) {
+        const devCode = payload.devOtp;
+        setIsDevTestMode(true);
+        setDevOtpDisplay(devCode);
+
+        scheduleTimeout(() => {
+          setOtpStage('fetching');
+          scheduleTimeout(() => {
+            setOtpStage('detected');
+            setOtpDigits(devCode.split(''));
+            scheduleTimeout(() => {
+              void verifyOtpAndLogin(devCode, sessId, targetMobile);
+            }, 300);
+          }, 260);
+        }, 260);
+      } else {
+        // Production SMS Mode: focus first OTP box cleanly for manual entry (no OTP exposed)
+        scheduleTimeout(() => otpRefs.current[0]?.focus(), 80);
+      }
+    } catch (err) {
+      setOtpStage('error');
+      setError(getApiError(err, 'Failed to generate OTP. Please try again.'));
+    } finally {
+      otpRequestInFlightRef.current = false;
+      setSendingOtp(false);
+    }
+  };
+
+  const handleSelectOtpTab = () => {
+    const targetMobile = isValidMobile ? cleanMobile : SUPER_ADMIN_MOBILE;
+    if (!isValidMobile) {
+      setMobile(SUPER_ADMIN_MOBILE);
+    }
+    setMethod('otp');
+    resetOtpState();
+    void handleRequestOtp('login', targetMobile);
+  };
+
+  const handlePasswordLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    resetMessages();
+    if (!isValidMobile) {
+      setError('Please enter a valid 10-digit registered admin mobile number.');
+      return;
+    }
+    if (password.length < 6) {
+      setError('Please enter your administrator password (minimum 6 characters).');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await api.post('/auth/admin/login', {
+        mobile: cleanMobile,
+        password,
+        rememberDevice,
+      });
+      completeAdminAuth(res.data.data);
+    } catch (err) {
+      setError(getApiError(err, 'Login failed. Check mobile number and password.'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleOtpDigitChange = (idx: number, raw: string) => {
+    const digit = raw.replace(/\D/g, '').slice(-1);
+    const next = [...otpDigits];
+    next[idx] = digit;
+    setOtpDigits(next);
+
+    if (digit && idx < 5) {
+      otpRefs.current[idx + 1]?.focus();
+    }
+
+    const joined = next.join('');
+    if (viewMode === 'login' && method === 'otp' && joined.length === 6 && !verifyInFlightRef.current) {
+      void verifyOtpAndLogin(joined);
+    }
+  };
+
+  const handleOtpKeyDown = (idx: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Backspace' && !otpDigits[idx] && idx > 0) {
+      otpRefs.current[idx - 1]?.focus();
+    }
+  };
+
+  const handleOtpPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+    if (!pasted) return;
+    e.preventDefault();
+    const next = ['', '', '', '', '', ''];
+    for (let i = 0; i < pasted.length; i++) next[i] = pasted[i];
+    setOtpDigits(next);
+    otpRefs.current[Math.min(5, pasted.length)]?.focus();
+    if (viewMode === 'login' && method === 'otp' && pasted.length === 6 && !verifyInFlightRef.current) {
+      void verifyOtpAndLogin(pasted);
+    }
+  };
+
+  const handleForgotReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    resetMessages();
+    const code = otpDigits.join('');
+    if (!isValidMobile) {
+      setError('Enter your registered 10-digit admin mobile number.');
+      return;
+    }
+    if (code.length !== 6) {
+      setError('Enter the 6-digit OTP first.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setError('New password must be at least 8 characters long.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('New password and confirm password do not match.');
+      return;
+    }
+    setLoading(true);
+    try {
+      await api.post('/auth/forgot-password', {
+        mobile: cleanMobile,
+        otpCode: code,
+        newPassword,
+      });
+      resetOtpState();
+      setNewPassword('');
+      setConfirmPassword('');
+      setPassword('');
+      setViewMode('login');
+      setMethod('password');
+      setSuccess('Password updated & active sessions rotated. Sign in with your new password.');
+    } catch (err) {
+      setError(getApiError(err, 'Could not reset password. Verify your OTP and try again.'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const formatTimer = (secs: number) => {
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  const stageProgressPct: Record<OtpStage, number> = {
+    idle: 0,
+    generating: 20,
+    generated: 40,
+    fetching: 60,
+    detected: 75,
+    verifying: 90,
+    success: 100,
+    redirecting: 100,
+    error: 0,
+  };
+
+  return (
+    <div
+      className="min-h-screen w-full relative flex items-center justify-center p-4 sm:p-6 overflow-hidden bg-slate-50 text-slate-900"
+      style={{
+        backgroundImage: `url('/images/admin-auth-bg.jpg')`,
+        backgroundSize: 'cover',
+        backgroundPosition: 'center',
+      }}
+    >
+      {/* Light Daylight White + Soft Sky Blue Overlay */}
+      <div
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          background:
+            'radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.35) 0%, rgba(239, 246, 255, 0.65) 60%, rgba(226, 232, 240, 0.85) 100%)',
+        }}
+      />
+
+      {/* Centered Light-Theme Glassmorphism Authentication Card */}
+      <div className="relative z-10 w-full max-w-md">
+        <div className="backdrop-blur-2xl bg-white/90 border border-white rounded-3xl shadow-[0_24px_70px_rgba(30,58,138,0.12)] ring-1 ring-slate-200/70 p-6 sm:p-8 text-slate-900">
+          {/* Header & RasahanHub Brand */}
+          <div className="flex flex-col items-center text-center space-y-2.5 mb-6">
+            <div className="relative flex items-center justify-center px-4 py-2 rounded-2xl bg-blue-50/70 border border-blue-100 shadow-xs">
+              <img
+                src="/images/rashanhub-logo.png"
+                alt="RashanHub"
+                className="h-12 w-auto object-contain drop-shadow-sm"
+                onError={(e) => {
+                  (e.currentTarget as HTMLImageElement).style.display = 'none';
+                }}
+              />
+            </div>
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-[11px] font-semibold tracking-wide text-blue-700">
+              <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
+              <span>RBAC Protected Infrastructure</span>
+            </div>
+            <div>
+              <h1 className="text-2xl font-black tracking-tight text-slate-900">Enterprise Admin</h1>
+              <p className="text-xs text-slate-500 mt-0.5 font-medium">Secure Admin Portal</p>
+            </div>
+          </div>
+
+          {/* Alerts */}
+          {error && (
+            <div
+              role="alert"
+              className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-start gap-2 font-medium"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {success && otpStage === 'idle' && (
+            <div
+              role="status"
+              className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-700 flex items-start gap-2 font-medium"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+              <span>{success}</span>
+            </div>
+          )}
+
+          {/* Smooth Auto-OTP Status Progress Banner */}
+          {otpStage !== 'idle' && otpStage !== 'error' && (
+            <div className="mb-4 p-3 rounded-2xl bg-blue-50/90 border border-blue-200 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs font-bold text-blue-900">
+                <span className="flex items-center gap-2">
+                  {otpStage === 'success' || otpStage === 'redirecting' ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <Loader2 className="w-4 h-4 text-blue-600 animate-spin shrink-0" />
+                  )}
+                  <span>{STAGE_LABELS[otpStage]}</span>
+                </span>
+                <span className="text-[11px] font-semibold text-blue-700">{stageProgressPct[otpStage]}%</span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-blue-100 overflow-hidden">
+                <div
+                  className="h-full bg-blue-600 transition-all duration-300 rounded-full"
+                  style={{ width: `${stageProgressPct[otpStage]}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* DEVELOPMENT / TEST MODE Dynamic OTP Indicator (Never shown in Production) */}
+          {import.meta.env.DEV && isDevTestMode && devOtpDisplay && (
+            <div className="mb-4 p-3 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
+                <div>
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-amber-800">
+                    DEVELOPMENT / TEST MODE
+                  </p>
+                  <p className="text-xs text-amber-900 font-medium">Generated Session OTP</p>
+                </div>
+              </div>
+              <span className="px-3 py-1 rounded-xl bg-white border border-amber-300 font-mono text-sm font-black tracking-widest text-amber-950 shadow-xs">
+                {devOtpDisplay}
+              </span>
+            </div>
+          )}
+
+          {viewMode === 'login' ? (
+            <>
+              {/* Dual Authentication Method Switcher */}
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-100 border border-slate-200 mb-5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMethod('password');
+                    resetOtpState();
+                    resetMessages();
+                  }}
+                  className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold transition-all ${
+                    method === 'password'
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                  }`}
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  Phone + Password
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSelectOtpTab}
+                  className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold transition-all ${
+                    method === 'otp'
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                  }`}
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  Phone + OTP
+                </button>
+              </div>
+
+              {/* METHOD A: Phone Number + Password */}
+              {method === 'password' && (
+                <form onSubmit={handlePasswordLogin} className="space-y-4">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                      Registered Admin Mobile
+                    </label>
+                    <div className="relative flex items-center">
+                      <span className="absolute left-3.5 text-xs font-bold text-slate-500 select-none flex items-center gap-1">
+                        <Phone className="w-3.5 h-3.5 text-blue-600" /> +91
+                      </span>
+                      <input
+                        type="tel"
+                        inputMode="numeric"
+                        maxLength={10}
+                        value={mobile}
+                        onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                        placeholder="10-digit mobile number"
+                        autoComplete="username"
+                        required
+                        className="w-full pl-16 pr-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/20"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                        Password
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          resetMessages();
+                          resetOtpState();
+                          setViewMode('forgot');
+                        }}
+                        className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 hover:underline"
+                      >
+                        Forgot Password?
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Enter administrator password"
+                        autoComplete="current-password"
+                        required
+                        className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/20"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((s) => !s)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-700"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2 text-xs text-slate-600 select-none cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={rememberDevice}
+                      onChange={(e) => setRememberDevice(e.target.checked)}
+                      className="rounded border-slate-300 bg-white text-blue-600 focus:ring-blue-500"
+                    />
+                    <span>Remember this trusted device (HTTP-only session cookie)</span>
+                  </label>
+
+                  <Button
+                    type="submit"
+                    loading={loading}
+                    className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-md shadow-blue-600/20"
+                  >
+                    <Lock className="w-4 h-4" />
+                    Sign In Securely
+                  </Button>
+                </form>
+              )}
+
+              {/* METHOD B: Phone Number + Auto-OTP */}
+              {method === 'otp' && (
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                      Registered Admin Mobile
+                    </label>
+                    <div className="flex gap-2">
+                      <div className="relative flex-1 flex items-center">
+                        <span className="absolute left-3.5 text-xs font-bold text-slate-500 select-none flex items-center gap-1">
+                          <Phone className="w-3.5 h-3.5 text-blue-600" /> +91
+                        </span>
+                        <input
+                          type="tel"
+                          inputMode="numeric"
+                          maxLength={10}
+                          value={mobile}
+                          onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                          placeholder="10-digit mobile"
+                          className="w-full pl-16 pr-3 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/20"
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        loading={sendingOtp}
+                        disabled={resendCooldown > 0}
+                        onClick={() => void handleRequestOtp('login')}
+                        className="shrink-0 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white"
+                      >
+                        {otpSent ? (resendCooldown > 0 ? `${resendCooldown}s` : 'Resend OTP') : 'Send OTP'}
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 pt-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold uppercase tracking-wider text-slate-600">
+                        6-Digit Verification OTP
+                      </span>
+                      <span className={`font-mono font-semibold ${otpExpirySeconds > 0 && otpExpirySeconds < 60 ? 'text-rose-600' : 'text-blue-600'}`}>
+                        {otpSent
+                          ? otpExpirySeconds > 0
+                            ? `Expires in ${formatTimer(otpExpirySeconds)}`
+                            : 'OTP Expired'
+                          : 'Waiting for OTP'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-6 gap-2">
+                      {otpDigits.map((digit, idx) => (
+                        <input
+                          key={idx}
+                          ref={(el) => {
+                            otpRefs.current[idx] = el;
+                          }}
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={1}
+                          value={digit}
+                          onChange={(e) => handleOtpDigitChange(idx, e.target.value)}
+                          onKeyDown={(e) => handleOtpKeyDown(idx, e)}
+                          onPaste={handleOtpPaste}
+                          aria-label={`OTP digit ${idx + 1}`}
+                          className="h-12 text-center text-lg font-black rounded-xl bg-white border border-slate-300 text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/25 shadow-xs"
+                        />
+                      ))}
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px] text-slate-600">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={rememberDevice}
+                          onChange={(e) => setRememberDevice(e.target.checked)}
+                          className="rounded border-slate-300 bg-white text-blue-600"
+                        />
+                        <span>Remember device</span>
+                      </label>
+                      <button
+                        type="button"
+                        disabled={resendCooldown > 0 || sendingOtp}
+                        onClick={() => void handleRequestOtp('login')}
+                        className="inline-flex items-center gap-1 font-semibold text-blue-600 disabled:text-slate-400 hover:underline"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
+                      </button>
+                    </div>
+
+                    <Button
+                      type="button"
+                      loading={loading}
+                      disabled={otpDigits.join('').length !== 6 || otpExpirySeconds <= 0}
+                      onClick={() => void verifyOtpAndLogin()}
+                      className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-md shadow-blue-600/20"
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                      Verify OTP & Sign In
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            /* FORGOT / SET ADMIN PASSWORD VIA OTP OWNERSHIP VERIFICATION */
+            <form onSubmit={handleForgotReset} className="space-y-4">
+              <button
+                type="button"
+                onClick={() => {
+                  resetMessages();
+                  resetOtpState();
+                  setViewMode('login');
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 hover:text-blue-700"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back to Admin Sign In
+              </button>
+
+              <div>
+                <h2 className="text-base font-extrabold text-slate-900">Reset Administrator Password</h2>
+                <p className="text-[11px] text-slate-500">Verify registered mobile ownership with single-use OTP.</p>
+              </div>
+
+              <div className="flex gap-2">
+                <div className="relative flex-1 flex items-center">
+                  <span className="absolute left-3.5 text-xs font-bold text-slate-500 select-none">+91</span>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    value={mobile}
+                    onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                    placeholder="Admin 10-digit mobile"
+                    className="w-full pl-12 pr-3 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  loading={sendingOtp}
+                  disabled={resendCooldown > 0}
+                  onClick={() => void handleRequestOtp('forgot_password')}
+                >
+                  {otpSent ? (resendCooldown > 0 ? `${resendCooldown}s` : 'Resend') : 'Send OTP'}
+                </Button>
+              </div>
+
+              {otpSent && (
+                <>
+                  <div className="grid grid-cols-6 gap-2">
+                    {otpDigits.map((digit, idx) => (
+                      <input
+                        key={idx}
+                        ref={(el) => {
+                          otpRefs.current[idx] = el;
+                        }}
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={1}
+                        value={digit}
+                        onChange={(e) => handleOtpDigitChange(idx, e.target.value)}
+                        onKeyDown={(e) => handleOtpKeyDown(idx, e)}
+                        onPaste={handleOtpPaste}
+                        className="h-11 text-center text-base font-black rounded-xl bg-white border border-slate-300 text-slate-900 focus:outline-none focus:border-blue-600"
+                      />
+                    ))}
+                  </div>
+                  <input
+                    type="password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="New password (min 8 chars)"
+                    required
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400"
+                  />
+                  <input
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Confirm new password"
+                    required
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400"
+                  />
+                  <Button type="submit" loading={loading} className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl">
+                    Verify OTP & Update Password
+                  </Button>
+                </>
+              )}
+            </form>
+          )}
+
+          <div className="mt-6 pt-4 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500 font-medium">
+            <span>All Admin sessions are audited</span>
+            <span>TLS • JWT + Rotation</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -6,6 +6,7 @@ import { DashboardShell, NavTab } from '../../layouts/DashboardShell';
 import { Button, Card, StatCard, StatusPill } from '../../components/ui/Primitives';
 import { ImageUploadInput } from '../../components/ui/ImageUploadInput';
 import { formatINR, toPaiseInput } from '../../utils/format';
+import { RoleAnalyticsPanel } from '../../components/RoleAnalyticsPanel';
 
 export function WholesalerDashboard() {
   const qc = useQueryClient();
@@ -69,11 +70,14 @@ export function WholesalerDashboard() {
       {msg && <div className="p-3 rounded-xl bg-blue-50 text-xs font-bold text-blue-900">{msg}</div>}
 
       {activeTab === 'overview' && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <StatCard label="B2B Orders" value={orders.length} icon={<Package className="w-5 h-5" />} />
-          <StatCard label="Wholesale SKUs" value={products.length} tone="blue" icon={<Tag className="w-5 h-5" />} />
-          <StatCard label="Open RFQs" value={rfqs.length} icon={<FileSpreadsheet className="w-5 h-5" />} />
-          <StatCard label="Credit Accounts" value={supAccounts.length} tone="amber" icon={<Landmark className="w-5 h-5" />} />
+        <div className="space-y-5">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCard label="B2B Orders" value={orders.length} icon={<Package className="w-5 h-5" />} />
+            <StatCard label="Wholesale SKUs" value={products.length} tone="blue" icon={<Tag className="w-5 h-5" />} />
+            <StatCard label="Open RFQs" value={rfqs.length} icon={<FileSpreadsheet className="w-5 h-5" />} />
+            <StatCard label="Credit Accounts" value={supAccounts.length} tone="amber" icon={<Landmark className="w-5 h-5" />} />
+          </div>
+          <RoleAnalyticsPanel role="wholesaler" />
         </div>
       )}
 

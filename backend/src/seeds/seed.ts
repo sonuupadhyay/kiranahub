@@ -24,6 +24,16 @@ import {
   SupplierCreditTransaction,
 } from '../models/Finance.js';
 import { CMSPage, Coupon, FAQ, MonthlyBudget, Subscription, SystemSetting } from '../models/Platform.js';
+import {
+  AdCampaign,
+  AdminStaffAssignment,
+  AdminStaffRole,
+  CommissionRule,
+  MembershipPlan,
+  NotificationTemplate,
+  SellerSubscription,
+} from '../models/Enterprise.js';
+import { DEFAULT_STAFF_ROLE_PERMISSIONS } from '../middleware/auth.js';
 import { generateRef } from '../utils/crypto.js';
 
 const DEV_PASSWORD = 'Password@123';
@@ -49,8 +59,21 @@ export async function seedDatabase(clearExisting = true) {
   ];
   await PincodeServiceArea.insertMany(bhopalPincodes);
 
-  // 2. Super Admin
+  // 2. Authorized Super Admins (8319955741 primary + 9999000001 test fixture)
   const admin = await User.create({
+    fullName: 'RashanHub Super Admin',
+    mobile: '8319955741',
+    email: 'superadmin@rashanhub.local',
+    passwordHash,
+    roles: ['super_admin', 'customer'],
+    activeRole: 'super_admin',
+  });
+  await UserRole.create([
+    { userId: admin._id, role: 'super_admin', approvalStatus: 'approved', approvedBy: admin._id },
+    { userId: admin._id, role: 'customer', approvalStatus: 'approved', approvedBy: admin._id },
+  ]);
+
+  const legacyAdmin = await User.create({
     fullName: 'Vikramaditya Sharma (Admin)',
     mobile: '9999000001',
     email: 'admin@kiranasetu.local',
@@ -59,8 +82,8 @@ export async function seedDatabase(clearExisting = true) {
     activeRole: 'super_admin',
   });
   await UserRole.create([
-    { userId: admin._id, role: 'super_admin', approvalStatus: 'approved', approvedBy: admin._id },
-    { userId: admin._id, role: 'customer', approvalStatus: 'approved', approvedBy: admin._id },
+    { userId: legacyAdmin._id, role: 'super_admin', approvalStatus: 'approved', approvedBy: admin._id },
+    { userId: legacyAdmin._id, role: 'customer', approvalStatus: 'approved', approvedBy: admin._id },
   ]);
 
   // 3. 10 Household Customers (first one is multi-role demo user!)
@@ -853,6 +876,154 @@ export async function seedDatabase(clearExisting = true) {
     { question: 'What is Digital Khata and how is it safe?', answer: 'Digital Khata lets your neighborhood shopkeeper extend 7/15/30-day credit with immutable transaction records. Neither buyer nor seller can silently alter past entries.', category: 'Credit', displayOrder: 2 },
     { question: 'Is GSTIN mandatory for B2B wholesale buyers?', answer: 'No. Kiranas, small food businesses, and unregistered traders can register with alternative business verification documents.', category: 'B2B', displayOrder: 3 },
     { question: 'Are lender approvals on RashanHub real loans?', answer: 'In development/sandbox mode, lender flows use a clearly marked Mock Lender Adapter (TEST DATA). In production, underwriting and direct disbursement are handled exclusively by RBI-regulated lending partners.', category: 'Lending', displayOrder: 4 },
+  ]);
+
+  // 18. Enterprise Governance, Staff Roles, Versioned Commission Rules, Memberships, Ads, Notification Templates
+  await AdminStaffRole.insertMany([
+    { code: 'super_admin', name: 'Super Administrator', description: 'Unrestricted platform & staff control', permissions: DEFAULT_STAFF_ROLE_PERMISSIONS.super_admin, isSystemRole: true },
+    { code: 'admin', name: 'Platform Admin', description: 'Day-to-day platform operations without staff role changes', permissions: DEFAULT_STAFF_ROLE_PERMISSIONS.admin, isSystemRole: true },
+    { code: 'operations_manager', name: 'Operations Manager', description: 'Orders, delivery, pincodes, categories, moderation', permissions: DEFAULT_STAFF_ROLE_PERMISSIONS.operations_manager, isSystemRole: true },
+    { code: 'finance_manager', name: 'Finance Manager', description: 'Payments, refunds, settlements, commissions, credit monitoring', permissions: DEFAULT_STAFF_ROLE_PERMISSIONS.finance_manager, isSystemRole: true },
+    { code: 'verification_officer', name: 'Seller Verification Officer', description: 'KYC and shop/wholesaler/delivery verifications', permissions: DEFAULT_STAFF_ROLE_PERMISSIONS.verification_officer, isSystemRole: true },
+    { code: 'support_manager', name: 'Support Manager', description: 'Tickets, complaints, refunds assistance', permissions: DEFAULT_STAFF_ROLE_PERMISSIONS.support_manager, isSystemRole: true },
+    { code: 'analyst', name: 'Business Analyst', description: 'Read-only analytics, reports, audit logs', permissions: DEFAULT_STAFF_ROLE_PERMISSIONS.analyst, isSystemRole: true },
+  ]);
+
+  const financeOfficer = await User.create({
+    fullName: 'Meera Joshi (Finance Manager)',
+    mobile: '9999000002',
+    email: 'finance@rashanhub.local',
+    passwordHash,
+    roles: ['admin', 'customer'],
+    activeRole: 'admin',
+  });
+  await UserRole.create([
+    { userId: financeOfficer._id, role: 'admin', approvalStatus: 'approved', approvedBy: admin._id },
+    { userId: financeOfficer._id, role: 'customer', approvalStatus: 'approved', approvedBy: admin._id },
+  ]);
+  await AdminStaffAssignment.create([
+    { userId: admin._id, staffRoleCode: 'super_admin', assignedBy: admin._id, isActive: true },
+    { userId: legacyAdmin._id, staffRoleCode: 'super_admin', assignedBy: admin._id, isActive: true },
+    { userId: financeOfficer._id, staffRoleCode: 'finance_manager', assignedBy: admin._id, isActive: true },
+  ]);
+
+  await CommissionRule.insertMany([
+    {
+      code: 'B2C_ORDER_DEFAULT',
+      name: 'Standard B2C Retail Order Commission',
+      channel: 'b2c',
+      revenueType: 'order_commission',
+      feeMode: 'percentage',
+      rateBps: 300,
+      fixedPaise: 0,
+      minFeePaise: 500,
+      maxFeePaise: 25000,
+      version: 1,
+      effectiveFrom: new Date(Date.now() - 86400000),
+      isActive: true,
+      createdBy: admin._id,
+    },
+    {
+      code: 'B2B_ORDER_DEFAULT',
+      name: 'Standard B2B Wholesale Commission',
+      channel: 'b2b',
+      revenueType: 'order_commission',
+      feeMode: 'percentage',
+      rateBps: 150,
+      fixedPaise: 0,
+      minFeePaise: 2500,
+      maxFeePaise: 150000,
+      version: 1,
+      effectiveFrom: new Date(Date.now() - 86400000),
+      isActive: true,
+      createdBy: admin._id,
+    },
+  ]);
+
+  const starterPlan = await MembershipPlan.create({
+    code: 'KIRANA_PRO_MONTHLY',
+    name: 'Kirana Pro POS + Khata Suite',
+    targetRole: 'retail_shopkeeper',
+    billingCycle: 'monthly',
+    pricePaise: 99900,
+    commissionDiscountBps: 50,
+    benefits: ['Unlimited POS Billing', 'Digital Khata SMS Reminders', 'Priority Bhopal Discovery'],
+    isActive: true,
+  });
+  await MembershipPlan.create([
+    {
+      code: 'WHOLESALE_GROWTH_QUARTERLY',
+      name: 'Wholesaler Growth & RFQ Priority',
+      targetRole: 'wholesaler',
+      billingCycle: 'quarterly',
+      pricePaise: 499900,
+      commissionDiscountBps: 25,
+      benefits: ['Featured B2B Placement', 'Automated Quantity Slab Sync', 'Supplier Credit Analytics'],
+      isActive: true,
+    },
+    {
+      code: 'BUYER_PRIME_YEARLY',
+      name: 'B2B Buyer Zero-Delivery Membership',
+      targetRole: 'business_buyer',
+      billingCycle: 'yearly',
+      pricePaise: 299900,
+      commissionDiscountBps: 0,
+      benefits: ['Dedicated Account Desk', 'Contract Pricing Alerts', 'Priority Dispatch'],
+      isActive: true,
+    },
+  ]);
+
+  await SellerSubscription.create({
+    subscriberId: shops[0].ownerId,
+    targetRole: 'retail_shopkeeper',
+    planId: starterPlan._id,
+    status: 'active',
+    amountPaidPaise: starterPlan.pricePaise,
+    startedAt: new Date(),
+    expiresAt: new Date(Date.now() + 30 * 86400000),
+  });
+
+  await AdCampaign.create({
+    title: 'Bhopal Kirana Monsoon Staples Spotlight',
+    sellerType: 'shop',
+    sellerId: shops[0]._id,
+    adType: 'featured_listing',
+    budgetPaise: 500000,
+    spentPaise: 120000,
+    status: 'active',
+    startDate: new Date(),
+    endDate: new Date(Date.now() + 30 * 86400000),
+  });
+
+  await NotificationTemplate.insertMany([
+    {
+      event: 'ORDER_CREATED',
+      titleTemplate: 'New Order {{orderNumber}}',
+      bodyTemplate: 'Order {{orderNumber}} worth ₹{{amountRupees}} has been placed.',
+      enabledChannels: ['in_app', 'email', 'sms'],
+      isActive: true,
+    },
+    {
+      event: 'ORDER_ACCEPTED',
+      titleTemplate: 'Order {{orderNumber}} Accepted',
+      bodyTemplate: 'Seller accepted your order {{orderNumber}} and is packing items.',
+      enabledChannels: ['in_app', 'whatsapp'],
+      isActive: true,
+    },
+    {
+      event: 'PAYMENT_VERIFIED',
+      titleTemplate: 'Payment Verified for {{orderNumber}}',
+      bodyTemplate: 'Payment of ₹{{amountRupees}} succeeded.',
+      enabledChannels: ['in_app', 'email'],
+      isActive: true,
+    },
+    {
+      event: 'CREDIT_GRANTED',
+      titleTemplate: 'Khata Credit Recorded',
+      bodyTemplate: 'Credit entry {{txnRef}} for ₹{{amountRupees}} recorded in your Digital Khata.',
+      enabledChannels: ['in_app', 'sms'],
+      isActive: true,
+    },
   ]);
 
   logger.info('Seed completed successfully');

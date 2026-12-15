@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Navbar } from './components/Navbar';
 import { CartDrawer } from './components/CartDrawer';
@@ -18,7 +18,11 @@ import { BusinessBuyerDashboard } from './pages/business-buyer/BusinessBuyerDash
 import { WholesalerDashboard } from './pages/wholesaler/WholesalerDashboard';
 import { DeliveryDashboard } from './pages/delivery/DeliveryDashboard';
 import { AdminDashboard } from './pages/admin/AdminDashboard';
+import { AdminLoginPage } from './pages/admin/AdminLoginPage';
 import { useAppStore } from './store/useAppStore';
+import { useRealtimeEvents } from './hooks/useRealtimeEvents';
+
+const IS_ADMIN_PORTAL = import.meta.env.VITE_PORTAL_MODE === 'admin';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -35,37 +39,105 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+function AdminProtectedRoute({ children }: { children: React.ReactNode }) {
+  const user = useAppStore((s) => s.user);
+  if (!user) return <Navigate to="/admin/login" replace />;
+  const allowed =
+    user.roles?.includes('super_admin') ||
+    user.roles?.includes('admin') ||
+    user.activeRole === 'super_admin' ||
+    user.activeRole === 'admin';
+  if (!allowed) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-slate-900">
+        <div className="max-w-md w-full bg-white border border-slate-200 shadow-xl rounded-2xl p-6 text-center space-y-3">
+          <h1 className="text-xl font-extrabold text-rose-600">403 — Admin Access Denied</h1>
+          <p className="text-xs text-slate-600">
+            Signed-in account ({user.fullName}) does not have Administrator or Staff privileges.
+          </p>
+          <div className="flex justify-center gap-3 pt-2">
+            <Link to="/dashboard/customer" className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold">
+              Go to User Dashboard
+            </Link>
+            <Link to="/admin/login" className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
+              Sign in as Admin
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return <>{children}</>;
+}
+
+function PublicLayout({ children }: { children: React.ReactNode }) {
+  useRealtimeEvents();
+  return (
+    <div className="min-h-screen flex flex-col bg-white">
+      <Navbar />
+      <CartDrawer />
+      <div className="flex-1">{children}</div>
+      <Footer />
+    </div>
+  );
+}
+
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <div className="min-h-screen flex flex-col bg-white">
-          <Navbar />
-          <CartDrawer />
-          <div className="flex-1">
-            <Routes>
-              <Route path="/" element={<HomePage />} />
-              <Route path="/marketplace" element={<MarketplacePage />} />
-              <Route path="/shops/:slug" element={<ShopDetailPage />} />
-              <Route path="/product/:id" element={<ProductDetailPage />} />
-              <Route path="/b2b" element={<B2BMarketplacePage />} />
-              <Route path="/login" element={<LoginPage />} />
-              <Route path="/register" element={<RegisterPage />} />
-              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-              <Route path="/page/:slug" element={<CmsPageView />} />
-              <Route path="/faq" element={<FaqPage />} />
-              <Route path="/checkout" element={<ProtectedRoute><CheckoutPage /></ProtectedRoute>} />
-              <Route path="/dashboard/customer" element={<ProtectedRoute><CustomerDashboard /></ProtectedRoute>} />
-              <Route path="/dashboard/shopkeeper" element={<ProtectedRoute><ShopkeeperDashboard /></ProtectedRoute>} />
-              <Route path="/dashboard/business" element={<ProtectedRoute><BusinessBuyerDashboard /></ProtectedRoute>} />
-              <Route path="/dashboard/wholesaler" element={<ProtectedRoute><WholesalerDashboard /></ProtectedRoute>} />
-              <Route path="/dashboard/delivery" element={<ProtectedRoute><DeliveryDashboard /></ProtectedRoute>} />
-              <Route path="/dashboard/admin" element={<ProtectedRoute><AdminDashboard /></ProtectedRoute>} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </div>
-          <Footer />
-        </div>
+        <Routes>
+          {/* Independent Enterprise Admin Portal (no public shopping chrome) */}
+          <Route path="/admin/login" element={<AdminLoginPage />} />
+          <Route
+            path="/admin/*"
+            element={
+              <AdminProtectedRoute>
+                <AdminDashboard />
+              </AdminProtectedRoute>
+            }
+          />
+          <Route
+            path="/dashboard/admin"
+            element={
+              <AdminProtectedRoute>
+                <AdminDashboard />
+              </AdminProtectedRoute>
+            }
+          />
+
+          {/* Public + Role Dashboards */}
+          <Route
+            path="*"
+            element={
+              IS_ADMIN_PORTAL ? (
+                <Navigate to="/admin" replace />
+              ) : (
+                <PublicLayout>
+                  <Routes>
+                    <Route path="/" element={<HomePage />} />
+                    <Route path="/marketplace" element={<MarketplacePage />} />
+                    <Route path="/shops/:slug" element={<ShopDetailPage />} />
+                    <Route path="/product/:id" element={<ProductDetailPage />} />
+                    <Route path="/b2b" element={<B2BMarketplacePage />} />
+                    <Route path="/login" element={<LoginPage />} />
+                    <Route path="/register" element={<RegisterPage />} />
+                    <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+                    <Route path="/page/:slug" element={<CmsPageView />} />
+                    <Route path="/faq" element={<FaqPage />} />
+                    <Route path="/checkout" element={<ProtectedRoute><CheckoutPage /></ProtectedRoute>} />
+                    <Route path="/dashboard/customer" element={<ProtectedRoute><CustomerDashboard /></ProtectedRoute>} />
+                    <Route path="/dashboard/shopkeeper" element={<ProtectedRoute><ShopkeeperDashboard /></ProtectedRoute>} />
+                    <Route path="/dashboard/business" element={<ProtectedRoute><BusinessBuyerDashboard /></ProtectedRoute>} />
+                    <Route path="/dashboard/wholesaler" element={<ProtectedRoute><WholesalerDashboard /></ProtectedRoute>} />
+                    <Route path="/dashboard/delivery" element={<ProtectedRoute><DeliveryDashboard /></ProtectedRoute>} />
+                    <Route path="*" element={<Navigate to="/" replace />} />
+                  </Routes>
+                </PublicLayout>
+              )
+            }
+          />
+        </Routes>
       </BrowserRouter>
     </QueryClientProvider>
   );

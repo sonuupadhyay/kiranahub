@@ -17,6 +17,7 @@ import { generateRef } from '../../utils/crypto.js';
 import { calculateGstPaise } from '../../utils/money.js';
 import { commitReservedStockAtomic, releaseInventoryAtomic } from '../orders/b2c.routes.js';
 import { notificationAdapter } from '../../integrations/adapters.js';
+import { publishDomainEvent } from '../../services/events.js';
 
 const router = Router();
 
@@ -344,6 +345,14 @@ router.post(
       createdBy: req.user!._id,
     });
 
+    await publishDomainEvent({
+      eventType: 'STOCK_UPDATED',
+      aggregateType: 'Inventory',
+      aggregateId: String(inv._id),
+      targetRoles: ['super_admin', 'admin', 'retail_shopkeeper'],
+      payload: { shopId: String(shop._id), productId: String(inv.productId), availableStock: inv.availableStock, type: req.body.type },
+    });
+
     return ok(res, inv, 'Inventory updated');
   })
 );
@@ -436,6 +445,24 @@ router.patch(
       message: req.body.note || `Your order status changed to ${nextStatus}`,
       metadata: { orderId: order._id },
     });
+
+    const evtMap: Record<string, 'ORDER_ACCEPTED' | 'ORDER_REJECTED' | 'ORDER_DISPATCHED' | 'ORDER_DELIVERED'> = {
+      accepted: 'ORDER_ACCEPTED',
+      rejected: 'ORDER_REJECTED',
+      dispatched: 'ORDER_DISPATCHED',
+      out_for_delivery: 'ORDER_DISPATCHED',
+      delivered: 'ORDER_DELIVERED',
+    };
+    if (evtMap[nextStatus]) {
+      await publishDomainEvent({
+        eventType: evtMap[nextStatus],
+        aggregateType: 'Order',
+        aggregateId: String(order._id),
+        payload: { orderNumber: order.orderNumber, status: nextStatus },
+        targetRoles: ['super_admin', 'operations_manager'],
+        targetUserIds: [String(order.buyerId), String(shop.ownerId)],
+      });
+    }
 
     return ok(res, order, 'Order status updated');
   })
@@ -676,6 +703,15 @@ router.post(
       createdBy: req.user!._id,
     });
 
+    await publishDomainEvent({
+      eventType: 'CREDIT_GRANTED',
+      aggregateType: 'ShopkeeperCreditAccount',
+      aggregateId: String(acct._id),
+      targetUserIds: [String(acct.customerId)],
+      targetRoles: ['super_admin', 'admin', 'finance_manager'],
+      payload: { accountId: String(acct._id), txnRef, amountPaise: req.body.amountPaise, outstandingPaise: acct.outstandingPaise },
+    });
+
     return ok(res, { account: acct, transaction: txn }, 'Khata credit entry recorded', 201);
   })
 );
@@ -716,6 +752,15 @@ router.post(
       paymentReference: req.body.paymentReference || generateRef('PAYREF'),
       notes: req.body.notes,
       createdBy: req.user!._id,
+    });
+
+    await publishDomainEvent({
+      eventType: 'CREDIT_REPAID',
+      aggregateType: 'ShopkeeperCreditAccount',
+      aggregateId: String(acct._id),
+      targetUserIds: [String(acct.customerId)],
+      targetRoles: ['super_admin', 'admin', 'finance_manager'],
+      payload: { accountId: String(acct._id), txnRef, amountPaise: req.body.amountPaise, outstandingPaise: acct.outstandingPaise },
     });
 
     return ok(res, { account: acct, transaction: txn }, 'Repayment recorded');

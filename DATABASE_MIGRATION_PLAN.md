@@ -52,6 +52,17 @@
 ### Supporting Collections
 - `deliveries`, `coupons`, `subscriptions`, `family_lists`, `monthly_budgets`, `pos_bills`, `reviews`, `notifications`, `support_tickets`, `cms_pages`, `faqs`, `system_settings`, `audit_logs`
 
+### Enterprise Governance, Revenue, Notification & Outbox Collections (`Enterprise.ts`)
+- `admin_staff_roles`: `code` (unique lowercase), `name`, `description`, `permissions[]`, `isSystemRole`
+- `admin_staff_assignments`: `userId` (unique ref `User`), `staffRoleCode`, `customPermissions[]`, `assignedBy`, `isActive`
+- `commission_rules`: `(code, version)` unique compound index, `channel`, `revenueType`, `feeMode` (`percentage` | `fixed`), `rateBps`, `fixedPaise`, `minFeePaise`, `maxFeePaise`, `sellerId`, `effectiveFrom`, `effectiveTo`, `isActive`
+- `commission_calculation_logs`: `orderId`, `orderNumber`, `ruleId`, `ruleCode`, `ruleVersion`, `grossOrderPaise`, `discountPaise`, `taxPaise`, `deliveryChargesPaise`, `platformFeePaise`, `sellerPayablePaise`, `refundPaise`, `netSettlementPaise`
+- `membership_plans` & `seller_subscriptions`: B2C/B2B/Shopkeeper/Wholesaler recurring revenue plans & active subscriptions
+- `ad_campaigns`: Sponsored/featured shop & wholesaler campaigns
+- `notification_templates` & `notification_logs`: Event templates (`event`, `enabledChannels`), delivery status (`delivered` | `sandbox` | `failed`), `dedupeKey`, `attempts`
+- `domain_event_outboxes`: Durable event log (`eventId`, `eventType`, `aggregateType`, `aggregateId`, `targetRoles`, `targetUserIds`, `status`: `pending` | `dispatched` | `dead_letter`)
+- Idempotent Startup Migration: `ensureEnterpriseDefaults()` in `backend/src/seeds/ensureDefaults.ts` runs safely on existing MongoDB databases without modifying or deleting existing user, product, or order records.
+
 ## 3. Migration & Rollback Strategy
 1. Every schema change is additive with explicit schema `version` tags and migration scripts under `backend/src/migrations/`.
 2. Production upgrades require pre-migration `mongodump` snapshots stored with SHA-256 checksums.

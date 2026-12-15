@@ -30,6 +30,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { DashboardShell, NavTab } from '../../layouts/DashboardShell';
 import { Badge, Button, Card, EmptyState, StatCard, StatusPill } from '../../components/ui/Primitives';
 import { formatDateIST, formatINR, toPaiseInput } from '../../utils/format';
+import { RoleAnalyticsPanel } from '../../components/RoleAnalyticsPanel';
 
 export function CustomerDashboard() {
   const [params] = useSearchParams();
@@ -462,6 +463,7 @@ export function CustomerDashboard() {
               </BarChart>
             </ResponsiveContainer>
           </div>
+          <RoleAnalyticsPanel role="customer" />
         </Card>
       )}
 

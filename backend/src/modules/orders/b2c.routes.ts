@@ -20,6 +20,8 @@ import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.
 import { applyBps, calculateGstPaise } from '../../utils/money.js';
 import { generateRef } from '../../utils/crypto.js';
 import { notificationAdapter, paymentGatewayAdapter } from '../../integrations/adapters.js';
+import { calculateOrderCommission } from '../../services/commissions.js';
+import { publishDomainEvent } from '../../services/events.js';
 
 const router = Router();
 
@@ -339,9 +341,6 @@ router.post(
       throw new AppError(400, 'Your B2C cart is empty', 'EMPTY_CART');
     }
 
-    const feeSetting = await SystemSetting.findOne({ key: 'b2c_commission_bps' });
-    const commissionBps = typeof feeSetting?.value === 'number' ? feeSetting.value : 300; // default 3% configurable
-
     // Group items by shopId (one shop per order invariant)
     const itemsByShop = new Map<string, typeof cart.items>();
     for (const item of cart.items) {
@@ -451,9 +450,18 @@ router.post(
           body.fulfillmentType === 'store_pickup' || subtotalPaise >= shop.freeDeliveryAbovePaise
             ? 0
             : shop.deliveryFeePaise;
-        const platformFeePaise = applyBps(subtotalPaise - discountPaise, commissionBps);
+        const comm = await calculateOrderCommission({
+          channel: 'b2c',
+          sellerId: shop._id,
+          orderNumber,
+          grossOrderPaise: subtotalPaise,
+          discountPaise,
+          taxPaise,
+          deliveryChargesPaise: deliveryFeePaise,
+        });
+        const platformFeePaise = comm.platformFeePaise;
         const totalPaise = subtotalPaise - discountPaise + taxPaise + deliveryFeePaise;
-        const sellerPayablePaise = totalPaise - platformFeePaise;
+        const sellerPayablePaise = comm.sellerPayablePaise;
 
         let paymentStatus: 'pending' | 'authorized' | 'paid' = 'pending';
 
@@ -596,6 +604,15 @@ router.post(
           metadata: { orderId: order._id },
         });
 
+        await publishDomainEvent({
+          eventType: 'ORDER_CREATED',
+          aggregateType: 'Order',
+          aggregateId: String(order._id),
+          payload: { orderNumber, orderType: 'b2c', totalPaise, sellerId: String(shop._id) },
+          targetRoles: ['super_admin', 'operations_manager'],
+          targetUserIds: [String(req.user!._id), String(shop.ownerId)],
+        });
+
         createdOrders.push(order);
       }
     } catch (err) {
@@ -712,6 +729,19 @@ router.post(
         note: req.body.reason,
       });
       await order.save({ session: session ?? undefined });
+    });
+
+    await publishDomainEvent({
+      eventType: 'ORDER_CANCELLED',
+      aggregateType: 'Order',
+      aggregateId: String(order._id),
+      targetRoles: ['super_admin', 'admin', 'operations_manager'],
+      payload: {
+        orderId: String(order._id),
+        orderNumber: order.orderNumber,
+        sellerId: String(order.sellerId),
+        reason: req.body.reason,
+      },
     });
 
     return ok(res, order, 'Order cancelled and reserved stock released');
@@ -984,6 +1014,20 @@ router.post(
       referenceType: 'ShopkeeperCreditTransaction',
       referenceId: txnRef,
       description: `Customer repayment ${txnRef}`,
+    });
+
+    await publishDomainEvent({
+      eventType: 'CREDIT_REPAID',
+      aggregateType: 'ShopkeeperCreditAccount',
+      aggregateId: String(acct._id),
+      targetUserIds: [String(acct.customerId)],
+      targetRoles: ['super_admin', 'admin', 'finance_manager', 'retail_shopkeeper'],
+      payload: {
+        accountId: String(acct._id),
+        txnRef,
+        amountPaise: req.body.amountPaise,
+        outstandingPaise: acct.outstandingPaise,
+      },
     });
 
     return ok(res, { account: acct, transaction: txn }, 'Repayment recorded');

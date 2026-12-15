@@ -4,6 +4,7 @@ import { env } from '../config/env.js';
 import { AppError } from '../utils/errors.js';
 import { IUser, RoleName, User, UserRole } from '../models/User.js';
 import { AuditLog } from '../models/Platform.js';
+import { AdminStaffAssignment, AdminStaffRole, ALL_ADMIN_PERMISSIONS } from '../models/Enterprise.js';
 import { Types } from 'mongoose';
 
 export interface AuthPayload {
@@ -15,9 +16,79 @@ export interface AuthPayload {
 export interface AuthenticatedRequest extends Request {
   user?: IUser;
   auth?: AuthPayload;
+  adminPermissions?: string[];
+  adminStaffRoleCode?: string;
 }
 
 const APPROVAL_GATED_ROLES: RoleName[] = ['retail_shopkeeper', 'wholesaler', 'delivery_partner'];
+
+export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
+  super_admin: [...ALL_ADMIN_PERMISSIONS],
+  admin: ALL_ADMIN_PERMISSIONS.filter((p) => p !== 'staff.manage' && p !== 'settings.manage'),
+  operations_manager: [
+    'dashboard.view',
+    'customers.manage',
+    'businesses.manage',
+    'shops.manage',
+    'wholesalers.manage',
+    'delivery.manage',
+    'sellers.verify',
+    'pincodes.manage',
+    'categories.manage',
+    'products.moderate',
+    'orders.view',
+    'orders.manage',
+    'rfqs.view',
+    'reports.view',
+  ],
+  finance_manager: [
+    'dashboard.view',
+    'orders.view',
+    'payments.view',
+    'refunds.manage',
+    'settlements.manage',
+    'credit.monitor',
+    'lenders.view_restricted',
+    'commissions.manage',
+    'promotions.manage',
+    'memberships.manage',
+    'subscriptions.manage',
+    'reports.view',
+    'audit.view',
+  ],
+  verification_officer: [
+    'dashboard.view',
+    'businesses.manage',
+    'shops.manage',
+    'wholesalers.manage',
+    'delivery.manage',
+    'sellers.verify',
+    'products.moderate',
+  ],
+  support_manager: [
+    'dashboard.view',
+    'customers.manage',
+    'orders.view',
+    'reviews.manage',
+    'notifications.manage',
+    'cms.manage',
+  ],
+  analyst: ['dashboard.view', 'orders.view', 'payments.view', 'credit.monitor', 'reports.view'],
+};
+
+export async function resolveAdminPermissions(user: IUser): Promise<{ staffRoleCode: string | null; permissions: string[] }> {
+  if (user.roles.includes('super_admin')) {
+    return { staffRoleCode: 'super_admin', permissions: [...ALL_ADMIN_PERMISSIONS] };
+  }
+  const assignment = await AdminStaffAssignment.findOne({ userId: user._id, isActive: true }).lean();
+  if (!assignment) {
+    return { staffRoleCode: null, permissions: [] };
+  }
+  const roleDoc = await AdminStaffRole.findOne({ code: assignment.staffRoleCode }).lean();
+  const basePerms = roleDoc?.permissions || DEFAULT_STAFF_ROLE_PERMISSIONS[assignment.staffRoleCode] || [];
+  const merged = Array.from(new Set([...basePerms, ...(assignment.customPermissions || [])]));
+  return { staffRoleCode: assignment.staffRoleCode, permissions: merged };
+}
 
 export async function authenticate(req: AuthenticatedRequest, _res: Response, next: NextFunction) {
   try {
@@ -94,6 +165,34 @@ export function requireRole(...allowedRoles: RoleName[]) {
   };
 }
 
+export function requireAdminAccess(req: AuthenticatedRequest, _res: Response, next: NextFunction) {
+  (async () => {
+    if (!req.user) throw new AppError(401, 'Authentication required', 'UNAUTHORIZED');
+    const resolved = await resolveAdminPermissions(req.user);
+    if (!resolved.staffRoleCode || resolved.permissions.length === 0) {
+      throw new AppError(403, 'Administrator privileges required', 'ADMIN_FORBIDDEN');
+    }
+    req.adminPermissions = resolved.permissions;
+    req.adminStaffRoleCode = resolved.staffRoleCode;
+    next();
+  })().catch(next);
+}
+
+export function requirePermission(...required: string[]) {
+  return (req: AuthenticatedRequest, _res: Response, next: NextFunction) => {
+    if (!req.user) return next(new AppError(401, 'Authentication required', 'UNAUTHORIZED'));
+    if (req.user.roles.includes('super_admin')) return next();
+    const perms = req.adminPermissions || [];
+    const hasAll = required.every((p) => perms.includes(p));
+    if (!hasAll) {
+      return next(
+        new AppError(403, `Missing required admin permission: ${required.join(', ')}`, 'PERMISSION_DENIED')
+      );
+    }
+    next();
+  };
+}
+
 export async function recordAudit(params: {
   actorId?: Types.ObjectId | string;
   actorRole?: string;
@@ -114,6 +213,6 @@ export async function recordAudit(params: {
       details: params.details,
     });
   } catch {
-    // Audit write failures should not crash non-critical reads, though logged in prod
+    // Non-blocking audit logging
   }
 }

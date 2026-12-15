@@ -1,0 +1,147 @@
+import http from 'http';
+import { WebSocket, WebSocketServer } from 'ws';
+import jwt from 'jsonwebtoken';
+import { EventEmitter } from 'events';
+import { env } from '../config/env.js';
+import { logger } from '../config/logger.js';
+import { DomainEventOutbox } from '../models/Enterprise.js';
+import { generateRef } from '../utils/crypto.js';
+import { RoleName, User } from '../models/User.js';
+
+export type DomainEventType =
+  | 'ORDER_CREATED'
+  | 'ORDER_ACCEPTED'
+  | 'ORDER_REJECTED'
+  | 'ORDER_DISPATCHED'
+  | 'ORDER_DELIVERED'
+  | 'ORDER_CANCELLED'
+  | 'PAYMENT_VERIFIED'
+  | 'PAYMENT_FAILED'
+  | 'REFUND_COMPLETED'
+  | 'SELLER_APPROVED'
+  | 'SELLER_REJECTED'
+  | 'SELLER_SUSPENDED'
+  | 'CREDIT_GRANTED'
+  | 'CREDIT_REPAID'
+  | 'RFQ_CREATED'
+  | 'QUOTATION_SUBMITTED'
+  | 'QUOTATION_ACCEPTED'
+  | 'STOCK_UPDATED'
+  | 'SETTLEMENT_COMPLETED'
+  | 'COMMISSION_UPDATED'
+  | 'NOTIFICATION_DISPATCHED';
+
+interface AuthedSocket {
+  ws: WebSocket;
+  userId: string;
+  roles: RoleName[];
+}
+
+const clients = new Set<AuthedSocket>();
+export const internalEventBus = new EventEmitter();
+
+export function attachWebSocketServer(server: http.Server) {
+  const wss = new WebSocketServer({ server, path: '/ws' });
+
+  wss.on('connection', async (ws, req) => {
+    try {
+      const url = new URL(req.url || '/ws', `http://${req.headers.host || 'localhost'}`);
+      const token = url.searchParams.get('token') || '';
+      if (!token) {
+        ws.close(4001, 'Authentication token required');
+        return;
+      }
+      const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET) as { sub: string; roles: RoleName[] };
+      const user = await User.findById(decoded.sub).select('roles status').lean();
+      if (!user || user.status !== 'active') {
+        ws.close(4003, 'Account inactive');
+        return;
+      }
+
+      const client: AuthedSocket = { ws, userId: String(user._id), roles: user.roles };
+      clients.add(client);
+      ws.send(JSON.stringify({ type: 'CONNECTED', userId: client.userId, timestamp: new Date().toISOString() }));
+
+      ws.on('close', () => {
+        clients.delete(client);
+      });
+    } catch {
+      ws.close(4001, 'Invalid token');
+    }
+  });
+
+  logger.info('WebSocket real-time event server attached at /ws');
+  return wss;
+}
+
+function isAuthorizedRecipient(client: AuthedSocket, targetUserIds: string[], targetRoles: string[]): boolean {
+  if (client.roles.includes('super_admin')) return true;
+  if (targetUserIds.includes(client.userId)) return true;
+  if (targetRoles.some((r) => client.roles.includes(r as RoleName))) return true;
+  return false;
+}
+
+export async function publishDomainEvent(params: {
+  eventType: DomainEventType;
+  aggregateType: string;
+  aggregateId: string;
+  payload?: Record<string, unknown>;
+  targetRoles?: string[];
+  targetUserIds?: string[];
+}) {
+  const eventId = generateRef('EVT');
+  const targetRoles = params.targetRoles || ['super_admin'];
+  const targetUserIds = (params.targetUserIds || []).map(String);
+
+  let outbox;
+  try {
+    outbox = await DomainEventOutbox.create({
+      eventId,
+      eventType: params.eventType,
+      aggregateType: params.aggregateType,
+      aggregateId: String(params.aggregateId),
+      payload: params.payload || {},
+      targetRoles,
+      targetUserIds,
+      status: 'pending',
+      attempts: 0,
+    });
+  } catch (err) {
+    logger.warn({ err, eventType: params.eventType }, 'Outbox write skipped');
+    return;
+  }
+
+  const envelope = JSON.stringify({
+    eventId,
+    eventType: params.eventType,
+    aggregateType: params.aggregateType,
+    aggregateId: String(params.aggregateId),
+    payload: params.payload || {},
+    timestamp: new Date().toISOString(),
+  });
+
+  try {
+    let delivered = 0;
+    for (const c of clients) {
+      if (c.ws.readyState === WebSocket.OPEN && isAuthorizedRecipient(c, targetUserIds, targetRoles)) {
+        c.ws.send(envelope);
+        delivered++;
+      }
+    }
+    internalEventBus.emit(params.eventType, { eventId, ...params });
+    outbox.status = 'dispatched';
+    outbox.attempts += 1;
+    outbox.dispatchedAt = new Date();
+    await outbox.save();
+    logger.debug({ eventId, eventType: params.eventType, delivered }, 'Domain event dispatched');
+  } catch (err) {
+    outbox.attempts += 1;
+    outbox.lastError = (err as Error)?.message;
+    outbox.status = outbox.attempts >= 3 ? 'dead_letter' : 'pending';
+    await outbox.save();
+  }
+}
+
+export function getConnectedSocketCount(): number {
+  return clients.size;
+}
