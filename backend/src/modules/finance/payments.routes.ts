@@ -1,0 +1,193 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { authenticate, AuthenticatedRequest, recordAudit } from '../../middleware/auth.js';
+import { validate } from '../../middleware/security.js';
+import { FinancialLedgerEntry, Payment, Refund } from '../../models/Finance.js';
+import { Order } from '../../models/Orders.js';
+import { AppError, asyncHandler, ok } from '../../utils/errors.js';
+import { generateRef, signHmac } from '../../utils/crypto.js';
+import { notificationAdapter, paymentGatewayAdapter } from '../../integrations/adapters.js';
+
+const router = Router();
+
+router.get(
+  '/payments/my',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const payments = await Payment.find({ payerId: req.user!._id })
+      .populate('orderId', 'orderNumber orderType totalPaise status')
+      .sort({ createdAt: -1 })
+      .limit(50);
+    return ok(res, payments);
+  })
+);
+
+/**
+ * Server-side payment verification. Never trusts frontend status alone.
+ */
+router.post(
+  '/payments/verify',
+  authenticate,
+  validate(
+    z.object({
+      paymentRef: z.string(),
+      gatewayOrderId: z.string(),
+      gatewayPaymentId: z.string(),
+      signature: z.string().optional(),
+      sandboxSimulateSuccess: z.boolean().optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const payment = await Payment.findOne({ paymentRef: req.body.paymentRef, payerId: req.user!._id });
+    if (!payment) throw new AppError(404, 'Payment record not found', 'NOT_FOUND');
+    if (payment.status === 'verified') {
+      return ok(res, { payment, idempotent: true }, 'Payment already verified');
+    }
+
+    // In sandbox mode when client invokes explicit sandbox confirmation, sign server-side test signature
+    const sigToCheck =
+      payment.isSandbox && req.body.sandboxSimulateSuccess && !req.body.signature
+        ? signHmac(`${req.body.gatewayOrderId}|${req.body.gatewayPaymentId}`)
+        : req.body.signature || '';
+
+    const isValid = paymentGatewayAdapter.verifyGatewayCallback(
+      req.body.gatewayOrderId,
+      req.body.gatewayPaymentId,
+      sigToCheck
+    );
+    if (!isValid || req.body.gatewayOrderId !== payment.gatewayOrderId) {
+      payment.status = 'failed';
+      await payment.save();
+      throw new AppError(400, 'Payment signature verification failed', 'PAYMENT_VERIFICATION_FAILED');
+    }
+
+    payment.status = 'verified';
+    payment.gatewayPaymentId = req.body.gatewayPaymentId;
+    payment.webhookVerified = true;
+    await payment.save();
+
+    const order = await Order.findByIdAndUpdate(
+      payment.orderId,
+      { paymentStatus: 'paid', ...( { $push: { statusHistory: { status: 'confirmed', timestamp: new Date(), updatedBy: req.user!._id, note: 'Payment verified' } } } ) },
+      { new: true }
+    );
+    if (order && order.status === 'pending') {
+      order.status = 'confirmed';
+      await order.save();
+    }
+
+    await FinancialLedgerEntry.create({
+      entryRef: generateRef('LDG'),
+      domain: 'payment',
+      accountId: String(payment.payerId),
+      debitPaise: 0,
+      creditPaise: payment.amountPaise,
+      referenceType: 'Payment',
+      referenceId: payment.paymentRef,
+      description: `Verified payment ${payment.paymentRef} (${payment.isSandbox ? 'SANDBOX' : 'LIVE'})`,
+      isTestData: payment.isSandbox,
+    });
+
+    await notificationAdapter.notify({
+      userId: payment.payerId,
+      event: 'PAYMENT_SUCCESS',
+      title: `Payment Verified (${payment.paymentRef})`,
+      message: `Payment of ₹${(payment.amountPaise / 100).toFixed(2)} confirmed.`,
+    });
+
+    return ok(res, { payment, order }, 'Payment verified server-side');
+  })
+);
+
+/**
+ * Signed payment gateway webhook with duplicate event protection
+ */
+router.post(
+  '/payments/webhook',
+  asyncHandler(async (req, res) => {
+    const signature = String(req.headers['x-gateway-signature'] || '');
+    const raw = JSON.stringify(req.body || {});
+    if (!paymentGatewayAdapter.verifyWebhookSignature(raw, signature)) {
+      throw new AppError(401, 'Invalid webhook signature', 'INVALID_WEBHOOK_SIG');
+    }
+
+    const { eventId, gatewayOrderId, gatewayPaymentId, eventType } = req.body;
+    const payment = await Payment.findOne({ gatewayOrderId });
+    if (!payment) throw new AppError(404, 'Payment not found for gatewayOrderId', 'NOT_FOUND');
+
+    if (payment.processedWebhookEvents.includes(eventId)) {
+      return ok(res, { duplicate: true }, 'Duplicate webhook ignored');
+    }
+
+    payment.processedWebhookEvents.push(eventId);
+    if (eventType === 'payment.captured') {
+      payment.status = 'verified';
+      payment.gatewayPaymentId = gatewayPaymentId;
+      payment.webhookVerified = true;
+      await Order.updateOne({ _id: payment.orderId }, { paymentStatus: 'paid' });
+      await FinancialLedgerEntry.create({
+        entryRef: generateRef('LDG'),
+        domain: 'payment',
+        accountId: String(payment.payerId),
+        debitPaise: 0,
+        creditPaise: payment.amountPaise,
+        referenceType: 'PaymentWebhook',
+        referenceId: eventId,
+        description: `Webhook captured payment ${payment.paymentRef}`,
+        isTestData: payment.isSandbox,
+      });
+    } else if (eventType === 'payment.failed') {
+      payment.status = 'failed';
+      await Order.updateOne({ _id: payment.orderId }, { paymentStatus: 'failed' });
+    }
+    await payment.save();
+
+    await recordAudit({
+      action: 'PAYMENT_WEBHOOK_PROCESSED',
+      resourceType: 'Payment',
+      resourceId: payment.paymentRef,
+      details: { eventId, eventType },
+    });
+
+    return ok(res, { processed: true });
+  })
+);
+
+router.post(
+  '/refunds/request',
+  authenticate,
+  validate(z.object({ orderId: z.string(), reason: z.string().min(5).max(500) })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const order = await Order.findOne({ _id: req.body.orderId, buyerId: req.user!._id });
+    if (!order) throw new AppError(404, 'Order not found', 'NOT_FOUND');
+
+    const payment = await Payment.findOne({ orderId: order._id, status: 'verified' });
+    if (!payment) throw new AppError(400, 'No verified payment found for refund', 'NO_VERIFIED_PAYMENT');
+
+    const existing = await Refund.findOne({ orderId: order._id });
+    if (existing) return ok(res, existing, 'Refund request already exists');
+
+    const refund = await Refund.create({
+      refundRef: generateRef('RFD'),
+      paymentId: payment._id,
+      orderId: order._id,
+      amountPaise: payment.amountPaise,
+      reason: req.body.reason,
+      status: 'requested',
+    });
+
+    order.status = 'refund_requested';
+    order.paymentStatus = 'refund_pending';
+    order.statusHistory.push({
+      status: 'refund_requested',
+      timestamp: new Date(),
+      updatedBy: req.user!._id,
+      note: req.body.reason,
+    });
+    await order.save();
+
+    return ok(res, refund, 'Refund requested', 201);
+  })
+);
+
+export default router;

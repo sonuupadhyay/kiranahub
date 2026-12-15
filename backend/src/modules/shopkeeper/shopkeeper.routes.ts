@@ -1,0 +1,865 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { authenticate, AuthenticatedRequest, recordAudit, requireRole } from '../../middleware/auth.js';
+import { validate } from '../../middleware/security.js';
+import { Shop } from '../../models/Business.js';
+import { User, UserRole } from '../../models/User.js';
+import { Category, Inventory, Product, StockMovement } from '../../models/Catalog.js';
+import { Delivery, Order, PosBill } from '../../models/Orders.js';
+import {
+  FinancialLedgerEntry,
+  ShopkeeperCreditAccount,
+  ShopkeeperCreditTransaction,
+} from '../../models/Finance.js';
+import { Coupon } from '../../models/Platform.js';
+import { AppError, asyncHandler, ok } from '../../utils/errors.js';
+import { generateRef } from '../../utils/crypto.js';
+import { calculateGstPaise } from '../../utils/money.js';
+import { commitReservedStockAtomic, releaseInventoryAtomic } from '../orders/b2c.routes.js';
+import { notificationAdapter } from '../../integrations/adapters.js';
+
+const router = Router();
+
+async function getMyApprovedShop(userId: unknown) {
+  const shop = await Shop.findOne({ $or: [{ ownerId: userId }, { staffIds: userId }] });
+  if (!shop) throw new AppError(404, 'Shop profile not found', 'SHOP_NOT_FOUND');
+  return shop;
+}
+
+// Register a new retail shop (available to any authenticated user; creates pending approval)
+router.post(
+  '/register',
+  authenticate,
+  validate(
+    z.object({
+      name: z.string().min(2).max(120),
+      description: z.string().default(''),
+      mobile: z.string().regex(/^[6-9]\d{9}$/),
+      address: z.string().min(5),
+      pincode: z.string().regex(/^\d{6}$/),
+      serviceablePincodes: z.array(z.string().regex(/^\d{6}$/)).min(1),
+      city: z.string().default('Bhopal'),
+      state: z.string().default('Madhya Pradesh'),
+      minOrderPaise: z.number().int().min(0).default(9900),
+      creditEnabled: z.boolean().default(true),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const existing = await Shop.findOne({ ownerId: req.user!._id });
+    if (existing) throw new AppError(409, 'You already have a registered shop', 'SHOP_EXISTS');
+
+    const slug = `${req.body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`;
+    const shop = await Shop.create({
+      ownerId: req.user!._id,
+      slug,
+      ...req.body,
+      approvalStatus: 'pending',
+    });
+
+    if (!req.user!.roles.includes('retail_shopkeeper')) {
+      req.user!.roles.push('retail_shopkeeper');
+      await req.user!.save();
+    }
+    await UserRole.findOneAndUpdate(
+      { userId: req.user!._id, role: 'retail_shopkeeper' },
+      { userId: req.user!._id, role: 'retail_shopkeeper', approvalStatus: 'pending' },
+      { upsert: true, new: true }
+    );
+
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.user!.activeRole,
+      action: 'SHOP_REGISTERED',
+      resourceType: 'Shop',
+      resourceId: String(shop._id),
+      req,
+    });
+
+    return ok(res, shop, 'Shop registration submitted for Super Admin approval', 201);
+  })
+);
+
+// Customer-facing Khata summary & repayment endpoint
+router.get(
+  '/khata/my',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const accounts = await ShopkeeperCreditAccount.find({ customerId: req.user!._id })
+      .populate('shopId', 'name slug mobile pincode')
+      .lean();
+    const txns = await ShopkeeperCreditTransaction.find({ customerId: req.user!._id })
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .lean();
+    const totalOutstandingPaise = accounts.reduce((sum, a) => sum + a.outstandingPaise, 0);
+    return ok(res, { accounts, transactions: txns, totalOutstandingPaise });
+  })
+);
+
+router.post(
+  '/khata/my/:accountId/repay',
+  authenticate,
+  validate(
+    z.object({
+      amountPaise: z.number().int().positive(),
+      paymentMethod: z.enum(['upi', 'card', 'netbanking', 'cash']).default('upi'),
+      paymentReference: z.string().min(3).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const acct = await ShopkeeperCreditAccount.findOne({ _id: req.params.accountId, customerId: req.user!._id });
+    if (!acct) throw new AppError(404, 'Credit account not found', 'NOT_FOUND');
+    if (req.body.amountPaise > acct.outstandingPaise) {
+      throw new AppError(400, 'Repayment exceeds outstanding balance', 'OVERPAYMENT');
+    }
+
+    const before = acct.outstandingPaise;
+    acct.outstandingPaise -= req.body.amountPaise;
+    await acct.save();
+
+    const txnRef = generateRef('KHT-RPY');
+    const txn = await ShopkeeperCreditTransaction.create({
+      transactionRef: txnRef,
+      accountId: acct._id,
+      shopId: acct.shopId,
+      customerId: acct.customerId,
+      type: 'repayment',
+      amountPaise: req.body.amountPaise,
+      balanceBeforePaise: before,
+      balanceAfterPaise: acct.outstandingPaise,
+      paymentMethod: req.body.paymentMethod,
+      paymentReference: req.body.paymentReference || generateRef('UPI'),
+      notes: 'Customer Khata repayment',
+      createdBy: req.user!._id,
+    });
+
+    await FinancialLedgerEntry.create({
+      entryRef: generateRef('LDG'),
+      domain: 'shopkeeper_credit',
+      accountId: String(acct._id),
+      debitPaise: 0,
+      creditPaise: req.body.amountPaise,
+      referenceType: 'ShopkeeperCreditTransaction',
+      referenceId: txnRef,
+      description: `Customer repayment ${txnRef}`,
+    });
+
+    return ok(res, { account: acct, transaction: txn }, 'Repayment recorded');
+  })
+);
+
+// Protected Shopkeeper Dashboard Endpoints
+router.use(authenticate, requireRole('retail_shopkeeper'));
+
+router.get(
+  '/shop',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    return ok(res, shop);
+  })
+);
+
+router.patch(
+  '/shop',
+  validate(
+    z.object({
+      name: z.string().min(2).optional(),
+      description: z.string().optional(),
+      isOpen: z.boolean().optional(),
+      deliveryAvailable: z.boolean().optional(),
+      pickupAvailable: z.boolean().optional(),
+      serviceablePincodes: z.array(z.string().regex(/^\d{6}$/)).optional(),
+      estimatedDeliveryMins: z.number().int().min(5).max(240).optional(),
+      minOrderPaise: z.number().int().min(0).optional(),
+      deliveryFeePaise: z.number().int().min(0).optional(),
+      freeDeliveryAbovePaise: z.number().int().min(0).optional(),
+      creditEnabled: z.boolean().optional(),
+      operatingHours: z.object({ open: z.string(), close: z.string() }).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    Object.assign(shop, req.body);
+    await shop.save();
+    return ok(res, shop, 'Shop settings updated');
+  })
+);
+
+// Products & Inventory
+router.get(
+  '/products',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const products = await Product.find({ sellerType: 'shop', sellerId: shop._id })
+      .populate('categoryId', 'name slug')
+      .sort({ createdAt: -1 })
+      .lean();
+    const inventories = await Inventory.find({ sellerId: shop._id }).lean();
+    const invMap = new Map(inventories.map((i) => [String(i.productId), i]));
+    const enriched = products.map((p) => ({
+      ...p,
+      inventory: invMap.get(String(p._id)) || null,
+    }));
+    return ok(res, enriched);
+  })
+);
+
+router.post(
+  '/products',
+  validate(
+    z.object({
+      categoryId: z.string(),
+      name: z.string().min(2),
+      description: z.string().default(''),
+      brand: z.string().min(1),
+      sku: z.string().min(2),
+      barcode: z.string().optional(),
+      images: z.array(z.string()).default([]),
+      unit: z.enum(['piece', 'kg', 'g', 'l', 'ml', 'pack', 'box', 'carton']).default('pack'),
+      packSize: z.string().default('1 Pack'),
+      mrpPaise: z.number().int().positive(),
+      sellingPricePaise: z.number().int().positive(),
+      gstBps: z.number().int().min(0).max(2800).default(500),
+      initialStock: z.number().int().min(0).default(20),
+      lowStockThreshold: z.number().int().min(0).default(5),
+      expiryDate: z.string().optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const cat = await Category.findById(req.body.categoryId);
+    if (!cat) throw new AppError(404, 'Category not found', 'CATEGORY_NOT_FOUND');
+
+    const slug = `${req.body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`;
+    const product = await Product.create({
+      sellerType: 'shop',
+      sellerId: shop._id,
+      slug,
+      ...req.body,
+      expiryDate: req.body.expiryDate ? new Date(req.body.expiryDate) : undefined,
+    });
+
+    const inv = await Inventory.create({
+      sellerType: 'shop',
+      sellerId: shop._id,
+      productId: product._id,
+      totalStock: req.body.initialStock,
+      reservedStock: 0,
+      availableStock: req.body.initialStock,
+      lowStockThreshold: req.body.lowStockThreshold,
+      batches:
+        req.body.initialStock > 0
+          ? [{ batchNo: `BATCH-${Date.now().toString(36).toUpperCase()}`, qty: req.body.initialStock, expiryDate: product.expiryDate }]
+          : [],
+    });
+
+    return ok(res, { product, inventory: inv }, 'Product added', 201);
+  })
+);
+
+router.patch(
+  '/products/:id',
+  validate(
+    z.object({
+      name: z.string().optional(),
+      mrpPaise: z.number().int().positive().optional(),
+      sellingPricePaise: z.number().int().positive().optional(),
+      isActive: z.boolean().optional(),
+      gstBps: z.number().int().min(0).max(2800).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const product = await Product.findOneAndUpdate(
+      { _id: req.params.id, sellerId: shop._id },
+      req.body,
+      { new: true }
+    );
+    if (!product) throw new AppError(404, 'Product not found', 'NOT_FOUND');
+    return ok(res, product, 'Product updated');
+  })
+);
+
+router.get(
+  '/inventory/alerts',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const all = await Inventory.find({ sellerId: shop._id }).populate('productId', 'name sku packSize').lean();
+    const lowStock = all.filter((i) => i.availableStock <= i.lowStockThreshold);
+    const soonExpiring = all.filter((i) =>
+      i.batches.some((b) => b.expiryDate && new Date(b.expiryDate).getTime() < Date.now() + 30 * 86400000)
+    );
+    return ok(res, { lowStock, soonExpiring, totalItems: all.length });
+  })
+);
+
+router.post(
+  '/inventory/adjust',
+  validate(
+    z.object({
+      productId: z.string(),
+      type: z.enum(['stock_in', 'stock_out', 'damaged', 'adjustment']),
+      qty: z.number().int().positive(),
+      batchNo: z.string().optional(),
+      expiryDate: z.string().optional(),
+      notes: z.string().optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const inv = await Inventory.findOne({ sellerId: shop._id, productId: req.body.productId });
+    if (!inv) throw new AppError(404, 'Inventory record not found', 'NOT_FOUND');
+
+    let delta = req.body.qty;
+    if (req.body.type === 'stock_in') {
+      inv.totalStock += req.body.qty;
+      inv.availableStock += req.body.qty;
+      inv.batches.push({
+        batchNo: req.body.batchNo || `BATCH-${Date.now().toString(36).toUpperCase()}`,
+        qty: req.body.qty,
+        expiryDate: req.body.expiryDate ? new Date(req.body.expiryDate) : undefined,
+        receivedAt: new Date(),
+      });
+    } else if (req.body.type === 'damaged') {
+      if (inv.availableStock < req.body.qty) throw new AppError(409, 'Insufficient available stock', 'INSUFFICIENT_STOCK');
+      inv.availableStock -= req.body.qty;
+      inv.totalStock -= req.body.qty;
+      inv.damagedStock += req.body.qty;
+      delta = -req.body.qty;
+    } else {
+      if (inv.availableStock < req.body.qty) throw new AppError(409, 'Insufficient available stock', 'INSUFFICIENT_STOCK');
+      inv.availableStock -= req.body.qty;
+      inv.totalStock -= req.body.qty;
+      delta = -req.body.qty;
+    }
+    await inv.save();
+
+    await StockMovement.create({
+      inventoryId: inv._id,
+      sellerId: shop._id,
+      productId: inv.productId,
+      type: req.body.type,
+      deltaQty: delta,
+      notes: req.body.notes,
+      createdBy: req.user!._id,
+    });
+
+    return ok(res, inv, 'Inventory updated');
+  })
+);
+
+// Orders
+router.get(
+  '/orders',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const filter: Record<string, unknown> = { sellerType: 'shop', sellerId: shop._id };
+    if (req.query.status) filter.status = req.query.status;
+    const orders = await Order.find(filter)
+      .populate('buyerId', 'fullName mobile')
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .lean();
+    return ok(res, orders);
+  })
+);
+
+router.patch(
+  '/orders/:id/status',
+  validate(
+    z.object({
+      status: z.enum([
+        'accepted',
+        'rejected',
+        'confirmed',
+        'processing',
+        'packed',
+        'ready_for_pickup',
+        'dispatched',
+        'out_for_delivery',
+        'delivered',
+      ]),
+      note: z.string().optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const order = await Order.findOne({ _id: req.params.id, sellerId: shop._id });
+    if (!order) throw new AppError(404, 'Order not found', 'NOT_FOUND');
+
+    const nextStatus = req.body.status;
+    if (nextStatus === 'rejected') {
+      if (order.status !== 'pending') {
+        throw new AppError(400, 'Only pending orders can be rejected', 'INVALID_TRANSITION');
+      }
+      for (const item of order.items) {
+        await releaseInventoryAtomic({
+          sellerId: shop._id,
+          productId: item.productId,
+          qty: item.quantity,
+          actorId: req.user!._id,
+          referenceType: 'OrderRejection',
+          referenceId: order.orderNumber,
+        });
+      }
+      order.rejectionReason = req.body.note || 'Rejected by shopkeeper';
+    } else if (nextStatus === 'delivered' && order.status !== 'delivered') {
+      for (const item of order.items) {
+        await commitReservedStockAtomic({
+          sellerId: shop._id,
+          productId: item.productId,
+          qty: item.quantity,
+          actorId: req.user!._id,
+          referenceType: 'OrderDelivered',
+          referenceId: order.orderNumber,
+        });
+      }
+      if (order.paymentMode === 'cash') {
+        order.paymentStatus = 'paid';
+      }
+      await Delivery.updateOne({ orderId: order._id }, { status: 'delivered' });
+    }
+
+    order.status = nextStatus;
+    order.statusHistory.push({
+      status: nextStatus,
+      timestamp: new Date(),
+      updatedBy: req.user!._id,
+      note: req.body.note,
+    });
+    await order.save();
+
+    await notificationAdapter.notify({
+      userId: order.buyerId,
+      event: 'ORDER_STATUS_UPDATED',
+      title: `Order ${order.orderNumber} is ${nextStatus.replace(/_/g, ' ')}`,
+      message: req.body.note || `Your order status changed to ${nextStatus}`,
+      metadata: { orderId: order._id },
+    });
+
+    return ok(res, order, 'Order status updated');
+  })
+);
+
+// POS Billing (with offline sync idempotency)
+router.get(
+  '/pos/bills',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const bills = await PosBill.find({ shopId: shop._id }).sort({ createdAt: -1 }).limit(100);
+    return ok(res, bills);
+  })
+);
+
+router.post(
+  '/pos/bills',
+  validate(
+    z.object({
+      customerMobile: z.string().regex(/^[6-9]\d{9}$/).optional().or(z.literal('')),
+      customerName: z.string().optional(),
+      items: z
+        .array(
+          z.object({
+            productId: z.string(),
+            quantity: z.number().int().min(1),
+          })
+        )
+        .min(1),
+      discountPaise: z.number().int().min(0).default(0),
+      paymentMode: z.enum(['cash', 'upi', 'online', 'shopkeeper_credit']),
+      syncStatus: z.enum(['synced', 'offline_queued']).default('synced'),
+      clientGeneratedId: z.string().optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    if (req.body.clientGeneratedId) {
+      const existingBill = await PosBill.findOne({ clientGeneratedId: req.body.clientGeneratedId });
+      if (existingBill) return ok(res, existingBill, 'POS bill already synced');
+    }
+
+    let subtotalPaise = 0;
+    let taxPaise = 0;
+    const lines = [];
+
+    for (const item of req.body.items) {
+      const prod = await Product.findOne({ _id: item.productId, sellerId: shop._id });
+      if (!prod) throw new AppError(404, 'POS product not found', 'NOT_FOUND');
+
+      const updatedInv = await Inventory.findOneAndUpdate(
+        { sellerId: shop._id, productId: prod._id, availableStock: { $gte: item.quantity } },
+        { $inc: { availableStock: -item.quantity, totalStock: -item.quantity } },
+        { new: true }
+      );
+      if (!updatedInv) {
+        throw new AppError(409, `Insufficient stock for ${prod.name}`, 'INSUFFICIENT_STOCK');
+      }
+
+      const base = prod.sellingPricePaise * item.quantity;
+      const tax = calculateGstPaise(base, prod.gstBps);
+      subtotalPaise += base;
+      taxPaise += tax;
+      lines.push({
+        productId: prod._id,
+        name: prod.name,
+        barcode: prod.barcode,
+        quantity: item.quantity,
+        unitPricePaise: prod.sellingPricePaise,
+        gstBps: prod.gstBps,
+        taxPaise: tax,
+        lineTotalPaise: base + tax,
+      });
+    }
+
+    const discountPaise = Math.min(req.body.discountPaise, subtotalPaise);
+    const totalPaise = subtotalPaise - discountPaise + taxPaise;
+    const billNumber = generateRef('POS');
+
+    let customerId = undefined;
+    if (req.body.customerMobile) {
+      const customer = await User.findOne({ mobile: req.body.customerMobile });
+      customerId = customer?._id;
+    }
+
+    if (req.body.paymentMode === 'shopkeeper_credit') {
+      if (!customerId) {
+        throw new AppError(400, 'Registered customer mobile required for Khata credit billing', 'CUSTOMER_REQUIRED');
+      }
+      const acct = await ShopkeeperCreditAccount.findOne({ shopId: shop._id, customerId });
+      if (!acct || acct.status !== 'active' || !acct.isCustomerVerified) {
+        throw new AppError(403, 'Customer is not approved for Khata credit at this shop', 'CREDIT_NOT_APPROVED');
+      }
+      if (acct.outstandingPaise + totalPaise > acct.creditLimitPaise) {
+        throw new AppError(400, 'POS bill exceeds customer Khata credit limit', 'CREDIT_LIMIT_EXCEEDED');
+      }
+      const before = acct.outstandingPaise;
+      acct.outstandingPaise += totalPaise;
+      acct.nextDueDate = new Date(Date.now() + acct.durationDays * 86400000);
+      await acct.save();
+
+      const txnRef = generateRef('KHT-POS');
+      await ShopkeeperCreditTransaction.create({
+        transactionRef: txnRef,
+        accountId: acct._id,
+        shopId: shop._id,
+        customerId,
+        type: 'credit_sale',
+        amountPaise: totalPaise,
+        balanceBeforePaise: before,
+        balanceAfterPaise: acct.outstandingPaise,
+        dueDate: acct.nextDueDate,
+        notes: `POS credit bill ${billNumber}`,
+        createdBy: req.user!._id,
+      });
+    }
+
+    const bill = await PosBill.create({
+      billNumber,
+      shopId: shop._id,
+      cashierId: req.user!._id,
+      customerId,
+      customerName: req.body.customerName || 'Walk-in Customer',
+      customerMobile: req.body.customerMobile || undefined,
+      items: lines,
+      subtotalPaise,
+      discountPaise,
+      taxPaise,
+      totalPaise,
+      paymentMode: req.body.paymentMode,
+      syncStatus: 'synced',
+      clientGeneratedId: req.body.clientGeneratedId,
+    });
+
+    return ok(res, bill, 'POS bill generated and synced', 201);
+  })
+);
+
+// Digital Khata & Shopkeeper Credit Management
+router.get(
+  '/khata/accounts',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const accounts = await ShopkeeperCreditAccount.find({ shopId: shop._id })
+      .populate('customerId', 'fullName mobile email')
+      .sort({ outstandingPaise: -1 })
+      .lean();
+    const totalOutstandingPaise = accounts.reduce((s, a) => s + a.outstandingPaise, 0);
+    const overdueCount = accounts.filter(
+      (a) => a.outstandingPaise > 0 && a.nextDueDate && new Date(a.nextDueDate) < new Date()
+    ).length;
+    return ok(res, { accounts, totalOutstandingPaise, overdueCount });
+  })
+);
+
+router.post(
+  '/khata/accounts',
+  validate(
+    z.object({
+      customerMobile: z.string().regex(/^[6-9]\d{9}$/),
+      creditLimitPaise: z.number().int().positive(),
+      durationDays: z.union([z.literal(7), z.literal(15), z.literal(30)]).default(15),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const customer = await User.findOne({ mobile: req.body.customerMobile });
+    if (!customer) throw new AppError(404, 'Customer with this mobile is not registered yet', 'CUSTOMER_NOT_FOUND');
+
+    const acct = await ShopkeeperCreditAccount.findOneAndUpdate(
+      { shopId: shop._id, customerId: customer._id },
+      {
+        shopId: shop._id,
+        customerId: customer._id,
+        creditLimitPaise: req.body.creditLimitPaise,
+        durationDays: req.body.durationDays,
+        status: 'active',
+        isCustomerVerified: true,
+      },
+      { upsert: true, new: true }
+    );
+
+    await notificationAdapter.notify({
+      userId: customer._id,
+      event: 'KHATA_CREDIT_APPROVED',
+      title: `Credit Approved by ${shop.name}`,
+      message: `Your Digital Khata limit of ₹${(req.body.creditLimitPaise / 100).toFixed(2)} (${req.body.durationDays} days) is active.`,
+    });
+
+    return ok(res, acct, 'Shopkeeper Khata account configured', 201);
+  })
+);
+
+router.patch(
+  '/khata/accounts/:id/status',
+  validate(z.object({ status: z.enum(['active', 'blocked']), creditLimitPaise: z.number().int().min(0).optional() })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const acct = await ShopkeeperCreditAccount.findOneAndUpdate(
+      { _id: req.params.id, shopId: shop._id },
+      { status: req.body.status, ...(req.body.creditLimitPaise !== undefined ? { creditLimitPaise: req.body.creditLimitPaise } : {}) },
+      { new: true }
+    );
+    if (!acct) throw new AppError(404, 'Khata account not found', 'NOT_FOUND');
+    return ok(res, acct, `Credit account marked ${req.body.status}`);
+  })
+);
+
+router.post(
+  '/khata/accounts/:id/credit-sale',
+  validate(z.object({ amountPaise: z.number().int().positive(), notes: z.string().default('Manual Khata entry') })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const acct = await ShopkeeperCreditAccount.findOne({ _id: req.params.id, shopId: shop._id });
+    if (!acct) throw new AppError(404, 'Khata account not found', 'NOT_FOUND');
+    if (acct.status !== 'active') throw new AppError(400, 'Credit account is currently blocked', 'CREDIT_BLOCKED');
+    if (acct.outstandingPaise + req.body.amountPaise > acct.creditLimitPaise) {
+      throw new AppError(400, 'Credit limit exceeded', 'CREDIT_LIMIT_EXCEEDED');
+    }
+
+    const before = acct.outstandingPaise;
+    acct.outstandingPaise += req.body.amountPaise;
+    acct.nextDueDate = new Date(Date.now() + acct.durationDays * 86400000);
+    await acct.save();
+
+    const txnRef = generateRef('KHT');
+    const txn = await ShopkeeperCreditTransaction.create({
+      transactionRef: txnRef,
+      accountId: acct._id,
+      shopId: shop._id,
+      customerId: acct.customerId,
+      type: 'credit_sale',
+      amountPaise: req.body.amountPaise,
+      balanceBeforePaise: before,
+      balanceAfterPaise: acct.outstandingPaise,
+      dueDate: acct.nextDueDate,
+      notes: req.body.notes,
+      createdBy: req.user!._id,
+    });
+
+    return ok(res, { account: acct, transaction: txn }, 'Khata credit entry recorded', 201);
+  })
+);
+
+router.post(
+  '/khata/accounts/:id/repay',
+  validate(
+    z.object({
+      amountPaise: z.number().int().positive(),
+      paymentMethod: z.enum(['cash', 'upi', 'online']).default('cash'),
+      paymentReference: z.string().optional(),
+      notes: z.string().default('Shopkeeper recorded repayment'),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const acct = await ShopkeeperCreditAccount.findOne({ _id: req.params.id, shopId: shop._id });
+    if (!acct) throw new AppError(404, 'Khata account not found', 'NOT_FOUND');
+    if (req.body.amountPaise > acct.outstandingPaise) {
+      throw new AppError(400, 'Repayment exceeds outstanding balance', 'OVERPAYMENT');
+    }
+
+    const before = acct.outstandingPaise;
+    acct.outstandingPaise -= req.body.amountPaise;
+    await acct.save();
+
+    const txnRef = generateRef('KHT-RPY');
+    const txn = await ShopkeeperCreditTransaction.create({
+      transactionRef: txnRef,
+      accountId: acct._id,
+      shopId: shop._id,
+      customerId: acct.customerId,
+      type: 'repayment',
+      amountPaise: req.body.amountPaise,
+      balanceBeforePaise: before,
+      balanceAfterPaise: acct.outstandingPaise,
+      paymentMethod: req.body.paymentMethod,
+      paymentReference: req.body.paymentReference || generateRef('PAYREF'),
+      notes: req.body.notes,
+      createdBy: req.user!._id,
+    });
+
+    return ok(res, { account: acct, transaction: txn }, 'Repayment recorded');
+  })
+);
+
+router.post(
+  '/khata/transactions/:txnRef/reverse',
+  validate(z.object({ reason: z.string().min(3) })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const orig = await ShopkeeperCreditTransaction.findOne({ transactionRef: req.params.txnRef, shopId: shop._id });
+    if (!orig) throw new AppError(404, 'Original transaction not found', 'NOT_FOUND');
+    if (orig.type === 'reversal') throw new AppError(400, 'Cannot reverse a reversal entry', 'INVALID_REVERSAL');
+
+    const alreadyReversed = await ShopkeeperCreditTransaction.findOne({ reversedTransactionRef: orig.transactionRef });
+    if (alreadyReversed) throw new AppError(409, 'Transaction already reversed', 'ALREADY_REVERSED');
+
+    const acct = await ShopkeeperCreditAccount.findById(orig.accountId);
+    if (!acct) throw new AppError(404, 'Account not found');
+
+    const before = acct.outstandingPaise;
+    if (orig.type === 'credit_sale') {
+      acct.outstandingPaise = Math.max(0, acct.outstandingPaise - orig.amountPaise);
+    } else {
+      acct.outstandingPaise += orig.amountPaise;
+    }
+    await acct.save();
+
+    const revRef = generateRef('KHT-REV');
+    const revTxn = await ShopkeeperCreditTransaction.create({
+      transactionRef: revRef,
+      accountId: acct._id,
+      shopId: shop._id,
+      customerId: acct.customerId,
+      type: 'reversal',
+      amountPaise: orig.amountPaise,
+      balanceBeforePaise: before,
+      balanceAfterPaise: acct.outstandingPaise,
+      reversedTransactionRef: orig.transactionRef,
+      notes: `Reversal of ${orig.transactionRef}: ${req.body.reason}`,
+      createdBy: req.user!._id,
+    });
+
+    return ok(res, { account: acct, reversal: revTxn }, 'Reversal recorded as separate immutable entry');
+  })
+);
+
+router.get(
+  '/khata/accounts/:id/ledger',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const acct = await ShopkeeperCreditAccount.findOne({ _id: req.params.id, shopId: shop._id }).populate(
+      'customerId',
+      'fullName mobile'
+    );
+    if (!acct) throw new AppError(404, 'Account not found', 'NOT_FOUND');
+    const entries = await ShopkeeperCreditTransaction.find({ accountId: acct._id }).sort({ createdAt: -1 });
+    return ok(res, { account: acct, entries });
+  })
+);
+
+router.post(
+  '/khata/accounts/:id/remind',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const acct = await ShopkeeperCreditAccount.findOne({ _id: req.params.id, shopId: shop._id });
+    if (!acct) throw new AppError(404, 'Account not found', 'NOT_FOUND');
+    acct.lastReminderAt = new Date();
+    await acct.save();
+    await notificationAdapter.notify({
+      userId: acct.customerId,
+      event: 'CREDIT_DUE_REMINDER',
+      title: `Payment Reminder from ${shop.name}`,
+      message: `Your Khata outstanding balance is ₹${(acct.outstandingPaise / 100).toFixed(2)}. Please settle before due date.`,
+      channels: ['in_app', 'sms'],
+    });
+    return ok(res, { remindedAt: acct.lastReminderAt }, 'Payment reminder dispatched');
+  })
+);
+
+router.post(
+  '/coupons',
+  validate(
+    z.object({
+      code: z.string().min(3).max(20),
+      title: z.string().min(3),
+      discountType: z.enum(['percentage', 'flat']),
+      discountValue: z.number().int().positive(),
+      minOrderPaise: z.number().int().min(0).default(19900),
+      validDays: z.number().int().min(1).max(365).default(30),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const coupon = await Coupon.create({
+      ...req.body,
+      code: req.body.code.toUpperCase(),
+      scope: 'shop',
+      sellerId: shop._id,
+      validFrom: new Date(),
+      validUntil: new Date(Date.now() + req.body.validDays * 86400000),
+    });
+    return ok(res, coupon, 'Shop coupon created', 201);
+  })
+);
+
+router.post(
+  '/staff',
+  validate(z.object({ mobile: z.string().regex(/^[6-9]\d{9}$/) })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const staffUser = await User.findOne({ mobile: req.body.mobile });
+    if (!staffUser) throw new AppError(404, 'User with mobile not found', 'NOT_FOUND');
+    if (!shop.staffIds.some((id) => String(id) === String(staffUser._id))) {
+      shop.staffIds.push(staffUser._id);
+      await shop.save();
+    }
+    return ok(res, { staffCount: shop.staffIds.length }, 'Staff added to shop');
+  })
+);
+
+router.get(
+  '/reports',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const [orders, posBills, khataAccounts] = await Promise.all([
+      Order.find({ sellerId: shop._id, status: { $nin: ['cancelled', 'rejected'] } }).lean(),
+      PosBill.find({ shopId: shop._id }).lean(),
+      ShopkeeperCreditAccount.find({ shopId: shop._id }).lean(),
+    ]);
+    const onlineSalesPaise = orders.reduce((s, o) => s + o.totalPaise, 0);
+    const posSalesPaise = posBills.reduce((s, b) => s + b.totalPaise, 0);
+    const khataOutstandingPaise = khataAccounts.reduce((s, a) => s + a.outstandingPaise, 0);
+    return ok(res, {
+      onlineOrdersCount: orders.length,
+      onlineSalesPaise,
+      posBillsCount: posBills.length,
+      posSalesPaise,
+      totalSalesPaise: onlineSalesPaise + posSalesPaise,
+      khataOutstandingPaise,
+      creditCustomersCount: khataAccounts.length,
+    });
+  })
+);
+
+export default router;

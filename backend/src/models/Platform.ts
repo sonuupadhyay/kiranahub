@@ -1,0 +1,281 @@
+import mongoose, { Document, Schema, Types } from 'mongoose';
+
+export interface ICoupon extends Document {
+  code: string;
+  title: string;
+  description: string;
+  scope: 'platform' | 'shop' | 'wholesaler';
+  sellerId?: Types.ObjectId;
+  discountType: 'percentage' | 'flat';
+  discountValue: number; // bps if percentage (1000=10%), paise if flat
+  maxDiscountPaise?: number;
+  minOrderPaise: number;
+  validFrom: Date;
+  validUntil: Date;
+  usageLimit: number;
+  usedCount: number;
+  isActive: boolean;
+}
+
+const couponSchema = new Schema<ICoupon>(
+  {
+    code: { type: String, required: true, unique: true, uppercase: true, trim: true },
+    title: { type: String, required: true },
+    description: String,
+    scope: { type: String, enum: ['platform', 'shop', 'wholesaler'], default: 'platform' },
+    sellerId: Schema.Types.ObjectId,
+    discountType: { type: String, enum: ['percentage', 'flat'], required: true },
+    discountValue: { type: Number, required: true, min: 1 },
+    maxDiscountPaise: Number,
+    minOrderPaise: { type: Number, default: 0 },
+    validFrom: { type: Date, default: Date.now },
+    validUntil: { type: Date, required: true },
+    usageLimit: { type: Number, default: 1000 },
+    usedCount: { type: Number, default: 0 },
+    isActive: { type: Boolean, default: true },
+  },
+  { timestamps: true }
+);
+
+export const Coupon = mongoose.model<ICoupon>('Coupon', couponSchema);
+
+export interface ISubscription extends Document {
+  userId: Types.ObjectId;
+  shopId: Types.ObjectId;
+  productId: Types.ObjectId;
+  quantity: number;
+  frequency: 'daily' | 'alternate_days' | 'weekly' | 'monthly';
+  deliveryAddressId: Types.ObjectId;
+  nextDeliveryDate: Date;
+  status: 'active' | 'paused' | 'cancelled';
+}
+
+const subscriptionSchema = new Schema<ISubscription>(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    shopId: { type: Schema.Types.ObjectId, ref: 'Shop', required: true },
+    productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
+    quantity: { type: Number, required: true, min: 1 },
+    frequency: { type: String, enum: ['daily', 'alternate_days', 'weekly', 'monthly'], default: 'daily' },
+    deliveryAddressId: { type: Schema.Types.ObjectId, ref: 'Address' },
+    nextDeliveryDate: { type: Date, required: true },
+    status: { type: String, enum: ['active', 'paused', 'cancelled'], default: 'active' },
+  },
+  { timestamps: true }
+);
+
+export const Subscription = mongoose.model<ISubscription>('Subscription', subscriptionSchema);
+
+export interface IFamilyList extends Document {
+  ownerId: Types.ObjectId;
+  name: string;
+  sharedWithMobiles: string[];
+  items: {
+    productId?: Types.ObjectId;
+    name: string;
+    quantity: number;
+    unit: string;
+    addedByName: string;
+    isChecked: boolean;
+  }[];
+}
+
+const familyListSchema = new Schema<IFamilyList>(
+  {
+    ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    name: { type: String, required: true, default: 'Monthly Family Groceries' },
+    sharedWithMobiles: { type: [String], default: [] },
+    items: [
+      {
+        productId: { type: Schema.Types.ObjectId, ref: 'Product' },
+        name: { type: String, required: true },
+        quantity: { type: Number, default: 1 },
+        unit: { type: String, default: 'pack' },
+        addedByName: String,
+        isChecked: { type: Boolean, default: false },
+      },
+    ],
+  },
+  { timestamps: true }
+);
+
+export const FamilyList = mongoose.model<IFamilyList>('FamilyList', familyListSchema);
+
+export interface IMonthlyBudget extends Document {
+  userId: Types.ObjectId;
+  monthKey: string; // e.g., "2026-12"
+  budgetPaise: number;
+}
+
+const monthlyBudgetSchema = new Schema<IMonthlyBudget>(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    monthKey: { type: String, required: true },
+    budgetPaise: { type: Number, required: true, min: 0 },
+  },
+  { timestamps: true }
+);
+monthlyBudgetSchema.index({ userId: 1, monthKey: 1 }, { unique: true });
+
+export const MonthlyBudget = mongoose.model<IMonthlyBudget>('MonthlyBudget', monthlyBudgetSchema);
+
+export interface IReview extends Document {
+  authorId: Types.ObjectId;
+  targetType: 'product' | 'shop' | 'wholesaler';
+  targetId: Types.ObjectId;
+  orderId?: Types.ObjectId;
+  rating: number;
+  comment: string;
+}
+
+const reviewSchema = new Schema<IReview>(
+  {
+    authorId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    targetType: { type: String, enum: ['product', 'shop', 'wholesaler'], required: true },
+    targetId: { type: Schema.Types.ObjectId, required: true, index: true },
+    orderId: { type: Schema.Types.ObjectId, ref: 'Order' },
+    rating: { type: Number, required: true, min: 1, max: 5 },
+    comment: { type: String, trim: true },
+  },
+  { timestamps: true }
+);
+
+export const Review = mongoose.model<IReview>('Review', reviewSchema);
+
+export interface INotification extends Document {
+  userId: Types.ObjectId;
+  event: string;
+  title: string;
+  message: string;
+  channel: 'in_app' | 'email' | 'sms' | 'whatsapp';
+  isRead: boolean;
+  metadata?: Record<string, unknown>;
+}
+
+const notificationSchema = new Schema<INotification>(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    event: { type: String, required: true },
+    title: { type: String, required: true },
+    message: { type: String, required: true },
+    channel: { type: String, enum: ['in_app', 'email', 'sms', 'whatsapp'], default: 'in_app' },
+    isRead: { type: Boolean, default: false, index: true },
+    metadata: Schema.Types.Mixed,
+  },
+  { timestamps: true }
+);
+
+export const Notification = mongoose.model<INotification>('Notification', notificationSchema);
+
+export interface ISupportTicket extends Document {
+  ticketNumber: string;
+  userId: Types.ObjectId;
+  category: 'order' | 'payment' | 'credit' | 'lending' | 'seller' | 'other';
+  subject: string;
+  description: string;
+  orderId?: Types.ObjectId;
+  status: 'open' | 'in_progress' | 'resolved' | 'closed';
+  resolutionNotes?: string;
+}
+
+const supportTicketSchema = new Schema<ISupportTicket>(
+  {
+    ticketNumber: { type: String, required: true, unique: true },
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    category: { type: String, enum: ['order', 'payment', 'credit', 'lending', 'seller', 'other'], default: 'other' },
+    subject: { type: String, required: true },
+    description: { type: String, required: true },
+    orderId: { type: Schema.Types.ObjectId, ref: 'Order' },
+    status: { type: String, enum: ['open', 'in_progress', 'resolved', 'closed'], default: 'open' },
+    resolutionNotes: String,
+  },
+  { timestamps: true }
+);
+
+export const SupportTicket = mongoose.model<ISupportTicket>('SupportTicket', supportTicketSchema);
+
+export interface IAuditLog extends Document {
+  actorId?: Types.ObjectId;
+  actorRole?: string;
+  action: string;
+  resourceType: string;
+  resourceId?: string;
+  ipAddress?: string;
+  details?: Record<string, unknown>;
+}
+
+const auditLogSchema = new Schema<IAuditLog>(
+  {
+    actorId: { type: Schema.Types.ObjectId, ref: 'User', index: true },
+    actorRole: String,
+    action: { type: String, required: true, index: true },
+    resourceType: { type: String, required: true },
+    resourceId: String,
+    ipAddress: String,
+    details: Schema.Types.Mixed,
+  },
+  { timestamps: true }
+);
+
+export const AuditLog = mongoose.model<IAuditLog>('AuditLog', auditLogSchema);
+
+export interface ICMSPage extends Document {
+  slug: string;
+  title: string;
+  content: string;
+  sectionType: 'legal' | 'info';
+  isPublished: boolean;
+  updatedBy?: Types.ObjectId;
+}
+
+const cmsPageSchema = new Schema<ICMSPage>(
+  {
+    slug: { type: String, required: true, unique: true, lowercase: true },
+    title: { type: String, required: true },
+    content: { type: String, required: true },
+    sectionType: { type: String, enum: ['legal', 'info'], default: 'info' },
+    isPublished: { type: Boolean, default: true },
+    updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+
+export const CMSPage = mongoose.model<ICMSPage>('CMSPage', cmsPageSchema);
+
+export interface IFAQ extends Document {
+  question: string;
+  answer: string;
+  category: string;
+  displayOrder: number;
+  isPublished: boolean;
+}
+
+const faqSchema = new Schema<IFAQ>(
+  {
+    question: { type: String, required: true },
+    answer: { type: String, required: true },
+    category: { type: String, default: 'General' },
+    displayOrder: { type: Number, default: 0 },
+    isPublished: { type: Boolean, default: true },
+  },
+  { timestamps: true }
+);
+
+export const FAQ = mongoose.model<IFAQ>('FAQ', faqSchema);
+
+export interface ISystemSetting extends Document {
+  key: string;
+  value: unknown;
+  description?: string;
+}
+
+const systemSettingSchema = new Schema<ISystemSetting>(
+  {
+    key: { type: String, required: true, unique: true },
+    value: { type: Schema.Types.Mixed, required: true },
+    description: String,
+  },
+  { timestamps: true }
+);
+
+export const SystemSetting = mongoose.model<ISystemSetting>('SystemSetting', systemSettingSchema);

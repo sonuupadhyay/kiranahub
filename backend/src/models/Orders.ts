@@ -1,0 +1,460 @@
+import mongoose, { Document, Schema, Types } from 'mongoose';
+
+export interface ICart extends Document {
+  userId: Types.ObjectId;
+  mode: 'b2c' | 'b2b';
+  items: {
+    productId: Types.ObjectId;
+    sellerType: 'shop' | 'wholesaler';
+    sellerId: Types.ObjectId;
+    quantity: number;
+    addedAt: Date;
+  }[];
+  couponCode?: string;
+}
+
+const cartSchema = new Schema<ICart>(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    mode: { type: String, enum: ['b2c', 'b2b'], default: 'b2c' },
+    items: [
+      {
+        productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
+        sellerType: { type: String, enum: ['shop', 'wholesaler'], required: true },
+        sellerId: { type: Schema.Types.ObjectId, required: true },
+        quantity: { type: Number, required: true, min: 1 },
+        addedAt: { type: Date, default: Date.now },
+      },
+    ],
+    couponCode: String,
+  },
+  { timestamps: true }
+);
+cartSchema.index({ userId: 1, mode: 1 }, { unique: true });
+
+export const Cart = mongoose.model<ICart>('Cart', cartSchema);
+
+export const ORDER_STATUSES = [
+  'pending',
+  'accepted',
+  'rejected',
+  'confirmed',
+  'processing',
+  'packed',
+  'ready_for_pickup',
+  'dispatched',
+  'out_for_delivery',
+  'delivered',
+  'cancelled',
+  'refund_requested',
+  'refunded',
+] as const;
+
+export type OrderStatus = (typeof ORDER_STATUSES)[number];
+
+export interface IOrder extends Document {
+  orderNumber: string;
+  orderType: 'b2c' | 'b2b';
+  buyerId: Types.ObjectId;
+  sellerType: 'shop' | 'wholesaler';
+  sellerId: Types.ObjectId;
+  items: {
+    productId: Types.ObjectId;
+    name: string;
+    sku: string;
+    unit: string;
+    packSize: string;
+    quantity: number;
+    unitPricePaise: number;
+    gstBps: number;
+    taxPaise: number;
+    lineTotalPaise: number;
+    appliedPricingTier?: string;
+  }[];
+  status: OrderStatus;
+  statusHistory: {
+    status: OrderStatus;
+    timestamp: Date;
+    updatedBy: Types.ObjectId;
+    note?: string;
+  }[];
+  paymentMode: 'upi' | 'card' | 'netbanking' | 'gateway' | 'cash' | 'shopkeeper_credit' | 'supplier_credit' | 'lender_financing';
+  paymentStatus: 'pending' | 'authorized' | 'paid' | 'failed' | 'refund_pending' | 'refunded';
+  fulfillmentType: 'shop_delivery' | 'platform_delivery' | 'store_pickup' | 'wholesaler_delivery' | 'third_party_transport' | 'buyer_pickup';
+  deliveryAddress: {
+    recipientName: string;
+    mobile: string;
+    line1: string;
+    pincode: string;
+    city: string;
+    state: string;
+  };
+  substitutionPreference: 'accept_similar' | 'contact_before_replace' | 'cancel_item';
+  couponCode?: string;
+  subtotalPaise: number;
+  discountPaise: number;
+  taxPaise: number;
+  deliveryFeePaise: number;
+  platformFeePaise: number;
+  sellerPayablePaise: number;
+  totalPaise: number;
+  idempotencyKey?: string;
+  rejectionReason?: string;
+  cancellationReason?: string;
+  dispatchDocs?: { name: string; url: string; uploadedAt: Date }[];
+  pendingModification?: {
+    proposedItems: { productId: Types.ObjectId; quantity: number; unitPricePaise: number }[];
+    reason: string;
+    proposedAt: Date;
+    buyerApproved?: boolean;
+  };
+  goodsReceipt?: {
+    confirmedAt?: Date;
+    shortQtyNotes?: string;
+    damagedNotes?: string;
+    claimStatus?: 'none' | 'reported' | 'replacement_approved' | 'refund_approved' | 'resolved';
+  };
+}
+
+const orderSchema = new Schema<IOrder>(
+  {
+    orderNumber: { type: String, required: true, unique: true },
+    orderType: { type: String, enum: ['b2c', 'b2b'], required: true, index: true },
+    buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    sellerType: { type: String, enum: ['shop', 'wholesaler'], required: true },
+    sellerId: { type: Schema.Types.ObjectId, required: true, index: true },
+    items: [
+      {
+        productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
+        name: String,
+        sku: String,
+        unit: String,
+        packSize: String,
+        quantity: { type: Number, required: true, min: 1 },
+        unitPricePaise: { type: Number, required: true },
+        gstBps: { type: Number, default: 0 },
+        taxPaise: { type: Number, default: 0 },
+        lineTotalPaise: { type: Number, required: true },
+        appliedPricingTier: String,
+      },
+    ],
+    status: { type: String, enum: ORDER_STATUSES, default: 'pending', index: true },
+    statusHistory: [
+      {
+        status: { type: String, enum: ORDER_STATUSES, required: true },
+        timestamp: { type: Date, default: Date.now },
+        updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+        note: String,
+      },
+    ],
+    paymentMode: {
+      type: String,
+      enum: ['upi', 'card', 'netbanking', 'gateway', 'cash', 'shopkeeper_credit', 'supplier_credit', 'lender_financing'],
+      required: true,
+    },
+    paymentStatus: {
+      type: String,
+      enum: ['pending', 'authorized', 'paid', 'failed', 'refund_pending', 'refunded'],
+      default: 'pending',
+      index: true,
+    },
+    fulfillmentType: {
+      type: String,
+      enum: ['shop_delivery', 'platform_delivery', 'store_pickup', 'wholesaler_delivery', 'third_party_transport', 'buyer_pickup'],
+      default: 'shop_delivery',
+    },
+    deliveryAddress: {
+      recipientName: String,
+      mobile: String,
+      line1: String,
+      pincode: String,
+      city: String,
+      state: String,
+    },
+    substitutionPreference: {
+      type: String,
+      enum: ['accept_similar', 'contact_before_replace', 'cancel_item'],
+      default: 'contact_before_replace',
+    },
+    couponCode: String,
+    subtotalPaise: { type: Number, required: true },
+    discountPaise: { type: Number, default: 0 },
+    taxPaise: { type: Number, default: 0 },
+    deliveryFeePaise: { type: Number, default: 0 },
+    platformFeePaise: { type: Number, default: 0 },
+    sellerPayablePaise: { type: Number, required: true },
+    totalPaise: { type: Number, required: true },
+    idempotencyKey: { type: String, sparse: true, unique: true },
+    rejectionReason: String,
+    cancellationReason: String,
+    dispatchDocs: [{ name: String, url: String, uploadedAt: Date }],
+    pendingModification: {
+      proposedItems: [{ productId: Schema.Types.ObjectId, quantity: Number, unitPricePaise: Number }],
+      reason: String,
+      proposedAt: Date,
+      buyerApproved: Boolean,
+    },
+    goodsReceipt: {
+      confirmedAt: Date,
+      shortQtyNotes: String,
+      damagedNotes: String,
+      claimStatus: {
+        type: String,
+        enum: ['none', 'reported', 'replacement_approved', 'refund_approved', 'resolved'],
+        default: 'none',
+      },
+    },
+  },
+  { timestamps: true }
+);
+orderSchema.index({ createdAt: -1 });
+
+export const Order = mongoose.model<IOrder>('Order', orderSchema);
+
+export interface IRFQ extends Document {
+  rfqNumber: string;
+  buyerId: Types.ObjectId;
+  productId?: Types.ObjectId;
+  productName: string;
+  categoryId?: Types.ObjectId;
+  requiredQuantity: number;
+  unit: string;
+  requiredDeliveryDate: Date;
+  deliveryPincode: string;
+  deliveryLocation: string;
+  expectedPricePaise: number;
+  specialInstructions?: string;
+  specification?: string;
+  status: 'open' | 'quoted' | 'accepted' | 'closed' | 'cancelled';
+}
+
+const rfqSchema = new Schema<IRFQ>(
+  {
+    rfqNumber: { type: String, required: true, unique: true },
+    buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    productId: { type: Schema.Types.ObjectId, ref: 'Product' },
+    productName: { type: String, required: true },
+    categoryId: { type: Schema.Types.ObjectId, ref: 'Category' },
+    requiredQuantity: { type: Number, required: true, min: 1 },
+    unit: { type: String, default: 'bag' },
+    requiredDeliveryDate: { type: Date, required: true },
+    deliveryPincode: { type: String, required: true, index: true },
+    deliveryLocation: { type: String, required: true },
+    expectedPricePaise: { type: Number, required: true },
+    specialInstructions: String,
+    specification: String,
+    status: { type: String, enum: ['open', 'quoted', 'accepted', 'closed', 'cancelled'], default: 'open', index: true },
+  },
+  { timestamps: true }
+);
+
+export const RFQ = mongoose.model<IRFQ>('RFQ', rfqSchema);
+
+export interface IQuotation extends Document {
+  quotationNumber: string;
+  rfqId: Types.ObjectId;
+  wholesalerId: Types.ObjectId;
+  offeredPricePerUnitPaise: number;
+  totalOfferedPaise: number;
+  deliveryChargePaise: number;
+  paymentTerms: string;
+  validUntil: Date;
+  notes?: string;
+  status: 'submitted' | 'revised' | 'revision_requested' | 'accepted' | 'rejected';
+  negotiationHistory: {
+    actorId: Types.ObjectId;
+    actorRole: 'buyer' | 'wholesaler';
+    message: string;
+    proposedPricePaise?: number;
+    timestamp: Date;
+  }[];
+}
+
+const quotationSchema = new Schema<IQuotation>(
+  {
+    quotationNumber: { type: String, required: true, unique: true },
+    rfqId: { type: Schema.Types.ObjectId, ref: 'RFQ', required: true, index: true },
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    offeredPricePerUnitPaise: { type: Number, required: true },
+    totalOfferedPaise: { type: Number, required: true },
+    deliveryChargePaise: { type: Number, default: 0 },
+    paymentTerms: { type: String, default: 'Advance / 15-Day Supplier Credit' },
+    validUntil: { type: Date, required: true },
+    notes: String,
+    status: {
+      type: String,
+      enum: ['submitted', 'revised', 'revision_requested', 'accepted', 'rejected'],
+      default: 'submitted',
+    },
+    negotiationHistory: [
+      {
+        actorId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+        actorRole: { type: String, enum: ['buyer', 'wholesaler'], required: true },
+        message: { type: String, required: true },
+        proposedPricePaise: Number,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
+  },
+  { timestamps: true }
+);
+
+export const Quotation = mongoose.model<IQuotation>('Quotation', quotationSchema);
+
+export interface IPurchaseOrder extends Document {
+  poNumber: string;
+  buyerId: Types.ObjectId;
+  wholesalerId: Types.ObjectId;
+  rfqId?: Types.ObjectId;
+  quotationId?: Types.ObjectId;
+  orderId?: Types.ObjectId;
+  items: {
+    productId?: Types.ObjectId;
+    productName: string;
+    quantity: number;
+    unit: string;
+    unitPricePaise: number;
+    lineTotalPaise: number;
+  }[];
+  deliveryChargePaise: number;
+  totalPaise: number;
+  paymentTerms: string;
+  status: 'draft' | 'sent' | 'accepted' | 'converted_to_order' | 'cancelled';
+}
+
+const purchaseOrderSchema = new Schema<IPurchaseOrder>(
+  {
+    poNumber: { type: String, required: true, unique: true },
+    buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    rfqId: { type: Schema.Types.ObjectId, ref: 'RFQ' },
+    quotationId: { type: Schema.Types.ObjectId, ref: 'Quotation' },
+    orderId: { type: Schema.Types.ObjectId, ref: 'Order' },
+    items: [
+      {
+        productId: { type: Schema.Types.ObjectId, ref: 'Product' },
+        productName: String,
+        quantity: Number,
+        unit: String,
+        unitPricePaise: Number,
+        lineTotalPaise: Number,
+      },
+    ],
+    deliveryChargePaise: { type: Number, default: 0 },
+    totalPaise: { type: Number, required: true },
+    paymentTerms: String,
+    status: {
+      type: String,
+      enum: ['draft', 'sent', 'accepted', 'converted_to_order', 'cancelled'],
+      default: 'draft',
+    },
+  },
+  { timestamps: true }
+);
+
+export const PurchaseOrder = mongoose.model<IPurchaseOrder>('PurchaseOrder', purchaseOrderSchema);
+
+export interface IDelivery extends Document {
+  deliveryRef: string;
+  orderId: Types.ObjectId;
+  orderType: 'b2c' | 'b2b';
+  sellerId: Types.ObjectId;
+  buyerId: Types.ObjectId;
+  deliveryPartnerId?: Types.ObjectId;
+  status: 'unassigned' | 'assigned' | 'accepted' | 'picked_up' | 'in_transit' | 'delivered' | 'failed';
+  pickupAddress: string;
+  dropAddress: string;
+  pincode: string;
+  deliveryChargePaise: number;
+  partnerEarningPaise: number;
+  proofUrl?: string;
+  otpVerified?: boolean;
+  timeline: { status: string; timestamp: Date; note?: string }[];
+}
+
+const deliverySchema = new Schema<IDelivery>(
+  {
+    deliveryRef: { type: String, required: true, unique: true },
+    orderId: { type: Schema.Types.ObjectId, ref: 'Order', required: true, unique: true },
+    orderType: { type: String, enum: ['b2c', 'b2b'], required: true },
+    sellerId: { type: Schema.Types.ObjectId, required: true },
+    buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    deliveryPartnerId: { type: Schema.Types.ObjectId, ref: 'DeliveryPartner', index: true },
+    status: {
+      type: String,
+      enum: ['unassigned', 'assigned', 'accepted', 'picked_up', 'in_transit', 'delivered', 'failed'],
+      default: 'unassigned',
+      index: true,
+    },
+    pickupAddress: String,
+    dropAddress: String,
+    pincode: { type: String, index: true },
+    deliveryChargePaise: { type: Number, default: 0 },
+    partnerEarningPaise: { type: Number, default: 2500 },
+    proofUrl: String,
+    otpVerified: { type: Boolean, default: false },
+    timeline: [{ status: String, timestamp: { type: Date, default: Date.now }, note: String }],
+  },
+  { timestamps: true }
+);
+
+export const Delivery = mongoose.model<IDelivery>('Delivery', deliverySchema);
+
+export interface IPosBill extends Document {
+  billNumber: string;
+  shopId: Types.ObjectId;
+  cashierId: Types.ObjectId;
+  customerId?: Types.ObjectId;
+  customerName?: string;
+  customerMobile?: string;
+  items: {
+    productId: Types.ObjectId;
+    name: string;
+    barcode?: string;
+    quantity: number;
+    unitPricePaise: number;
+    gstBps: number;
+    taxPaise: number;
+    lineTotalPaise: number;
+  }[];
+  subtotalPaise: number;
+  discountPaise: number;
+  taxPaise: number;
+  totalPaise: number;
+  paymentMode: 'cash' | 'upi' | 'online' | 'shopkeeper_credit';
+  syncStatus: 'synced' | 'offline_queued';
+  clientGeneratedId?: string;
+}
+
+const posBillSchema = new Schema<IPosBill>(
+  {
+    billNumber: { type: String, required: true, unique: true },
+    shopId: { type: Schema.Types.ObjectId, ref: 'Shop', required: true, index: true },
+    cashierId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    customerId: { type: Schema.Types.ObjectId, ref: 'User' },
+    customerName: String,
+    customerMobile: String,
+    items: [
+      {
+        productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
+        name: String,
+        barcode: String,
+        quantity: Number,
+        unitPricePaise: Number,
+        gstBps: Number,
+        taxPaise: Number,
+        lineTotalPaise: Number,
+      },
+    ],
+    subtotalPaise: { type: Number, required: true },
+    discountPaise: { type: Number, default: 0 },
+    taxPaise: { type: Number, default: 0 },
+    totalPaise: { type: Number, required: true },
+    paymentMode: { type: String, enum: ['cash', 'upi', 'online', 'shopkeeper_credit'], required: true },
+    syncStatus: { type: String, enum: ['synced', 'offline_queued'], default: 'synced' },
+    clientGeneratedId: { type: String, sparse: true, unique: true },
+  },
+  { timestamps: true }
+);
+
+export const PosBill = mongoose.model<IPosBill>('PosBill', posBillSchema);

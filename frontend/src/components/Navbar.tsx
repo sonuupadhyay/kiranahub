@@ -1,0 +1,426 @@
+import React, { useState, useEffect } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  ChevronDown,
+  MapPin,
+  Search,
+  ShoppingCart,
+  Store,
+  Building2,
+  User as UserIcon,
+  LogOut,
+  LayoutDashboard,
+  Navigation,
+  X,
+} from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { useAppStore, RoleName } from '../store/useAppStore';
+import { api } from '../services/api';
+import { formatINR } from '../utils/format';
+
+const ROLE_DASHBOARD_MAP: Record<RoleName, { label: string; path: string }> = {
+  customer: { label: 'Customer Dashboard', path: '/dashboard/customer' },
+  business_buyer: { label: 'Business Buyer Dashboard', path: '/dashboard/business' },
+  retail_shopkeeper: { label: 'Shopkeeper + POS + Khata', path: '/dashboard/shopkeeper' },
+  wholesaler: { label: 'Wholesaler Dashboard', path: '/dashboard/wholesaler' },
+  delivery_partner: { label: 'Delivery Partner Portal', path: '/dashboard/delivery' },
+  super_admin: { label: 'Super Admin Control', path: '/dashboard/admin' },
+};
+
+export function Navbar() {
+  const navigate = useNavigate();
+  const {
+    user,
+    shoppingMode,
+    setShoppingMode,
+    pincode,
+    areaName,
+    setLocation,
+    recentSearches,
+    addRecentSearch,
+    setCartDrawerOpen,
+    setActiveRole,
+    logout,
+  } = useAppStore();
+
+  const [searchText, setSearchText] = useState('');
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [showLocationModal, setShowLocationModal] = useState(false);
+  const [pincodeInput, setPincodeInput] = useState(pincode);
+  const [locationMsg, setLocationMsg] = useState('');
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
+
+  const { data: pincodesData } = useQuery({
+    queryKey: ['pincodes'],
+    queryFn: async () => (await api.get('/pincodes')).data.data,
+  });
+
+  const { data: cartData } = useQuery({
+    queryKey: ['cart', shoppingMode, Boolean(user)],
+    queryFn: async () => (await api.get(`/carts?mode=${shoppingMode}`)).data.data,
+    enabled: Boolean(user),
+  });
+
+  const { data: suggestions } = useQuery({
+    queryKey: ['autocomplete', searchText, shoppingMode],
+    queryFn: async () =>
+      (await api.get(`/products/autocomplete?q=${encodeURIComponent(searchText)}&mode=${shoppingMode}`)).data.data,
+    enabled: searchText.trim().length >= 2,
+  });
+
+  const cartCount = (cartData?.items || []).reduce((sum: number, i: { quantity: number }) => sum + i.quantity, 0);
+  const cartTotalPaise = cartData?.subtotalPaise || 0;
+
+  useEffect(() => {
+    setPincodeInput(pincode);
+  }, [pincode]);
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!searchText.trim()) return;
+    addRecentSearch(searchText);
+    setShowSuggestions(false);
+    navigate(
+      shoppingMode === 'b2b'
+        ? `/b2b?search=${encodeURIComponent(searchText)}`
+        : `/marketplace?search=${encodeURIComponent(searchText)}`
+    );
+  };
+
+  const handleCheckPincode = async () => {
+    setLocationMsg('');
+    try {
+      const res = await api.get(`/pincodes/check?pincode=${pincodeInput.trim()}`);
+      const d = res.data.data;
+      if (d.isServiceable) {
+        setLocation(d.pincode, `${d.area.areaName}, ${d.area.city}`);
+        setShowLocationModal(false);
+      } else {
+        setLocationMsg(`Sorry, pincode ${pincodeInput} currently has ${d.shopCount} active shops.`);
+      }
+    } catch {
+      setLocationMsg('Please enter a valid 6-digit Bhopal pincode (e.g. 462001).');
+    }
+  };
+
+  const handleUseGPS = () => {
+    if (!navigator.geolocation) {
+      setLocation('462001', 'MP Nagar & New Market, Bhopal');
+      setShowLocationModal(false);
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      () => {
+        setLocation('462001', 'MP Nagar (GPS Detected), Bhopal');
+        setShowLocationModal(false);
+      },
+      () => {
+        setLocationMsg('GPS permission denied — select a Bhopal pincode below.');
+      }
+    );
+  };
+
+  const handleSwitchRole = async (role: RoleName) => {
+    try {
+      const res = await api.post('/auth/switch-role', { role });
+      setActiveRole(role, res.data.data.accessToken);
+      setShowProfileMenu(false);
+      navigate(ROLE_DASHBOARD_MAP[role].path);
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      alert(msg || 'Role requires Super Admin approval before switching.');
+    }
+  };
+
+  return (
+    <>
+      {/* Top Announcement Bar */}
+      <div className="bg-gradient-to-r from-[#F8CB46] via-yellow-300 to-[#F8CB46] text-slate-950 text-xs py-1.5 px-4 text-center font-semibold border-b border-yellow-500/30">
+        <span className="inline-flex flex-wrap items-center justify-center gap-2">
+          <span className="bg-blue-800 text-white font-extrabold px-2.5 py-0.5 rounded-full text-[10px] tracking-wide uppercase">
+            Retail • Wholesale • Credit
+          </span>
+          <span>
+            Live in <strong>Bhopal, MP</strong> • Free delivery on local store orders ₹499+ • Code{' '}
+            <strong className="underline decoration-blue-700">BHOPAL50</strong>
+          </span>
+        </span>
+      </div>
+
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          {/* Logo + Location */}
+          <div className="flex items-center gap-3.5">
+            <Link to="/" className="flex items-center shrink-0 group" aria-label="RashanHub Home">
+              <img
+                src="/images/rashanhub-logo.png?v=3d"
+                alt="RashanHub"
+                className="h-16 sm:h-[70px] w-auto object-contain drop-shadow-[0_6px_12px_rgba(15,23,42,0.18)] group-hover:scale-[1.04] group-hover:-translate-y-0.5 transition-all duration-300"
+              />
+            </Link>
+
+            <div className="hidden md:block h-7 w-px bg-slate-200" />
+
+            <button
+              type="button"
+              onClick={() => setShowLocationModal(true)}
+              className="hidden md:flex items-center gap-2 text-left px-3 py-1.5 rounded-xl bg-blue-50/70 hover:bg-yellow-50 border border-blue-100 hover:border-yellow-400/70 transition-all"
+            >
+              <MapPin className="w-4 h-4 text-blue-600 shrink-0" />
+              <div>
+                <div className="text-[11px] font-extrabold text-slate-900 flex items-center gap-1">
+                  Delivery in 18 mins <ChevronDown className="w-3 h-3 text-slate-500" />
+                </div>
+                <div className="text-[11px] font-medium text-slate-600 truncate max-w-[175px]">
+                  {pincode} • {areaName}
+                </div>
+              </div>
+            </button>
+          </div>
+
+          {/* Search Bar */}
+          <div className="relative flex-1 min-w-[220px] max-w-lg order-3 lg:order-2 w-full lg:w-auto">
+            <form onSubmit={handleSearchSubmit} className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchText}
+                onFocus={() => setShowSuggestions(true)}
+                onBlur={() => setTimeout(() => setShowSuggestions(false), 180)}
+                onChange={(e) => setSearchText(e.target.value)}
+                placeholder={
+                  shoppingMode === 'b2b'
+                    ? 'Search bulk atta, 15L oil, dal...'
+                    : 'Search atta, rice, milk, dal...'
+                }
+                className="w-full pl-10 pr-9 py-2.5 bg-surface border border-slate-200/90 rounded-xl text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition-all shadow-inner"
+              />
+              {searchText && (
+                <button
+                  type="button"
+                  onClick={() => setSearchText('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </form>
+
+            {showSuggestions && (
+              <div className="absolute left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-xl z-50 p-3">
+                {suggestions && suggestions.length > 0 ? (
+                  <div>
+                    <p className="text-[11px] font-bold text-slate-400 uppercase px-2 mb-1.5">Suggestions</p>
+                    {suggestions.map((s: { _id: string; name: string; brand: string; packSize: string; sellingPricePaise: number }) => (
+                      <Link
+                        key={s._id}
+                        to={`/product/${s._id}`}
+                        className="flex items-center justify-between px-2.5 py-2 rounded-xl hover:bg-surface text-sm"
+                      >
+                        <div>
+                          <span className="font-semibold text-slate-800">{s.name}</span>
+                          <span className="text-xs text-slate-500 ml-2">({s.packSize})</span>
+                        </div>
+                        <span className="font-bold text-blue-600 text-xs">{formatINR(s.sellingPricePaise)}</span>
+                      </Link>
+                    ))}
+                  </div>
+                ) : (
+                  <div>
+                    <p className="text-[11px] font-bold text-slate-400 uppercase px-2 mb-1.5">Recent Searches</p>
+                    <div className="flex flex-wrap gap-1.5 px-1">
+                      {recentSearches.map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onMouseDown={() => {
+                            setSearchText(r);
+                            navigate(`/marketplace?search=${encodeURIComponent(r)}`);
+                          }}
+                          className="text-xs px-2.5 py-1 rounded-full bg-surface hover:bg-blue-50 text-slate-700 font-medium border border-slate-200"
+                        >
+                          {r}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Mode Toggle + Auth + Cart */}
+          <div className="flex items-center gap-2.5 order-2 lg:order-3">
+            <div className="hidden sm:flex bg-surface p-1 rounded-xl border border-slate-200">
+              <button
+                type="button"
+                onClick={() => {
+                  setShoppingMode('b2c');
+                  navigate('/marketplace');
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  shoppingMode === 'b2c' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Store className="w-3.5 h-3.5" /> Home (B2C)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShoppingMode('b2b');
+                  navigate('/b2b');
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  shoppingMode === 'b2b' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Building2 className="w-3.5 h-3.5" /> Business (B2B)
+              </button>
+            </div>
+
+            {user ? (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowProfileMenu((v) => !v)}
+                  className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 hover:bg-surface text-sm font-semibold"
+                >
+                  <UserIcon className="w-4 h-4 text-blue-600" />
+                  <span className="hidden sm:inline max-w-[110px] truncate">{user.fullName.split(' ')[0]}</span>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                </button>
+                {showProfileMenu && (
+                  <div className="absolute right-0 mt-2 w-64 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 z-50">
+                    <div className="px-3 py-2 border-b border-slate-100">
+                      <p className="text-sm font-bold text-slate-900">{user.fullName}</p>
+                      <p className="text-xs text-slate-500">+91 {user.mobile}</p>
+                    </div>
+                    <Link
+                      to={ROLE_DASHBOARD_MAP[user.activeRole]?.path || '/dashboard/customer'}
+                      onClick={() => setShowProfileMenu(false)}
+                      className="flex items-center gap-2 px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 rounded-xl mt-1"
+                    >
+                      <LayoutDashboard className="w-4 h-4" />
+                      Open {ROLE_DASHBOARD_MAP[user.activeRole]?.label}
+                    </Link>
+                    {user.roles.length > 1 && (
+                      <div className="mt-1 pt-1 border-t border-slate-100">
+                        <p className="px-3 py-1 text-[10px] font-bold uppercase text-slate-400">Switch Role</p>
+                        {user.roles.map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => handleSwitchRole(r)}
+                            className={`w-full text-left px-3 py-1.5 text-xs rounded-lg flex items-center justify-between ${
+                              user.activeRole === r ? 'bg-blue-50 text-blue-700 font-bold' : 'text-slate-700 hover:bg-surface'
+                            }`}
+                          >
+                            <span>{ROLE_DASHBOARD_MAP[r]?.label || r}</span>
+                            {user.activeRole === r && <span className="text-[10px]">ACTIVE</span>}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        logout();
+                        setShowProfileMenu(false);
+                        navigate('/');
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-sm font-semibold text-rose-600 hover:bg-rose-50 rounded-xl mt-1"
+                    >
+                      <LogOut className="w-4 h-4" /> Logout
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <Link
+                to="/login"
+                className="px-4 py-2 rounded-xl text-sm font-bold text-slate-800 hover:bg-surface border border-slate-200"
+              >
+                Login
+              </Link>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setCartDrawerOpen(true)}
+              className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-sm transition-colors"
+            >
+              <ShoppingCart className="w-4 h-4" />
+              {cartCount > 0 ? (
+                <div className="text-left leading-tight">
+                  <div className="text-[11px] font-extrabold">{cartCount} items</div>
+                  <div className="text-[10px] opacity-90">{formatINR(cartTotalPaise)}</div>
+                </div>
+              ) : (
+                <span className="hidden sm:inline">My Cart</span>
+              )}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Location Selector Modal */}
+      {showLocationModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-lg font-extrabold text-slate-900">Select Delivery Location</h3>
+              <button type="button" onClick={() => setShowLocationModal(false)} className="p-1 text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500 mb-3">
+              Enter your 6-digit Bhopal pincode to discover nearby kirana stores and wholesalers.
+            </p>
+            <div className="flex gap-2 mb-3">
+              <input
+                type="text"
+                maxLength={6}
+                value={pincodeInput}
+                onChange={(e) => setPincodeInput(e.target.value.replace(/\D/g, ''))}
+                placeholder="Enter Pincode (e.g. 462001)"
+                className="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm font-semibold"
+              />
+              <button
+                type="button"
+                onClick={handleCheckPincode}
+                className="px-4 py-2 bg-blue-600 text-white text-sm font-bold rounded-xl hover:bg-blue-700"
+              >
+                Check
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={handleUseGPS}
+              className="w-full flex items-center justify-center gap-2 py-2 px-3 mb-3 rounded-xl border border-blue-600 text-blue-700 text-xs font-bold hover:bg-blue-50"
+            >
+              <Navigation className="w-3.5 h-3.5" /> Detect Current GPS Location
+            </button>
+            {locationMsg && <p className="text-xs text-rose-600 mb-2">{locationMsg}</p>}
+            <p className="text-[11px] font-bold uppercase text-slate-400 mb-1.5">Bhopal Serviceable Areas</p>
+            <div className="space-y-1.5 max-h-48 overflow-y-auto">
+              {(pincodesData || []).map((a: { pincode: string; areaName: string; city: string }) => (
+                <button
+                  key={a.pincode}
+                  type="button"
+                  onClick={() => {
+                    setLocation(a.pincode, `${a.areaName}, ${a.city}`);
+                    setShowLocationModal(false);
+                  }}
+                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-surface border border-slate-100 flex items-center justify-between text-xs"
+                >
+                  <span className="font-semibold text-slate-800">{a.areaName}</span>
+                  <span className="font-bold text-blue-600">{a.pincode}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

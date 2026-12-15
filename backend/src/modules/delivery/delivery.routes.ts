@@ -1,0 +1,164 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { authenticate, AuthenticatedRequest, requireRole } from '../../middleware/auth.js';
+import { validate } from '../../middleware/security.js';
+import { DeliveryPartner } from '../../models/Business.js';
+import { Delivery, Order } from '../../models/Orders.js';
+import { UserRole } from '../../models/User.js';
+import { AppError, asyncHandler, ok } from '../../utils/errors.js';
+import { commitReservedStockAtomic } from '../orders/b2c.routes.js';
+import { notificationAdapter } from '../../integrations/adapters.js';
+
+const router = Router();
+
+router.post(
+  '/register',
+  authenticate,
+  validate(
+    z.object({
+      vehicleType: z.enum(['bike', 'scooter', 'mini_truck', 'tempo']).default('bike'),
+      vehicleNumber: z.string().min(4),
+      licenseNumber: z.string().min(5),
+      serviceablePincodes: z.array(z.string().regex(/^\d{6}$/)).min(1),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const partner = await DeliveryPartner.findOneAndUpdate(
+      { userId: req.user!._id },
+      { userId: req.user!._id, ...req.body, verificationStatus: 'pending' },
+      { upsert: true, new: true }
+    );
+    if (!req.user!.roles.includes('delivery_partner')) {
+      req.user!.roles.push('delivery_partner');
+      await req.user!.save();
+    }
+    await UserRole.findOneAndUpdate(
+      { userId: req.user!._id, role: 'delivery_partner' },
+      { userId: req.user!._id, role: 'delivery_partner', approvalStatus: 'pending' },
+      { upsert: true }
+    );
+    return ok(res, partner, 'Delivery partner registration submitted', 201);
+  })
+);
+
+router.use(authenticate, requireRole('delivery_partner'));
+
+router.get(
+  '/profile',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const partner = await DeliveryPartner.findOne({ userId: req.user!._id });
+    if (!partner) throw new AppError(404, 'Delivery partner profile not found', 'NOT_FOUND');
+    return ok(res, partner);
+  })
+);
+
+router.get(
+  '/available',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const partner = await DeliveryPartner.findOne({ userId: req.user!._id });
+    if (!partner) throw new AppError(404, 'Partner not found');
+    const jobs = await Delivery.find({
+      status: 'unassigned',
+      pincode: { $in: partner.serviceablePincodes },
+    })
+      .populate('orderId', 'orderNumber orderType totalPaise paymentMode')
+      .sort({ createdAt: -1 });
+    return ok(res, jobs);
+  })
+);
+
+router.get(
+  '/my-jobs',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const partner = await DeliveryPartner.findOne({ userId: req.user!._id });
+    if (!partner) throw new AppError(404, 'Partner not found');
+    const jobs = await Delivery.find({ deliveryPartnerId: partner._id })
+      .populate('orderId', 'orderNumber orderType totalPaise paymentMode status')
+      .sort({ createdAt: -1 });
+    return ok(res, jobs);
+  })
+);
+
+router.post(
+  '/:id/accept',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const partner = await DeliveryPartner.findOne({ userId: req.user!._id });
+    if (!partner) throw new AppError(404, 'Partner not found');
+
+    const job = await Delivery.findOneAndUpdate(
+      { _id: req.params.id, status: 'unassigned' },
+      {
+        deliveryPartnerId: partner._id,
+        status: 'accepted',
+        $push: { timeline: { status: 'accepted', timestamp: new Date(), note: 'Accepted by delivery partner' } },
+      },
+      { new: true }
+    );
+    if (!job) throw new AppError(409, 'Delivery already claimed or unavailable', 'ALREADY_ASSIGNED');
+    return ok(res, job, 'Delivery accepted');
+  })
+);
+
+router.patch(
+  '/:id/status',
+  validate(
+    z.object({
+      status: z.enum(['picked_up', 'in_transit', 'delivered', 'failed']),
+      proofUrl: z.string().optional(),
+      note: z.string().optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const partner = await DeliveryPartner.findOne({ userId: req.user!._id });
+    if (!partner) throw new AppError(404, 'Partner not found');
+    const job = await Delivery.findOne({ _id: req.params.id, deliveryPartnerId: partner._id });
+    if (!job) throw new AppError(404, 'Delivery job not found', 'NOT_FOUND');
+
+    job.status = req.body.status;
+    if (req.body.proofUrl) job.proofUrl = req.body.proofUrl;
+    job.timeline.push({ status: req.body.status, timestamp: new Date(), note: req.body.note });
+    await job.save();
+
+    const order = await Order.findById(job.orderId);
+    if (order) {
+      if (req.body.status === 'picked_up') order.status = 'dispatched';
+      if (req.body.status === 'in_transit') order.status = 'out_for_delivery';
+      if (req.body.status === 'delivered') {
+        if (order.status !== 'delivered') {
+          for (const item of order.items) {
+            await commitReservedStockAtomic({
+              sellerId: order.sellerId,
+              productId: item.productId,
+              qty: item.quantity,
+              actorId: req.user!._id,
+              referenceType: 'DeliveryCompleted',
+              referenceId: order.orderNumber,
+            });
+          }
+          partner.totalDeliveries += 1;
+          partner.totalEarningsPaise += job.partnerEarningPaise;
+          await partner.save();
+        }
+        order.status = 'delivered';
+        if (order.paymentMode === 'cash') order.paymentStatus = 'paid';
+      }
+      order.statusHistory.push({
+        status: order.status,
+        timestamp: new Date(),
+        updatedBy: req.user!._id,
+        note: req.body.note || `Delivery update: ${req.body.status}`,
+      });
+      await order.save();
+      await notificationAdapter.notify({
+        userId: order.buyerId,
+        event: 'DELIVERY_UPDATE',
+        title: `Order ${order.orderNumber} ${req.body.status.replace(/_/g, ' ')}`,
+        message: req.body.note || `Delivery status is now ${req.body.status}`,
+      });
+    }
+
+    return ok(res, job, 'Delivery status updated');
+  })
+);
+
+export default router;
