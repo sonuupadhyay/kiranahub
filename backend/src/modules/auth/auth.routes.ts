@@ -26,7 +26,7 @@ const REFRESH_COOKIE_NAME = 'refreshToken';
 function setRefreshCookie(res: Response, rawRefresh: string, rememberDevice = true) {
   res.cookie(REFRESH_COOKIE_NAME, rawRefresh, {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: env.NODE_ENV === 'production' ? 'none' : 'lax',
     secure: env.NODE_ENV === 'production',
     path: '/api/auth',
     ...(rememberDevice ? { maxAge: 30 * 86400 * 1000 } : {}),
@@ -499,7 +499,11 @@ router.post(
     if (refreshToken) {
       await Session.updateOne({ refreshTokenHash: sha256(refreshToken) }, { revokedAt: new Date() });
     }
-    res.clearCookie(REFRESH_COOKIE_NAME, { path: '/api/auth' });
+    res.clearCookie(REFRESH_COOKIE_NAME, {
+      path: '/api/auth',
+      sameSite: env.NODE_ENV === 'production' ? 'none' : 'lax',
+      secure: env.NODE_ENV === 'production',
+    });
     return ok(res, { loggedOut: true }, 'Logged out');
   })
 );
@@ -525,7 +529,11 @@ router.post(
   authenticate,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     await Session.updateMany({ userId: req.user!._id, revokedAt: { $exists: false } }, { revokedAt: new Date() });
-    res.clearCookie(REFRESH_COOKIE_NAME, { path: '/api/auth' });
+    res.clearCookie(REFRESH_COOKIE_NAME, {
+      path: '/api/auth',
+      sameSite: env.NODE_ENV === 'production' ? 'none' : 'lax',
+      secure: env.NODE_ENV === 'production',
+    });
     await recordAudit({
       actorId: req.user!._id,
       actorRole: req.user!.activeRole,
@@ -559,7 +567,11 @@ router.post(
     user.lockedUntil = undefined;
     await user.save();
     await Session.updateMany({ userId: user._id, revokedAt: { $exists: false } }, { revokedAt: new Date() });
-    res.clearCookie(REFRESH_COOKIE_NAME, { path: '/api/auth' });
+    res.clearCookie(REFRESH_COOKIE_NAME, {
+      path: '/api/auth',
+      sameSite: env.NODE_ENV === 'production' ? 'none' : 'lax',
+      secure: env.NODE_ENV === 'production',
+    });
     await recordAudit({
       actorId: user._id,
       actorRole: user.activeRole,

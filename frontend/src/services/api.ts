@@ -1,8 +1,11 @@
 import axios from 'axios';
 import { useAppStore } from '../store/useAppStore';
 
+export const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/+$/, '') || '/api';
+
 export const api = axios.create({
-  baseURL: '/api',
+  baseURL: API_BASE_URL,
   timeout: 15000,
   withCredentials: true,
 });
@@ -26,7 +29,11 @@ api.interceptors.response.use(
       try {
         if (!refreshPromise) {
           refreshPromise = axios
-            .post('/api/auth/refresh', { refreshToken: useAppStore.getState().refreshToken })
+            .post(
+              `${API_BASE_URL}/auth/refresh`,
+              { refreshToken: useAppStore.getState().refreshToken },
+              { withCredentials: true }
+            )
             .then((r) => {
               const { accessToken, refreshToken } = r.data.data;
               const user = useAppStore.getState().user;

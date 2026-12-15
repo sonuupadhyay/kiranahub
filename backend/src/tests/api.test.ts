@@ -478,3 +478,31 @@ describe('8. Enterprise Admin Dual Auth (Password + OTP), Mobile 8319955741, Coo
     expect(unlockedLogin.status).toBe(200);
   });
 });
+
+describe('9. Production Render Root Route, Health Checks, Favicon & CORS', () => {
+  it('serves operational root metadata, /health & /api/health readiness, /favicon.ico, and Render CORS headers without exposing secrets', async () => {
+    const rootRes = await request(app).get('/');
+    expect(rootRes.status).toBe(200);
+    expect(rootRes.body.application).toBe('RasahanHub');
+    expect(rootRes.body.status).toBe('operational');
+    expect(rootRes.body.healthEndpoint).toBe('/health');
+    expect(rootRes.body.documentationUrl).toBe('/api/docs');
+    expect(JSON.stringify(rootRes.body)).not.toContain('JWT_');
+
+    const [h1, h2] = await Promise.all([request(app).get('/health'), request(app).get('/api/health')]);
+    expect(h1.status).toBe(200);
+    expect(h2.status).toBe(200);
+    expect(h1.body.ready).toBe(true);
+    expect(h2.body.dependencies.database).toBe('connected');
+
+    const favRes = await request(app).get('/favicon.ico');
+    expect(favRes.status).toBe(200);
+    expect(favRes.headers['content-type']).toContain('icon');
+
+    const corsRes = await request(app)
+      .get('/api/categories')
+      .set('Origin', 'https://rashanhub-web.onrender.com');
+    expect(corsRes.status).toBe(200);
+    expect(corsRes.headers['access-control-allow-origin']).toBe('https://rashanhub-web.onrender.com');
+  });
+});

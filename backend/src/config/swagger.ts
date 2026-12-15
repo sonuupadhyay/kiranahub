@@ -6,14 +6,16 @@ export const openApiSpec = {
     description:
       'Production-oriented modular monolith REST API for RashanHub ("Retail. Wholesale. Credit."), Bhopal launch.',
   },
-  servers: [{ url: 'http://localhost:5000', description: 'Local Development Server' }],
+  servers: [{ url: '/', description: 'Active API Origin' }],
   components: {
     securitySchemes: {
       bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
     },
   },
   paths: {
+    '/': { get: { summary: 'API service status & metadata', responses: { '200': { description: 'Operational' } } } },
     '/health': { get: { summary: 'Health & MongoDB readiness check', responses: { '200': { description: 'OK' } } } },
+    '/api/health': { get: { summary: 'API Health & dependency readiness check', responses: { '200': { description: 'OK' } } } },
     '/api/auth/otp/request': { post: { summary: 'Request mobile OTP', responses: { '200': { description: 'OTP sent' } } } },
     '/api/auth/register': { post: { summary: 'Register multi-role user', responses: { '201': { description: 'Registered' } } } },
     '/api/auth/login': { post: { summary: 'Login with password or OTP', responses: { '200': { description: 'Authenticated' } } } },

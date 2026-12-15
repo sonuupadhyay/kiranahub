@@ -1,4 +1,7 @@
-import express from 'express';
+import express, { Request, Response } from 'express';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import cors from 'cors';
 import helmet from 'helmet';
 import compression from 'compression';
@@ -42,7 +45,12 @@ export function createApp() {
   app.use(
     cors({
       origin: (origin, callback) => {
-        if (!origin || env.corsOriginsList.includes(origin) || env.NODE_ENV === 'development') {
+        if (
+          !origin ||
+          env.corsOriginsList.includes(origin) ||
+          env.NODE_ENV === 'development' ||
+          /^https:\/\/[a-z0-9-]+\.onrender\.com$/i.test(origin)
+        ) {
           return callback(null, true);
         }
         return callback(new Error('CORS policy denied origin'));
@@ -60,16 +68,71 @@ export function createApp() {
     app.use(pinoHttp({ logger }));
   }
 
-  app.get('/health', (_req, res) => {
+  const appDir = path.dirname(fileURLToPath(import.meta.url));
+  const faviconPath = path.resolve(appDir, '../public/favicon.ico');
+
+  app.get('/', (_req, res) => {
+    res.status(200).json({
+      success: true,
+      application: 'RasahanHub',
+      displayName: 'RashanHub — Enterprise B2B + B2C Grocery & Digital Credit API',
+      status: 'operational',
+      environment: env.NODE_ENV,
+      apiVersion: '1.0.0',
+      healthEndpoint: '/health',
+      apiHealthEndpoint: '/api/health',
+      documentationUrl: '/api/docs',
+      openApiSpecUrl: '/api/openapi.json',
+    });
+  });
+
+  app.get('/favicon.ico', (_req, res) => {
+    if (fs.existsSync(faviconPath)) {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.type('image/x-icon');
+      return res.sendFile(faviconPath);
+    }
+    return res.status(204).end();
+  });
+
+  const handleHealthCheck = async (_req: Request, res: Response) => {
     const mongoReady = mongoose.connection.readyState === 1;
-    res.status(mongoReady ? 200 : 503).json({
-      status: mongoReady ? 'healthy' : 'degraded',
+    let dbPingOk = false;
+    if (mongoReady && mongoose.connection.db) {
+      try {
+        await mongoose.connection.db.admin().ping();
+        dbPingOk = true;
+      } catch {
+        dbPingOk = false;
+      }
+    }
+
+    const authConfigured = Boolean(env.JWT_ACCESS_SECRET && env.JWT_REFRESH_SECRET);
+    const ready = mongoReady && dbPingOk && authConfigured;
+
+    res.status(ready ? 200 : 503).json({
+      success: ready,
+      status: ready ? 'healthy' : 'degraded',
+      ready,
       service: 'rashanhub-api',
+      application: 'RasahanHub',
+      environment: env.NODE_ENV,
+      apiVersion: '1.0.0',
       uptimeSeconds: Math.round(process.uptime()),
+      dependencies: {
+        database: mongoReady && dbPingOk ? 'connected' : 'unavailable',
+        auth: authConfigured ? 'ready' : 'misconfigured',
+        cloudinary: Boolean((env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY) || env.CLOUDINARY_URL)
+          ? 'configured'
+          : 'sandbox_fallback',
+      },
       mongoState: mongoose.connection.readyState,
       timestamp: new Date().toISOString(),
     });
-  });
+  };
+
+  app.get('/health', handleHealthCheck);
+  app.get('/api/health', handleHealthCheck);
 
   app.get('/metrics', (_req, res) => {
     const mem = process.memoryUsage();

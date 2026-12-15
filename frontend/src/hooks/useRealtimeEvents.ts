@@ -53,8 +53,15 @@ export function useRealtimeEvents() {
 
     const connect = () => {
       if (closedByUser) return;
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const url = `${proto}//${window.location.host}/ws?token=${encodeURIComponent(accessToken)}`;
+      const apiBase = import.meta.env.VITE_API_BASE_URL?.trim();
+      let wsBase: string;
+      if (apiBase && /^https?:\/\//i.test(apiBase)) {
+        wsBase = apiBase.replace(/\/api\/?$/i, '').replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+      } else {
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        wsBase = `${proto}//${window.location.host}`;
+      }
+      const url = `${wsBase}/ws?token=${encodeURIComponent(accessToken)}`;
       ws = new WebSocket(url);
 
       ws.onopen = () => {
