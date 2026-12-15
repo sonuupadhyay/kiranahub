@@ -1,8 +1,9 @@
 # VERCEL_DEPLOYMENT.md — RashanHub Customer Website Production Guide
 
 ## 1. Root Cause of Production `404: NOT_FOUND`
-- **Repository Structure:** `sonuupadhyay/kiranahub` is a monorepo (`backend/` + `frontend/`). The React/Vite customer app lives in **`frontend/`** (`frontend/index.html`, `frontend/package.json`, `frontend/vite.config.ts`).
-- **Missing Vercel Root & SPA Rewrite:** Previously there was no `vercel.json` either at the repository root (`.`) or inside `frontend/`, causing Vercel to either serve an empty build output when Root Directory was `.` or return `404` on React Router client-side routes and missing `/favicon.ico` / `site.webmanifest`.
+- **Misconfigured Vercel Root Directory & Framework:** The Vercel project `kiranahub-customer` (`prj_qA7ZkwA1YqDKSIohtwVlzmAUqogF`) had its **Root Directory** set to `frontend/src/pages/customer` (which only contains React page files and no `package.json`, `index.html`, or Vite config) and **Framework Preset** set to `null`. Vercel built an empty output directory (`Skipping cache upload because no files were prepared`) on `dpl_6xgwXQXmYiPGFLMEbkgcNRSbPYCy` and later failed on commit `3365652` looking for `/frontend/src/pages/customer/frontend/package.json`.
+- **Correct Monorepo Target:** `sonuupadhyay/kiranahub` contains `backend/` and `frontend/`. The Vite/React customer application lives in **`frontend/`** (`frontend/index.html`, `frontend/package.json`, `frontend/vite.config.ts`).
+- **Resolved Configuration:** Updated `kiranahub-customer` on Vercel to `rootDirectory: "frontend"`, `framework: "vite"`, `installCommand: "npm install"`, `buildCommand: "npm run build"`, `outputDirectory: "dist"`, and set `VITE_API_BASE_URL=https://kiranahub.onrender.com/api`. Production deployment `dpl_5B2bVUpx249N4qGVSLJ9vjS1NGE4` built `dist/` cleanly and is aliased to `https://kiranahub-customer.vercel.app`.
 
 ## 2. Recommended Vercel Project Settings (`kiranahub-customer`)
 - **Git Repository:** `https://github.com/sonuupadhyay/kiranahub` (Branch: `main`)
