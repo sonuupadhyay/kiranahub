@@ -1,8 +1,11 @@
 import axios from 'axios';
 import { useAppStore } from '../store/useAppStore';
 
+const PROD_FALLBACK_API = 'https://kiranahub.onrender.com/api';
+
 export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/+$/, '') || '/api';
+  import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/+$/, '') ||
+  (import.meta.env.DEV ? '/api' : PROD_FALLBACK_API);
 
 export const api = axios.create({
   baseURL: API_BASE_URL,

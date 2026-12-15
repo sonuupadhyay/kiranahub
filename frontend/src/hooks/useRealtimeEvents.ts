@@ -53,7 +53,9 @@ export function useRealtimeEvents() {
 
     const connect = () => {
       if (closedByUser) return;
-      const apiBase = import.meta.env.VITE_API_BASE_URL?.trim();
+      const apiBase =
+        import.meta.env.VITE_API_BASE_URL?.trim() ||
+        (import.meta.env.DEV ? '' : 'https://kiranahub.onrender.com/api');
       let wsBase: string;
       if (apiBase && /^https?:\/\//i.test(apiBase)) {
         wsBase = apiBase.replace(/\/api\/?$/i, '').replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');

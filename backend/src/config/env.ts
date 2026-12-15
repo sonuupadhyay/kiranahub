@@ -18,7 +18,9 @@ const envSchema = z.object({
   JWT_REFRESH_TTL_DAYS: z.coerce.number().int().positive().default(7),
   CORS_ORIGINS: z
     .string()
-    .default('http://localhost:5173,http://127.0.0.1:5173,http://localhost:5175,http://127.0.0.1:5175'),
+    .default(
+      'http://localhost:5173,http://127.0.0.1:5173,http://localhost:5175,http://127.0.0.1:5175,https://kiranahub-customer.vercel.app'
+    ),
   SUPER_ADMIN_MOBILE: z.string().regex(/^[6-9]\d{9}$/).default('8319955741'),
   OTP_MODE: z.enum(['mock', 'live']).default('mock'),
   PAYMENT_MODE: z.enum(['sandbox', 'live']).default('sandbox'),

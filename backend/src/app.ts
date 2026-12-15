@@ -50,7 +50,8 @@ export function createApp() {
           !origin ||
           env.corsOriginsList.includes(origin) ||
           env.NODE_ENV === 'development' ||
-          /^https:\/\/[a-z0-9-]+\.onrender\.com$/i.test(origin)
+          /^https:\/\/[a-z0-9-]+\.onrender\.com$/i.test(origin) ||
+          /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin)
         ) {
           return callback(null, true);
         }

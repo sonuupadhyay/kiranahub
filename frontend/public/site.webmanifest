@@ -1,0 +1,21 @@
+{
+  "name": "RashanHub — Retail. Wholesale. Credit.",
+  "short_name": "RashanHub",
+  "description": "Your Local Business Marketplace — Retail grocery, B2B wholesale & Digital Khata",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1d4ed8",
+  "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "16x16 32x32 48x48",
+      "type": "image/x-icon"
+    },
+    {
+      "src": "/images/rashanhub-logo.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
