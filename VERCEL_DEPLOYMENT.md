@@ -7,7 +7,7 @@
 
 ## 2. Recommended Vercel Project Settings (`kiranahub-customer`)
 - **Git Repository:** `https://github.com/sonuupadhyay/kiranahub` (Branch: `main`)
-- **Root Directory:** `frontend` *(Note: a root `vercel.json` is also included so deployments succeed even if Root Directory remains `.`)*
+- **Root Directory:** `frontend` *(Required — all `vercel.json`, `package.json`, `index.html`, and Vite source files live under `frontend/`. Root `vercel.json` with nested `npm --prefix frontend` was removed so subfolder root overrides never trigger `ENOENT`)*
 - **Framework Preset:** `Vite`
 - **Install Command:** `npm install`
 - **Build Command:** `npm run build` (`tsc -b && vite build`)
