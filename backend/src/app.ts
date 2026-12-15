@@ -25,6 +25,7 @@ import deliveryRoutes from './modules/delivery/delivery.routes.js';
 import adminRoutes from './modules/admin/admin.routes.js';
 import analyticsRoutes from './modules/analytics/analytics.routes.js';
 import uploadRoutes from './modules/uploads/uploads.routes.js';
+import { FAVICON_ICO_BUFFER } from './assets/faviconData.js';
 
 export function createApp() {
   const app = express();
@@ -87,12 +88,12 @@ export function createApp() {
   });
 
   app.get('/favicon.ico', (_req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.type('image/x-icon');
     if (fs.existsSync(faviconPath)) {
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.type('image/x-icon');
       return res.sendFile(faviconPath);
     }
-    return res.status(204).end();
+    return res.status(200).send(FAVICON_ICO_BUFFER);
   });
 
   const handleHealthCheck = async (_req: Request, res: Response) => {
