@@ -22,7 +22,29 @@ import { AdminLoginPage } from './pages/admin/AdminLoginPage';
 import { useAppStore } from './store/useAppStore';
 import { useRealtimeEvents } from './hooks/useRealtimeEvents';
 
-const IS_ADMIN_PORTAL = import.meta.env.VITE_PORTAL_MODE === 'admin';
+const ADMIN_HOSTNAME = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+const IS_ADMIN_HOST =
+  ADMIN_HOSTNAME === 'kiranahub-admin-seven.vercel.app' ||
+  ADMIN_HOSTNAME.startsWith('kiranahub-admin') ||
+  ADMIN_HOSTNAME === 'rashanhub-admin.onrender.com';
+const IS_ADMIN_PORTAL = import.meta.env.VITE_PORTAL_MODE === 'admin' || IS_ADMIN_HOST;
+
+function isAuthorizedAdminUser(user: ReturnType<typeof useAppStore.getState>['user']): boolean {
+  if (!user) return false;
+  return Boolean(
+    user.roles?.includes('super_admin') ||
+      user.roles?.includes('admin') ||
+      user.activeRole === 'super_admin' ||
+      user.activeRole === 'admin' ||
+      user.adminStaffRole ||
+      (user.adminPermissions && user.adminPermissions.length > 0)
+  );
+}
+
+function AdminPortalRootRedirect() {
+  const user = useAppStore((s) => s.user);
+  return <Navigate to={isAuthorizedAdminUser(user) ? '/admin' : '/admin/login'} replace />;
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -42,14 +64,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 function AdminProtectedRoute({ children }: { children: React.ReactNode }) {
   const user = useAppStore((s) => s.user);
   if (!user) return <Navigate to="/admin/login" replace />;
-  const allowed =
-    user.roles?.includes('super_admin') ||
-    user.roles?.includes('admin') ||
-    user.activeRole === 'super_admin' ||
-    user.activeRole === 'admin' ||
-    Boolean(user.adminStaffRole) ||
-    Boolean(user.adminPermissions && user.adminPermissions.length > 0);
-  if (!allowed) {
+  if (!isAuthorizedAdminUser(user)) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-slate-900">
         <div className="max-w-md w-full bg-white border border-slate-200 shadow-xl rounded-2xl p-6 text-center space-y-3">
@@ -113,7 +128,7 @@ export function App() {
             path="*"
             element={
               IS_ADMIN_PORTAL ? (
-                <Navigate to="/admin" replace />
+                <AdminPortalRootRedirect />
               ) : (
                 <PublicLayout>
                   <Routes>

@@ -11,9 +11,9 @@
     - Router Entry: `frontend/src/main.tsx` -> `frontend/src/App.tsx`
     - Admin Routes: `/admin/login`, `/admin/*`, `/dashboard/admin`
     - Admin Pages & Layout: `frontend/src/layouts/AdminLayout.tsx` (all 37 modules), `frontend/src/pages/admin/AdminLoginPage.tsx`, `AdminDashboard.tsx`, `AdminOverview.tsx`, `AdminEntitiesAndOrders.tsx`, `AdminFinanceCredit.tsx`, `AdminRevenueGovernance.tsx`, `AdminShared.tsx`, `frontend/src/components/charts3d/Chart3D.tsx`.
-    - Standalone Portal Mode: Setting `VITE_PORTAL_MODE=admin` (via `frontend/.env.admin` or `npm run build:admin` / Vercel environment variable) makes `App.tsx` redirect `/` directly to `/admin` (which redirects unauthenticated users to `/admin/login`) without exposing public shopping pages.
+    - Standalone Portal Mode: Setting `VITE_PORTAL_MODE=admin` (via `frontend/.env.admin` / `npm run build:admin` / Vercel env var) **or** serving from the Admin host (`kiranahub-admin-seven.vercel.app`, `kiranahub-admin*`, `rashanhub-admin.onrender.com`) makes `App.tsx` redirect `/` directly to `/admin/login` (or `/admin` when already signed in as an authorized Admin) without exposing public shopping pages — even when built with `npm run build`.
 - **Exact Cause of Vercel `ENOENT` Build Failure (`dpl_eqRssfnLJgbXqQyqUbDHJCqXUk1A`):**
-  - The Vercel Admin project (`kiranahub-admin`, `prj_Io3REvFVBvdV0W4zn8bRbjnLnO1v`) had **Root Directory** set to `frontend/src/pages/admin` (a source subfolder containing `.tsx` files and no `package.json`), while the root `vercel.json` supplied `"installCommand": "npm --prefix frontend install"`.
+  - The Vercel Admin project (`kiranahub-admin`, `prj_Io3REvFVBvdV0W4zn8bRbjnLnO1v` / recreated `prj_VbON6sssitoi9XAmO7GBiibfa1y8`) had **Root Directory** set to `frontend/src/pages/admin` (a source subfolder containing `.tsx` files and no `package.json`), while the root `vercel.json` supplied `"installCommand": "npm --prefix frontend install"`.
   - Executing `npm --prefix frontend install` from `frontend/src/pages/admin` caused npm to look for `/vercel/build/frontend/src/pages/admin/frontend/package.json` -> `ENOENT`.
 - **Repository Fixes Applied:**
   - Removed root `/vercel.json` with nested `npm --prefix frontend` commands so only `frontend/vercel.json` configures Vercel builds.
@@ -26,7 +26,7 @@ Configure the **existing** `kiranahub-admin` project on Vercel (do not point Roo
 - **Root Directory:** `frontend`
 - **Framework Preset:** `Vite`
 - **Install Command:** `npm install` *(override disabled / empty, or `npm install` — never `npm --prefix frontend install`)*
-- **Build Command:** `npm run build:admin` *(or `npm run build` with `VITE_PORTAL_MODE=admin` env var set)*
+- **Build Command:** `npm run build` *(or `npm run build:admin`)*
 - **Output Directory:** `dist`
 
 ## 3. Required Environment Variables (`kiranahub-admin`)
@@ -51,4 +51,4 @@ npm --prefix frontend run build:admin
 npm --prefix frontend run build
 ```
 
-Both shared routes (`/admin/login`, `/admin/*`, `/dashboard/admin` on `https://kiranahub-customer.vercel.app`) and standalone Admin deployment (`https://kiranahub-admin.vercel.app` once `kiranahub-admin` Root Directory is updated to `frontend` and redeployed) use the same verified `frontend/` Vite build.
+Both shared routes (`/admin/login`, `/admin/*`, `/dashboard/admin` on `https://kiranahub-customer.vercel.app`) and standalone Admin deployment (`https://kiranahub-admin-seven.vercel.app` once `kiranahub-admin` Root Directory is set to `frontend` and redeployed) use the same verified `frontend/` Vite build.
