@@ -1,0 +1,301 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowLeft, Building2, Eye, EyeOff, KeyRound, ShieldCheck, Smartphone } from 'lucide-react';
+import { api, getApiError } from '../../services/api';
+import { useAppStore } from '../../store/useAppStore';
+import { Button, Card } from '../../components/ui/Primitives';
+
+export function B2BAuthPage() {
+  const navigate = useNavigate();
+  const { setAuth, setShoppingMode } = useAppStore();
+
+  const [mode, setMode] = useState<'password' | 'otp'>('password');
+  const [mobile, setMobile] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPwd, setShowPwd] = useState(false);
+
+  const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const [otpSessionId, setOtpSessionId] = useState('');
+  const [devOtpHint, setDevOtpHint] = useState('');
+  const [countdown, setCountdown] = useState(0);
+  const otpRefs = useRef<(HTMLInputElement | null)[]>([]);
+
+  const [err, setErr] = useState('');
+  const [info, setInfo] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (countdown <= 0) return;
+    const t = window.setInterval(() => setCountdown((c) => Math.max(0, c - 1)), 1000);
+    return () => window.clearInterval(t);
+  }, [countdown]);
+
+  const handleGateError = (error: unknown) => {
+    const errObj = error as {
+      response?: {
+        status?: number;
+        data?: {
+          code?: string;
+          message?: string;
+          details?: Record<string, unknown>;
+        };
+      };
+    };
+    const code = errObj?.response?.data?.code;
+    const details = errObj?.response?.data?.details;
+    if (code === 'B2B_ACCOUNT_NOT_APPROVED' && details) {
+      sessionStorage.setItem('rashanhub_b2b_pending', JSON.stringify(details));
+      navigate('/b2b/pending-approval');
+      return;
+    }
+    setErr(getApiError(error));
+  };
+
+  const handlePasswordLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr('');
+    if (!/^[6-9]\d{9}$/.test(mobile)) {
+      setErr('Enter a valid 10-digit registered mobile number');
+      return;
+    }
+    try {
+      setLoading(true);
+      const res = await api.post('/business-buyers/login', { mobile, password });
+      const { user, accessToken, refreshToken } = res.data.data;
+      setAuth({ user, accessToken, refreshToken });
+      setShoppingMode('b2b');
+      navigate('/b2b/dashboard');
+    } catch (error) {
+      handleGateError(error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSendOtp = async () => {
+    setErr('');
+    setInfo('');
+    if (!/^[6-9]\d{9}$/.test(mobile)) {
+      setErr('Enter a valid 10-digit registered business mobile number');
+      return;
+    }
+    try {
+      setLoading(true);
+      const res = await api.post('/business-buyers/send-otp', { mobile });
+      const d = res.data.data;
+      setOtpSessionId(d.otpSessionId || '');
+      setCountdown(d.cooldownSeconds || 60);
+      setInfo('6-digit OTP generated (valid 5 minutes).');
+      if (d.isDevTestMode && d.devOtp) {
+        setDevOtpHint(`DEV TEST OTP: ${d.devOtp}`);
+        setOtpDigits(String(d.devOtp).split('').slice(0, 6));
+      } else {
+        setDevOtpHint('');
+        otpRefs.current[0]?.focus();
+      }
+    } catch (error) {
+      setErr(getApiError(error));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setErr('');
+    const otpCode = otpDigits.join('');
+    if (otpCode.length !== 6) {
+      setErr('Enter all 6 OTP digits');
+      return;
+    }
+    try {
+      setLoading(true);
+      const res = await api.post('/business-buyers/verify-otp', { mobile, otpCode, otpSessionId });
+      const { user, accessToken, refreshToken } = res.data.data;
+      setAuth({ user, accessToken, refreshToken });
+      setShoppingMode('b2b');
+      navigate('/b2b/dashboard');
+    } catch (error) {
+      handleGateError(error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-[82vh] rh-hero-light-fade flex items-center justify-center p-4" data-rh-glow="hero">
+      <div className="w-full max-w-md space-y-4">
+        <Link to="/b2b" className="text-xs font-bold text-blue-700 hover:underline inline-flex items-center gap-1">
+          <ArrowLeft className="w-3.5 h-3.5" /> Back to B2B Wholesale Home
+        </Link>
+
+        <Card className="p-6 sm:p-7 space-y-5 shadow-xl border-slate-200/80">
+          <div className="text-center space-y-1.5">
+            <div className="w-12 h-12 rounded-2xl bg-blue-600 text-white flex items-center justify-center mx-auto shadow-md shadow-blue-600/20">
+              <Building2 className="w-6 h-6" />
+            </div>
+            <h1 className="text-xl font-black text-slate-900">Business Buyer Sign In</h1>
+            <p className="text-xs text-slate-500">
+              Access wholesale slab pricing, bulk cart checkout, RFQs & GST purchase orders
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('password');
+                setErr('');
+              }}
+              className={`py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                mode === 'password' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5" /> Phone + Password
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('otp');
+                setErr('');
+              }}
+              className={`py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                mode === 'otp' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5" /> Phone + OTP
+            </button>
+          </div>
+
+          {err && <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">{err}</div>}
+          {info && <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-800 text-xs font-semibold">{info}</div>}
+
+          {mode === 'password' ? (
+            <form onSubmit={handlePasswordLogin} className="space-y-3.5 text-xs">
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">Registered Business Mobile</label>
+                <input
+                  value={mobile}
+                  onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                  placeholder="e.g. 9828000001"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none"
+                  required
+                />
+              </div>
+              <div>
+                <div className="flex justify-between mb-1">
+                  <label className="font-bold text-slate-700">Password</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('otp');
+                      setInfo('Use Phone + OTP below to sign in securely or reset access.');
+                    }}
+                    className="text-blue-700 font-bold hover:underline"
+                  >
+                    Forgot Password? Use OTP
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showPwd ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter business account password"
+                    className="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPwd((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  >
+                    {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+              <Button type="submit" disabled={loading} className="w-full py-2.5">
+                {loading ? 'Signing in...' : 'Sign In to B2B Dashboard'}
+              </Button>
+            </form>
+          ) : (
+            <form onSubmit={handleVerifyOtp} className="space-y-4 text-xs">
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">Registered Business Mobile</label>
+                <div className="flex gap-2">
+                  <input
+                    value={mobile}
+                    onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                    placeholder="10-digit mobile number"
+                    className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none"
+                    required
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={loading || countdown > 0}
+                    onClick={handleSendOtp}
+                  >
+                    {countdown > 0 ? `${countdown}s` : otpSessionId ? 'Resend' : 'Send OTP'}
+                  </Button>
+                </div>
+              </div>
+
+              {devOtpHint && (
+                <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-bold text-center">
+                  {devOtpHint} (Auto-filled in Development Mode)
+                </div>
+              )}
+
+              <div>
+                <label className="font-bold text-slate-700 block mb-1.5">Enter 6-Digit OTP</label>
+                <div className="grid grid-cols-6 gap-2">
+                  {otpDigits.map((digit, idx) => (
+                    <input
+                      key={idx}
+                      ref={(el) => {
+                        otpRefs.current[idx] = el;
+                      }}
+                      value={digit}
+                      maxLength={1}
+                      inputMode="numeric"
+                      onChange={(e) => {
+                        const val = e.target.value.replace(/\D/g, '').slice(-1);
+                        const next = [...otpDigits];
+                        next[idx] = val;
+                        setOtpDigits(next);
+                        if (val && idx < 5) otpRefs.current[idx + 1]?.focus();
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Backspace' && !otpDigits[idx] && idx > 0) {
+                          otpRefs.current[idx - 1]?.focus();
+                        }
+                      }}
+                      className="h-11 text-center text-base font-black rounded-xl border border-slate-300 focus:ring-2 focus:ring-blue-500 outline-none"
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <Button type="submit" disabled={loading} className="w-full py-2.5">
+                {loading ? 'Verifying OTP...' : 'Verify OTP & Sign In'}
+              </Button>
+            </form>
+          )}
+
+          <div className="pt-3 border-t border-slate-100 flex flex-col gap-2 text-center text-xs">
+            <p className="text-slate-600">
+              New wholesale buyer?{' '}
+              <Link to="/b2b/register" className="text-blue-700 font-extrabold hover:underline">
+                Register Business Buyer →
+              </Link>
+            </p>
+            <p className="text-[11px] text-slate-400 inline-flex items-center justify-center gap-1">
+              <ShieldCheck className="w-3.5 h-3.5 text-blue-600" /> Admin KYC approval verified before bulk ordering
+            </p>
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+}

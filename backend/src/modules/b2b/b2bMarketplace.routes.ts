@@ -1,0 +1,1368 @@
+import { Router, NextFunction, Response } from 'express';
+import { Types } from 'mongoose';
+import { z } from 'zod';
+import { withTransactionOrFallback } from '../../config/db.js';
+import { authenticate, AuthenticatedRequest, optionalAuth, recordAudit, requireRole } from '../../middleware/auth.js';
+import { validate } from '../../middleware/security.js';
+import { B2BCategoryConfig, BusinessProfile, Shop, Wholesaler } from '../../models/Business.js';
+import { Category, ContractPrice, Inventory, Product, QuantityPriceSlab } from '../../models/Catalog.js';
+import {
+  FinancialLedgerEntry,
+  Payment,
+  SupplierCreditAccount,
+  SupplierCreditTransaction,
+} from '../../models/Finance.js';
+import { B2BReturn, Cart, Delivery, Order, PurchaseOrder } from '../../models/Orders.js';
+import { Address, User } from '../../models/User.js';
+import { releaseInventoryAtomic, reserveInventoryAtomic } from '../orders/b2c.routes.js';
+import { calculateOrderCommission } from '../../services/commissions.js';
+import { publishDomainEvent } from '../../services/events.js';
+import { notificationService } from '../../services/notifications.js';
+import { generateRef } from '../../utils/crypto.js';
+import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.js';
+import { calculateGstPaise } from '../../utils/money.js';
+
+const router = Router();
+
+/**
+ * Resolves exact wholesale pricing, active slab, and next savings slab for a product and quantity.
+ * Never trusts frontend prices.
+ */
+export async function resolveWholesalePricingDetail(params: {
+  product: {
+    _id: Types.ObjectId;
+    sellerId: Types.ObjectId;
+    wholesalePricePaise?: number;
+    bulkPricePaise?: number;
+    sellingPricePaise: number;
+    mrpPaise: number;
+    moq?: number;
+  };
+  buyerId?: Types.ObjectId | string;
+  quantity: number;
+}) {
+  const slabs = await QuantityPriceSlab.find({
+    productId: params.product._id,
+    isActive: true,
+  })
+    .sort({ minQty: 1 })
+    .lean();
+
+  let contractPricePaise: number | null = null;
+  if (params.buyerId) {
+    const now = new Date();
+    const contract = await ContractPrice.findOne({
+      wholesalerId: params.product.sellerId,
+      buyerId: params.buyerId,
+      productId: params.product._id,
+      isActive: true,
+      $or: [{ validUntil: { $exists: false } }, { validUntil: null }, { validUntil: { $gte: now } }],
+    }).lean();
+    if (contract) {
+      contractPricePaise = contract.contractPricePaise;
+    }
+  }
+
+  let currentSlab: { minQty: number; maxQty?: number; pricePaise: number } | null = null;
+  for (const s of slabs) {
+    if (params.quantity >= s.minQty && (!s.maxQty || params.quantity <= s.maxQty)) {
+      currentSlab = { minQty: s.minQty, maxQty: s.maxQty, pricePaise: s.pricePaise };
+      break;
+    }
+  }
+  if (!currentSlab && slabs.length > 0) {
+    const lowerOrEqual = slabs.filter((s) => params.quantity >= s.minQty);
+    if (lowerOrEqual.length > 0) {
+      const picked = lowerOrEqual[lowerOrEqual.length - 1];
+      currentSlab = { minQty: picked.minQty, maxQty: picked.maxQty, pricePaise: picked.pricePaise };
+    }
+  }
+
+  const nextSlabRaw = slabs.find((s) => s.minQty > params.quantity) || null;
+  const baseUnitPricePaise =
+    params.product.wholesalePricePaise ?? params.product.sellingPricePaise;
+
+  let unitPricePaise = baseUnitPricePaise;
+  let appliedPricingTier: 'contract' | 'slab' | 'bulk' | 'wholesale_base' = 'wholesale_base';
+
+  if (currentSlab) {
+    unitPricePaise = currentSlab.pricePaise;
+    appliedPricingTier = 'slab';
+  } else if (
+    params.product.bulkPricePaise &&
+    params.quantity >= Math.max(20, (params.product.moq || 1) * 3)
+  ) {
+    unitPricePaise = params.product.bulkPricePaise;
+    appliedPricingTier = 'bulk';
+  }
+
+  if (contractPricePaise !== null && contractPricePaise <= unitPricePaise) {
+    unitPricePaise = contractPricePaise;
+    appliedPricingTier = 'contract';
+  }
+
+  const nextSlab = nextSlabRaw
+    ? {
+        minQty: nextSlabRaw.minQty,
+        maxQty: nextSlabRaw.maxQty,
+        pricePaise: nextSlabRaw.pricePaise,
+        qtyNeeded: Math.max(0, nextSlabRaw.minQty - params.quantity),
+        savingsPerUnitPaise: Math.max(0, unitPricePaise - nextSlabRaw.pricePaise),
+      }
+    : null;
+
+  return {
+    unitPricePaise,
+    appliedPricingTier,
+    contractPricePaise,
+    baseUnitPricePaise,
+    mrpPaise: params.product.mrpPaise,
+    savingsVsMrpPaise: Math.max(0, params.product.mrpPaise - unitPricePaise),
+    slabs: slabs.map((s) => ({
+      minQty: s.minQty,
+      maxQty: s.maxQty,
+      pricePaise: s.pricePaise,
+    })),
+    currentSlab,
+    nextSlab,
+  };
+}
+
+/**
+ * Ensures pending, under-review, docs-required, rejected, or suspended Business Buyers
+ * are blocked from protected B2B purchasing / RFQ / cart checkout actions.
+ */
+async function guardApprovedBusinessBuyerIfApplicable(
+  req: AuthenticatedRequest,
+  _res: Response,
+  next: NextFunction
+) {
+  if (!req.user) {
+    return next(new AppError(401, 'Authentication required', 'UNAUTHORIZED'));
+  }
+  const profile = await BusinessProfile.findOne({ userId: req.user._id })
+    .select('verificationStatus businessBuyerCode rejectionReason suspensionReason requestedDocuments')
+    .lean();
+
+  if (profile && profile.verificationStatus !== 'approved') {
+    return next(
+      new AppError(
+        403,
+        `B2B purchasing is locked while your business verification status is "${profile.verificationStatus}".`,
+        'B2B_ACCOUNT_NOT_APPROVED',
+        {
+          verificationStatus: profile.verificationStatus,
+          businessBuyerCode: profile.businessBuyerCode,
+          rejectionReason: profile.rejectionReason,
+          suspensionReason: profile.suspensionReason,
+          requestedDocuments: profile.requestedDocuments,
+        }
+      )
+    );
+  }
+
+  if (!profile) {
+    const isRetailShopkeeper = req.user.roles.includes('retail_shopkeeper');
+    if (isRetailShopkeeper) {
+      const shop = await Shop.findOne({ ownerId: req.user._id }).select('approvalStatus').lean();
+      if (shop && shop.approvalStatus === 'approved') {
+        return next();
+      }
+    }
+    return next(
+      new AppError(
+        403,
+        'An Admin-approved Business Buyer or Retail Shopkeeper account is required for B2B wholesale purchasing.',
+        'B2B_APPROVAL_REQUIRED'
+      )
+    );
+  }
+  return next();
+}
+
+// Protect legacy B2B mutating buyer routes without duplicating business logic
+router.post(
+  ['/orders/checkout', '/rfqs', '/quotations/:id/respond', '/purchase-orders'],
+  authenticate,
+  guardApprovedBusinessBuyerIfApplicable
+);
+
+// 1. Public Active B2B Business Buyer & Wholesaler Categories
+router.get(
+  '/categories',
+  asyncHandler(async (_req, res) => {
+    const [b2bConfigs, groceryCategories] = await Promise.all([
+      B2BCategoryConfig.find({ isActive: true }).sort({ kind: 1, displayOrder: 1, name: 1 }).lean(),
+      Category.find({ isActive: true }).sort({ displayOrder: 1, name: 1 }).lean(),
+    ]);
+    return ok(res, {
+      businessBuyerCategories: b2bConfigs.filter((c) => c.kind === 'business_buyer'),
+      wholesalerCategories: b2bConfigs.filter((c) => c.kind === 'wholesaler'),
+      productCategories: groceryCategories,
+    });
+  })
+);
+
+// 2. Wholesale Products Search, Filter, Slabs & Contract Pricing
+router.get(
+  '/products',
+  optionalAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const { page, limit, skip } = parsePagination(req.query as Record<string, unknown>);
+    const q = req.query.q ? String(req.query.q).trim() : '';
+    const categoryId = req.query.categoryId ? String(req.query.categoryId) : '';
+    const wholesalerId = req.query.wholesalerId ? String(req.query.wholesalerId) : '';
+    const brand = req.query.brand ? String(req.query.brand).trim() : '';
+    const unit = req.query.unit ? String(req.query.unit).trim() : '';
+    const pincode = req.query.pincode ? String(req.query.pincode).trim() : '';
+    const requestedQtyRaw = req.query.qty ? Number(req.query.qty) : 0;
+
+    let wsFilterIds: Types.ObjectId[] | null = null;
+    if (pincode) {
+      const serviceableWs = await Wholesaler.find({
+        approvalStatus: 'approved',
+        serviceablePincodes: pincode,
+      })
+        .select('_id')
+        .lean();
+      wsFilterIds = serviceableWs.map((w) => w._id);
+    }
+
+    const filter: Record<string, unknown> = {
+      sellerType: 'wholesaler',
+      isActive: true,
+      moderationStatus: 'approved',
+    };
+    if (q) {
+      filter.$or = [
+        { name: { $regex: q, $options: 'i' } },
+        { brand: { $regex: q, $options: 'i' } },
+        { sku: { $regex: q, $options: 'i' } },
+      ];
+    }
+    if (categoryId && Types.ObjectId.isValid(categoryId)) {
+      filter.categoryId = new Types.ObjectId(categoryId);
+    }
+    if (wholesalerId && Types.ObjectId.isValid(wholesalerId)) {
+      filter.sellerId = new Types.ObjectId(wholesalerId);
+    } else if (wsFilterIds) {
+      filter.sellerId = { $in: wsFilterIds };
+    }
+    if (brand) filter.brand = { $regex: `^${brand}$`, $options: 'i' };
+    if (unit) filter.unit = unit;
+
+    const [products, total] = await Promise.all([
+      Product.find(filter)
+        .populate('categoryId', 'name slug')
+        .sort({ isFeatured: -1, createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Product.countDocuments(filter),
+    ]);
+
+    const sellerIds = [...new Set(products.map((p) => String(p.sellerId)))];
+    const [wholesalers, inventories] = await Promise.all([
+      Wholesaler.find({ _id: { $in: sellerIds } })
+        .select(
+          'companyName slug category pincode ratingAvg ratingCount minOrderPaise deliveryChargePaise freeDeliveryAbovePaise dispatchTimeHours supplierCreditEnabled approvalStatus'
+        )
+        .lean(),
+      Inventory.find({ productId: { $in: products.map((p) => p._id) } })
+        .select('productId availableStock')
+        .lean(),
+    ]);
+
+    const wsMap = new Map(wholesalers.map((w) => [String(w._id), w]));
+    const invMap = new Map(inventories.map((i) => [String(i.productId), i.availableStock]));
+
+    const enriched = await Promise.all(
+      products.map(async (p) => {
+        const evalQty = requestedQtyRaw > 0 ? Math.max(requestedQtyRaw, p.moq || 1) : p.moq || 1;
+        const pricing = await resolveWholesalePricingDetail({
+          product: p,
+          buyerId: req.user?._id,
+          quantity: evalQty,
+        });
+        return {
+          ...p,
+          wholesaler: wsMap.get(String(p.sellerId)) || null,
+          availableStock: invMap.get(String(p._id)) || 0,
+          evaluatedQuantity: evalQty,
+          pricing,
+        };
+      })
+    );
+
+    return ok(res, {
+      items: enriched,
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+    });
+  })
+);
+
+// 3. Live Wholesale Slab & MOQ Pricing Preview
+router.get(
+  '/pricing',
+  optionalAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const productId = String(req.query.productId || '');
+    const quantity = Math.max(1, Number(req.query.quantity || 1));
+    if (!Types.ObjectId.isValid(productId)) {
+      throw new AppError(400, 'Valid productId is required', 'INVALID_PRODUCT');
+    }
+    const product = await Product.findOne({ _id: productId, sellerType: 'wholesaler', isActive: true }).lean();
+    if (!product) {
+      throw new AppError(404, 'Wholesale product not found', 'NOT_FOUND');
+    }
+
+    const moq = product.moq || 1;
+    const maxOrderQty = product.maxOrderQty || 5000;
+    const validQty = quantity >= moq && quantity <= maxOrderQty;
+    const pricing = await resolveWholesalePricingDetail({
+      product,
+      buyerId: req.user?._id,
+      quantity,
+    });
+    const subtotalPaise = pricing.unitPricePaise * quantity;
+    const gstPaise = calculateGstPaise(subtotalPaise, product.gstBps || 0);
+
+    return ok(res, {
+      productId: product._id,
+      quantity,
+      moq,
+      maxOrderQty,
+      validQuantity: validQty,
+      ...pricing,
+      subtotalPaise,
+      gstBps: product.gstBps || 0,
+      gstPaise,
+      lineTotalWithGstPaise: subtotalPaise + gstPaise,
+    });
+  })
+);
+
+// Helper to build structured supplier-grouped persistent B2B cart
+async function buildB2BCartSummary(userId: Types.ObjectId | string) {
+  const cart = await Cart.findOne({ userId, mode: 'b2b' }).lean();
+  if (!cart || cart.items.length === 0) {
+    return {
+      supplierGroups: [],
+      summary: {
+        itemCount: 0,
+        supplierCount: 0,
+        totalOrdersOnCheckout: 0,
+        subtotalPaise: 0,
+        gstPaise: 0,
+        deliveryFeePaise: 0,
+        grandTotalPaise: 0,
+        totalSavingsVsMrpPaise: 0,
+        hasBlockingIssues: false,
+      },
+    };
+  }
+
+  const productIds = cart.items.map((i) => i.productId);
+  const products = await Product.find({ _id: { $in: productIds }, sellerType: 'wholesaler', isActive: true }).lean();
+  const prodMap = new Map(products.map((p) => [String(p._id), p]));
+
+  const sellerIds = [...new Set(products.map((p) => String(p.sellerId)))];
+  const [wholesalers, inventories] = await Promise.all([
+    Wholesaler.find({ _id: { $in: sellerIds } }).lean(),
+    Inventory.find({ productId: { $in: productIds } }).lean(),
+  ]);
+  const wsMap = new Map(wholesalers.map((w) => [String(w._id), w]));
+  const invMap = new Map(inventories.map((i) => [String(i.productId), i.availableStock]));
+
+  const groupMap = new Map<
+    string,
+    {
+      wholesaler: Record<string, unknown>;
+      items: unknown[];
+      subtotalPaise: number;
+      gstPaise: number;
+      deliveryFeePaise: number;
+      totalPaise: number;
+      savingsVsMrpPaise: number;
+      minOrderShortfallPaise: number;
+      issues: string[];
+    }
+  >();
+
+  let totalSavingsVsMrpPaise = 0;
+
+  for (const cartItem of cart.items) {
+    const product = prodMap.get(String(cartItem.productId));
+    if (!product) continue;
+    const wsId = String(product.sellerId);
+    const wholesaler = wsMap.get(wsId);
+    if (!wholesaler) continue;
+
+    const availableStock = invMap.get(String(product._id)) || 0;
+    const moq = product.moq || 1;
+    const maxOrderQty = product.maxOrderQty || 5000;
+    const pricing = await resolveWholesalePricingDetail({
+      product,
+      buyerId: userId,
+      quantity: cartItem.quantity,
+    });
+
+    const lineSubtotalPaise = pricing.unitPricePaise * cartItem.quantity;
+    const lineGstPaise = calculateGstPaise(lineSubtotalPaise, product.gstBps || 0);
+    const lineSavingsPaise = Math.max(0, (product.mrpPaise - pricing.unitPricePaise) * cartItem.quantity);
+    totalSavingsVsMrpPaise += lineSavingsPaise;
+
+    if (!groupMap.has(wsId)) {
+      groupMap.set(wsId, {
+        wholesaler: {
+          _id: wholesaler._id,
+          companyName: wholesaler.companyName,
+          category: wholesaler.category,
+          pincode: wholesaler.pincode,
+          minOrderPaise: wholesaler.minOrderPaise || 0,
+          deliveryChargePaise: wholesaler.deliveryChargePaise || 0,
+          freeDeliveryAbovePaise: wholesaler.freeDeliveryAbovePaise || 0,
+          dispatchTimeHours: wholesaler.dispatchTimeHours || 24,
+          supplierCreditEnabled: wholesaler.supplierCreditEnabled,
+        },
+        items: [],
+        subtotalPaise: 0,
+        gstPaise: 0,
+        deliveryFeePaise: 0,
+        totalPaise: 0,
+        savingsVsMrpPaise: 0,
+        minOrderShortfallPaise: 0,
+        issues: [],
+      });
+    }
+
+    const group = groupMap.get(wsId)!;
+    const itemIssues: string[] = [];
+    if (cartItem.quantity < moq) {
+      itemIssues.push(`Minimum order quantity is ${moq}`);
+    }
+    if (cartItem.quantity > maxOrderQty) {
+      itemIssues.push(`Maximum order quantity is ${maxOrderQty}`);
+    }
+    if (availableStock < cartItem.quantity) {
+      itemIssues.push(`Only ${availableStock} in stock`);
+    }
+    group.issues.push(...itemIssues.map((iss) => `${product.name}: ${iss}`));
+    group.subtotalPaise += lineSubtotalPaise;
+    group.gstPaise += lineGstPaise;
+    group.savingsVsMrpPaise += lineSavingsPaise;
+    group.items.push({
+      productId: product._id,
+      name: product.name,
+      brand: product.brand,
+      sku: product.sku,
+      unit: product.unit,
+      packSize: product.packSize,
+      cartonQuantity: product.cartonQuantity,
+      images: product.images,
+      moq,
+      maxOrderQty,
+      availableStock,
+      quantity: cartItem.quantity,
+      unitPricePaise: pricing.unitPricePaise,
+      appliedPricingTier: pricing.appliedPricingTier,
+      currentSlab: pricing.currentSlab,
+      nextSlab: pricing.nextSlab,
+      slabs: pricing.slabs,
+      gstBps: product.gstBps || 0,
+      taxPaise: lineGstPaise,
+      lineSubtotalPaise,
+      lineTotalWithGstPaise: lineSubtotalPaise + lineGstPaise,
+      issues: itemIssues,
+    });
+  }
+
+  const supplierGroups = [];
+  let grandSubtotalPaise = 0;
+  let grandGstPaise = 0;
+  let grandDeliveryPaise = 0;
+  let hasBlockingIssues = false;
+
+  for (const grp of groupMap.values()) {
+    const ws = grp.wholesaler as {
+      minOrderPaise: number;
+      deliveryChargePaise: number;
+      freeDeliveryAbovePaise: number;
+    };
+    const deliveryFeePaise =
+      ws.freeDeliveryAbovePaise > 0 && grp.subtotalPaise >= ws.freeDeliveryAbovePaise
+        ? 0
+        : ws.deliveryChargePaise;
+    grp.deliveryFeePaise = deliveryFeePaise;
+    grp.totalPaise = grp.subtotalPaise + grp.gstPaise + deliveryFeePaise;
+    grp.minOrderShortfallPaise = Math.max(0, ws.minOrderPaise - grp.subtotalPaise);
+    if (grp.issues.length > 0) hasBlockingIssues = true;
+    grandSubtotalPaise += grp.subtotalPaise;
+    grandGstPaise += grp.gstPaise;
+    grandDeliveryPaise += deliveryFeePaise;
+    supplierGroups.push(grp);
+  }
+
+  return {
+    supplierGroups,
+    summary: {
+      itemCount: supplierGroups.reduce((s, g) => s + g.items.length, 0),
+      supplierCount: supplierGroups.length,
+      totalOrdersOnCheckout: supplierGroups.length,
+      subtotalPaise: grandSubtotalPaise,
+      gstPaise: grandGstPaise,
+      deliveryFeePaise: grandDeliveryPaise,
+      grandTotalPaise: grandSubtotalPaise + grandGstPaise + grandDeliveryPaise,
+      totalSavingsVsMrpPaise,
+      hasBlockingIssues,
+    },
+  };
+}
+
+// 4. Persistent Multi-Supplier B2B Bulk Cart Endpoints
+router.get(
+  '/cart',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    return ok(res, await buildB2BCartSummary(req.user!._id));
+  })
+);
+
+router.post(
+  '/cart/items',
+  authenticate,
+  guardApprovedBusinessBuyerIfApplicable,
+  validate(
+    z.object({
+      productId: z.string().min(12),
+      quantity: z.number().int().min(1).max(100000),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const { productId, quantity } = req.body;
+    const product = await Product.findOne({ _id: productId, sellerType: 'wholesaler', isActive: true });
+    if (!product) {
+      throw new AppError(404, 'Wholesale product not found', 'PRODUCT_NOT_FOUND');
+    }
+    const ws = await Wholesaler.findOne({ _id: product.sellerId, approvalStatus: 'approved' });
+    if (!ws) {
+      throw new AppError(400, 'Wholesaler is currently inactive', 'WHOLESALER_INACTIVE');
+    }
+
+    const moq = product.moq || 1;
+    const maxQty = product.maxOrderQty || 5000;
+    const inv = await Inventory.findOne({ sellerId: product.sellerId, productId: product._id });
+    if (!inv) {
+      throw new AppError(409, 'Product inventory unavailable', 'INSUFFICIENT_STOCK');
+    }
+
+    let cart = await Cart.findOne({ userId: req.user!._id, mode: 'b2b' });
+    if (!cart) {
+      if (quantity < moq) {
+        throw new AppError(400, `Minimum order quantity (MOQ) is ${moq} ${product.unit}`, 'MOQ_NOT_MET');
+      }
+      if (quantity > maxQty) {
+        throw new AppError(400, `Maximum order quantity is ${maxQty}`, 'MAX_ORDER_QTY_EXCEEDED');
+      }
+      if (inv.availableStock < quantity) {
+        throw new AppError(409, `Only ${inv.availableStock} units available`, 'INSUFFICIENT_STOCK');
+      }
+      await Cart.create({
+        userId: req.user!._id,
+        mode: 'b2b',
+        items: [{ productId: product._id, sellerType: 'wholesaler', sellerId: product.sellerId, quantity, addedAt: new Date() }],
+      });
+    } else {
+      const idx = cart.items.findIndex((i) => String(i.productId) === String(product._id));
+      const nextQty = idx >= 0 ? cart.items[idx].quantity + quantity : quantity;
+      if (nextQty < moq) {
+        throw new AppError(400, `Minimum order quantity (MOQ) is ${moq} ${product.unit}`, 'MOQ_NOT_MET');
+      }
+      if (nextQty > maxQty) {
+        throw new AppError(400, `Maximum order quantity is ${maxQty}`, 'MAX_ORDER_QTY_EXCEEDED');
+      }
+      if (inv.availableStock < nextQty) {
+        throw new AppError(409, `Requested quantity exceeds available stock (${inv.availableStock})`, 'INSUFFICIENT_STOCK');
+      }
+      if (idx >= 0) {
+        cart.items[idx].quantity = nextQty;
+      } else {
+        cart.items.push({ productId: product._id, sellerType: 'wholesaler', sellerId: product.sellerId, quantity, addedAt: new Date() });
+      }
+      await cart.save();
+    }
+
+    return ok(res, await buildB2BCartSummary(req.user!._id), 'Added to bulk cart');
+  })
+);
+
+router.patch(
+  '/cart/items/:productId',
+  authenticate,
+  guardApprovedBusinessBuyerIfApplicable,
+  validate(z.object({ quantity: z.number().int().min(0).max(100000) })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const cart = await Cart.findOne({ userId: req.user!._id, mode: 'b2b' });
+    if (!cart) throw new AppError(404, 'B2B bulk cart not found', 'CART_NOT_FOUND');
+
+    const { quantity } = req.body;
+    if (quantity === 0) {
+      cart.items = cart.items.filter((i) => String(i.productId) !== req.params.productId);
+      await cart.save();
+      return ok(res, await buildB2BCartSummary(req.user!._id), 'Item removed from bulk cart');
+    }
+
+    const idx = cart.items.findIndex((i) => String(i.productId) === req.params.productId);
+    if (idx < 0) throw new AppError(404, 'Item not found in bulk cart', 'NOT_FOUND');
+
+    const product = await Product.findById(req.params.productId).lean();
+    if (!product) throw new AppError(404, 'Product not found', 'NOT_FOUND');
+
+    const moq = product.moq || 1;
+    const maxQty = product.maxOrderQty || 5000;
+    if (quantity < moq) {
+      throw new AppError(400, `Minimum order quantity is ${moq} ${product.unit}`, 'MOQ_NOT_MET');
+    }
+    if (quantity > maxQty) {
+      throw new AppError(400, `Maximum order quantity is ${maxQty}`, 'MAX_ORDER_QTY_EXCEEDED');
+    }
+    const inv = await Inventory.findOne({ productId: product._id });
+    if (!inv || inv.availableStock < quantity) {
+      throw new AppError(409, `Only ${inv?.availableStock ?? 0} units available`, 'INSUFFICIENT_STOCK');
+    }
+
+    cart.items[idx].quantity = quantity;
+    await cart.save();
+    return ok(res, await buildB2BCartSummary(req.user!._id), 'Bulk cart quantity updated');
+  })
+);
+
+router.delete(
+  '/cart/items/:productId',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const cart = await Cart.findOne({ userId: req.user!._id, mode: 'b2b' });
+    if (cart) {
+      cart.items = cart.items.filter((i) => String(i.productId) !== req.params.productId);
+      await cart.save();
+    }
+    return ok(res, await buildB2BCartSummary(req.user!._id), 'Removed from bulk cart');
+  })
+);
+
+// 5. Multi-Supplier B2B Cart Checkout -> Automatically splits 1 supplier = 1 independent Order + Payment + Delivery + Credit Ledger
+router.post(
+  '/cart/checkout',
+  authenticate,
+  guardApprovedBusinessBuyerIfApplicable,
+  validate(
+    z.object({
+      addressId: z.string().optional(),
+      paymentMode: z.enum(['upi', 'bank_transfer', 'netbanking', 'supplier_credit', 'lender_financing']).default('upi'),
+      fulfillmentType: z.enum(['wholesaler_delivery', 'self_pickup']).default('wholesaler_delivery'),
+      idempotencyKey: z.string().min(6).max(120).optional(),
+      notes: z.string().max(400).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const body = req.body;
+    const idempotencyBase = body.idempotencyKey || generateRef('B2BCHK');
+
+    const existingOrder = await Order.find({
+      buyerId: req.user!._id,
+      orderType: 'b2b',
+      idempotencyKey: { $regex: `^${idempotencyBase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}` },
+    });
+    if (existingOrder.length > 0) {
+      return ok(res, { orders: existingOrder, supplierCount: existingOrder.length, idempotentHit: true }, 'B2B orders already created');
+    }
+
+    const cart = await Cart.findOne({ userId: req.user!._id, mode: 'b2b' });
+    if (!cart || cart.items.length === 0) {
+      throw new AppError(400, 'Your B2B bulk cart is empty', 'EMPTY_CART');
+    }
+
+    let address = body.addressId
+      ? await Address.findOne({ _id: body.addressId, userId: req.user!._id }).lean()
+      : await Address.findOne({ userId: req.user!._id }).sort({ isDefault: -1 }).lean();
+
+    if (!address) {
+      const profile = await BusinessProfile.findOne({ userId: req.user!._id }).lean();
+      const buyer = await User.findById(req.user!._id).lean();
+      if (profile) {
+        address = {
+          recipientName: profile.businessName,
+          mobile: profile.mobile,
+          line1: profile.businessAddress,
+          pincode: profile.pincode,
+          city: profile.city || 'Bhopal',
+          state: profile.state || 'Madhya Pradesh',
+        } as unknown as typeof address;
+      } else if (buyer) {
+        throw new AppError(400, 'Add a business delivery address before placing bulk orders', 'ADDRESS_REQUIRED');
+      }
+    }
+
+    // Group items strictly by wholesalerId (one supplier per purchase order)
+    const itemsByWholesaler = new Map<string, { productId: Types.ObjectId; quantity: number }[]>();
+    for (const item of cart.items) {
+      const p = await Product.findOne({ _id: item.productId, sellerType: 'wholesaler', isActive: true }).lean();
+      if (!p) throw new AppError(404, 'One or more cart items are no longer available', 'PRODUCT_NOT_FOUND');
+      const key = String(p.sellerId);
+      const list = itemsByWholesaler.get(key) || [];
+      list.push({ productId: p._id, quantity: item.quantity });
+      itemsByWholesaler.set(key, list);
+    }
+
+    const createdOrders: unknown[] = [];
+    const reservedTracker: { sellerId: Types.ObjectId; productId: Types.ObjectId; qty: number; orderNumber: string }[] = [];
+
+    try {
+      await withTransactionOrFallback(async (session) => {
+        for (const [wholesalerIdStr, groupItems] of itemsByWholesaler.entries()) {
+          const wholesaler = await Wholesaler.findById(wholesalerIdStr);
+          if (!wholesaler || wholesaler.approvalStatus !== 'approved') {
+            throw new AppError(400, 'Selected wholesaler is currently unavailable', 'WHOLESALER_UNAVAILABLE');
+          }
+
+          const orderNumber = generateRef('B2B');
+          const invoiceNumber = generateRef('INV');
+          let subtotalPaise = 0;
+          let taxPaise = 0;
+          const orderLines = [];
+
+          for (const entry of groupItems) {
+            const product = await Product.findById(entry.productId).lean();
+            if (!product) throw new AppError(404, 'Wholesale product not found');
+            const moq = product.moq || 1;
+            const maxQty = product.maxOrderQty || 5000;
+            if (entry.quantity < moq) {
+              throw new AppError(400, `${product.name}: minimum order quantity is ${moq}`, 'MOQ_NOT_MET');
+            }
+            if (entry.quantity > maxQty) {
+              throw new AppError(400, `${product.name}: maximum order quantity is ${maxQty}`, 'MAX_ORDER_QTY_EXCEEDED');
+            }
+
+            const pricing = await resolveWholesalePricingDetail({
+              product,
+              buyerId: req.user!._id,
+              quantity: entry.quantity,
+            });
+            const lineSubtotal = pricing.unitPricePaise * entry.quantity;
+            const lineTax = calculateGstPaise(lineSubtotal, product.gstBps || 0);
+            subtotalPaise += lineSubtotal;
+            taxPaise += lineTax;
+
+            await reserveInventoryAtomic({
+              sellerId: wholesaler._id,
+              productId: product._id,
+              qty: entry.quantity,
+              actorId: req.user!._id,
+              referenceType: 'B2BOrder',
+              referenceId: orderNumber,
+              session,
+            });
+            reservedTracker.push({ sellerId: wholesaler._id, productId: product._id, qty: entry.quantity, orderNumber });
+
+            orderLines.push({
+              productId: product._id,
+              name: product.name,
+              sku: product.sku,
+              unit: product.unit,
+              packSize: product.packSize,
+              quantity: entry.quantity,
+              unitPricePaise: pricing.unitPricePaise,
+              gstBps: product.gstBps || 0,
+              taxPaise: lineTax,
+              lineTotalPaise: lineSubtotal + lineTax,
+              appliedPricingTier: pricing.appliedPricingTier,
+            });
+          }
+
+          const deliveryFeePaise =
+            body.fulfillmentType === 'self_pickup'
+              ? 0
+              : wholesaler.freeDeliveryAbovePaise > 0 && subtotalPaise >= wholesaler.freeDeliveryAbovePaise
+                ? 0
+                : wholesaler.deliveryChargePaise || 0;
+
+          const totalPaise = subtotalPaise + taxPaise + deliveryFeePaise;
+          const comm = await calculateOrderCommission({
+            channel: 'b2b',
+            sellerId: wholesaler._id,
+            orderNumber,
+            grossOrderPaise: subtotalPaise,
+            discountPaise: 0,
+            taxPaise,
+            deliveryChargesPaise: deliveryFeePaise,
+          });
+
+          let paymentStatus: 'pending' | 'authorized' | 'paid' = 'pending';
+          if (body.paymentMode === 'supplier_credit') {
+            if (!wholesaler.supplierCreditEnabled) {
+              throw new AppError(400, `${wholesaler.companyName} does not have Supplier Credit enabled`, 'SUPPLIER_CREDIT_DISABLED');
+            }
+            const creditAcct = await SupplierCreditAccount.findOne({
+              wholesalerId: wholesaler._id,
+              buyerId: req.user!._id,
+              status: 'active',
+            });
+            if (!creditAcct) {
+              throw new AppError(403, `No active supplier credit account approved with ${wholesaler.companyName}`, 'SUPPLIER_CREDIT_NOT_APPROVED');
+            }
+            if (creditAcct.outstandingPaise + totalPaise > creditAcct.creditLimitPaise) {
+              throw new AppError(400, `Insufficient supplier credit limit with ${wholesaler.companyName}`, 'SUPPLIER_CREDIT_EXCEEDED');
+            }
+            const before = creditAcct.outstandingPaise;
+            creditAcct.outstandingPaise += totalPaise;
+            creditAcct.nextDueDate = new Date(Date.now() + (creditAcct.durationDays || 30) * 86400000);
+            await creditAcct.save();
+
+            await SupplierCreditTransaction.create({
+              transactionRef: generateRef('SCT'),
+              accountId: creditAcct._id,
+              wholesalerId: wholesaler._id,
+              buyerId: req.user!._id,
+              type: 'credit_sale',
+              amountPaise: totalPaise,
+              balanceBeforePaise: before,
+              balanceAfterPaise: creditAcct.outstandingPaise,
+              dueDate: creditAcct.nextDueDate,
+              notes: `B2B Order ${orderNumber}`,
+              createdBy: req.user!._id,
+            });
+            await FinancialLedgerEntry.create({
+              entryRef: generateRef('LDG'),
+              domain: 'supplier_credit',
+              accountId: String(creditAcct._id),
+              debitPaise: totalPaise,
+              creditPaise: 0,
+              referenceType: 'Order',
+              referenceId: orderNumber,
+              description: `Supplier credit debit for ${orderNumber}`,
+            });
+            paymentStatus = 'authorized';
+          }
+
+          const order = await Order.create({
+            orderNumber,
+            invoiceNumber,
+            invoiceGeneratedAt: new Date(),
+            orderType: 'b2b',
+            buyerId: req.user!._id,
+            sellerType: 'wholesaler',
+            sellerId: wholesaler._id,
+            items: orderLines,
+            status: 'pending',
+            statusHistory: [
+              {
+                status: 'pending',
+                timestamp: new Date(),
+                updatedBy: req.user!._id,
+                note: body.notes || 'B2B bulk checkout order placed',
+              },
+            ],
+            paymentMode: body.paymentMode,
+            paymentStatus,
+            fulfillmentType: body.fulfillmentType,
+            deliveryAddress: {
+              recipientName: address!.recipientName,
+              mobile: address!.mobile,
+              line1: address!.line1,
+              pincode: address!.pincode,
+              city: address!.city || 'Bhopal',
+              state: address!.state || 'Madhya Pradesh',
+            },
+            subtotalPaise,
+            discountPaise: 0,
+            taxPaise,
+            deliveryFeePaise,
+            platformFeePaise: comm.platformFeePaise,
+            sellerPayablePaise: comm.sellerPayablePaise,
+            totalPaise,
+            idempotencyKey: `${idempotencyBase}:${wholesalerIdStr}`,
+          });
+
+          await Delivery.create({
+            deliveryRef: generateRef('DLV'),
+            orderId: order._id,
+            orderType: 'b2b',
+            sellerId: wholesaler._id,
+            buyerId: req.user!._id,
+            status: 'unassigned',
+            pickupAddress: `${wholesaler.companyName}, ${wholesaler.address}, ${wholesaler.pincode}`,
+            dropAddress: `${address!.line1}, ${address!.city || 'Bhopal'} - ${address!.pincode}`,
+            pincode: address!.pincode,
+            deliveryChargePaise: deliveryFeePaise,
+            partnerEarningPaise: Math.max(4000, Math.round(deliveryFeePaise * 0.8)),
+            timeline: [{ status: 'unassigned', timestamp: new Date(), note: 'B2B dispatch awaited' }],
+          });
+
+          await Payment.create({
+            paymentRef: generateRef('PAY'),
+            idempotencyKey: `pay_${idempotencyBase}_${wholesalerIdStr}`,
+            orderId: order._id,
+            payerId: req.user!._id,
+            mode: body.paymentMode,
+            amountPaise: totalPaise,
+            status: paymentStatus === 'authorized' ? 'pending' : 'initiated',
+            isSandbox: true,
+          });
+
+          await notificationService.dispatch({
+            userId: wholesaler.ownerId,
+            event: 'NEW_ORDER',
+            title: `New B2B Order ${orderNumber}`,
+            message: `Bulk order ${orderNumber} worth ₹${(totalPaise / 100).toFixed(2)} (${orderLines.length} SKU(s)) awaiting confirmation.`,
+            metadata: { orderId: String(order._id), orderNumber },
+          });
+          await notificationService.dispatch({
+            userId: req.user!._id,
+            event: 'NEW_ORDER',
+            title: `Order Placed with ${wholesaler.companyName}`,
+            message: `B2B Order ${orderNumber} created independently for ${wholesaler.companyName}.`,
+            metadata: { orderId: String(order._id), orderNumber },
+          });
+          await publishDomainEvent({
+            eventType: 'ORDER_CREATED',
+            aggregateType: 'Order',
+            aggregateId: String(order._id),
+            payload: { orderNumber, orderType: 'b2b', totalPaise, wholesalerId: wholesalerIdStr },
+            targetRoles: ['super_admin', 'operations_manager'],
+            targetUserIds: [String(req.user!._id), String(wholesaler.ownerId)],
+          });
+
+          createdOrders.push(order);
+        }
+
+        await Cart.deleteOne({ userId: req.user!._id, mode: 'b2b' });
+      });
+    } catch (err) {
+      for (const r of reservedTracker) {
+        await releaseInventoryAtomic({
+          sellerId: r.sellerId,
+          productId: r.productId,
+          qty: r.qty,
+          actorId: req.user!._id,
+          referenceType: 'B2BCheckoutRollback',
+          referenceId: r.orderNumber,
+        }).catch(() => undefined);
+      }
+      throw err;
+    }
+
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: 'business_buyer',
+      action: 'B2B_MULTI_SUPPLIER_CHECKOUT',
+      resourceType: 'Order',
+      resourceId: String((createdOrders[0] as { _id?: unknown })?._id || ''),
+      details: { supplierOrderCount: createdOrders.length, paymentMode: body.paymentMode },
+      req,
+    });
+
+    return ok(
+      res,
+      {
+        orders: createdOrders,
+        supplierCount: createdOrders.length,
+        splitNote:
+          createdOrders.length > 1
+            ? `Cart automatically split into ${createdOrders.length} independent supplier orders.`
+            : 'Single supplier bulk order created.',
+      },
+      'B2B order(s) placed successfully',
+      201
+    );
+  })
+);
+
+// 6. B2B GST Invoice View
+router.get(
+  '/orders/:id/invoice',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const order = await Order.findById(req.params.id).lean();
+    if (!order || order.orderType !== 'b2b') {
+      throw new AppError(404, 'B2B Order not found', 'NOT_FOUND');
+    }
+    const wholesaler = await Wholesaler.findById(order.sellerId).lean();
+    const isAdmin = req.user!.roles.some((r) => ['super_admin', 'admin', 'finance_manager', 'operations_manager'].includes(r));
+    const isBuyer = String(order.buyerId) === String(req.user!._id);
+    const isWholesalerOwner = wholesaler && String(wholesaler.ownerId) === String(req.user!._id);
+    if (!isAdmin && !isBuyer && !isWholesalerOwner) {
+      throw new AppError(403, 'Not authorized to view this invoice', 'FORBIDDEN');
+    }
+
+    const buyerProfile = await BusinessProfile.findOne({ userId: order.buyerId }).lean();
+    const buyerUser = await User.findById(order.buyerId).select('fullName mobile email').lean();
+    const payment = await Payment.findOne({ orderId: order._id }).sort({ createdAt: -1 }).lean();
+
+    const invoiceNumber = order.invoiceNumber || `INV-${order.orderNumber}`;
+    return ok(res, {
+      invoiceNumber,
+      generatedAt: order.invoiceGeneratedAt || (order as unknown as { createdAt?: Date }).createdAt || new Date(),
+      order,
+      buyer: {
+        businessBuyerCode: buyerProfile?.businessBuyerCode,
+        businessName: buyerProfile?.businessName || buyerUser?.fullName,
+        gstin: buyerProfile?.gstin,
+        mobile: buyerProfile?.mobile || buyerUser?.mobile,
+        address: order.deliveryAddress,
+      },
+      wholesaler: wholesaler
+        ? {
+            companyName: wholesaler.companyName,
+            gstin: wholesaler.gstin,
+            address: wholesaler.address,
+            pincode: wholesaler.pincode,
+            mobile: wholesaler.mobile,
+          }
+        : null,
+      payment,
+    });
+  })
+);
+
+// 7. Buyer B2B Order Cancellation (releases reserved inventory atomically before dispatch)
+router.post(
+  '/orders/:id/cancel',
+  authenticate,
+  validate(z.object({ reason: z.string().min(3).default('Cancelled by buyer') })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const order = await Order.findOne({ _id: req.params.id, buyerId: req.user!._id, orderType: 'b2b' });
+    if (!order) throw new AppError(404, 'B2B order not found', 'NOT_FOUND');
+    if (['dispatched', 'in_transit', 'delivered', 'cancelled', 'rejected'].includes(order.status)) {
+      throw new AppError(400, `Order cannot be cancelled once status is "${order.status}"`, 'CANNOT_CANCEL');
+    }
+
+    for (const item of order.items) {
+      await releaseInventoryAtomic({
+        sellerId: order.sellerId,
+        productId: item.productId,
+        qty: item.quantity,
+        actorId: req.user!._id,
+        referenceType: 'B2BOrderCancel',
+        referenceId: order.orderNumber,
+      });
+    }
+
+    order.status = 'cancelled';
+    order.statusHistory.push({
+      status: 'cancelled',
+      timestamp: new Date(),
+      updatedBy: req.user!._id,
+      note: req.body.reason,
+    });
+    await order.save();
+
+    const ws = await Wholesaler.findById(order.sellerId).select('ownerId companyName');
+    if (ws) {
+      await notificationService.dispatch({
+        userId: ws.ownerId,
+        event: 'ORDER_REJECTED',
+        title: `B2B Order ${order.orderNumber} Cancelled`,
+        message: `Buyer cancelled order ${order.orderNumber}: ${req.body.reason}`,
+      });
+    }
+    await publishDomainEvent({
+      eventType: 'ORDER_CANCELLED',
+      aggregateType: 'Order',
+      aggregateId: String(order._id),
+      payload: { orderNumber: order.orderNumber, reason: req.body.reason },
+      targetRoles: ['super_admin', 'operations_manager'],
+      targetUserIds: ws ? [String(ws.ownerId), String(req.user!._id)] : [String(req.user!._id)],
+    });
+
+    return ok(res, order, 'B2B order cancelled and reserved stock released');
+  })
+);
+
+// 8. Reorder Previous Purchase -> Loads back into persistent B2B Bulk Cart
+router.post(
+  '/orders/:id/reorder',
+  authenticate,
+  guardApprovedBusinessBuyerIfApplicable,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const order = await Order.findOne({ _id: req.params.id, buyerId: req.user!._id, orderType: 'b2b' }).lean();
+    if (!order) throw new AppError(404, 'B2B order not found', 'NOT_FOUND');
+
+    let cart = await Cart.findOne({ userId: req.user!._id, mode: 'b2b' });
+    if (!cart) {
+      cart = await Cart.create({ userId: req.user!._id, mode: 'b2b', items: [] });
+    }
+
+    const skipped: string[] = [];
+    for (const line of order.items) {
+      const prod = await Product.findOne({ _id: line.productId, isActive: true }).lean();
+      const inv = prod ? await Inventory.findOne({ productId: prod._id }).lean() : null;
+      if (!prod || !inv || inv.availableStock < (prod.moq || 1)) {
+        skipped.push(line.name);
+        continue;
+      }
+      const addQty = Math.min(inv.availableStock, Math.max(prod.moq || 1, line.quantity));
+      const idx = cart.items.findIndex((i) => String(i.productId) === String(prod._id));
+      if (idx >= 0) {
+        cart.items[idx].quantity = Math.min(inv.availableStock, cart.items[idx].quantity + addQty);
+      } else {
+        cart.items.push({ productId: prod._id, sellerType: 'wholesaler', sellerId: prod.sellerId, quantity: addQty, addedAt: new Date() });
+      }
+    }
+    await cart.save();
+
+    return ok(res, { ...(await buildB2BCartSummary(req.user!._id)), skipped }, 'Previous items loaded into bulk cart');
+  })
+);
+
+// 9. B2B Returns & Short-Supply / Damaged Goods Claims
+router.get(
+  '/returns',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const filter: Record<string, unknown> = { buyerId: req.user!._id };
+    if (req.user!.roles.includes('wholesaler') && req.query.scope === 'wholesaler') {
+      const ws = await Wholesaler.findOne({ ownerId: req.user!._id }).select('_id');
+      if (ws) {
+        delete filter.buyerId;
+        filter.wholesalerId = ws._id;
+      }
+    }
+    const returns = await B2BReturn.find(filter).sort({ createdAt: -1 }).lean();
+    return ok(res, returns);
+  })
+);
+
+router.post(
+  '/returns',
+  authenticate,
+  guardApprovedBusinessBuyerIfApplicable,
+  validate(
+    z.object({
+      orderId: z.string().min(12),
+      type: z
+        .enum(['short_qty', 'damaged', 'replacement', 'return', 'short_supply', 'quality_issue', 'wrong_item'])
+        .default('damaged'),
+      notes: z.string().min(5).max(500),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const order = await Order.findOne({ _id: req.body.orderId, buyerId: req.user!._id, orderType: 'b2b' });
+    if (!order) throw new AppError(404, 'B2B order not found', 'NOT_FOUND');
+
+    const typeMap: Record<string, 'short_qty' | 'damaged' | 'replacement' | 'return'> = {
+      short_qty: 'short_qty',
+      short_supply: 'short_qty',
+      damaged: 'damaged',
+      replacement: 'replacement',
+      return: 'return',
+      quality_issue: 'return',
+      wrong_item: 'replacement',
+    };
+    const normalizedType = typeMap[req.body.type] || 'damaged';
+
+    const ret = await B2BReturn.create({
+      returnNumber: generateRef('RET'),
+      orderId: order._id,
+      orderNumber: order.orderNumber,
+      buyerId: req.user!._id,
+      wholesalerId: order.sellerId,
+      type: normalizedType,
+      notes: req.body.notes,
+      status: 'requested',
+    });
+
+    const ws = await Wholesaler.findById(order.sellerId).select('ownerId companyName');
+    if (ws) {
+      await notificationService.dispatch({
+        userId: ws.ownerId,
+        event: 'RETURN_REQUEST',
+        title: `B2B Return/Claim ${ret.returnNumber}`,
+        message: `${req.body.type.replace(/_/g, ' ')} reported for ${order.orderNumber}: ${req.body.notes}`,
+        metadata: { returnId: String(ret._id), orderId: String(order._id) },
+      });
+    }
+    return ok(res, ret, 'Return / short-supply claim submitted', 201);
+  })
+);
+
+// 10. Convert Draft Purchase Order (accepted from RFQ Quotation) into Confirmed B2B Order
+router.patch(
+  '/purchase-orders/:id/convert',
+  authenticate,
+  guardApprovedBusinessBuyerIfApplicable,
+  validate(
+    z.object({
+      addressId: z.string().optional(),
+      paymentMode: z.enum(['upi', 'bank_transfer', 'netbanking', 'supplier_credit']).default('upi'),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const po = await PurchaseOrder.findOne({ _id: req.params.id, buyerId: req.user!._id });
+    if (!po) throw new AppError(404, 'Purchase order not found', 'NOT_FOUND');
+    if (po.orderId) {
+      throw new AppError(400, 'Purchase order already converted into an active B2B order', 'ALREADY_CONVERTED');
+    }
+    const wholesaler = await Wholesaler.findById(po.wholesalerId);
+    if (!wholesaler) throw new AppError(404, 'Wholesaler not found');
+
+    const profile = await BusinessProfile.findOne({ userId: req.user!._id }).lean();
+    const addr = req.body.addressId
+      ? await Address.findOne({ _id: req.body.addressId, userId: req.user!._id }).lean()
+      : await Address.findOne({ userId: req.user!._id }).sort({ isDefault: -1 }).lean();
+
+    const orderNumber = generateRef('B2B');
+    const invoiceNumber = generateRef('INV');
+    const deliveryFeePaise = wholesaler.freeDeliveryAbovePaise > 0 && po.totalPaise >= wholesaler.freeDeliveryAbovePaise ? 0 : wholesaler.deliveryChargePaise || 0;
+    const totalPaise = po.totalPaise + deliveryFeePaise;
+    const comm = await calculateOrderCommission({
+      channel: 'b2b',
+      sellerId: wholesaler._id,
+      orderNumber,
+      grossOrderPaise: po.totalPaise,
+      discountPaise: 0,
+      taxPaise: 0,
+      deliveryChargesPaise: deliveryFeePaise,
+    });
+
+    const firstProd = po.items[0]?.productId ? await Product.findById(po.items[0].productId) : null;
+    if (firstProd && po.items[0]?.quantity) {
+      await reserveInventoryAtomic({
+        sellerId: wholesaler._id,
+        productId: firstProd._id,
+        qty: po.items[0].quantity,
+        actorId: req.user!._id,
+        referenceType: 'POConvert',
+        referenceId: orderNumber,
+      });
+    }
+
+    const order = await Order.create({
+      orderNumber,
+      invoiceNumber,
+      invoiceGeneratedAt: new Date(),
+      orderType: 'b2b',
+      buyerId: req.user!._id,
+      sellerType: 'wholesaler',
+      sellerId: wholesaler._id,
+      items: po.items.map((it) => ({
+        productId: it.productId || new Types.ObjectId(),
+        name: it.productName,
+        sku: firstProd?.sku || po.poNumber,
+        unit: it.unit,
+        packSize: '1 Unit',
+        quantity: it.quantity,
+        unitPricePaise: it.unitPricePaise,
+        gstBps: 0,
+        taxPaise: 0,
+        lineTotalPaise: it.lineTotalPaise,
+        appliedPricingTier: 'contract',
+      })),
+      status: 'pending',
+      statusHistory: [{ status: 'pending', timestamp: new Date(), updatedBy: req.user!._id, note: `Converted from PO ${po.poNumber}` }],
+      paymentMode: req.body.paymentMode,
+      paymentStatus: 'pending',
+      fulfillmentType: 'wholesaler_delivery',
+      deliveryAddress: {
+        recipientName: addr?.recipientName || profile?.businessName || req.user!.fullName,
+        mobile: addr?.mobile || profile?.mobile || req.user!.mobile,
+        line1: addr?.line1 || profile?.businessAddress || 'Business Address',
+        pincode: addr?.pincode || profile?.pincode || wholesaler.pincode,
+        city: addr?.city || profile?.city || 'Bhopal',
+        state: addr?.state || profile?.state || 'Madhya Pradesh',
+      },
+      subtotalPaise: po.totalPaise,
+      deliveryFeePaise,
+      platformFeePaise: comm.platformFeePaise,
+      sellerPayablePaise: comm.sellerPayablePaise,
+      totalPaise,
+    });
+
+    po.status = 'converted_to_order';
+    po.orderId = order._id;
+    await po.save();
+
+    await notificationService.dispatch({
+      userId: wholesaler.ownerId,
+      event: 'NEW_ORDER',
+      title: `PO ${po.poNumber} Converted to Order ${orderNumber}`,
+      message: `Business buyer converted purchase order ${po.poNumber} into confirmed order ${orderNumber}.`,
+    });
+
+    return ok(res, { po, order }, 'Purchase order converted into active B2B order');
+  })
+);
+
+// 11. Wholesaler Proposes Order Modification (never silently edits quantities/prices; requires buyer approval)
+router.post(
+  '/wholesaler/orders/:id/propose-modification',
+  authenticate,
+  requireRole('wholesaler'),
+  validate(
+    z.object({
+      reason: z.string().min(5).max(300),
+      proposedItems: z
+        .array(
+          z.object({
+            productId: z.string().min(12),
+            quantity: z.number().int().min(1),
+            unitPricePaise: z.number().int().min(1),
+          })
+        )
+        .optional(),
+      proposedTotalPaise: z.number().int().positive().optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const ws = await Wholesaler.findOne({ ownerId: req.user!._id });
+    if (!ws) throw new AppError(404, 'Wholesaler profile not found');
+
+    const order = await Order.findOne({ _id: req.params.id, sellerId: ws._id, orderType: 'b2b' });
+    if (!order) throw new AppError(404, 'B2B order not found for your wholesale store');
+    if (['delivered', 'cancelled', 'rejected'].includes(order.status)) {
+      throw new AppError(400, 'Order can no longer be modified');
+    }
+
+    const mappedItems =
+      req.body.proposedItems && req.body.proposedItems.length > 0
+        ? req.body.proposedItems.map((it: { productId: string; quantity: number; unitPricePaise: number }) => ({
+            productId: new Types.ObjectId(it.productId),
+            quantity: it.quantity,
+            unitPricePaise: it.unitPricePaise,
+          }))
+        : order.items.map((it, idx) => ({
+            productId: it.productId,
+            quantity: it.quantity,
+            unitPricePaise:
+              idx === 0 && req.body.proposedTotalPaise
+                ? Math.max(100, Math.round(req.body.proposedTotalPaise / Math.max(1, it.quantity)))
+                : it.unitPricePaise,
+          }));
+
+    order.pendingModification = {
+      proposedItems: mappedItems,
+      reason: req.body.reason,
+      proposedBy: req.user!._id,
+      proposedAt: new Date(),
+      buyerApproved: false,
+    };
+    order.statusHistory.push({
+      status: order.status,
+      timestamp: new Date(),
+      updatedBy: req.user!._id,
+      note: `Wholesaler proposed modification: ${req.body.reason}`,
+    });
+    await order.save();
+
+    await notificationService.dispatch({
+      userId: order.buyerId,
+      event: 'BUSINESS_ORDER_UPDATE',
+      title: `Modification Proposed for ${order.orderNumber}`,
+      message: `${ws.companyName} proposed updating ${order.orderNumber}: ${req.body.reason}. Please approve or reject in your dashboard.`,
+      metadata: { orderId: String(order._id), orderNumber: order.orderNumber },
+    });
+
+    return ok(res, order, 'Modification proposal sent to buyer for approval');
+  })
+);
+
+export default router;

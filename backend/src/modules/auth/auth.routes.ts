@@ -33,7 +33,7 @@ function setRefreshCookie(res: Response, rawRefresh: string, rememberDevice = tr
   });
 }
 
-async function createSessionTokens(
+export async function createSessionTokens(
   user: { _id: unknown; activeRole: RoleName; roles: RoleName[] },
   req: Request,
   res?: Response,
@@ -151,7 +151,7 @@ router.post(
   })
 );
 
-async function verifyOtpOrThrow(mobile: string, purpose: string, otpCode: string, otpSessionId?: string) {
+export async function verifyOtpOrThrow(mobile: string, purpose: string, otpCode: string, otpSessionId?: string) {
   const query: Record<string, unknown> = {
     mobile,
     purpose,
@@ -288,7 +288,7 @@ const loginSchema = z.object({
   rememberDevice: z.boolean().default(true),
 });
 
-async function verifyPasswordWithLockout(
+export async function verifyPasswordWithLockout(
   user: InstanceType<typeof User>,
   password: string,
   req: Request

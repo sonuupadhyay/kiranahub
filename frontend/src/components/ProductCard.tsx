@@ -76,9 +76,12 @@ export function ProductCard({
   };
 
   return (
-    <div className="group bg-white rounded-2xl border border-slate-200/80 shadow-card hover:shadow-hover hover:border-blue-400/60 hover:-translate-y-0.5 transition-all duration-200 p-3 flex flex-col justify-between relative">
+    <div
+      data-rh-glow="card"
+      className="rh-card-interactive group bg-gradient-to-b from-white via-white to-blue-50/20 rounded-2xl border border-slate-200/80 shadow-card hover:shadow-hover hover:-translate-y-0.5 p-3 flex flex-col justify-between relative"
+    >
       {discount > 0 && (
-        <span className="absolute top-2.5 left-2.5 z-10 bg-[#F8CB46] text-slate-950 text-[10px] font-black px-2 py-0.5 rounded-md shadow-sm border border-yellow-500/40">
+        <span className="absolute top-2.5 left-2.5 z-10 bg-gradient-to-r from-[#F8CB46] via-yellow-300 to-[#F8CB46] text-slate-950 text-[10px] font-black px-2 py-0.5 rounded-md shadow-sm border border-yellow-500/35">
           {discount}% OFF
         </span>
       )}

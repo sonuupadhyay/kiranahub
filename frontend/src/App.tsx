@@ -9,6 +9,9 @@ import { MarketplacePage } from './pages/public/MarketplacePage';
 import { ShopDetailPage } from './pages/public/ShopDetailPage';
 import { ProductDetailPage } from './pages/public/ProductDetailPage';
 import { B2BMarketplacePage } from './pages/public/B2BMarketplacePage';
+import { B2BRegistrationPage } from './pages/b2b/B2BRegistrationPage';
+import { B2BAuthPage } from './pages/b2b/B2BAuthPage';
+import { B2BPendingApprovalPage } from './pages/b2b/B2BPendingApprovalPage';
 import { ForgotPasswordPage, LoginPage, RegisterPage } from './pages/public/AuthPages';
 import { CmsPageView, FaqPage } from './pages/public/StaticPages';
 import { CheckoutPage } from './pages/customer/CheckoutPage';
@@ -21,6 +24,7 @@ import { AdminDashboard } from './pages/admin/AdminDashboard';
 import { AdminLoginPage } from './pages/admin/AdminLoginPage';
 import { useAppStore, RoleName } from './store/useAppStore';
 import { useRealtimeEvents } from './hooks/useRealtimeEvents';
+import { MouseGradientProvider } from './components/gradient/MouseGradientSystem';
 import {
   CURRENT_PORTAL,
   PORTAL_CONFIG,
@@ -107,7 +111,7 @@ function AdminProtectedRoute({ children }: { children: React.ReactNode }) {
 function PublicLayout({ children }: { children: React.ReactNode }) {
   useRealtimeEvents();
   return (
-    <div className="min-h-screen flex flex-col bg-white">
+    <div className="min-h-screen flex flex-col rh-ambient-page">
       <Navbar />
       <CartDrawer />
       <div className="flex-1">{children}</div>
@@ -117,6 +121,14 @@ function PublicLayout({ children }: { children: React.ReactNode }) {
 }
 
 export function App() {
+  return (
+    <MouseGradientProvider>
+      <AppPortalRouter />
+    </MouseGradientProvider>
+  );
+}
+
+function AppPortalRouter() {
   if (CURRENT_PORTAL === 'admin') {
     return (
       <QueryClientProvider client={queryClient}>
@@ -170,10 +182,37 @@ export function App() {
                 />
               )}
               {CURRENT_PORTAL === 'business' && (
-                <Route
-                  path="/dashboard/business"
-                  element={<ProtectedRoute requiredRole="business_buyer"><BusinessBuyerDashboard /></ProtectedRoute>}
-                />
+                <>
+                  <Route path="/b2b" element={<B2BMarketplacePage />} />
+                  <Route path="/b2b/login" element={<B2BAuthPage />} />
+                  <Route path="/b2b/register" element={<B2BRegistrationPage />} />
+                  <Route path="/b2b/pending-approval" element={<B2BPendingApprovalPage />} />
+                  <Route path="/b2b/products" element={<B2BMarketplacePage initialFocus="products" />} />
+                  <Route
+                    path="/b2b/dashboard"
+                    element={<ProtectedRoute requiredRole="business_buyer"><BusinessBuyerDashboard /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/b2b/cart"
+                    element={<ProtectedRoute requiredRole="business_buyer"><BusinessBuyerDashboard defaultTab="cart" /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/b2b/orders"
+                    element={<ProtectedRoute requiredRole="business_buyer"><BusinessBuyerDashboard defaultTab="orders" /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/b2b/purchase-orders"
+                    element={<ProtectedRoute requiredRole="business_buyer"><BusinessBuyerDashboard defaultTab="pos" /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/b2b/rfq"
+                    element={<ProtectedRoute requiredRole="business_buyer"><BusinessBuyerDashboard defaultTab="rfqs" /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/dashboard/business"
+                    element={<ProtectedRoute requiredRole="business_buyer"><BusinessBuyerDashboard /></ProtectedRoute>}
+                  />
+                </>
               )}
               {CURRENT_PORTAL === 'delivery' && (
                 <Route
@@ -223,6 +262,30 @@ export function App() {
                   <Route path="/shops/:slug" element={<ShopDetailPage />} />
                   <Route path="/product/:id" element={<ProductDetailPage />} />
                   <Route path="/b2b" element={<B2BMarketplacePage />} />
+                  <Route path="/b2b/login" element={<B2BAuthPage />} />
+                  <Route path="/b2b/register" element={<B2BRegistrationPage />} />
+                  <Route path="/b2b/pending-approval" element={<B2BPendingApprovalPage />} />
+                  <Route path="/b2b/products" element={<B2BMarketplacePage initialFocus="products" />} />
+                  <Route
+                    path="/b2b/dashboard"
+                    element={<ProtectedRoute><BusinessBuyerDashboard /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/b2b/cart"
+                    element={<ProtectedRoute><BusinessBuyerDashboard defaultTab="cart" /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/b2b/orders"
+                    element={<ProtectedRoute><BusinessBuyerDashboard defaultTab="orders" /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/b2b/purchase-orders"
+                    element={<ProtectedRoute><BusinessBuyerDashboard defaultTab="pos" /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/b2b/rfq"
+                    element={<ProtectedRoute><BusinessBuyerDashboard defaultTab="rfqs" /></ProtectedRoute>}
+                  />
                   <Route path="/login" element={<LoginPage />} />
                   <Route path="/register" element={<RegisterPage />} />
                   <Route path="/forgot-password" element={<ForgotPasswordPage />} />

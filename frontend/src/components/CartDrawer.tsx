@@ -35,7 +35,7 @@ export function CartDrawer() {
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/50 backdrop-blur-sm">
       <div className="w-full max-w-md bg-white h-full flex flex-col shadow-2xl">
-        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div className="px-5 py-4 rh-topbar-fade border-b border-blue-100/70 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <ShoppingBag className="w-5 h-5 text-blue-600" />
             <h2 className="text-lg font-extrabold text-slate-900">
@@ -62,7 +62,7 @@ export function CartDrawer() {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-surface">
+        <div className="flex-1 overflow-y-auto p-4 space-y-4 rh-ambient-page">
           {!user ? (
             <div className="bg-white rounded-2xl p-6 text-center border border-slate-100">
               <p className="font-bold text-slate-800">Please log in to manage your cart</p>

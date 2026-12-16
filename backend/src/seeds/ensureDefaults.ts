@@ -9,6 +9,7 @@ import {
   NotificationTemplate,
 } from '../models/Enterprise.js';
 import { User, UserRole } from '../models/User.js';
+import { B2BCategoryConfig, BUSINESS_CATEGORIES, WHOLESALER_CATEGORIES } from '../models/Business.js';
 
 export async function ensureEnterpriseDefaults() {
   const existingRoles = await AdminStaffRole.countDocuments();
@@ -129,6 +130,27 @@ export async function ensureEnterpriseDefaults() {
         isActive: true,
       },
     ]);
+  }
+
+  const existingB2BCats = await B2BCategoryConfig.countDocuments();
+  if (existingB2BCats === 0) {
+    const businessDocs = BUSINESS_CATEGORIES.map((name, idx) => ({
+      kind: 'business_buyer' as const,
+      name,
+      slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+      requiresGstin: ['Hotels', 'Supermarkets'].includes(name),
+      displayOrder: idx + 1,
+      isActive: true,
+    }));
+    const wholesalerDocs = WHOLESALER_CATEGORIES.map((name, idx) => ({
+      kind: 'wholesaler' as const,
+      name,
+      slug: `ws-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`,
+      requiresGstin: true,
+      displayOrder: idx + 1,
+      isActive: true,
+    }));
+    await B2BCategoryConfig.insertMany([...businessDocs, ...wholesalerDocs]);
   }
 
   // Configure authorized primary Super Admin mobile (hashes optional SUPER_ADMIN_PASSWORD from server env when unset)

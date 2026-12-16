@@ -51,8 +51,8 @@ export function ProductDetailPage() {
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-10">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-        <Card className="p-6 flex items-center justify-center bg-surface">
-          <img src={img} alt={product.name} className="w-full max-w-sm rounded-2xl object-cover" />
+        <Card className="p-6 flex items-center justify-center rh-hero-light-fade">
+          <img src={img} alt={product.name} className="w-full max-w-sm rounded-2xl object-cover shadow-sm" />
         </Card>
 
         <div className="space-y-4">
@@ -67,7 +67,7 @@ export function ProductDetailPage() {
             Brand: <strong className="text-slate-800">{product.brand}</strong> • Pack: <strong>{product.packSize}</strong> • GST: {(product.gstBps / 100).toFixed(1)}%
           </p>
 
-          <div className="p-4 rounded-2xl bg-surface border border-slate-200 flex items-baseline gap-3">
+          <div className="p-4 rounded-2xl rh-hero-light-fade border border-blue-100/80 flex items-baseline gap-3">
             <span className="text-3xl font-black text-slate-900">
               {formatINR(mode === 'b2b' ? product.wholesalePricePaise : product.sellingPricePaise)}
             </span>

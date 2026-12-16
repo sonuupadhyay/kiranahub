@@ -15,12 +15,17 @@ export function Button({
   loading?: boolean;
 }) {
   const variants = {
-    primary: 'bg-blue-600 text-white hover:bg-blue-700 shadow-sm',
-    accent: 'bg-[#F8CB46] text-slate-950 hover:bg-yellow-300 shadow-sm font-extrabold',
-    secondary: 'bg-slate-900 text-white hover:bg-slate-800 shadow-sm',
-    outline: 'border border-blue-600 text-blue-600 bg-white hover:bg-blue-50',
-    ghost: 'text-slate-700 hover:bg-slate-100',
-    danger: 'bg-rose-600 text-white hover:bg-rose-700',
+    primary:
+      'bg-gradient-to-r from-blue-600 via-blue-600 to-blue-700 text-white hover:from-blue-600 hover:via-blue-700 hover:to-indigo-700 shadow-sm hover:shadow-[0_6px_20px_rgba(37,99,235,0.26)] active:scale-[0.985]',
+    accent:
+      'bg-gradient-to-r from-[#F8CB46] via-yellow-300 to-[#F8CB46] text-slate-950 hover:from-yellow-300 hover:via-[#F8CB46] hover:to-amber-300 shadow-sm hover:shadow-[0_6px_18px_rgba(248,203,70,0.34)] font-extrabold active:scale-[0.985]',
+    secondary:
+      'bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 text-white hover:from-slate-800 hover:to-slate-950 shadow-sm active:scale-[0.985]',
+    outline:
+      'border border-blue-600/80 text-blue-600 bg-gradient-to-b from-white to-blue-50/40 hover:from-blue-50 hover:to-blue-100/60 hover:border-blue-600 hover:shadow-[0_4px_14px_rgba(37,99,235,0.12)] active:scale-[0.985]',
+    ghost: 'text-slate-700 hover:bg-gradient-to-r hover:from-slate-100/90 hover:to-blue-50/60 active:scale-[0.985]',
+    danger:
+      'bg-gradient-to-r from-rose-600 via-rose-600 to-rose-700 text-white hover:from-rose-600 hover:to-rose-800 hover:shadow-[0_6px_18px_rgba(225,29,72,0.24)] active:scale-[0.985]',
   };
   const sizes = {
     sm: 'px-3 py-1.5 text-xs rounded-lg',
@@ -30,7 +35,7 @@ export function Button({
   return (
     <button
       disabled={disabled || loading}
-      className={`inline-flex items-center justify-center gap-2 font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed ${variants[variant]} ${sizes[size]} ${className}`}
+      className={`inline-flex items-center justify-center gap-2 font-semibold transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed ${variants[variant]} ${sizes[size]} ${className}`}
       {...props}
     >
       {loading && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -68,7 +73,11 @@ export function Card({
   ...props
 }: React.HTMLAttributes<HTMLDivElement> & { children: React.ReactNode; className?: string }) {
   return (
-    <div className={`bg-white rounded-2xl border border-slate-100 shadow-card ${className}`} {...props}>
+    <div
+      data-rh-glow="card"
+      className={`rh-card-interactive bg-gradient-to-br from-white via-white to-sky-50/35 rounded-2xl border border-sky-100/90 shadow-card hover:shadow-hover ${className}`}
+      {...props}
+    >
       {children}
     </div>
   );
@@ -88,13 +97,20 @@ export function StatCard({
   tone?: 'green' | 'amber' | 'blue' | 'slate';
 }) {
   const iconBg = {
-    green: 'bg-blue-50 text-blue-600',
-    amber: 'bg-amber-50 text-amber-600',
-    blue: 'bg-sky-50 text-sky-600',
-    slate: 'bg-slate-100 text-slate-700',
+    green: 'bg-gradient-to-br from-blue-50 to-sky-100/80 text-blue-600',
+    amber: 'bg-gradient-to-br from-amber-50 to-yellow-100/80 text-amber-600',
+    blue: 'bg-gradient-to-br from-sky-50 to-blue-100/80 text-blue-600',
+    slate: 'bg-gradient-to-br from-slate-100 to-slate-200/70 text-slate-700',
+  };
+  const topFade = {
+    green: 'rh-fade-bar-blue',
+    amber: 'rh-fade-bar-amber',
+    blue: 'rh-fade-bar-blue',
+    slate: 'rh-fade-bar-orange',
   };
   return (
-    <Card className="p-4 sm:p-5">
+    <Card className="p-4 sm:p-5 overflow-hidden bg-gradient-to-br from-white via-white to-slate-50/70">
+      <div className={`absolute top-0 inset-x-0 h-[2px] ${topFade[tone]}`} />
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">{label}</p>

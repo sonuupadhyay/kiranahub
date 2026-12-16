@@ -21,7 +21,7 @@ import { CURRENT_PORTAL, PORTAL_CONFIG } from '../utils/portal';
 
 const ROLE_DASHBOARD_MAP: Record<RoleName, { label: string; path: string }> = {
   customer: { label: 'Customer Dashboard', path: '/dashboard/customer' },
-  business_buyer: { label: 'Business Buyer Dashboard', path: '/dashboard/business' },
+  business_buyer: { label: 'Business Buyer Dashboard', path: '/b2b/dashboard' },
   retail_shopkeeper: { label: 'Shopkeeper + POS + Khata', path: '/dashboard/shopkeeper' },
   wholesaler: { label: 'Wholesaler Dashboard', path: '/dashboard/wholesaler' },
   delivery_partner: { label: 'Delivery Partner Portal', path: '/dashboard/delivery' },
@@ -59,7 +59,10 @@ export function Navbar() {
 
   const { data: cartData } = useQuery({
     queryKey: ['cart', shoppingMode, Boolean(user)],
-    queryFn: async () => (await api.get(`/carts?mode=${shoppingMode}`)).data.data,
+    queryFn: async () =>
+      shoppingMode === 'b2b'
+        ? (await api.get('/b2b/cart')).data.data
+        : (await api.get(`/carts?mode=${shoppingMode}`)).data.data,
     enabled: Boolean(user),
   });
 
@@ -70,8 +73,14 @@ export function Navbar() {
     enabled: searchText.trim().length >= 2,
   });
 
-  const cartCount = (cartData?.items || []).reduce((sum: number, i: { quantity: number }) => sum + i.quantity, 0);
-  const cartTotalPaise = cartData?.subtotalPaise || 0;
+  const cartCount =
+    shoppingMode === 'b2b'
+      ? cartData?.summary?.itemCount || 0
+      : (cartData?.items || []).reduce((sum: number, i: { quantity: number }) => sum + i.quantity, 0);
+  const cartTotalPaise =
+    shoppingMode === 'b2b'
+      ? cartData?.summary?.grandTotalPaise || 0
+      : cartData?.subtotalPaise || 0;
 
   useEffect(() => {
     setPincodeInput(pincode);
@@ -137,7 +146,7 @@ export function Navbar() {
   return (
     <>
       {/* Top Announcement Bar */}
-      <div className="bg-gradient-to-r from-[#F8CB46] via-yellow-300 to-[#F8CB46] text-slate-950 text-xs py-1.5 px-4 text-center font-semibold border-b border-yellow-500/30">
+      <div className="rh-announcement-fade text-slate-950 text-xs py-1.5 px-4 text-center font-semibold border-b border-yellow-500/20">
         <span className="inline-flex flex-wrap items-center justify-center gap-2">
           <span className="bg-blue-800 text-white font-extrabold px-2.5 py-0.5 rounded-full text-[10px] tracking-wide uppercase">
             Retail • Wholesale • Credit
@@ -149,7 +158,7 @@ export function Navbar() {
         </span>
       </div>
 
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
+      <header className="sticky top-0 z-40 rh-topbar-fade backdrop-blur-md border-b border-blue-100/70 shadow-[0_4px_18px_rgba(37,99,235,0.04)]">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
           {/* Logo + Location */}
           <div className="flex items-center gap-3.5">
@@ -355,7 +364,7 @@ export function Navbar() {
 
             <button
               type="button"
-              onClick={() => setCartDrawerOpen(true)}
+              onClick={() => (shoppingMode === 'b2b' ? navigate('/b2b/cart') : setCartDrawerOpen(true))}
               className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-sm transition-colors"
             >
               <ShoppingCart className="w-4 h-4" />

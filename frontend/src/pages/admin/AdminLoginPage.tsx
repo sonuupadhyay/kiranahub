@@ -447,18 +447,21 @@ export function AdminLoginPage() {
         backgroundPosition: 'center',
       }}
     >
-      {/* Light Daylight White + Soft Sky Blue Overlay */}
+      {/* Light Daylight White + Mouse-Responsive Sky Blue & Gold Overlay */}
       <div
         className="absolute inset-0 pointer-events-none"
         style={{
           background:
-            'radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.35) 0%, rgba(239, 246, 255, 0.65) 60%, rgba(226, 232, 240, 0.85) 100%)',
+            'radial-gradient(640px circle at var(--rh-page-x, 50%) var(--rh-page-y, 45%), rgba(248, 203, 70, 0.12) 0%, rgba(219, 234, 254, 0.55) 45%, rgba(226, 232, 240, 0.85) 100%)',
         }}
       />
 
       {/* Centered Light-Theme Glassmorphism Authentication Card */}
       <div className="relative z-10 w-full max-w-md">
-        <div className="backdrop-blur-2xl bg-white/90 border border-white rounded-3xl shadow-[0_24px_70px_rgba(30,58,138,0.12)] ring-1 ring-slate-200/70 p-6 sm:p-8 text-slate-900">
+        <div
+          data-rh-glow="card"
+          className="rh-card-interactive backdrop-blur-2xl bg-gradient-to-b from-white/95 via-white/90 to-blue-50/85 border border-white rounded-3xl shadow-[0_24px_70px_rgba(30,58,138,0.12)] ring-1 ring-slate-200/70 p-6 sm:p-8 text-slate-900"
+        >
           {/* Header & RasahanHub Brand */}
           <div className="flex flex-col items-center text-center space-y-2.5 mb-6">
             <div className="relative flex items-center justify-center px-4 py-2 rounded-2xl bg-blue-50/70 border border-blue-100 shadow-xs">

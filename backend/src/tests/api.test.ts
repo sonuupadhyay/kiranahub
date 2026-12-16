@@ -506,3 +506,273 @@ describe('9. Production Render Root Route, Health Checks, Favicon & CORS', () =>
     expect(corsRes.headers['access-control-allow-origin']).toBe('https://rashanhub-web.onrender.com');
   });
 });
+
+describe('10. B2B Business Registration, Private KYC Vault, Admin Verification Gate & Categories', () => {
+  const bizMobile = '9893112233';
+  let buyerProfileId = '';
+  let resubmitToken = '';
+  let approvedBuyerToken = '';
+
+  it('uploads private KYC docs, registers Business Buyer without GSTIN for Kirana, enforces Admin gate across pending/docs-required/suspended -> approved login', async () => {
+    // 1. Upload private KYC files (PNG + PDF)
+    const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
+    const pdfBytes = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n', 'utf8');
+
+    const [panUp, shopUp, ownerUp] = await Promise.all([
+      request(app).post('/api/business-buyers/upload-kyc').attach('file', pdfBytes, { filename: 'pan.pdf', contentType: 'application/pdf' }),
+      request(app).post('/api/business-buyers/upload-kyc').attach('file', pngBytes, { filename: 'shop.png', contentType: 'image/png' }),
+      request(app).post('/api/business-buyers/upload-kyc').attach('file', pngBytes, { filename: 'owner.png', contentType: 'image/png' }),
+    ]);
+    expect(panUp.status).toBe(201);
+    expect(shopUp.status).toBe(201);
+    expect(ownerUp.status).toBe(201);
+
+    // Verify private KYC route denies unauthenticated public requests without valid HMAC preview token
+    const unauthedDoc = await request(app).get(`/api/business-buyers/documents/file/${panUp.body.data.fileKey}`);
+    expect(unauthedDoc.status).toBe(401);
+    const signedDoc = await request(app).get(panUp.body.data.previewUrl.replace(/^.*\/api/, '/api'));
+    expect(signedDoc.status).toBe(200);
+
+    // 2. Register Business Buyer (Kirana Stores -> GSTIN optional)
+    const regPayload = {
+      businessName: 'Narmada Kirana Emporium',
+      businessType: 'Kirana Stores',
+      businessMobile: bizMobile,
+      businessEmail: 'narmada.kirana@test.local',
+      businessAddress: 'Shop 44, New Market Road, Bhopal',
+      pincode: '462001',
+      city: 'Bhopal',
+      district: 'Bhopal',
+      state: 'Madhya Pradesh',
+      gstin: '',
+      ownerName: 'Devendra Tiwari',
+      ownerMobile: bizMobile,
+      ownerAddress: 'Shop 44, New Market Road, Bhopal',
+      ownerPincode: '462001',
+      ownerDistrict: 'Bhopal',
+      ownerState: 'Madhya Pradesh',
+      password: 'BizPassword@123',
+      documents: {
+        panCard: { url: panUp.body.data.url, fileKey: panUp.body.data.fileKey, storageType: 'local_private', mimeType: 'application/pdf', name: 'pan.pdf' },
+        shopPhoto: { url: shopUp.body.data.url, fileKey: shopUp.body.data.fileKey, storageType: 'local_private', mimeType: 'image/png', name: 'shop.png' },
+        ownerPhoto: { url: ownerUp.body.data.url, fileKey: ownerUp.body.data.fileKey, storageType: 'local_private', mimeType: 'image/png', name: 'owner.png' },
+      },
+      termsAccepted: true,
+      privacyAccepted: true,
+    };
+
+    const regRes = await request(app).post('/api/business-buyers/register').send(regPayload);
+    expect(regRes.status).toBe(201);
+    expect(regRes.body.data.businessProfile.businessBuyerCode).toMatch(/^BB-/);
+    expect(regRes.body.data.businessProfile.verificationStatus).toBe('pending');
+    buyerProfileId = regRes.body.data.businessProfile._id;
+    resubmitToken = regRes.body.data.resubmissionToken;
+
+    // Duplicate registration blocked cleanly
+    const dupRes = await request(app).post('/api/business-buyers/register').send(regPayload);
+    expect(dupRes.status).toBe(409);
+
+    // 3. Pending business buyer blocked from login
+    const blockedLogin = await request(app).post('/api/business-buyers/login').send({ mobile: bizMobile, password: 'BizPassword@123' });
+    expect(blockedLogin.status).toBe(403);
+    expect(blockedLogin.body.code).toBe('B2B_ACCOUNT_NOT_APPROVED');
+    expect(blockedLogin.body.details.verificationStatus).toBe('pending');
+
+    // 4. Admin lists, inspects, moves to under_review, requests docs -> buyer resubmits -> Admin rejects then approves
+    const listRes = await request(app)
+      .get(`/api/admin/business-buyers?search=${bizMobile}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.data.items.length).toBeGreaterThanOrEqual(1);
+
+    const revRes = await request(app)
+      .patch(`/api/admin/business-buyers/${buyerProfileId}/review`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ notes: 'Reviewing KYC files' });
+    expect(revRes.status).toBe(200);
+    expect(revRes.body.data.verificationStatus).toBe('under_review');
+
+    const reqDocsRes = await request(app)
+      .patch(`/api/admin/business-buyers/${buyerProfileId}/request-documents`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ requestedDocuments: ['Shop Photograph'], notes: 'Upload brighter shop signboard photo' });
+    expect(reqDocsRes.status).toBe(200);
+    expect(reqDocsRes.body.data.verificationStatus).toBe('additional_docs_required');
+
+    const resubmitRes = await request(app)
+      .put('/api/business-buyers/documents')
+      .set('x-kyc-token', resubmitToken)
+      .send({
+        documents: {
+          shopPhoto: { url: shopUp.body.data.url, fileKey: shopUp.body.data.fileKey, storageType: 'local_private', mimeType: 'image/png', name: 'shop_clear.png' },
+        },
+      });
+    expect(resubmitRes.status).toBe(200);
+    expect(resubmitRes.body.data.verificationStatus).toBe('pending');
+
+    const badReject = await request(app)
+      .patch(`/api/admin/business-buyers/${buyerProfileId}/reject`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'no' });
+    expect(badReject.status).toBe(400);
+
+    const approveRes = await request(app)
+      .patch(`/api/admin/business-buyers/${buyerProfileId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ notes: 'PAN and shop photo verified', panVerified: true });
+    expect(approveRes.status).toBe(200);
+    expect(approveRes.body.data.verificationStatus).toBe('approved');
+    expect(approveRes.body.data.panStatus).toBe('verified');
+
+    // 5. Approved buyer logs in via Phone+Password and Phone+OTP
+    const okLogin = await request(app)
+      .post('/api/business-buyers/login')
+      .send({ mobile: bizMobile, password: 'BizPassword@123' });
+    expect(okLogin.status).toBe(200);
+    expect(okLogin.body.data.accessToken).toBeTruthy();
+
+    const otpReq = await request(app).post('/api/business-buyers/send-otp').send({ mobile: bizMobile });
+    expect(otpReq.status).toBe(200);
+    const otpCode = otpReq.body.data.devOtp || String(otpReq.body.data.devModeHint).match(/\d{6}/)?.[0];
+    expect(otpCode).toHaveLength(6);
+
+    const otpVerify = await request(app)
+      .post('/api/business-buyers/verify-otp')
+      .send({ mobile: bizMobile, otpCode, otpSessionId: otpReq.body.data.otpSessionId });
+    expect(otpVerify.status).toBe(200);
+    approvedBuyerToken = otpVerify.body.data.accessToken;
+
+    // 6. Suspend -> block purchasing -> Reactivate
+    const suspRes = await request(app)
+      .patch(`/api/admin/business-buyers/${buyerProfileId}/suspend`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Compliance verification audit pause' });
+    expect(suspRes.status).toBe(200);
+
+    const blockedSuspendedLogin = await request(app)
+      .post('/api/business-buyers/login')
+      .send({ mobile: bizMobile, password: 'BizPassword@123' });
+    expect(blockedSuspendedLogin.status).toBe(403);
+    expect(blockedSuspendedLogin.body.details.verificationStatus).toBe('suspended');
+
+    const reactivateRes = await request(app)
+      .patch(`/api/admin/business-buyers/${buyerProfileId}/reactivate`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ notes: 'Audit cleared' });
+    expect(reactivateRes.status).toBe(200);
+
+    const profRes = await request(app)
+      .get('/api/business-buyers/profile')
+      .set('Authorization', `Bearer ${approvedBuyerToken}`);
+    expect(profRes.status).toBe(200);
+    expect(profRes.body.data.profile.businessBuyerCode).toMatch(/^BB-/);
+
+    // 7. Dynamic B2B Category management
+    const newCat = await request(app)
+      .post('/api/admin/b2b-categories')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ kind: 'business_buyer', name: 'Event & Banquet Kitchens', requiresGstin: false });
+    expect(newCat.status).toBe(201);
+  }, 20000);
+});
+
+describe('11. Wholesale Slabs, Persistent Multi-Supplier Cart Split, Invoice, Modification Proposal & Returns', () => {
+  it('enforces MOQ, calculates next slab, splits multi-supplier cart into independent orders/invoices, handles cancel & modification proposal', async () => {
+    const prodsRes = await request(app)
+      .get('/api/b2b/products?limit=25')
+      .set('Authorization', `Bearer ${buyerToken}`);
+    expect(prodsRes.status).toBe(200);
+    const allItems = prodsRes.body.data.items;
+    expect(allItems.length).toBeGreaterThanOrEqual(2);
+
+    // Pick 2 products from 2 distinct wholesalers
+    const firstProd = allItems[0];
+    const secondProd = allItems.find((p: { sellerId: string }) => String(p.sellerId) !== String(firstProd.sellerId));
+    expect(secondProd).toBeTruthy();
+
+    // Verify MOQ check blocks undersized quantity
+    if ((firstProd.moq || 1) > 1) {
+      const lowQtyRes = await request(app)
+        .post('/api/b2b/cart/items')
+        .set('Authorization', `Bearer ${buyerToken}`)
+        .send({ productId: firstProd._id, quantity: 1 });
+      expect(lowQtyRes.status).toBe(400);
+      expect(lowQtyRes.body.code).toBe('MOQ_NOT_MET');
+    }
+
+    // Add both suppliers to persistent B2B cart
+    const add1 = await request(app)
+      .post('/api/b2b/cart/items')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ productId: firstProd._id, quantity: firstProd.moq || 5 });
+    expect(add1.status).toBe(200);
+
+    const add2 = await request(app)
+      .post('/api/b2b/cart/items')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ productId: secondProd._id, quantity: secondProd.moq || 5 });
+    expect(add2.status).toBe(200);
+    expect(add2.body.data.summary.supplierCount).toBe(2);
+
+    // Checkout splits into 2 independent B2B orders cleanly
+    const chk = await request(app)
+      .post('/api/b2b/cart/checkout')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ paymentMode: 'upi', idempotencyKey: `b2b_split_${Date.now()}` });
+    expect(chk.status).toBe(201);
+    expect(chk.body.data.supplierCount).toBe(2);
+    const [order1, order2] = chk.body.data.orders;
+    expect(String(order1.sellerId)).not.toBe(String(order2.sellerId));
+    expect(order1.orderNumber).not.toBe(order2.orderNumber);
+
+    // Invoice endpoint accessible to buyer and blocked for unrelated customer
+    const invOk = await request(app)
+      .get(`/api/b2b/orders/${order1._id}/invoice`)
+      .set('Authorization', `Bearer ${buyerToken}`);
+    expect(invOk.status).toBe(200);
+    expect(invOk.body.data.invoiceNumber).toMatch(/^INV-/);
+
+    const invDenied = await request(app)
+      .get(`/api/b2b/orders/${order1._id}/invoice`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(invDenied.status).toBe(403);
+
+    // Wholesaler[0] proposes modification on order matching wholesaler[0], buyer explicitly approves
+    const ws1ProdOrder = String(firstProd.sellerId) === String(order1.sellerId) ? order1 : order2;
+    const wsCheck = await Product.findById(firstProd._id);
+    if (String(wsCheck?.sellerId) === String(ws1ProdOrder.sellerId)) {
+      const propRes = await request(app)
+        .post(`/api/b2b/wholesaler/orders/${ws1ProdOrder._id}/propose-modification`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ reason: 'Updated sack weight lot adjustment', proposedTotalPaise: ws1ProdOrder.totalPaise + 5000 });
+      if (propRes.status === 200) {
+        const appMod = await request(app)
+          .post(`/api/b2b/orders/${ws1ProdOrder._id}/approve-modification`)
+          .set('Authorization', `Bearer ${buyerToken}`)
+          .send({ approve: true });
+        expect(appMod.status).toBe(200);
+      }
+    }
+
+    // Buyer submits B2B return/short-supply claim + cancels 2nd order releasing stock + reorders
+    const retRes = await request(app)
+      .post('/api/b2b/returns')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ orderId: order1._id, type: 'short_supply', notes: '1 carton seal damaged during transit' });
+    expect(retRes.status).toBe(201);
+    expect(retRes.body.data.returnNumber).toMatch(/^RET-/);
+
+    const cancelRes = await request(app)
+      .post(`/api/b2b/orders/${order2._id}/cancel`)
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ reason: 'Schedule postponed' });
+    expect(cancelRes.status).toBe(200);
+    expect(cancelRes.body.data.status).toBe('cancelled');
+
+    const reorderRes = await request(app)
+      .post(`/api/b2b/orders/${order2._id}/reorder`)
+      .set('Authorization', `Bearer ${buyerToken}`);
+    expect(reorderRes.status).toBe(200);
+    expect(reorderRes.body.data.summary.itemCount).toBeGreaterThanOrEqual(1);
+  }, 20000);
+});

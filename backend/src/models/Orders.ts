@@ -102,9 +102,12 @@ export interface IOrder extends Document {
   rejectionReason?: string;
   cancellationReason?: string;
   dispatchDocs?: { name: string; url: string; uploadedAt: Date }[];
+  invoiceNumber?: string;
+  invoiceGeneratedAt?: Date;
   pendingModification?: {
     proposedItems: { productId: Types.ObjectId; quantity: number; unitPricePaise: number }[];
     reason: string;
+    proposedBy?: Types.ObjectId;
     proposedAt: Date;
     buyerApproved?: boolean;
   };
@@ -188,9 +191,12 @@ const orderSchema = new Schema<IOrder>(
     rejectionReason: String,
     cancellationReason: String,
     dispatchDocs: [{ name: String, url: String, uploadedAt: Date }],
+    invoiceNumber: { type: String, sparse: true },
+    invoiceGeneratedAt: Date,
     pendingModification: {
       proposedItems: [{ productId: Schema.Types.ObjectId, quantity: Number, unitPricePaise: Number }],
       reason: String,
+      proposedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       proposedAt: Date,
       buyerApproved: Boolean,
     },
@@ -225,6 +231,8 @@ export interface IRFQ extends Document {
   expectedPricePaise: number;
   specialInstructions?: string;
   specification?: string;
+  targetWholesalerIds?: Types.ObjectId[];
+  attachments?: { name: string; url: string }[];
   status: 'open' | 'quoted' | 'accepted' | 'closed' | 'cancelled';
 }
 
@@ -243,6 +251,8 @@ const rfqSchema = new Schema<IRFQ>(
     expectedPricePaise: { type: Number, required: true },
     specialInstructions: String,
     specification: String,
+    targetWholesalerIds: [{ type: Schema.Types.ObjectId, ref: 'Wholesaler' }],
+    attachments: [{ name: String, url: String }],
     status: { type: String, enum: ['open', 'quoted', 'accepted', 'closed', 'cancelled'], default: 'open', index: true },
   },
   { timestamps: true }
@@ -458,3 +468,37 @@ const posBillSchema = new Schema<IPosBill>(
 );
 
 export const PosBill = mongoose.model<IPosBill>('PosBill', posBillSchema);
+
+export interface IB2BReturn extends Document {
+  returnNumber: string;
+  orderId: Types.ObjectId;
+  orderNumber: string;
+  buyerId: Types.ObjectId;
+  wholesalerId: Types.ObjectId;
+  type: 'short_qty' | 'damaged' | 'replacement' | 'return';
+  notes: string;
+  status: 'requested' | 'approved' | 'rejected' | 'replacement_dispatched' | 'resolved';
+  resolutionNotes?: string;
+}
+
+const b2bReturnSchema = new Schema<IB2BReturn>(
+  {
+    returnNumber: { type: String, required: true, unique: true },
+    orderId: { type: Schema.Types.ObjectId, ref: 'Order', required: true, index: true },
+    orderNumber: { type: String, required: true },
+    buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    type: { type: String, enum: ['short_qty', 'damaged', 'replacement', 'return'], default: 'damaged' },
+    notes: { type: String, required: true },
+    status: {
+      type: String,
+      enum: ['requested', 'approved', 'rejected', 'replacement_dispatched', 'resolved'],
+      default: 'requested',
+      index: true,
+    },
+    resolutionNotes: String,
+  },
+  { timestamps: true }
+);
+
+export const B2BReturn = mongoose.model<IB2BReturn>('B2BReturn', b2bReturnSchema);

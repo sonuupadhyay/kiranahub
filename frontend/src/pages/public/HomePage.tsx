@@ -18,7 +18,8 @@ import { api, getApiError } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { ProductCard, ProductItem } from '../../components/ProductCard';
 import { Badge, Button, Card } from '../../components/ui/Primitives';
-import { formatINR, getCategoryImage } from '../../utils/format';
+import { DynamicGradientBackground, GradientSection } from '../../components/gradient/MouseGradientSystem';
+import { formatINR, getCategoryImage, getProductArt } from '../../utils/format';
 
 export function HomePage() {
   const navigate = useNavigate();
@@ -95,6 +96,8 @@ export function HomePage() {
   const retailProducts: ProductItem[] = retailData?.items || [];
   const wholesaleProducts: ProductItem[] = wholesaleData?.items || [];
   const bestSellers = retailProducts.filter((p) => (p as unknown as { isBestSeller?: boolean }).isBestSeller).slice(0, 10);
+  const heroSpotlight = bestSellers[0] || retailProducts[0];
+  const heroMiniPicks = bestSellers.length > 2 ? bestSellers.slice(1, 3) : retailProducts.slice(1, 3);
   const dailyEssentials = retailProducts.slice(0, 10);
   const dairyAndSnacks = retailProducts
     .filter((p) =>
@@ -110,106 +113,199 @@ export function HomePage() {
     .slice(0, 8);
 
   return (
-    <div className="space-y-12 pb-10">
-      {/* Hero Bento Section */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-5">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Primary Hero Card */}
-          <div className="lg:col-span-8 rounded-3xl bg-gradient-to-br from-blue-950 via-blue-800 to-blue-600 text-white p-6 sm:p-9 shadow-lg relative overflow-hidden border-b-4 border-[#F8CB46] flex flex-col justify-between">
-            <div className="absolute -right-16 -top-16 w-64 h-64 rounded-full bg-blue-400/15 blur-2xl pointer-events-none" />
-            <div className="absolute right-8 bottom-0 w-44 h-44 rounded-full bg-[#F8CB46]/15 blur-2xl pointer-events-none" />
-
-            <div className="relative z-10">
-              <div className="inline-flex items-center gap-2 bg-[#F8CB46] text-slate-950 px-3 py-1 rounded-full text-xs font-extrabold mb-4 shadow-sm">
-                <Sparkles className="w-3.5 h-3.5 text-blue-900" />
-                Bhopal&apos;s Grocery &amp; B2B Trade Hub • Pincode {pincode}
-              </div>
-              <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-[1.08]">
-                Retail. Wholesale. <span className="text-[#F8CB46]">Credit.</span>
-              </h1>
-              <p className="mt-3 text-sm sm:text-base text-blue-100 max-w-xl leading-relaxed">
-                Shop daily essentials from trusted neighborhood stores in 18 mins, source bulk inventory from verified
-                Bhopal wholesalers, and unlock digital credit effortlessly.
-              </p>
-
-              <div className="mt-5 flex flex-wrap gap-2 text-[11px] font-bold text-blue-100">
-                <span className="bg-white/10 border border-white/15 px-2.5 py-1 rounded-lg">⚡ 18-Min Kirana Delivery</span>
-                <span className="bg-white/10 border border-white/15 px-2.5 py-1 rounded-lg">📦 Bulk Slab Pricing</span>
-                <span className="bg-white/10 border border-white/15 px-2.5 py-1 rounded-lg">📒 7–30 Day Digital Khata</span>
-              </div>
+    <div className="space-y-12 pb-6">
+      {/* Full-Width Ethereal Sky-to-White Atmospheric Hero Section (No Hard Edges) */}
+      <DynamicGradientBackground variant="atmosphere" glowRole="hero" className="pt-8 sm:pt-12 pb-14 sm:pb-16">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center relative z-10">
+          {/* Left Hero Copy & Action Dock directly over air-soft white->sky wash */}
+          <div className="lg:col-span-7 space-y-5">
+            <div className="inline-flex items-center gap-2 bg-white/95 text-blue-800 border border-sky-200/80 px-3.5 py-1.5 rounded-full text-xs font-bold shadow-xs">
+              <Sparkles className="w-3.5 h-3.5 text-[#eab308]" />
+              <span>Bhopal&apos;s Grocery &amp; B2B Trade Hub • Pincode {pincode}</span>
             </div>
 
-            <div className="mt-7 flex flex-wrap gap-3 relative z-10">
-              <Button
-                size="lg"
-                variant="accent"
-                className="hover:-translate-y-0.5 transition-transform"
+            <h1 className="text-4xl sm:text-5xl lg:text-[3.35rem] font-black tracking-tight text-slate-900 leading-[1.06]">
+              Retail. Wholesale.
+              <span className="block bg-gradient-to-r from-sky-500 via-blue-600 to-blue-700 bg-clip-text text-transparent">
+                Delivered in 18 Mins.
+              </span>
+            </h1>
+
+            <p className="text-sm sm:text-base text-slate-600 max-w-xl leading-relaxed font-medium">
+              Shop fresh daily essentials from trusted neighborhood stores in 18 mins, source bulk inventory from
+              verified Bhopal wholesalers, and unlock Digital Khata credit effortlessly.
+            </p>
+
+            {/* Primary Mode Pills */}
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <button
+                type="button"
                 onClick={() => {
                   setShoppingMode('b2c');
                   navigate('/marketplace');
                 }}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-indigo-700 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-600/20 hover:-translate-y-0.5 transition-all"
               >
                 <Store className="w-4 h-4" /> Shop for Home (B2C)
-              </Button>
-              <Button
-                size="lg"
-                className="!bg-slate-950 !text-white hover:!bg-slate-900 font-extrabold border border-white/20 hover:-translate-y-0.5 transition-transform"
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   setShoppingMode('b2b');
                   navigate('/b2b');
                 }}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white/95 hover:bg-sky-50 text-slate-800 border border-sky-200/90 text-xs sm:text-sm font-bold shadow-xs hover:-translate-y-0.5 transition-all"
               >
-                <Building2 className="w-4 h-4 text-[#F8CB46]" /> Buy for Business (B2B)
-              </Button>
+                <Building2 className="w-4 h-4 text-blue-600" /> Buy for Business (B2B)
+              </button>
+            </div>
+
+            {/* Clean White Elevated Launch Offer & Trade Dock */}
+            <div
+              data-rh-glow="card"
+              className="rh-card-interactive bg-white/95 rounded-2xl border border-sky-100/90 shadow-[0_14px_38px_-10px_rgba(14,116,144,0.14)] p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="px-2.5 py-1 rounded-lg bg-[#F8CB46] text-slate-950 text-[11px] font-black tracking-wide">
+                    FLAT ₹50 OFF
+                  </span>
+                  <div className="text-xs">
+                    <span className="font-bold text-slate-900">Use Code </span>
+                    <span className="font-black text-blue-700">BHOPAL50</span>
+                    <span className="text-slate-500"> on local orders ₹499+</span>
+                  </div>
+                </div>
+                <Link
+                  to="/marketplace"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 text-white text-xs font-extrabold shadow-sm hover:shadow-md transition-all"
+                >
+                  Order Fresh Groceries <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-[11px]">
+                <span className="font-bold uppercase tracking-wider text-slate-400 mr-1">Ecosystem:</span>
+                <span className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 font-bold">⚡ 18-Min Kirana Delivery</span>
+                <span className="px-2.5 py-1 rounded-full bg-sky-50 text-sky-700 font-bold">📦 Bulk Price Slabs</span>
+                <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 font-bold">📒 7–30 Day Digital Khata</span>
+              </div>
+            </div>
+
+            {/* Clean Footer Check Strip */}
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs font-semibold text-slate-600 pt-1">
+              <span className="inline-flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" /> Verified Bhopal Kiranas
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" /> GST Wholesale Invoices
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Star className="w-3.5 h-3.5 fill-[#F8CB46] text-[#F8CB46]" /> Regulated Lender KFS Ready
+              </span>
             </div>
           </div>
 
-          {/* Right Promo & Live Metrics Stack */}
-          <div className="lg:col-span-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-4">
-            <div className="rounded-3xl bg-gradient-to-br from-[#F8CB46] via-amber-300 to-yellow-300 text-slate-950 p-5 shadow-card border border-yellow-400 flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="bg-slate-950 text-[#F8CB46] text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider">
-                    Launch Offer
-                  </span>
-                  <span className="text-xs font-extrabold text-blue-900">Code: BHOPAL50</span>
-                </div>
-                <h3 className="text-xl font-black mt-2.5 leading-tight">Flat ₹50 Off on Fresh Groceries</h3>
-                <p className="text-xs font-semibold text-slate-800 mt-1">
-                  Valid on local store orders ₹499+ across MP Nagar, Arera Colony &amp; Kolar.
-                </p>
-              </div>
-              <div className="mt-4">
-                <Link
-                  to="/marketplace"
-                  className="inline-flex items-center gap-1.5 text-xs font-black bg-blue-700 text-white px-3.5 py-2 rounded-xl hover:bg-blue-800 transition-colors"
-                >
-                  Order Now <ArrowRight className="w-3.5 h-3.5" />
-                </Link>
-              </div>
+          {/* Right Floating White Showcase Card */}
+          <div className="lg:col-span-5 relative">
+            <div className="absolute -top-3 right-3 z-20 px-3 py-1 rounded-full bg-gradient-to-r from-blue-600 to-sky-500 text-white text-[11px] font-black shadow-md rotate-2">
+              {shops.length} Live Stores • {wholesalers.length} Wholesalers
             </div>
 
-            <div className="rounded-3xl bg-slate-900 text-white p-5 shadow-card border border-slate-800 flex flex-col justify-between">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="bg-white/10 rounded-2xl p-3 border border-white/10">
-                  <p className="text-[11px] font-bold text-[#FDE047]">Nearby Stores</p>
-                  <p className="text-2xl font-black mt-0.5">{shops.length} Active</p>
-                  <p className="text-[10px] text-slate-300">Pincode {pincode}</p>
+            <div
+              data-rh-glow="card"
+              className="rh-card-interactive bg-white/95 rounded-3xl border border-sky-100 shadow-[0_24px_60px_-14px_rgba(14,116,144,0.18)] p-4 sm:p-5 space-y-3.5"
+            >
+              <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                <span className="text-blue-700 flex items-center gap-1">
+                  <Sparkles className="w-3.5 h-3.5 text-[#eab308]" /> Top Picks Ready Now
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-100">
+                  {pincode} Express
+                </span>
+              </div>
+
+              {heroSpotlight && (
+                <div className="rounded-2xl overflow-hidden border border-slate-100 bg-slate-50/70">
+                  <Link to={`/product/${heroSpotlight._id}`} className="block relative h-44 bg-white">
+                    <img
+                      src={heroSpotlight.images?.[0] || getProductArt(heroSpotlight.name)}
+                      alt={heroSpotlight.name}
+                      className="w-full h-full object-cover"
+                    />
+                    <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-black shadow-sm">
+                      MOST ORDERED
+                    </span>
+                    <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-[#F8CB46] text-slate-950 text-[10px] font-black shadow-sm">
+                      ★ 4.8
+                    </span>
+                  </Link>
+                  <div className="p-3 bg-white flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold text-blue-700 truncate">{heroSpotlight.brand}</p>
+                      <h3 className="text-sm font-black text-slate-900 truncate">{heroSpotlight.name}</h3>
+                      <p className="text-xs font-bold text-slate-600">
+                        {formatINR(heroSpotlight.sellingPricePaise)} • {heroSpotlight.packSize}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleAdd(heroSpotlight._id, 1)}
+                    >
+                      + ADD
+                    </Button>
+                  </div>
                 </div>
-                <div className="bg-white/10 rounded-2xl p-3 border border-white/10">
-                  <p className="text-[11px] font-bold text-[#FDE047]">Wholesalers</p>
-                  <p className="text-2xl font-black mt-0.5">{wholesalers.length} Verified</p>
-                  <p className="text-[10px] text-slate-300">Slabs &amp; RFQs</p>
+              )}
+
+              {heroMiniPicks.length > 0 && (
+                <div className="grid grid-cols-2 gap-2.5">
+                  {heroMiniPicks.map((item) => (
+                    <div
+                      key={item._id}
+                      className="p-2.5 rounded-2xl bg-slate-50/80 border border-slate-100 flex items-center gap-2.5 hover:bg-sky-50/60 transition-colors"
+                    >
+                      <img
+                        src={item.images?.[0] || getProductArt(item.name)}
+                        alt={item.name}
+                        className="w-11 h-11 rounded-xl object-cover bg-white border border-slate-200/70 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-bold text-slate-900 truncate">{item.name}</p>
+                        <div className="flex items-center justify-between mt-1">
+                          <span className="text-xs font-black text-blue-700">{formatINR(item.sellingPricePaise)}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleAdd(item._id, 1)}
+                            className="text-[10px] font-black text-blue-700 bg-white px-2 py-0.5 rounded-lg border border-blue-200 hover:bg-blue-600 hover:text-white transition-colors"
+                          >
+                            + ADD
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-3 gap-2 pt-1 text-center">
+                <div className="p-2 rounded-xl bg-sky-50/80 border border-sky-100">
+                  <div className="text-[11px] font-black text-slate-900">{shops.length} Active</div>
+                  <div className="text-[10px] text-slate-500">Kirana Stores</div>
+                </div>
+                <div className="p-2 rounded-xl bg-blue-50/80 border border-blue-100">
+                  <div className="text-[11px] font-black text-slate-900">{wholesalers.length} Verified</div>
+                  <div className="text-[10px] text-slate-500">Wholesalers</div>
+                </div>
+                <div className="p-2 rounded-xl bg-amber-50/80 border border-amber-100">
+                  <div className="text-[11px] font-black text-slate-900">0% Hidden</div>
+                  <div className="text-[10px] text-slate-500">Khata Ledger</div>
                 </div>
               </div>
-              <p className="text-[11px] text-slate-300 mt-3 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-[#F8CB46] shrink-0" />
-                <span>Digital Khata + Regulated Lender KFS Architecture</span>
-              </p>
             </div>
           </div>
         </div>
-      </section>
+      </DynamicGradientBackground>
 
       {/* Shop by Category — Responsive Clean Grid (No half-clipped cards!) */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6">
@@ -227,7 +323,8 @@ export function HomePage() {
             <Link
               key={cat._id}
               to={`/marketplace?categorySlug=${cat.slug}`}
-              className="bg-surface hover:bg-yellow-50/70 border border-slate-200/70 hover:border-[#F8CB46] hover:-translate-y-0.5 rounded-2xl p-2.5 text-center transition-all group"
+              data-rh-glow="card"
+              className="rh-card-interactive bg-gradient-to-b from-white to-slate-50/80 hover:from-blue-50/40 hover:to-yellow-50/60 border border-slate-200/75 hover:-translate-y-0.5 rounded-2xl p-2.5 text-center group"
             >
               <div
                 className={`w-16 h-16 sm:w-20 sm:h-20 mx-auto rounded-2xl overflow-hidden shadow-sm flex items-center justify-center mb-2 bg-white border ${
@@ -377,9 +474,9 @@ export function HomePage() {
         </section>
       )}
 
-      {/* How RashanHub Works — 4-Step Strip */}
+      {/* How RashanHub Works — Feathered Soft Blue Gradient Section */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6">
-        <div className="rounded-3xl bg-surface border border-slate-200/80 p-6 sm:p-8">
+        <GradientSection variant="soft-blue" className="border border-blue-100/70 p-6 sm:p-8">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
             <div>
               <h2 className="text-xl font-extrabold text-slate-900">How RashanHub Works</h2>
@@ -396,7 +493,11 @@ export function HomePage() {
               ['03', 'Flexible Payments & Credit', 'Pay via UPI, Cash, Shopkeeper Digital Khata, Supplier Credit, or Loan.'],
               ['04', 'Fast Delivery & Tracking', 'Track every order step live with verified stock & digital invoices.'],
             ].map(([num, title, desc]) => (
-              <div key={num} className="bg-white rounded-2xl p-4 border border-slate-200/70 shadow-card">
+              <div
+                key={num}
+                data-rh-glow="card"
+                className="rh-card-interactive bg-gradient-to-b from-white to-blue-50/25 rounded-2xl p-4 border border-slate-200/70 shadow-card"
+              >
                 <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-[#F8CB46] text-slate-950 font-black text-xs mb-2.5">
                   {num}
                 </span>
@@ -405,24 +506,24 @@ export function HomePage() {
               </div>
             ))}
           </div>
-        </div>
+        </GradientSection>
       </section>
 
-      {/* B2B Wholesale Deals & Featured Distributors */}
-      <section className="bg-gradient-to-br from-slate-950 via-blue-950 to-slate-900 text-white py-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
+      {/* B2B Wholesale Deals & Featured Distributors (Edge-Free Soft Sky + Yellow Mist Band) */}
+      <GradientSection variant="soft-blue" className="py-14">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8 relative z-10">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <Badge tone="amber" className="mb-2">
                 B2B WHOLESALE MARKETPLACE
               </Badge>
-              <h2 className="text-2xl sm:text-3xl font-extrabold">Buy in Bulk for Kiranas, Hotels & Caterers</h2>
-              <p className="text-sm text-slate-300 mt-1">
+              <h2 className="text-2xl sm:text-3xl font-black text-slate-900">Buy in Bulk for Kiranas, Hotels &amp; Caterers</h2>
+              <p className="text-sm text-slate-600 mt-1">
                 Compare verified Bhopal wholesale suppliers, unlock quantity price slabs, request RFQs &amp; use Supplier Credit.
               </p>
             </div>
             <Link to="/b2b">
-              <Button size="lg" variant="accent">
+              <Button size="lg" variant="primary">
                 Open B2B Marketplace <ArrowRight className="w-4 h-4" />
               </Button>
             </Link>
@@ -431,14 +532,23 @@ export function HomePage() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {wholesalers.slice(0, 3).map(
               (w: { _id: string; companyName: string; category: string; address: string; dispatchTimeHours: number; ratingAvg: number }) => (
-                <Link key={w._id} to="/b2b" className="bg-slate-800/80 border border-slate-700 rounded-2xl p-4 hover:border-blue-500 transition-all">
+                <Link
+                  key={w._id}
+                  to="/b2b"
+                  data-rh-glow="card"
+                  className="rh-card-interactive bg-white/95 border border-sky-100 rounded-2xl p-4 shadow-card hover:shadow-hover transition-all"
+                >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-blue-400">{w.category}</span>
-                    <span className="text-xs font-bold text-amber-300">★ {w.ratingAvg.toFixed(1)}</span>
+                    <span className="text-xs font-bold text-blue-700">{w.category}</span>
+                    <span className="text-xs font-black text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full">
+                      ★ {w.ratingAvg.toFixed(1)}
+                    </span>
                   </div>
-                  <h3 className="text-base font-extrabold mt-1">{w.companyName}</h3>
-                  <p className="text-xs text-slate-400 mt-1">{w.address}</p>
-                  <p className="text-xs text-blue-300 font-semibold mt-3">Dispatch in {w.dispatchTimeHours}h • Supplier Credit Ready</p>
+                  <h3 className="text-base font-extrabold text-slate-900 mt-1.5">{w.companyName}</h3>
+                  <p className="text-xs text-slate-500 mt-1">{w.address}</p>
+                  <p className="text-xs text-blue-600 font-semibold mt-3">
+                    Dispatch in {w.dispatchTimeHours}h • Supplier Credit Ready
+                  </p>
                 </Link>
               )
             )}
@@ -446,7 +556,11 @@ export function HomePage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {wholesaleProducts.slice(0, 4).map((wp) => (
-              <div key={wp._id} className="bg-white text-slate-900 rounded-2xl p-4 flex flex-col justify-between">
+              <div
+                key={wp._id}
+                data-rh-glow="card"
+                className="rh-card-interactive bg-white/95 border border-sky-100 text-slate-900 rounded-2xl p-4 shadow-card flex flex-col justify-between"
+              >
                 <div>
                   <span className="text-[10px] font-bold uppercase text-blue-700 bg-blue-50 px-2 py-0.5 rounded">
                     MOQ {wp.moq} • Bulk Deal
@@ -467,7 +581,7 @@ export function HomePage() {
             ))}
           </div>
         </div>
-      </section>
+      </GradientSection>
 
       {/* Digital Khata & Credit Facility Introduction + How It Works */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-3 gap-6">

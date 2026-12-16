@@ -54,7 +54,7 @@ export function ShopDetailPage() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-      <Card className="p-6 bg-gradient-to-r from-blue-50 to-white border-blue-100">
+      <Card className="p-6 rh-hero-light-fade border-blue-100/80">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="flex items-center gap-2 mb-2">

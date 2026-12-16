@@ -46,7 +46,10 @@ export function DashboardShell({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <aside className={`lg:col-span-3 ${mobileOpen ? 'block' : 'hidden lg:block'}`}>
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card p-3 sticky top-20">
+          <div
+            data-rh-glow="panel"
+            className="rh-card-interactive bg-gradient-to-b from-white via-blue-50/35 to-amber-50/20 rounded-2xl border border-slate-200/80 shadow-card p-3 sticky top-20"
+          >
             <div className="hidden lg:block px-3 py-2 mb-2 border-b border-slate-100">
               <Badge tone="green">{roleBadge}</Badge>
               <h1 className="text-lg font-extrabold text-slate-900 mt-1.5">{title}</h1>
@@ -63,10 +66,10 @@ export function DashboardShell({
                       onTabChange(t.id);
                       setMobileOpen(false);
                     }}
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 ${
                       isActive
-                        ? 'bg-blue-600 text-white shadow-sm'
-                        : 'text-slate-700 hover:bg-surface hover:text-slate-900'
+                        ? 'bg-gradient-to-r from-blue-600 via-blue-600 to-blue-700 text-white shadow-sm shadow-blue-600/20'
+                        : 'text-slate-700 hover:bg-gradient-to-r hover:from-blue-50/80 hover:to-amber-50/50 hover:text-blue-800'
                     }`}
                   >
                     <span className="flex items-center gap-2.5 truncate">

@@ -11,12 +11,14 @@ import {
 import { validate } from '../../middleware/security.js';
 import { User, UserRole } from '../../models/User.js';
 import {
+  B2BCategoryConfig,
   BusinessProfile,
   DeliveryPartner,
   PincodeServiceArea,
   Shop,
   Wholesaler,
 } from '../../models/Business.js';
+import { attachSignedDocumentUrls } from '../b2b/businessBuyers.routes.js';
 import { Category, Product } from '../../models/Catalog.js';
 import { Order, PurchaseOrder, RFQ } from '../../models/Orders.js';
 import {
@@ -207,7 +209,11 @@ router.get(
         BusinessProfile.find(f).populate('userId', 'fullName mobile status').sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
         BusinessProfile.countDocuments(f),
       ]);
-      return ok(res, { items, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+      const enriched = items.map((item) => ({
+        ...item,
+        documents: attachSignedDocumentUrls(item.documents),
+      }));
+      return ok(res, { items: enriched, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
     }
     if (type === 'shops') {
       const f: Record<string, unknown> = {};
@@ -311,7 +317,15 @@ router.patch(
     if (entityType === 'business') {
       const b = await BusinessProfile.findByIdAndUpdate(
         id,
-        { verificationStatus: status, verificationNotes: notes, verifiedBy: req.user!._id, verifiedAt: new Date() },
+        {
+          verificationStatus: status,
+          verificationNotes: notes,
+          ...(status === 'rejected' && notes ? { rejectionReason: notes } : {}),
+          ...(status === 'suspended' && notes ? { suspensionReason: notes } : {}),
+          ...(status === 'approved' ? { panStatus: 'verified', rejectionReason: undefined, suspensionReason: undefined } : {}),
+          verifiedBy: req.user!._id,
+          verifiedAt: new Date(),
+        },
         { new: true }
       );
       if (!b) throw new AppError(404, 'Business profile not found');
@@ -320,13 +334,18 @@ router.patch(
         { approvalStatus: status, approvedBy: req.user!._id, approvedAt: new Date(), notes },
         { upsert: true }
       );
+      if (status === 'approved') {
+        await User.updateOne({ _id: b.userId }, { $addToSet: { roles: 'business_buyer' } });
+      }
       await notificationService.dispatch({
         userId: b.userId,
         event: eventType,
         title: `Business Buyer Verification: ${status.toUpperCase()}`,
         message: `Your business account "${b.businessName}" is now ${status}.`,
       });
-      return ok(res, b, 'Business verification updated');
+      await publishDomainEvent({ eventType, aggregateType: 'BusinessProfile', aggregateId: String(b._id), payload: { status }, targetUserIds: [String(b.userId)] });
+      await recordAudit({ actorId: req.user!._id, actorRole: req.adminStaffRoleCode, action: `BUSINESS_${status.toUpperCase()}`, resourceType: 'BusinessProfile', resourceId: String(b._id), details: { notes }, req });
+      return ok(res, { ...b.toObject(), documents: attachSignedDocumentUrls(b.documents) }, 'Business verification updated');
     }
     if (entityType === 'delivery') {
       const d = await DeliveryPartner.findByIdAndUpdate(id, { verificationStatus: status }, { new: true });
@@ -339,6 +358,369 @@ router.patch(
       return ok(res, d, 'Delivery partner verification updated');
     }
     throw new AppError(400, 'Invalid verification entity type');
+  })
+);
+
+// 7B. DEDICATED ADMIN BUSINESS BUYER VERIFICATION & KYC WORKFLOW
+router.get(
+  '/business-buyers',
+  requirePermission('businesses.manage'),
+  asyncHandler(async (req, res) => {
+    const { page, limit, skip } = parsePagination(req.query as Record<string, unknown>);
+    const search = req.query.search ? String(req.query.search).trim() : '';
+    const status = req.query.status ? String(req.query.status).trim() : '';
+    const businessType = req.query.businessType ? String(req.query.businessType).trim() : '';
+    const district = req.query.district ? String(req.query.district).trim() : '';
+
+    const f: Record<string, unknown> = {};
+    if (status) f.verificationStatus = status;
+    if (businessType) f.businessType = businessType;
+    if (district) f.district = { $regex: district, $options: 'i' };
+    if (search) {
+      f.$or = [
+        { businessBuyerCode: { $regex: search, $options: 'i' } },
+        { businessName: { $regex: search, $options: 'i' } },
+        { ownerName: { $regex: search, $options: 'i' } },
+        { mobile: { $regex: search, $options: 'i' } },
+        { gstin: { $regex: search, $options: 'i' } },
+        { pincode: { $regex: search, $options: 'i' } },
+      ];
+    }
+
+    const [items, total, counts] = await Promise.all([
+      BusinessProfile.find(f)
+        .populate('userId', 'fullName mobile email status')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      BusinessProfile.countDocuments(f),
+      BusinessProfile.aggregate([
+        { $group: { _id: '$verificationStatus', count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    return ok(res, {
+      items: items.map((item) => ({
+        ...item,
+        documents: attachSignedDocumentUrls(item.documents),
+      })),
+      statusCounts: Object.fromEntries(counts.map((c) => [c._id, c.count])),
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+    });
+  })
+);
+
+router.get(
+  '/business-buyers/:id',
+  requirePermission('businesses.manage'),
+  asyncHandler(async (req, res) => {
+    const b = await BusinessProfile.findById(req.params.id)
+      .populate('userId', 'fullName mobile email status lastLoginAt')
+      .lean();
+    if (!b) throw new AppError(404, 'Business buyer application not found');
+
+    const buyerUserId = (b.userId as { _id?: unknown })?._id || b.userId;
+    const [orderStats, rfqCount] = await Promise.all([
+      Order.aggregate([
+        { $match: { buyerId: buyerUserId, orderType: 'b2b' } },
+        { $group: { _id: null, count: { $sum: 1 }, totalPaise: { $sum: '$totalPaise' } } },
+      ]),
+      RFQ.countDocuments({ buyerId: buyerUserId }),
+    ]);
+
+    return ok(res, {
+      ...b,
+      documents: attachSignedDocumentUrls(b.documents),
+      stats: {
+        ordersCount: orderStats[0]?.count || 0,
+        totalSpendPaise: orderStats[0]?.totalPaise || 0,
+        rfqCount,
+      },
+    });
+  })
+);
+
+router.patch(
+  '/business-buyers/:id/review',
+  requirePermission('sellers.verify'),
+  validate(z.object({ notes: z.string().optional() })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const b = await BusinessProfile.findByIdAndUpdate(
+      req.params.id,
+      {
+        verificationStatus: 'under_review',
+        verificationNotes: req.body.notes,
+        verifiedBy: req.user!._id,
+      },
+      { new: true }
+    );
+    if (!b) throw new AppError(404, 'Business buyer not found');
+    await UserRole.updateOne(
+      { userId: b.userId, role: 'business_buyer' },
+      { approvalStatus: 'under_review', notes: req.body.notes },
+      { upsert: true }
+    );
+    await notificationService.dispatch({
+      userId: b.userId,
+      event: 'REGISTRATION',
+      title: 'Business KYC Under Review',
+      message: `Your application "${b.businessName}" (${b.businessBuyerCode || ''}) is currently under review.`,
+    });
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: 'BUSINESS_BUYER_UNDER_REVIEW',
+      resourceType: 'BusinessProfile',
+      resourceId: String(b._id),
+      details: { notes: req.body.notes },
+      req,
+    });
+    return ok(res, { ...b.toObject(), documents: attachSignedDocumentUrls(b.documents) }, 'Application marked under review');
+  })
+);
+
+router.patch(
+  '/business-buyers/:id/approve',
+  requirePermission('sellers.verify'),
+  validate(z.object({ notes: z.string().optional(), panVerified: z.boolean().default(true) })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const b = await BusinessProfile.findById(req.params.id);
+    if (!b) throw new AppError(404, 'Business buyer not found');
+
+    if (!b.businessBuyerCode) {
+      b.businessBuyerCode = generateRef('BB');
+    }
+    b.verificationStatus = 'approved';
+    b.verifiedBy = req.user!._id;
+    b.verifiedAt = new Date();
+    b.verificationNotes = req.body.notes || 'Approved by Admin Verification Team';
+    b.rejectionReason = undefined;
+    b.suspensionReason = undefined;
+    b.requestedDocuments = [];
+    if (req.body.panVerified) {
+      b.panStatus = 'verified';
+    }
+    await b.save();
+
+    await User.updateOne(
+      { _id: b.userId },
+      { $addToSet: { roles: 'business_buyer' }, $set: { status: 'active' } }
+    );
+    await UserRole.updateOne(
+      { userId: b.userId, role: 'business_buyer' },
+      { approvalStatus: 'approved', approvedBy: req.user!._id, approvedAt: new Date(), notes: b.verificationNotes },
+      { upsert: true }
+    );
+
+    await notificationService.dispatch({
+      userId: b.userId,
+      event: 'SELLER_APPROVED',
+      title: 'Business Account Approved!',
+      message: `Congratulations! "${b.businessName}" (${b.businessBuyerCode}) is now approved. You can sign in to the B2B Wholesale Dashboard.`,
+      metadata: { businessBuyerCode: b.businessBuyerCode },
+    });
+    await publishDomainEvent({
+      eventType: 'SELLER_APPROVED',
+      aggregateType: 'BusinessProfile',
+      aggregateId: String(b._id),
+      payload: { businessBuyerCode: b.businessBuyerCode, status: 'approved' },
+      targetUserIds: [String(b.userId)],
+    });
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: 'BUSINESS_BUYER_APPROVED',
+      resourceType: 'BusinessProfile',
+      resourceId: String(b._id),
+      details: { businessBuyerCode: b.businessBuyerCode, notes: b.verificationNotes },
+      req,
+    });
+
+    return ok(res, { ...b.toObject(), documents: attachSignedDocumentUrls(b.documents) }, 'Business buyer approved and activated');
+  })
+);
+
+router.patch(
+  '/business-buyers/:id/reject',
+  requirePermission('sellers.verify'),
+  validate(z.object({ reason: z.string().min(5, 'Rejection reason (min 5 characters) is mandatory') })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const b = await BusinessProfile.findByIdAndUpdate(
+      req.params.id,
+      {
+        verificationStatus: 'rejected',
+        rejectionReason: req.body.reason,
+        verificationNotes: req.body.reason,
+        verifiedBy: req.user!._id,
+        verifiedAt: new Date(),
+      },
+      { new: true }
+    );
+    if (!b) throw new AppError(404, 'Business buyer not found');
+
+    await UserRole.updateOne(
+      { userId: b.userId, role: 'business_buyer' },
+      { approvalStatus: 'rejected', approvedBy: req.user!._id, approvedAt: new Date(), notes: req.body.reason },
+      { upsert: true }
+    );
+    await notificationService.dispatch({
+      userId: b.userId,
+      event: 'SELLER_REJECTED',
+      title: 'Business Application Rejected',
+      message: `Your business application "${b.businessName}" was rejected: ${req.body.reason}. You may review and resubmit documents.`,
+      metadata: { reason: req.body.reason },
+    });
+    await publishDomainEvent({
+      eventType: 'SELLER_REJECTED',
+      aggregateType: 'BusinessProfile',
+      aggregateId: String(b._id),
+      payload: { status: 'rejected', reason: req.body.reason },
+      targetUserIds: [String(b.userId)],
+    });
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: 'BUSINESS_BUYER_REJECTED',
+      resourceType: 'BusinessProfile',
+      resourceId: String(b._id),
+      details: { reason: req.body.reason },
+      req,
+    });
+
+    return ok(res, { ...b.toObject(), documents: attachSignedDocumentUrls(b.documents) }, 'Business buyer application rejected');
+  })
+);
+
+router.patch(
+  '/business-buyers/:id/request-documents',
+  requirePermission('sellers.verify'),
+  validate(
+    z.object({
+      requestedDocuments: z.array(z.string().min(2)).min(1, 'Select at least one document to request'),
+      notes: z.string().min(3, 'Provide clear instructions for the applicant'),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const b = await BusinessProfile.findByIdAndUpdate(
+      req.params.id,
+      {
+        verificationStatus: 'additional_docs_required',
+        requestedDocuments: req.body.requestedDocuments,
+        verificationNotes: req.body.notes,
+        verifiedBy: req.user!._id,
+      },
+      { new: true }
+    );
+    if (!b) throw new AppError(404, 'Business buyer not found');
+
+    await UserRole.updateOne(
+      { userId: b.userId, role: 'business_buyer' },
+      { approvalStatus: 'additional_docs_required', notes: req.body.notes },
+      { upsert: true }
+    );
+    await notificationService.dispatch({
+      userId: b.userId,
+      event: 'SELLER_REJECTED',
+      title: 'Additional KYC Documents Required',
+      message: `Please upload ${req.body.requestedDocuments.join(', ')}: ${req.body.notes}`,
+      metadata: { requestedDocuments: req.body.requestedDocuments, notes: req.body.notes },
+    });
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: 'BUSINESS_BUYER_DOCS_REQUESTED',
+      resourceType: 'BusinessProfile',
+      resourceId: String(b._id),
+      details: req.body,
+      req,
+    });
+
+    return ok(res, { ...b.toObject(), documents: attachSignedDocumentUrls(b.documents) }, 'Additional documents requested from buyer');
+  })
+);
+
+router.patch(
+  '/business-buyers/:id/suspend',
+  requirePermission('businesses.manage'),
+  validate(z.object({ reason: z.string().min(5, 'Audit suspension reason is required') })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const b = await BusinessProfile.findByIdAndUpdate(
+      req.params.id,
+      {
+        verificationStatus: 'suspended',
+        suspensionReason: req.body.reason,
+        verificationNotes: req.body.reason,
+      },
+      { new: true }
+    );
+    if (!b) throw new AppError(404, 'Business buyer not found');
+
+    await UserRole.updateOne(
+      { userId: b.userId, role: 'business_buyer' },
+      { approvalStatus: 'suspended', notes: req.body.reason },
+      { upsert: true }
+    );
+    await notificationService.dispatch({
+      userId: b.userId,
+      event: 'SELLER_SUSPENDED',
+      title: 'Business Buyer Account Suspended',
+      message: `Your B2B purchasing access for "${b.businessName}" is suspended: ${req.body.reason}. Existing orders and records remain preserved.`,
+    });
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: 'BUSINESS_BUYER_SUSPENDED',
+      resourceType: 'BusinessProfile',
+      resourceId: String(b._id),
+      details: { reason: req.body.reason },
+      req,
+    });
+
+    return ok(res, { ...b.toObject(), documents: attachSignedDocumentUrls(b.documents) }, 'Business buyer suspended');
+  })
+);
+
+router.patch(
+  '/business-buyers/:id/reactivate',
+  requirePermission('businesses.manage'),
+  validate(z.object({ notes: z.string().optional() })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const b = await BusinessProfile.findByIdAndUpdate(
+      req.params.id,
+      {
+        verificationStatus: 'approved',
+        suspensionReason: undefined,
+        verificationNotes: req.body.notes || 'Reactivated by Admin',
+        verifiedBy: req.user!._id,
+        verifiedAt: new Date(),
+      },
+      { new: true }
+    );
+    if (!b) throw new AppError(404, 'Business buyer not found');
+
+    await UserRole.updateOne(
+      { userId: b.userId, role: 'business_buyer' },
+      { approvalStatus: 'approved', notes: 'Reactivated' },
+      { upsert: true }
+    );
+    await notificationService.dispatch({
+      userId: b.userId,
+      event: 'SELLER_APPROVED',
+      title: 'Business Buyer Account Reactivated',
+      message: `Your B2B purchasing privileges for "${b.businessName}" have been restored.`,
+    });
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: 'BUSINESS_BUYER_REACTIVATED',
+      resourceType: 'BusinessProfile',
+      resourceId: String(b._id),
+      details: { notes: req.body.notes },
+      req,
+    });
+
+    return ok(res, { ...b.toObject(), documents: attachSignedDocumentUrls(b.documents) }, 'Business buyer reactivated');
   })
 );
 
@@ -384,6 +766,76 @@ router.patch(
     const cat = await Category.findByIdAndUpdate(req.params.id, req.body, { new: true });
     if (!cat) throw new AppError(404, 'Category not found');
     return ok(res, cat, 'Category updated');
+  })
+);
+
+// 10B. B2B BUSINESS BUYER & WHOLESALER CATEGORIES MANAGEMENT
+router.get(
+  '/b2b-categories',
+  requirePermission('categories.manage'),
+  asyncHandler(async (req, res) => {
+    const filter: Record<string, unknown> = {};
+    if (req.query.kind) filter.kind = String(req.query.kind);
+    return ok(res, await B2BCategoryConfig.find(filter).sort({ kind: 1, displayOrder: 1, name: 1 }));
+  })
+);
+
+router.post(
+  '/b2b-categories',
+  requirePermission('categories.manage'),
+  validate(
+    z.object({
+      kind: z.enum(['business_buyer', 'wholesaler']),
+      name: z.string().min(2).max(100),
+      description: z.string().optional(),
+      requiresGstin: z.boolean().default(false),
+      displayOrder: z.number().int().default(0),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const slug = `${req.body.kind === 'wholesaler' ? 'ws-' : ''}${req.body.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')}`;
+    const doc = await B2BCategoryConfig.create({ ...req.body, slug });
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: 'B2B_CATEGORY_CREATED',
+      resourceType: 'B2BCategoryConfig',
+      resourceId: String(doc._id),
+      details: req.body,
+      req,
+    });
+    return ok(res, doc, 'B2B category created', 201);
+  })
+);
+
+router.patch(
+  '/b2b-categories/:id',
+  requirePermission('categories.manage'),
+  validate(
+    z.object({
+      name: z.string().min(2).max(100).optional(),
+      description: z.string().optional(),
+      requiresGstin: z.boolean().optional(),
+      displayOrder: z.number().int().optional(),
+      isActive: z.boolean().optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const doc = await B2BCategoryConfig.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    if (!doc) throw new AppError(404, 'B2B category not found');
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: 'B2B_CATEGORY_UPDATED',
+      resourceType: 'B2BCategoryConfig',
+      resourceId: String(doc._id),
+      details: req.body,
+      req,
+    });
+    return ok(res, doc, 'B2B category updated');
   })
 );
 

@@ -98,7 +98,7 @@ const shopSchema = new Schema<IShop>(
     ratingCount: { type: Number, default: 0 },
     approvalStatus: {
       type: String,
-      enum: ['pending', 'approved', 'rejected', 'additional_docs_required', 'suspended'],
+      enum: ['pending', 'under_review', 'approved', 'rejected', 'additional_docs_required', 'suspended'],
       default: 'pending',
       index: true,
     },
@@ -130,55 +130,148 @@ export const BUSINESS_CATEGORIES = [
   'Other Registered Businesses',
 ] as const;
 
+export const WHOLESALER_CATEGORIES = [
+  'Grocery Wholesalers',
+  'FMCG Distributors',
+  'Rice Mills',
+  'Flour Mills',
+  'Oil Distributors',
+  'Pulses Wholesalers',
+  'Dry Fruit Wholesalers',
+  'Packaged Food Distributors',
+  'Beverage Distributors',
+  'Dairy Suppliers',
+  'Restaurant Supply Vendors',
+] as const;
+
+export interface IB2BCategoryConfig extends Document {
+  kind: 'business_buyer' | 'wholesaler';
+  name: string;
+  slug: string;
+  description?: string;
+  requiresGstin: boolean;
+  displayOrder: number;
+  isActive: boolean;
+}
+
+const b2bCategoryConfigSchema = new Schema<IB2BCategoryConfig>(
+  {
+    kind: { type: String, enum: ['business_buyer', 'wholesaler'], required: true, index: true },
+    name: { type: String, required: true, trim: true },
+    slug: { type: String, required: true, lowercase: true, trim: true },
+    description: { type: String, default: '' },
+    requiresGstin: { type: Boolean, default: false },
+    displayOrder: { type: Number, default: 0 },
+    isActive: { type: Boolean, default: true, index: true },
+  },
+  { timestamps: true }
+);
+b2bCategoryConfigSchema.index({ kind: 1, slug: 1 }, { unique: true });
+
+export const B2BCategoryConfig = mongoose.model<IB2BCategoryConfig>('B2BCategoryConfig', b2bCategoryConfigSchema);
+
+export interface IBusinessDocument {
+  name: string;
+  url: string;
+  fileKey?: string;
+  publicId?: string;
+  storageType?: 'cloudinary' | 'local_private';
+  docType: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  uploadedAt: Date;
+}
+
 export interface IBusinessProfile extends Document {
+  businessBuyerCode?: string;
   userId: Types.ObjectId;
   businessName: string;
   ownerName: string;
   mobile: string;
   email?: string;
+  businessEmail?: string;
   businessType: string;
   businessAddress: string;
   pincode: string;
   city: string;
+  district?: string;
   state: string;
+  ownerMobile?: string;
+  ownerEmail?: string;
+  ownerAddress?: string;
+  ownerPincode?: string;
+  ownerDistrict?: string;
+  ownerState?: string;
+  panNumber?: string;
+  panStatus: 'pending' | 'verified' | 'rejected';
   gstin?: string;
   registrationNumber?: string;
-  documents: { name: string; url: string; docType: string; uploadedAt: Date }[];
+  documents: IBusinessDocument[];
   verificationStatus: ApprovalStatus;
   verificationNotes?: string;
+  requestedDocuments?: string[];
+  rejectionReason?: string;
+  suspensionReason?: string;
+  termsAcceptedAt?: Date;
+  privacyAcceptedAt?: Date;
+  submittedAt?: Date;
   verifiedBy?: Types.ObjectId;
   verifiedAt?: Date;
+  createdAt?: Date;
+  updatedAt?: Date;
 }
 
 const businessProfileSchema = new Schema<IBusinessProfile>(
   {
+    businessBuyerCode: { type: String, unique: true, sparse: true, trim: true, uppercase: true },
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
     businessName: { type: String, required: true, trim: true },
     ownerName: { type: String, required: true, trim: true },
-    mobile: { type: String, required: true },
-    email: String,
+    mobile: { type: String, required: true, index: true },
+    email: { type: String, trim: true, lowercase: true },
+    businessEmail: { type: String, trim: true, lowercase: true },
     businessType: { type: String, required: true, default: 'Kirana Stores' },
     businessAddress: { type: String, required: true },
     pincode: { type: String, required: true, index: true },
     city: { type: String, default: 'Bhopal' },
+    district: { type: String, default: 'Bhopal' },
     state: { type: String, default: 'Madhya Pradesh' },
+    ownerMobile: String,
+    ownerEmail: { type: String, trim: true, lowercase: true },
+    ownerAddress: String,
+    ownerPincode: String,
+    ownerDistrict: String,
+    ownerState: String,
+    panNumber: { type: String, trim: true, uppercase: true },
+    panStatus: { type: String, enum: ['pending', 'verified', 'rejected'], default: 'pending' },
     gstin: { type: String, trim: true, uppercase: true },
     registrationNumber: { type: String, trim: true },
     documents: [
       {
         name: String,
         url: String,
+        fileKey: String,
+        publicId: String,
+        storageType: { type: String, enum: ['cloudinary', 'local_private'], default: 'local_private' },
         docType: String,
+        mimeType: String,
+        sizeBytes: Number,
         uploadedAt: { type: Date, default: Date.now },
       },
     ],
     verificationStatus: {
       type: String,
-      enum: ['pending', 'approved', 'rejected', 'additional_docs_required', 'suspended'],
+      enum: ['pending', 'under_review', 'approved', 'rejected', 'additional_docs_required', 'suspended'],
       default: 'pending',
       index: true,
     },
     verificationNotes: String,
+    requestedDocuments: { type: [String], default: [] },
+    rejectionReason: String,
+    suspensionReason: String,
+    termsAcceptedAt: Date,
+    privacyAcceptedAt: Date,
+    submittedAt: { type: Date, default: Date.now },
     verifiedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     verifiedAt: Date,
   },
@@ -238,7 +331,7 @@ const wholesalerSchema = new Schema<IWholesaler>(
     ratingCount: { type: Number, default: 0 },
     approvalStatus: {
       type: String,
-      enum: ['pending', 'approved', 'rejected', 'additional_docs_required', 'suspended'],
+      enum: ['pending', 'under_review', 'approved', 'rejected', 'additional_docs_required', 'suspended'],
       default: 'pending',
       index: true,
     },
@@ -274,7 +367,7 @@ const deliveryPartnerSchema = new Schema<IDeliveryPartner>(
     serviceablePincodes: { type: [String], default: [], index: true },
     verificationStatus: {
       type: String,
-      enum: ['pending', 'approved', 'rejected', 'additional_docs_required', 'suspended'],
+      enum: ['pending', 'under_review', 'approved', 'rejected', 'additional_docs_required', 'suspended'],
       default: 'pending',
       index: true,
     },

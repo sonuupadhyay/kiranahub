@@ -183,10 +183,11 @@ export function AdminLayout({
   };
 
   return (
-    <div className="min-h-screen bg-[#f4f7fb] flex text-slate-900">
+    <div className="min-h-screen rh-admin-canvas-bg flex text-slate-900">
       {/* Desktop Collapsible Royal-Blue Enterprise Sidebar */}
       <aside
-        className={`hidden lg:flex flex-col bg-gradient-to-b from-blue-700 via-blue-800 to-indigo-900 text-white border-r border-blue-900/40 shrink-0 transition-all duration-200 shadow-xl shadow-blue-950/15 ${
+        data-rh-glow="sidebar"
+        className={`hidden lg:flex flex-col rh-sidebar-blue-fade text-white border-r border-blue-900/30 shrink-0 transition-all duration-200 shadow-xl shadow-blue-950/15 ${
           sidebarCollapsed ? 'w-20' : 'w-72'
         }`}
       >
@@ -245,10 +246,10 @@ export function AdminLayout({
                       key={item.id}
                       onClick={() => onTabChange(item.id)}
                       title={item.label}
-                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs transition-all text-left ${
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs transition-all duration-200 text-left ${
                         active
-                          ? 'bg-white text-blue-700 shadow-md shadow-blue-950/25 font-bold'
-                          : 'text-blue-50/90 hover:bg-white/15 hover:text-white font-medium'
+                          ? 'bg-gradient-to-r from-white via-white to-blue-50 text-blue-700 shadow-md shadow-blue-950/20 font-bold border-l-2 border-[#F8CB46]'
+                          : 'text-blue-50/90 hover:bg-gradient-to-r hover:from-white/15 hover:to-white/5 hover:text-white font-medium'
                       }`}
                     >
                       <span className="shrink-0">{item.icon}</span>
@@ -294,7 +295,7 @@ export function AdminLayout({
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs" onClick={() => setMobileOpen(false)} />
-          <div className="relative w-72 max-w-[85vw] bg-gradient-to-b from-blue-700 via-blue-800 to-indigo-900 text-white h-full flex flex-col z-10 shadow-2xl">
+          <div className="relative w-72 max-w-[85vw] rh-sidebar-blue-fade text-white h-full flex flex-col z-10 shadow-2xl">
             <div className="h-14 px-4 border-b border-white/15 flex items-center justify-between">
               <span className="font-bold text-sm text-white">RashanHub Admin (37 Modules)</span>
               <button onClick={() => setMobileOpen(false)} className="p-1.5 text-blue-100 hover:text-white">
@@ -331,7 +332,7 @@ export function AdminLayout({
 
       {/* Main Enterprise Canvas */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-16 bg-white/90 backdrop-blur-md border-b border-slate-200/90 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
+        <header className="h-16 rh-topbar-fade backdrop-blur-md border-b border-blue-100/80 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button onClick={() => setMobileOpen(true)} className="lg:hidden p-2 rounded-lg border border-slate-200">
               <Menu className="w-5 h-5" />

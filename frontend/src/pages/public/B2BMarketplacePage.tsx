@@ -1,324 +1,758 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useMemo, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRightLeft, Building2, CheckCircle2, FileSpreadsheet, PackageCheck, Shield } from 'lucide-react';
+import {
+  ArrowRight,
+  BadgePercent,
+  Building2,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
+  HelpCircle,
+  Layers,
+  Package,
+  Scale,
+  Search,
+  ShieldCheck,
+  ShoppingCart,
+  Star,
+  Truck,
+} from 'lucide-react';
 import { api, getApiError } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
-import { Badge, Button, Card, EmptyState } from '../../components/ui/Primitives';
-import { formatINR } from '../../utils/format';
+import { Button, Card } from '../../components/ui/Primitives';
+import { DynamicGradientBackground } from '../../components/gradient/MouseGradientSystem';
+import { formatINR, getCategoryImage, getProductArt, getProductFallbackSvg } from '../../utils/format';
 
-export function B2BMarketplacePage() {
+interface WholesaleSlab {
+  minQty: number;
+  maxQty?: number;
+  pricePaise: number;
+}
+
+interface WholesaleProductItem {
+  _id: string;
+  name: string;
+  brand: string;
+  sku: string;
+  unit: string;
+  packSize: string;
+  cartonQuantity?: number;
+  images?: string[];
+  mrpPaise: number;
+  wholesalePricePaise?: number;
+  bulkPricePaise?: number;
+  gstBps?: number;
+  moq?: number;
+  maxOrderQty?: number;
+  dispatchTimeHours?: number;
+  returnPolicy?: string;
+  availableStock: number;
+  categoryId?: { _id: string; name: string };
+  wholesaler?: {
+    _id: string;
+    companyName: string;
+    category: string;
+    pincode: string;
+    ratingAvg?: number;
+    dispatchTimeHours?: number;
+    deliveryChargePaise?: number;
+    freeDeliveryAbovePaise?: number;
+  };
+  pricing: {
+    unitPricePaise: number;
+    appliedPricingTier: string;
+    contractPricePaise: number | null;
+    slabs: WholesaleSlab[];
+    currentSlab: WholesaleSlab | null;
+    nextSlab: { minQty: number; pricePaise: number; qtyNeeded: number; savingsPerUnitPaise: number } | null;
+  };
+}
+
+export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' | 'products' }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const [searchParams] = useSearchParams();
   const { user, pincode } = useAppStore();
 
-  const [selectedWholesalerId, setSelectedWholesalerId] = useState<string>('');
-  const [compareQuery, setCompareQuery] = useState('Atta');
+  const [search, setSearch] = useState(searchParams.get('search') || '');
+  const [selectedCategory, setSelectedCategory] = useState('');
+  const [selectedWholesaler, setSelectedWholesaler] = useState('');
+  const [selectedBrand, setSelectedBrand] = useState('');
   const [compareQty, setCompareQty] = useState(25);
-  const [bulkItems, setBulkItems] = useState<Record<string, number>>({});
-  const [paymentMode, setPaymentMode] = useState<'upi' | 'supplier_credit' | 'lender_financing'>('upi');
-  const [checkoutMsg, setCheckoutMsg] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  const [cardQtys, setCardQtys] = useState<Record<string, number>>({});
+  const [cartFeedback, setCartFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [addingId, setAddingId] = useState<string | null>(null);
 
-  const { data: wholesalers = [] } = useQuery({
+  const catsQ = useQuery({
+    queryKey: ['b2b-public-categories'],
+    queryFn: async () => (await api.get('/b2b/categories')).data.data,
+  });
+
+  const wholesalersQ = useQuery({
     queryKey: ['b2b-wholesalers', pincode],
-    queryFn: async () => (await api.get(`/b2b/wholesalers?pincode=${pincode}`)).data.data,
+    queryFn: async () => (await api.get('/b2b/wholesalers')).data.data,
   });
 
-  const activeWholesaler = wholesalers.find((w: { _id: string }) => w._id === selectedWholesalerId) || wholesalers[0];
-
-  const { data: wholesalerDetail } = useQuery({
-    queryKey: ['wholesaler-detail', activeWholesaler?._id, Boolean(user)],
-    queryFn: async () => (await api.get(`/b2b/wholesalers/${activeWholesaler._id}`)).data.data,
-    enabled: Boolean(activeWholesaler?._id),
+  const productsQ = useQuery({
+    queryKey: ['b2b-products-browse', search, selectedCategory, selectedWholesaler, selectedBrand],
+    queryFn: async () =>
+      (
+        await api.get('/b2b/products', {
+          params: {
+            q: search || undefined,
+            categoryId: selectedCategory || undefined,
+            wholesalerId: selectedWholesaler || undefined,
+            brand: selectedBrand || undefined,
+            limit: 18,
+          },
+        })
+      ).data.data,
   });
 
-  const { data: comparison = [] } = useQuery({
-    queryKey: ['b2b-compare', compareQuery, compareQty],
-    queryFn: async () => (await api.get(`/b2b/compare?q=${encodeURIComponent(compareQuery)}&qty=${compareQty}`)).data.data,
-    enabled: compareQuery.trim().length >= 2,
+  const compareQ = useQuery({
+    queryKey: ['b2b-compare', search, compareQty],
+    queryFn: async () =>
+      (
+        await api.get('/b2b/compare', {
+          params: { q: search || 'Atta', qty: compareQty },
+        })
+      ).data.data,
   });
 
-  const products = wholesalerDetail?.products || [];
+  const faqsQ = useQuery({
+    queryKey: ['public-faqs'],
+    queryFn: async () => (await api.get('/faqs')).data.data,
+  });
 
-  const selectedList = Object.entries(bulkItems)
-    .filter(([, q]) => q > 0)
-    .map(([productId, quantity]) => ({ productId, quantity }));
+  const products: WholesaleProductItem[] = productsQ.data?.items || [];
+  const wholesalers: {
+    _id: string;
+    companyName: string;
+    category: string;
+    pincode: string;
+    ratingAvg?: number;
+    ratingCount?: number;
+    dispatchTimeHours?: number;
+    minOrderPaise?: number;
+    deliveryChargePaise?: number;
+    freeDeliveryAbovePaise?: number;
+    supplierCreditEnabled?: boolean;
+  }[] = wholesalersQ.data || [];
 
-  const placeBulkOrder = async () => {
-    if (!user) return navigate('/login');
-    if (!activeWholesaler || selectedList.length === 0) return;
-    setSubmitting(true);
-    setCheckoutMsg('');
-    try {
-      const res = await api.post('/b2b/orders/checkout', {
-        wholesalerId: activeWholesaler._id,
-        items: selectedList,
-        paymentMode,
-        fulfillmentType: 'wholesaler_delivery',
-        deliveryAddress: {
-          recipientName: user.fullName,
-          mobile: user.mobile,
-          line1: 'Commercial Store / Business Premises, Bhopal',
-          pincode,
-          city: 'Bhopal',
-          state: 'Madhya Pradesh',
-        },
-        idempotencyKey: `b2b_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-      });
-      const ord = res.data.data.order;
-      if (res.data.data.paymentAction?.gateway) {
-        const { paymentRef, gateway } = res.data.data.paymentAction;
-        await api.post('/payments/verify', {
-          paymentRef,
-          gatewayOrderId: gateway.gatewayOrderId,
-          gatewayPaymentId: `gw_pay_${Date.now()}`,
-          sandboxSimulateSuccess: true,
-        });
+  const wholesalerCategories: { _id: string; name: string }[] = catsQ.data?.wholesalerCategories || [];
+  const productCategories: { _id: string; name: string }[] = catsQ.data?.productCategories || [];
+
+  const distinctBrands = useMemo(
+    () => [...new Set(products.map((p) => p.brand).filter(Boolean))],
+    [products]
+  );
+
+  const computeCardPrice = (p: WholesaleProductItem, qty: number) => {
+    const slabs = p.pricing.slabs || [];
+    let activePrice = p.pricing.unitPricePaise;
+    let currentSlab: WholesaleSlab | null = null;
+    for (const s of slabs) {
+      if (qty >= s.minQty && (!s.maxQty || qty <= s.maxQty)) {
+        currentSlab = s;
+        activePrice = s.pricePaise;
+        break;
       }
-      setBulkItems({});
-      setCheckoutMsg(`Bulk order ${ord.orderNumber} placed successfully! Total: ${formatINR(ord.totalPaise)}`);
-      await qc.invalidateQueries({ queryKey: ['wholesaler-detail'] });
-    } catch (err) {
-      setCheckoutMsg(getApiError(err));
+    }
+    if (!currentSlab && slabs.length > 0) {
+      const lower = slabs.filter((s) => qty >= s.minQty);
+      if (lower.length > 0) {
+        currentSlab = lower[lower.length - 1];
+        activePrice = currentSlab.pricePaise;
+      }
+    }
+    if (p.pricing.contractPricePaise && p.pricing.contractPricePaise < activePrice) {
+      activePrice = p.pricing.contractPricePaise;
+    }
+    const nextSlab = slabs.find((s) => s.minQty > qty) || null;
+    return { activePrice, nextSlab };
+  };
+
+  const handleAddToBulkCart = async (p: WholesaleProductItem) => {
+    setCartFeedback(null);
+    if (!user) {
+      navigate('/b2b/login');
+      return;
+    }
+    const qty = cardQtys[p._id] || p.moq || 1;
+    try {
+      setAddingId(p._id);
+      await api.post('/b2b/cart/items', { productId: p._id, quantity: qty });
+      await qc.invalidateQueries({ queryKey: ['b2b-cart'] });
+      setCartFeedback({
+        type: 'ok',
+        text: `Added ${qty} × ${p.name} to your Bulk Cart (${p.wholesaler?.companyName || 'Wholesaler'}).`,
+      });
+    } catch (e) {
+      const errObj = e as { response?: { data?: { code?: string; details?: Record<string, unknown> } } };
+      if (errObj?.response?.data?.code === 'B2B_ACCOUNT_NOT_APPROVED' && errObj.response.data.details) {
+        sessionStorage.setItem('rashanhub_b2b_pending', JSON.stringify(errObj.response.data.details));
+        navigate('/b2b/pending-approval');
+        return;
+      }
+      setCartFeedback({ type: 'err', text: getApiError(e) });
     } finally {
-      setSubmitting(false);
+      setAddingId(null);
     }
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-10">
-      {/* Header Banner */}
-      <div className="rounded-3xl bg-slate-900 text-white p-6 sm:p-8 flex flex-wrap items-center justify-between gap-6">
-        <div className="max-w-2xl">
-          <Badge tone="green" className="!bg-blue-950 !text-blue-300 !border-blue-700 mb-2">
-            B2B WHOLESALE & BULK SUPPLY
-          </Badge>
-          <h1 className="text-2xl sm:text-4xl font-extrabold">Bhopal Wholesale Suppliers &amp; Distributors</h1>
-          <p className="text-sm text-slate-300 mt-2">
-            Transparent MOQ, automatic quantity-based price slabs, buyer-specific contract pricing, RFQs & Supplier Credit.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-3">
-          <Button onClick={() => navigate('/dashboard/business')}>
-            <FileSpreadsheet className="w-4 h-4" /> Create RFQ / PO
-          </Button>
-          <Button variant="outline" className="!bg-slate-800 !text-white !border-slate-600" onClick={() => navigate('/register?role=business_buyer')}>
-            Register Business Buyer
-          </Button>
-        </div>
-      </div>
-
-      {/* Supplier Price Comparison Tool */}
-      <Card className="p-5 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
-          <div>
-            <h2 className="text-lg font-extrabold text-slate-900 flex items-center gap-2">
-              <ArrowRightLeft className="w-5 h-5 text-blue-600" /> Compare Wholesaler Prices & MOQ
-            </h2>
-            <p className="text-xs text-slate-500">Enter product keyword and order quantity to calculate live slab / contract prices</p>
-          </div>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={compareQuery}
-              onChange={(e) => setCompareQuery(e.target.value)}
-              placeholder="e.g. Atta, Rice, Oil"
-              className="px-3 py-2 border border-slate-200 rounded-xl text-sm"
-            />
-            <input
-              type="number"
-              min={1}
-              value={compareQty}
-              onChange={(e) => setCompareQty(Math.max(1, Number(e.target.value)))}
-              className="w-24 px-3 py-2 border border-slate-200 rounded-xl text-sm font-bold"
-            />
-          </div>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs sm:text-sm">
-            <thead className="bg-surface text-slate-600">
-              <tr>
-                <th className="p-3 rounded-l-xl">Product</th>
-                <th className="p-3">Wholesaler</th>
-                <th className="p-3">MOQ</th>
-                <th className="p-3">Unit Price (for {compareQty})</th>
-                <th className="p-3">Tier Applied</th>
-                <th className="p-3">Dispatch</th>
-                <th className="p-3 rounded-r-xl">Delivery Charge</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {comparison.map((c: {
-                productId: string;
-                productName: string;
-                packSize: string;
-                wholesalerName: string;
-                moq: number;
-                unitPriceForQtyPaise: number;
-                appliedTier: string;
-                dispatchTimeHours: number;
-                deliveryChargePaise: number;
-              }) => (
-                <tr key={c.productId} className="hover:bg-surface/60">
-                  <td className="p-3 font-bold text-slate-900">{c.productName} <span className="text-slate-400 font-normal">({c.packSize})</span></td>
-                  <td className="p-3 text-slate-700">{c.wholesalerName}</td>
-                  <td className="p-3 font-semibold">{c.moq}</td>
-                  <td className="p-3 font-black text-blue-700">{formatINR(c.unitPriceForQtyPaise)}</td>
-                  <td className="p-3"><Badge tone="blue">{c.appliedTier}</Badge></td>
-                  <td className="p-3">{c.dispatchTimeHours} hrs</td>
-                  <td className="p-3">{formatINR(c.deliveryChargePaise)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
-
-      {/* Wholesaler Directory + Bulk Catalogue */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-4 space-y-3">
-          <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-            <Building2 className="w-4 h-4 text-blue-600" /> Verified Bhopal Wholesalers
-          </h2>
-          {wholesalers.map(
-            (w: {
-              _id: string;
-              companyName: string;
-              category: string;
-              address: string;
-              minOrderPaise: number;
-              dispatchTimeHours: number;
-              supplierCreditEnabled: boolean;
-            }) => {
-              const active = activeWholesaler?._id === w._id;
-              return (
-                <button
-                  key={w._id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedWholesalerId(w._id);
-                    setBulkItems({});
-                    setCheckoutMsg('');
-                  }}
-                  className={`w-full text-left p-4 rounded-2xl border transition-all ${
-                    active ? 'bg-blue-50 border-blue-600 shadow-sm' : 'bg-white border-slate-200 hover:border-blue-300'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-blue-700">{w.category}</span>
-                    {w.supplierCreditEnabled && <Badge tone="green">Supplier Credit</Badge>}
-                  </div>
-                  <h3 className="font-extrabold text-slate-900 mt-1">{w.companyName}</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">{w.address}</p>
-                  <p className="text-xs text-slate-600 mt-2">
-                    Min Order: <strong>{formatINR(w.minOrderPaise)}</strong> • Dispatch: {w.dispatchTimeHours}h
-                  </p>
-                </button>
-              );
-            }
-          )}
-        </div>
-
-        <div className="lg:col-span-8 space-y-4">
-          {activeWholesaler ? (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-3 bg-surface p-4 rounded-2xl border border-slate-200">
-                <div>
-                  <h2 className="text-lg font-extrabold text-slate-900">{activeWholesaler.companyName} — Wholesale Catalog</h2>
-                  <p className="text-xs text-slate-500">Select quantities meeting MOQ to calculate slab pricing and place bulk order</p>
-                </div>
-                {selectedList.length > 0 && (
-                  <div className="flex items-center gap-2">
-                    <select
-                      value={paymentMode}
-                      onChange={(e) => setPaymentMode(e.target.value as 'upi' | 'supplier_credit' | 'lender_financing')}
-                      className="px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold bg-white"
-                    >
-                      <option value="upi">Advance UPI / Bank (Sandbox)</option>
-                      <option value="supplier_credit">Wholesaler Supplier Credit</option>
-                    </select>
-                    <Button loading={submitting} onClick={placeBulkOrder}>
-                      <PackageCheck className="w-4 h-4" /> Place Bulk Order ({selectedList.length})
-                    </Button>
-                  </div>
-                )}
+    <div className="bg-white min-h-screen pb-14">
+      {/* 1. FULL-WIDTH ATMOSPHERIC SKY-TO-WHITE B2B HERO (NO HARSH BOXES) */}
+      {initialFocus !== 'products' && (
+        <DynamicGradientBackground variant="atmosphere" glowRole="hero" className="pt-8 sm:pt-12 pb-14">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center relative z-10">
+            <div className="lg:col-span-7 space-y-5">
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/95 border border-sky-200/80 text-blue-800 text-[11px] font-black uppercase tracking-wider shadow-xs">
+                <Building2 className="w-3.5 h-3.5 text-[#eab308]" /> RashanHub Enterprise B2B Wholesale
               </div>
 
-              {checkoutMsg && (
-                <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-sm font-semibold text-blue-900 flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" /> {checkoutMsg}
-                </div>
-              )}
+              <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-slate-950 leading-[1.08]">
+                Buy Wholesale.
+                <span className="block bg-gradient-to-r from-sky-500 via-blue-600 to-blue-700 bg-clip-text text-transparent">
+                  Grow Your Business.
+                </span>
+              </h1>
 
-              {products.length === 0 ? (
-                <EmptyState title="No bulk SKUs listed yet" description="Select another Bhopal wholesaler from the left panel." />
-              ) : (
-                <div className="space-y-3">
-                  {products.map(
-                    (p: {
-                      _id: string;
-                      name: string;
-                      brand: string;
-                      packSize: string;
-                      moq: number;
-                      availableStock: number;
-                      wholesalePricePaise: number;
-                      myContractPricePaise: number | null;
-                      slabs: Array<{ _id: string; minQty: number; maxQty?: number; pricePaise: number }>;
-                    }) => (
-                      <Card key={p._id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                        <div className="space-y-1.5">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <h3 className="font-extrabold text-slate-900 text-base">{p.name}</h3>
-                            <Badge tone="slate">MOQ: {p.moq}</Badge>
-                            {p.myContractPricePaise && (
-                              <Badge tone="green">
-                                <Shield className="w-3 h-3" /> Your Contract Price: {formatINR(p.myContractPricePaise)}
-                              </Badge>
+              <p className="text-sm sm:text-base text-slate-600 max-w-2xl leading-relaxed font-medium">
+                Discover verified wholesalers, compare bulk pricing, request quotations and purchase grocery inventory
+                from trusted suppliers.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                <a
+                  href="#wholesale-catalog"
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-indigo-700 text-white text-xs sm:text-sm font-extrabold shadow-md shadow-blue-600/20 hover:-translate-y-0.5 transition-all"
+                >
+                  Explore Wholesale Products <ArrowRight className="w-4 h-4" />
+                </a>
+                <Button
+                  size="md"
+                  variant="accent"
+                  onClick={() => navigate('/b2b/register')}
+                >
+                  Register Your Business
+                </Button>
+                <Button
+                  size="md"
+                  variant="outline"
+                  onClick={() => navigate(user?.roles.includes('business_buyer') ? '/b2b/dashboard' : '/b2b/login')}
+                >
+                  {user?.roles.includes('business_buyer') ? 'Open B2B Dashboard' : 'Business Buyer Login'}
+                </Button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-2 text-xs">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">Quick Tools:</span>
+                <a
+                  href="#verified-wholesalers"
+                  className="px-3.5 py-1.5 rounded-full bg-white/90 hover:bg-sky-50 border border-sky-200/80 text-slate-700 font-bold transition-colors"
+                >
+                  Browse Verified Wholesalers
+                </a>
+                <a
+                  href="#supplier-comparison"
+                  className="px-3.5 py-1.5 rounded-full bg-white/90 hover:bg-sky-50 border border-sky-200/80 text-slate-700 font-bold transition-colors"
+                >
+                  Compare Bulk Prices
+                </a>
+                <button
+                  type="button"
+                  onClick={() => navigate(user ? '/b2b/rfq' : '/b2b/login')}
+                  className="px-3.5 py-1.5 rounded-full bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 font-bold transition-colors"
+                >
+                  Create RFQ / Purchase Order
+                </button>
+              </div>
+            </div>
+
+            {/* Right Floating White B2B Showcase Card */}
+            <div className="lg:col-span-5 relative">
+              <div className="absolute -top-3 right-3 z-20 px-3 py-1 rounded-full bg-[#F8CB46] text-slate-950 text-[11px] font-black shadow-md rotate-2">
+                Save up to 18% • Bulk Slabs
+              </div>
+              <div
+                data-rh-glow="card"
+                className="rh-card-interactive bg-white/95 rounded-3xl border border-sky-100 shadow-[0_24px_60px_-14px_rgba(14,116,144,0.18)] p-5 space-y-4"
+              >
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-black text-blue-700 uppercase tracking-wider">B2B Trade Advantage</span>
+                  <span className="px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 font-bold">
+                    {wholesalers.length || 5}+ Verified Mills
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  {[
+                    { icon: ShieldCheck, title: `${wholesalers.length || 5}+ Wholesalers`, sub: 'Verified KYC' },
+                    { icon: Layers, title: 'Quantity Slabs', sub: 'Lower unit rates' },
+                    { icon: ClipboardList, title: 'Auto PO Split', sub: '1 supplier/order' },
+                    { icon: Truck, title: '12–24h Dispatch', sub: 'Tracked bulk delivery' },
+                  ].map((b) => {
+                    const Icon = b.icon;
+                    return (
+                      <div
+                        key={b.title}
+                        className="p-3 rounded-2xl bg-sky-50/55 border border-sky-100 hover:bg-sky-50 transition-colors space-y-1"
+                      >
+                        <div className="w-7 h-7 rounded-lg bg-white text-blue-600 flex items-center justify-center shadow-2xs">
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="text-xs font-black text-slate-900">{b.title}</div>
+                        <div className="text-[10px] font-medium text-slate-500">{b.sub}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="p-3 rounded-2xl rh-promo-yellow-fade border border-yellow-300/70 flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-bold text-slate-900">
+                    Kirana stores can register cleanly with PAN + Shop photo — GSTIN optional!
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate(user ? '/b2b/cart' : '/b2b/register')}
+                    className="shrink-0 text-[11px] font-black bg-blue-700 hover:bg-blue-800 text-white px-3 py-1.5 rounded-xl"
+                  >
+                    {user ? 'Bulk Cart →' : 'Apply KYC →'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </DynamicGradientBackground>
+      )}
+
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 space-y-10">
+        {cartFeedback && (
+          <div
+            className={`p-3.5 rounded-2xl border text-xs font-bold flex flex-wrap items-center justify-between gap-2 ${
+              cartFeedback.type === 'ok'
+                ? 'bg-blue-50 border-blue-200 text-blue-900'
+                : 'bg-rose-50 border-rose-200 text-rose-800'
+            }`}
+          >
+            <span>{cartFeedback.text}</span>
+            {cartFeedback.type === 'ok' && (
+              <Link to="/b2b/cart" className="underline text-blue-700 font-black">
+                View Bulk Cart &amp; Split Checkout →
+              </Link>
+            )}
+          </div>
+        )}
+
+        {/* SECTION 1: WHOLESALE PRODUCT & SUPPLIER CATEGORIES */}
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xl font-black text-slate-900">Wholesale Categories</h2>
+              <p className="text-xs text-slate-500">Filter inventory across Grocery Mills, FMCG Distributors &amp; Categories</p>
+            </div>
+            {user && (
+              <Link
+                to="/b2b/cart"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 shadow-sm"
+              >
+                <ShoppingCart className="w-4 h-4" /> Open Bulk Cart
+              </Link>
+            )}
+          </div>
+
+          <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-7 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setSelectedCategory('')}
+              className={`p-3 rounded-2xl border text-left transition-all flex flex-col justify-between gap-1 ${
+                !selectedCategory
+                  ? 'bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-600/15'
+                  : 'bg-white text-slate-800 border-slate-200 hover:border-blue-300'
+              }`}
+            >
+              <span className="text-[10px] font-bold uppercase opacity-80">Catalog</span>
+              <span className="text-xs font-black">All Grocery</span>
+            </button>
+            {productCategories.slice(0, 13).map((c) => {
+              const active = selectedCategory === c._id;
+              return (
+                <button
+                  key={c._id}
+                  type="button"
+                  onClick={() => setSelectedCategory(c._id)}
+                  className={`p-2.5 rounded-2xl border text-center transition-all flex flex-col items-center gap-1.5 ${
+                    active
+                      ? 'bg-blue-50 border-blue-500 ring-2 ring-blue-500/20 text-blue-900'
+                      : 'bg-white border-slate-200 hover:border-blue-300 hover:shadow-sm text-slate-800'
+                  }`}
+                >
+                  <img
+                    src={getCategoryImage(c.name)}
+                    alt={c.name}
+                    className="w-10 h-10 rounded-xl object-cover bg-slate-50 border border-slate-100"
+                  />
+                  <span className="text-[11px] font-bold leading-tight line-clamp-1">{c.name}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {wholesalerCategories.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <span className="text-[11px] font-bold text-slate-400 mr-1">Supplier Verticals:</span>
+              {wholesalerCategories.map((wc) => (
+                <span
+                  key={wc._id}
+                  className="px-3 py-1 rounded-full bg-[#F8CB46]/25 border border-yellow-400/60 text-slate-900 text-[11px] font-bold"
+                >
+                  {wc.name}
+                </span>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* SECTION 2: TRENDING BULK PRODUCTS & BEST WHOLESALE OFFERS */}
+        <section id="wholesale-catalog" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-black text-slate-900">Wholesale Bulk Marketplace</h2>
+              <p className="text-xs text-slate-500">
+                Real-time slab pricing from verified distributors • Adjust quantity to see next slab savings
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+              <div className="relative flex-1 sm:w-64">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search bulk SKU, Atta, Oil, Dal..."
+                  className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+              </div>
+              <select
+                value={selectedWholesaler}
+                onChange={(e) => setSelectedWholesaler(e.target.value)}
+                className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white font-semibold"
+              >
+                <option value="">All Suppliers</option>
+                {wholesalers.map((w) => (
+                  <option key={w._id} value={w._id}>
+                    {w.companyName}
+                  </option>
+                ))}
+              </select>
+              {distinctBrands.length > 0 && (
+                <select
+                  value={selectedBrand}
+                  onChange={(e) => setSelectedBrand(e.target.value)}
+                  className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white font-semibold"
+                >
+                  <option value="">All Brands</option>
+                  {distinctBrands.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          </div>
+
+          {productsQ.isLoading ? (
+            <Card className="p-10 text-center text-xs font-semibold text-slate-500">
+              Loading verified wholesale catalog & quantity slabs...
+            </Card>
+          ) : products.length === 0 ? (
+            <Card className="p-10 text-center text-xs text-slate-500">
+              No wholesale products found matching your filter. Try clearing search or selecting All Suppliers.
+            </Card>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {products.map((p) => {
+                const moq = p.moq || 1;
+                const qty = cardQtys[p._id] || moq;
+                const { activePrice, nextSlab } = computeCardPrice(p, qty);
+                const discountPct =
+                  p.mrpPaise > activePrice ? Math.round(((p.mrpPaise - activePrice) / p.mrpPaise) * 100) : 0;
+
+                return (
+                  <Card key={p._id} className="p-4 flex flex-col justify-between gap-3 border-slate-200/90 hover:shadow-md transition-all">
+                    <div className="space-y-2.5">
+                      <div className="flex gap-3">
+                        <img
+                          src={p.images?.[0] || getProductArt(p.name, p.categoryId?.name)}
+                          alt={p.name}
+                          loading="lazy"
+                          onError={(e) => {
+                            (e.currentTarget as HTMLImageElement).src = getProductFallbackSvg(
+                              p.name,
+                              p.categoryId?.name
+                            );
+                          }}
+                          className="w-24 h-24 rounded-2xl object-cover border border-slate-200/80 bg-white shadow-sm shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[10px] font-black uppercase text-blue-700 truncate">
+                              {p.brand}
+                            </span>
+                            {discountPct > 0 && (
+                              <span className="px-2 py-0.5 rounded-full bg-yellow-300 text-slate-950 text-[10px] font-black shrink-0">
+                                {discountPct}% OFF MRP
+                              </span>
                             )}
                           </div>
-                          <p className="text-xs text-slate-500">
-                            {p.brand} • {p.packSize} • Available Stock: {p.availableStock}
+                          <h3 className="text-sm font-black text-slate-900 line-clamp-2">{p.name}</h3>
+                          <p className="text-[11px] text-slate-500">
+                            {p.packSize} • {p.unit} • Stock: <strong className="text-slate-700">{p.availableStock}</strong>
                           </p>
-                          <div className="flex flex-wrap gap-1.5 pt-1">
-                            {p.slabs?.map((s) => (
-                              <span key={s._id} className="text-[11px] px-2 py-0.5 rounded-md bg-surface border border-slate-200 font-semibold">
-                                {s.minQty}{s.maxQty ? `–${s.maxQty}` : '+'}: <strong className="text-blue-700">{formatINR(s.pricePaise)}</strong>
-                              </span>
-                            ))}
-                          </div>
+                          <p className="text-[11px] text-blue-700 font-semibold truncate">
+                            {p.wholesaler?.companyName} • Dispatch {p.dispatchTimeHours || p.wholesaler?.dispatchTimeHours || 24}h
+                          </p>
                         </div>
+                      </div>
 
-                        <div className="flex items-center gap-3 shrink-0">
-                          <div className="text-right">
-                            <div className="text-base font-black text-slate-900">{formatINR(p.wholesalePricePaise)}</div>
-                            <div className="text-[10px] text-slate-400">Base Wholesale</div>
-                          </div>
-                          <input
-                            type="number"
-                            min={0}
-                            step={1}
-                            placeholder={`Min ${p.moq}`}
-                            value={bulkItems[p._id] || ''}
-                            onChange={(e) =>
-                              setBulkItems((prev) => ({
-                                ...prev,
-                                [p._id]: Math.max(0, Number(e.target.value)),
-                              }))
-                            }
-                            className="w-24 px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold text-center"
-                          />
+                      {/* Quantity Price Slabs Visualization */}
+                      {p.pricing.slabs.length > 0 && (
+                        <div className="grid grid-cols-3 gap-1.5 bg-slate-50 p-2 rounded-xl border border-slate-200/70">
+                          {p.pricing.slabs.slice(0, 3).map((s, idx) => {
+                            const isCurrent =
+                              qty >= s.minQty && (!s.maxQty || qty <= s.maxQty);
+                            return (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() => setCardQtys((prev) => ({ ...prev, [p._id]: s.minQty }))}
+                                className={`p-1.5 rounded-lg text-center border transition-all ${
+                                  isCurrent
+                                    ? 'bg-blue-600 text-white border-blue-600'
+                                    : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300'
+                                }`}
+                              >
+                                <div className="text-[10px] font-bold">
+                                  {s.minQty}
+                                  {s.maxQty ? `–${s.maxQty}` : '+'} {p.unit}
+                                </div>
+                                <div className="text-xs font-black">{formatINR(s.pricePaise)}</div>
+                              </button>
+                            );
+                          })}
                         </div>
-                      </Card>
-                    )
-                  )}
+                      )}
+
+                      {nextSlab && (
+                        <div className="text-[11px] bg-amber-50 border border-amber-200 text-amber-900 px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1.5">
+                          <BadgePercent className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                          Order {nextSlab.minQty}+ ({nextSlab.minQty - qty} more) to drop rate to{' '}
+                          <strong>{formatINR(nextSlab.pricePaise)}</strong>/{p.unit}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-lg font-black text-slate-900">
+                          {formatINR(activePrice)}
+                          <span className="text-[11px] font-semibold text-slate-500">/{p.unit}</span>
+                        </div>
+                        <div className="text-[10px] text-slate-500">
+                          MRP <span className="line-through">{formatINR(p.mrpPaise)}</span> • MOQ {moq}
+                          {p.gstBps ? ` • GST ${(p.gstBps / 100).toFixed(0)}%` : ''}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={moq}
+                          max={p.maxOrderQty || p.availableStock}
+                          value={qty}
+                          onChange={(e) =>
+                            setCardQtys((prev) => ({
+                              ...prev,
+                              [p._id]: Math.max(moq, Number(e.target.value) || moq),
+                            }))
+                          }
+                          className="w-16 px-2 py-1.5 text-xs font-bold rounded-lg border border-slate-300 text-center"
+                        />
+                        <Button
+                          size="sm"
+                          disabled={addingId === p._id || p.availableStock < moq}
+                          onClick={() => handleAddToBulkCart(p)}
+                        >
+                          {addingId === p._id ? 'Adding...' : 'Add Bulk'}
+                        </Button>
+                      </div>
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* SECTION 3: SUPPLIER PRICE & SLA COMPARISON TABLE */}
+        <section id="supplier-comparison" className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-black text-slate-900">Compare Wholesale Suppliers Side-by-Side</h2>
+              <p className="text-xs text-slate-500">Compare effective slab price, MOQ, dispatch SLA, delivery charges & ratings</p>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <span className="font-bold text-slate-600">Test Quantity:</span>
+              <input
+                type="number"
+                min={1}
+                value={compareQty}
+                onChange={(e) => setCompareQty(Math.max(1, Number(e.target.value) || 1))}
+                className="w-20 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white font-bold"
+              />
+            </div>
+          </div>
+
+          <Card className="p-4 overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-slate-500 border-b">
+                  <th className="py-2 pr-3">Product</th>
+                  <th className="pr-3">Wholesaler</th>
+                  <th className="pr-3">Unit Rate (Qty {compareQty})</th>
+                  <th className="pr-3">MOQ</th>
+                  <th className="pr-3">Delivery Charge</th>
+                  <th className="pr-3">Dispatch SLA</th>
+                  <th>Rating</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {(compareQ.data || []).slice(0, 8).map(
+                  (row: {
+                    productId: string;
+                    name: string;
+                    wholesalerName: string;
+                    effectiveUnitPricePaise: number;
+                    moq: number;
+                    deliveryChargePaise: number;
+                    dispatchTimeHours: number;
+                    ratingAvg: number;
+                  }) => (
+                    <tr key={`${row.productId}-${row.wholesalerName}`}>
+                      <td className="py-2.5 pr-3 font-bold text-slate-900">{row.name}</td>
+                      <td className="pr-3 text-blue-700 font-semibold">{row.wholesalerName}</td>
+                      <td className="pr-3 font-black text-blue-700">{formatINR(row.effectiveUnitPricePaise)}</td>
+                      <td className="pr-3">{row.moq} units</td>
+                      <td className="pr-3">{formatINR(row.deliveryChargePaise)}</td>
+                      <td className="pr-3">{row.dispatchTimeHours} hrs</td>
+                      <td className="flex items-center gap-1 py-2.5 font-bold text-amber-600">
+                        <Star className="w-3.5 h-3.5 fill-amber-400" /> {Number(row.ratingAvg || 4.5).toFixed(1)}
+                      </td>
+                    </tr>
+                  )
+                )}
+              </tbody>
+            </table>
+          </Card>
+        </section>
+
+        {/* SECTION 4: VERIFIED WHOLESALERS DIRECTORY */}
+        <section id="verified-wholesalers" className="space-y-3">
+          <div>
+            <h2 className="text-xl font-black text-slate-900">Verified Bhopal & MP Wholesalers</h2>
+            <p className="text-xs text-slate-500">All suppliers complete GST/KYC checks prior to marketplace onboarding</p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {wholesalers.map((w) => (
+              <Card key={w._id} className="p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="font-black text-sm text-slate-900">{w.companyName}</h3>
+                    <span className="text-[11px] font-bold text-blue-700">{w.category}</span>
+                  </div>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-xs font-bold">
+                    <Star className="w-3 h-3 fill-amber-400" /> {Number(w.ratingAvg || 4.6).toFixed(1)}
+                  </span>
                 </div>
-              )}
-            </>
-          ) : null}
-        </div>
+                <div className="grid grid-cols-2 gap-2 text-[11px] bg-slate-50 p-2.5 rounded-xl">
+                  <div>Min Order: <strong>{formatINR(w.minOrderPaise || 200000)}</strong></div>
+                  <div>Dispatch: <strong>{w.dispatchTimeHours || 24} hrs</strong></div>
+                  <div>Delivery: <strong>{formatINR(w.deliveryChargePaise || 15000)}</strong></div>
+                  <div>Credit: <strong>{w.supplierCreditEnabled ? 'Supported' : 'Advance'}</strong></div>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="w-full"
+                  onClick={() => {
+                    setSelectedWholesaler(w._id);
+                    document.getElementById('wholesale-catalog')?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                >
+                  Browse {w.companyName} Catalog →
+                </Button>
+              </Card>
+            ))}
+          </div>
+        </section>
+
+        {/* SECTION 5: MOQ, UNITS, DISPATCH GUARANTEES & BUYER BENEFITS */}
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <Card className="p-5 space-y-2">
+            <Scale className="w-6 h-6 text-blue-600" />
+            <h3 className="font-black text-sm text-slate-900">Minimum Order Quantities & Units</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Every SKU enforces supplier-verified MOQ & maximum order limits across Piece, KG, Gram, Litre, ML, Pack, Box, and Carton packaging.
+            </p>
+          </Card>
+          <Card className="p-5 space-y-2">
+            <Clock className="w-6 h-6 text-blue-600" />
+            <h3 className="font-black text-sm text-slate-900">Delivery & Dispatch SLAs</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Multi-supplier carts automatically split into independent supplier orders with transparent freight charges and free-delivery thresholds.
+            </p>
+          </Card>
+          <Card className="p-5 space-y-2">
+            <Package className="w-6 h-6 text-blue-600" />
+            <h3 className="font-black text-sm text-slate-900">Business Buyer Benefits</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              GST-compliant tax invoices, private contract rates, RFQ reverse quotes to POs, buyer approval on supplier edits, and supplier credit ledgers.
+            </p>
+          </Card>
+        </section>
+
+        {/* SECTION 6: FAQs */}
+        <section className="space-y-3">
+          <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
+            <HelpCircle className="w-5 h-5 text-blue-600" /> B2B Wholesale Frequently Asked Questions
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {[
+              {
+                q: 'Is GSTIN mandatory to register as a Business Buyer?',
+                a: 'No! Kirana stores, cafes, small sweet shops, and smaller food businesses can register with PAN Card + Shop & Owner photos without GSTIN.',
+              },
+              {
+                q: 'How are orders handled when I buy from 2 or more wholesalers?',
+                a: 'RashanHub automatically splits your bulk cart by supplier so every wholesaler receives an independent purchase order, GST invoice, delivery tracking, and payment record.',
+              },
+              {
+                q: 'Can a wholesaler change prices or quantities after I place an order?',
+                a: 'No silent edits are permitted. Wholesalers must propose a modification which you explicitly approve or reject from your Business Buyer Dashboard.',
+              },
+              ...(faqsQ.data || []).slice(0, 1).map((f: { question: string; answer: string }) => ({ q: f.question, a: f.answer })),
+            ].map((item, idx) => (
+              <Card key={idx} className="p-4 space-y-1">
+                <div className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" /> {item.q}
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed pl-5">{item.a}</p>
+              </Card>
+            ))}
+          </div>
+        </section>
       </div>
     </div>
   );

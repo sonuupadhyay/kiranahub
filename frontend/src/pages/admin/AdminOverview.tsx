@@ -233,21 +233,23 @@ export function AdminOverview({
       {/* Tier 1: Hero Revenue & Order KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div
+          data-rh-glow="hero"
           onClick={() => jump('settlements')}
-          className="cursor-pointer rounded-2xl bg-gradient-to-br from-blue-600 via-blue-700 to-indigo-700 text-white p-5 shadow-lg shadow-blue-900/15 hover:-translate-y-0.5 transition-all flex flex-col justify-between"
+          className="cursor-pointer rounded-2xl rh-hero-light-fade border border-sky-200/80 text-slate-900 p-5 shadow-card hover:shadow-hover hover:-translate-y-0.5 transition-all flex flex-col justify-between relative overflow-hidden"
         >
-          <div className="flex items-start justify-between">
+          <div className="absolute top-0 inset-x-0 h-[2px] rh-fade-bar-blue" />
+          <div className="flex items-start justify-between pt-0.5">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-wider text-blue-100">Total Transaction Value</p>
-              <p className="mt-2 text-2xl sm:text-3xl font-black tracking-tight">{formatINR(fin.totalGmvPaise)}</p>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-blue-700">Total Transaction Value</p>
+              <p className="mt-2 text-2xl sm:text-3xl font-black tracking-tight text-slate-950">{formatINR(fin.totalGmvPaise)}</p>
             </div>
-            <div className="p-2.5 rounded-xl bg-white/15">
-              <IndianRupee className="w-5 h-5 text-white" />
+            <div className="p-2.5 rounded-xl bg-blue-600/10 text-blue-700 border border-blue-200/60">
+              <IndianRupee className="w-5 h-5" />
             </div>
           </div>
-          <div className="mt-3 pt-3 border-t border-white/15 flex items-center justify-between text-xs">
-            <span className="text-blue-100">Platform Revenue</span>
-            <span className="font-extrabold px-2.5 py-0.5 rounded-full bg-white/20 text-white">
+          <div className="mt-3 pt-3 border-t border-sky-200/60 flex items-center justify-between text-xs">
+            <span className="text-slate-600 font-medium">Platform Revenue</span>
+            <span className="font-extrabold px-2.5 py-0.5 rounded-full bg-blue-600 text-white shadow-2xs">
               {formatINR(fin.platformRevenuePaise)}
             </span>
           </div>
@@ -257,7 +259,7 @@ export function AdminOverview({
           onClick={() => jump('b2c-orders')}
           className="relative overflow-hidden p-5 border border-slate-200/80 hover:-translate-y-0.5 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between"
         >
-          <div className="absolute top-0 inset-x-0 h-1 bg-emerald-500" />
+          <div className="absolute top-0 inset-x-0 h-[2px] rh-fade-bar-green" />
           <div className="flex items-start justify-between pt-0.5">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">B2C Retail GMV</p>
@@ -279,7 +281,7 @@ export function AdminOverview({
           onClick={() => jump('b2b-orders')}
           className="relative overflow-hidden p-5 border border-slate-200/80 hover:-translate-y-0.5 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between"
         >
-          <div className="absolute top-0 inset-x-0 h-1 bg-blue-600" />
+          <div className="absolute top-0 inset-x-0 h-[2px] rh-fade-bar-blue" />
           <div className="flex items-start justify-between pt-0.5">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">B2B Wholesale GMV</p>
@@ -301,7 +303,7 @@ export function AdminOverview({
           onClick={() => jump('b2c-orders')}
           className="relative overflow-hidden p-5 border border-slate-200/80 hover:-translate-y-0.5 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between"
         >
-          <div className="absolute top-0 inset-x-0 h-1 bg-amber-500" />
+          <div className="absolute top-0 inset-x-0 h-[2px] rh-fade-bar-amber" />
           <div className="flex items-start justify-between pt-0.5">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total Platform Orders</p>

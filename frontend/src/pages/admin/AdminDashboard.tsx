@@ -5,6 +5,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { Card } from '../../components/ui/Primitives';
 import { AdminOverview } from './AdminOverview';
 import { AdminEntitiesAndOrders } from './AdminEntitiesAndOrders';
+import { AdminBusinessBuyersModule, AdminB2BCategoriesPanel } from './AdminBusinessBuyersModule';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
 
@@ -48,7 +49,6 @@ function resolveTabFromRoute(pathname: string, requestedTab: string | null, fall
 
 const ENTITIES_TABS = new Set([
   'customers',
-  'business-buyers',
   'shops',
   'wholesalers',
   'delivery-partners',
@@ -129,6 +129,13 @@ export function AdminDashboard() {
           mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}
           onNavigateTab={setActiveTab}
         />
+      ) : activeTab === 'business-buyers' ? (
+        <AdminBusinessBuyersModule onNotify={notify} />
+      ) : activeTab === 'categories' ? (
+        <div className="space-y-5">
+          <AdminEntitiesAndOrders tab="categories" onNotify={notify} />
+          <AdminB2BCategoriesPanel onNotify={notify} />
+        </div>
       ) : ENTITIES_TABS.has(activeTab) ? (
         <AdminEntitiesAndOrders tab={activeTab} onNotify={notify} />
       ) : FINANCE_TABS.has(activeTab) ? (

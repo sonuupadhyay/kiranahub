@@ -1,149 +1,710 @@
-import React, { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Building2, CreditCard, FileSpreadsheet, Home, Landmark, Package, ShoppingBag } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bell,
+  Building2,
+  CreditCard,
+  FileCheck2,
+  FileText,
+  Landmark,
+  LayoutDashboard,
+  Package,
+  Printer,
+  RotateCcw,
+  Scale,
+  ShoppingCart,
+  Store,
+  Trash2,
+  Truck,
+} from 'lucide-react';
+import { DashboardShell } from '../../layouts/DashboardShell';
 import { api, getApiError } from '../../services/api';
-import { DashboardShell, NavTab } from '../../layouts/DashboardShell';
-import { Badge, Button, Card, StatCard, StatusPill } from '../../components/ui/Primitives';
-import { formatDateIST, formatINR, toPaiseInput } from '../../utils/format';
+import { Button, Card, StatCard, StatusPill, Badge } from '../../components/ui/Primitives';
+import { formatDateIST, formatINR, getProductArt, getProductFallbackSvg, toPaiseInput } from '../../utils/format';
 
-export function BusinessBuyerDashboard() {
+export type BusinessBuyerTab =
+  | 'overview'
+  | 'marketplace'
+  | 'compare'
+  | 'cart'
+  | 'orders'
+  | 'pos'
+  | 'rfqs'
+  | 'invoices'
+  | 'payments'
+  | 'supplier_credit'
+  | 'returns'
+  | 'lender'
+  | 'profile'
+  | 'kyc'
+  | 'notifications';
+
+export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab?: BusinessBuyerTab }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [activeTab, setActiveTab] = useState('overview');
+  const [activeTab, setActiveTab] = useState<string>(defaultTab);
   const [msg, setMsg] = useState('');
+  const [errMsg, setErrMsg] = useState('');
+
+  useEffect(() => {
+    setActiveTab(defaultTab);
+  }, [defaultTab]);
+
+  // Marketplace & compare state
+  const [prodSearch, setProdSearch] = useState('');
+  const [prodQtys, setProdQtys] = useState<Record<string, number>>({});
+  const [checkoutMode, setCheckoutMode] = useState<'upi' | 'bank_transfer' | 'supplier_credit'>('upi');
+  const [checkoutNotes, setCheckoutNotes] = useState('');
+
+  // Invoices & returns modals
+  const [invoiceOrderId, setInvoiceOrderId] = useState<string | null>(null);
+  const [returnOrderId, setReturnOrderId] = useState<string>('');
+  const [returnType, setReturnType] = useState<'damaged' | 'short_supply' | 'quality_issue' | 'wrong_item'>('damaged');
+  const [returnNotes, setReturnNotes] = useState('');
 
   const [rfqForm, setRfqForm] = useState({
     productName: '',
-    requiredQuantity: '50',
+    requiredQuantity: '30',
     unit: 'bag',
-    requiredDeliveryDate: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10),
+    requiredDeliveryDate: new Date(Date.now() + 86400000 * 4).toISOString().slice(0, 10),
     deliveryPincode: '462001',
-    deliveryLocation: 'Bhopal Commercial Store',
-    expectedRupees: '380',
+    deliveryLocation: 'Bhopal Commercial Complex',
+    expectedPriceRupees: '1850',
   });
   const [supApplyForm, setSupApplyForm] = useState({ wholesalerId: '', requestedLimitRupees: '50000', durationDays: '30' });
-  const [loanForm, setLoanForm] = useState({ requestedRupees: '25000', tenureDays: '30', consent: false, kyc: false });
   const [repayInput, setRepayInput] = useState<Record<string, string>>({});
+  const [loanForm, setLoanForm] = useState({ requestedRupees: '100000', tenureDays: '60', consent: true, kyc: true });
 
-  const { data: profile } = useQuery({
-    queryKey: ['biz-profile'],
-    queryFn: async () => (await api.get('/b2b/business-buyer/profile')).data.data,
+  const profileQ = useQuery({
+    queryKey: ['b2b-buyer-profile'],
+    queryFn: async () => (await api.get('/business-buyers/profile')).data.data,
+    retry: false,
   });
-  const { data: ordersData } = useQuery({
+  const cartQ = useQuery({
+    queryKey: ['b2b-cart'],
+    queryFn: async () => (await api.get('/b2b/cart')).data.data,
+  });
+  const productsQ = useQuery({
+    queryKey: ['b2b-dashboard-products', prodSearch],
+    queryFn: async () => (await api.get('/b2b/products', { params: { q: prodSearch || undefined, limit: 24 } })).data.data,
+  });
+  const compareQ = useQuery({
+    queryKey: ['b2b-dashboard-compare', prodSearch],
+    queryFn: async () => (await api.get('/b2b/compare', { params: { q: prodSearch || 'Atta', qty: 25 } })).data.data,
+  });
+  const ordersQ = useQuery({
     queryKey: ['b2b-my-orders'],
     queryFn: async () => (await api.get('/orders/my?orderType=b2b')).data.data,
   });
-  const { data: rfqs = [] } = useQuery({
-    queryKey: ['b2b-my-rfqs'],
-    queryFn: async () => (await api.get('/b2b/rfqs?scope=buyer')).data.data,
+  const rfqsQ = useQuery({
+    queryKey: ['my-rfqs'],
+    queryFn: async () => (await api.get('/b2b/rfqs')).data.data,
   });
-  const { data: pos = [] } = useQuery({
-    queryKey: ['b2b-my-pos'],
+  const posQ = useQuery({
+    queryKey: ['my-pos'],
     queryFn: async () => (await api.get('/b2b/purchase-orders')).data.data,
   });
-  const { data: supCredit } = useQuery({
+  const supCreditQ = useQuery({
     queryKey: ['my-supplier-credit'],
     queryFn: async () => (await api.get('/b2b/supplier-credit/my')).data.data,
   });
-  const { data: wholesalers = [] } = useQuery({
-    queryKey: ['b2b-wholesalers-all'],
+  const wholesalersQ = useQuery({
+    queryKey: ['b2b-wholesalers'],
     queryFn: async () => (await api.get('/b2b/wholesalers')).data.data,
   });
-  const { data: lenderData } = useQuery({
+  const returnsQ = useQuery({
+    queryKey: ['b2b-returns'],
+    queryFn: async () => (await api.get('/b2b/returns')).data.data,
+  });
+  const lenderQ = useQuery({
     queryKey: ['my-lender-apps'],
     queryFn: async () => (await api.get('/lender-applications/my')).data.data,
   });
+  const notifsQ = useQuery({
+    queryKey: ['b2b-notifications'],
+    queryFn: async () => (await api.get('/notifications')).data.data,
+  });
+  const invoiceQ = useQuery({
+    queryKey: ['b2b-invoice', invoiceOrderId],
+    enabled: Boolean(invoiceOrderId),
+    queryFn: async () => (await api.get(`/b2b/orders/${invoiceOrderId}/invoice`)).data.data,
+  });
 
-  const orders = ordersData?.items || [];
-  const supAccounts = supCredit?.accounts || [];
-  const b2bLoans = (lenderData?.applications || []).filter((l: { lendingType: string }) => l.lendingType === 'b2b_business');
+  const profile = profileQ.data?.profile;
+  const metrics = profileQ.data?.metrics;
 
-  const tabs: NavTab[] = [
-    { id: 'overview', label: 'Overview', icon: <Home className="w-4 h-4" /> },
-    { id: 'orders', label: 'Bulk Orders & Receipts', icon: <Package className="w-4 h-4" />, badge: orders.length },
-    { id: 'rfqs', label: 'RFQs & Negotiations', icon: <FileSpreadsheet className="w-4 h-4" />, badge: rfqs.length },
-    { id: 'pos', label: 'Purchase Orders', icon: <ShoppingBag className="w-4 h-4" />, badge: pos.length },
-    { id: 'supplier_credit', label: 'Supplier Credit', icon: <Landmark className="w-4 h-4" /> },
-    { id: 'lender', label: 'Business Financing', icon: <CreditCard className="w-4 h-4" /> },
-    { id: 'profile', label: 'Business Profile', icon: <Building2 className="w-4 h-4" /> },
+  // Enforce verification gate even if someone navigates directly to /b2b/dashboard
+  useEffect(() => {
+    if (profile && profile.verificationStatus !== 'approved') {
+      sessionStorage.setItem('rashanhub_b2b_pending', JSON.stringify(profile));
+      navigate('/b2b/pending-approval', { replace: true });
+    }
+  }, [profile, navigate]);
+
+  const orders = ordersQ.data || [];
+  const rfqs = rfqsQ.data || [];
+  const pos = posQ.data || [];
+  const supAccounts = supCreditQ.data?.accounts || [];
+  const wholesalers = wholesalersQ.data || [];
+  const returns = returnsQ.data || [];
+  const b2bLoans = (lenderQ.data || []).filter((l: { lendingType: string }) => l.lendingType === 'b2b_business');
+  const notifications = notifsQ.data || [];
+
+  const supplierGroups = cartQ.data?.supplierGroups || [];
+  const cartSummary = cartQ.data?.summary || {
+    itemCount: 0,
+    supplierCount: 0,
+    subtotalPaise: 0,
+    gstPaise: 0,
+    deliveryFeePaise: 0,
+    grandTotalPaise: 0,
+    totalSavingsVsMrpPaise: 0,
+    hasBlockingIssues: false,
+  };
+
+  const showOk = (text: string) => {
+    setErrMsg('');
+    setMsg(text);
+  };
+  const showErr = (error: unknown) => {
+    setMsg('');
+    setErrMsg(typeof error === 'string' ? error : getApiError(error));
+  };
+
+  const tabs = [
+    { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
+    { id: 'marketplace', label: 'Wholesale Catalog', icon: <Store className="w-4 h-4" /> },
+    { id: 'compare', label: 'Compare Suppliers', icon: <Scale className="w-4 h-4" /> },
+    { id: 'cart', label: `Bulk Cart (${cartSummary.itemCount})`, icon: <ShoppingCart className="w-4 h-4" /> },
+    { id: 'orders', label: 'B2B Orders', icon: <Truck className="w-4 h-4" /> },
+    { id: 'pos', label: 'Purchase Orders', icon: <FileText className="w-4 h-4" /> },
+    { id: 'rfqs', label: 'RFQ & Quotes', icon: <Package className="w-4 h-4" /> },
+    { id: 'invoices', label: 'GST Invoices', icon: <FileCheck2 className="w-4 h-4" /> },
+    { id: 'payments', label: 'Payments', icon: <CreditCard className="w-4 h-4" /> },
+    { id: 'supplier_credit', label: 'Supplier Credit', icon: <CreditCard className="w-4 h-4" /> },
+    { id: 'returns', label: 'Returns & Claims', icon: <RotateCcw className="w-4 h-4" /> },
+    { id: 'lender', label: 'Business Finance', icon: <Landmark className="w-4 h-4" /> },
+    { id: 'kyc', label: 'KYC & Docs', icon: <Building2 className="w-4 h-4" /> },
+    { id: 'notifications', label: 'Notifications', icon: <Bell className="w-4 h-4" /> },
   ];
+
+  const handleCheckoutSplit = async () => {
+    try {
+      const res = await api.post('/b2b/cart/checkout', {
+        paymentMode: checkoutMode,
+        fulfillmentType: 'wholesaler_delivery',
+        notes: checkoutNotes || undefined,
+      });
+      const data = res.data.data;
+      showOk(
+        `${data.supplierCount} independent B2B order(s) placed! ${data.orders.map((o: { orderNumber: string }) => o.orderNumber).join(', ')}`
+      );
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['b2b-cart'] }),
+        qc.invalidateQueries({ queryKey: ['b2b-my-orders'] }),
+        qc.invalidateQueries({ queryKey: ['b2b-buyer-profile'] }),
+        qc.invalidateQueries({ queryKey: ['my-supplier-credit'] }),
+      ]);
+      setActiveTab('orders');
+    } catch (e) {
+      showErr(e);
+    }
+  };
 
   return (
     <DashboardShell
-      title={profile?.businessName || 'Business Buyer'}
-      subtitle={`${profile?.businessType || 'B2B Account'} • Status: ${profile?.verificationStatus || 'pending'}`}
-      roleBadge="B2B BUSINESS BUYER"
+      title={profile?.businessName || 'Business Buyer Procurement Portal'}
+      subtitle={`${profile?.businessBuyerCode || 'Verified B2B Buyer'} • ${profile?.businessType || 'B2B Marketplace'} • Pincode ${profile?.pincode || '462001'}`}
+      roleBadge="Business Buyer"
       tabs={tabs}
       activeTab={activeTab}
       onTabChange={setActiveTab}
     >
-      {msg && <div className="p-3 rounded-xl bg-blue-50 text-xs font-bold text-blue-900">{msg}</div>}
+      {msg && <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-900">{msg}</div>}
+      {errMsg && <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-800">{errMsg}</div>}
 
+      {/* 1. OVERVIEW */}
       {activeTab === 'overview' && (
         <div className="space-y-5">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <StatCard label="Bulk Orders" value={orders.length} icon={<Package className="w-5 h-5" />} />
-            <StatCard label="Active RFQs" value={rfqs.length} tone="blue" icon={<FileSpreadsheet className="w-5 h-5" />} />
-            <StatCard label="Purchase Orders" value={pos.length} icon={<ShoppingBag className="w-5 h-5" />} />
-            <StatCard
-              label="Supplier Credit Due"
-              value={formatINR(supAccounts.reduce((s: number, a: { outstandingPaise: number }) => s + a.outstandingPaise, 0))}
-              tone="amber"
-              icon={<Landmark className="w-5 h-5" />}
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <StatCard label="Total Purchases" value={formatINR(metrics?.totalPurchasesPaise || 0)} tone="blue" />
+            <StatCard label="Pending Orders" value={metrics?.pendingOrders ?? 0} tone="amber" />
+            <StatCard label="Completed Orders" value={metrics?.completedOrders ?? 0} />
+            <StatCard label="Pending Payments" value={formatINR(metrics?.pendingPaymentsPaise || 0)} tone="slate" />
+            <StatCard label="Outstanding Credit" value={formatINR(metrics?.outstandingCreditPaise || 0)} tone="amber" />
+            <StatCard label="Available Credit Limit" value={formatINR(metrics?.availableCreditPaise || 0)} tone="blue" />
+            <StatCard label="Approved Suppliers" value={metrics?.savedSuppliersCount ?? 0} />
+            <StatCard label="Active RFQs" value={metrics?.activeRfqsCount ?? 0} tone="blue" />
           </div>
-          <Card className="p-5 flex flex-wrap gap-3 items-center justify-between">
+
+          <Card className="p-5 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="font-extrabold text-base">Source Wholesale Stock in Bhopal</h3>
-              <p className="text-xs text-slate-500">Compare slab prices, MOQ & contract rates across verified wholesalers.</p>
+              <h3 className="font-black text-base text-slate-900">Quick Wholesale Procurement Actions</h3>
+              <p className="text-xs text-slate-500">Order from multiple verified Bhopal suppliers with automatic per-supplier split</p>
             </div>
-            <Button onClick={() => navigate('/b2b')}>Browse B2B Marketplace</Button>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => setActiveTab('marketplace')}>Browse Wholesale Catalog</Button>
+              <Button size="sm" variant="outline" onClick={() => setActiveTab('cart')}>
+                Bulk Cart ({cartSummary.itemCount})
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setActiveTab('rfqs')}>Post New RFQ</Button>
+            </div>
           </Card>
         </div>
       )}
 
-      {activeTab === 'orders' && (
+      {/* 2. WHOLESALE MARKETPLACE & SEARCH */}
+      {activeTab === 'marketplace' && (
         <div className="space-y-4">
-          <h2 className="text-lg font-extrabold">B2B Bulk Orders & Goods Receipt</h2>
-          {orders.map((o: { _id: string; orderNumber: string; totalPaise: number; status: string; paymentMode: string; goodsReceipt?: { confirmedAt?: string; claimStatus?: string } }) => (
-            <Card key={o._id} className="p-4 space-y-2">
-              <div className="flex flex-wrap justify-between items-center gap-2">
-                <div>
-                  <span className="font-extrabold">{o.orderNumber}</span>
-                  <span className="text-xs text-slate-500 ml-2">{o.paymentMode}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <StatusPill status={o.status} />
-                  <span className="font-black text-blue-700">{formatINR(o.totalPaise)}</span>
-                </div>
+          <div className="flex flex-wrap gap-2 items-center justify-between">
+            <input
+              value={prodSearch}
+              onChange={(e) => setProdSearch(e.target.value)}
+              placeholder="Search wholesale products, brand, SKU..."
+              className="flex-1 min-w-[220px] px-3.5 py-2 text-xs rounded-xl border border-slate-200 bg-white"
+            />
+            <Button size="sm" onClick={() => setActiveTab('cart')}>
+              Bulk Cart ({cartSummary.itemCount}) →
+            </Button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {(productsQ.data?.items || []).map(
+              (p: {
+                _id: string;
+                name: string;
+                brand: string;
+                unit: string;
+                packSize: string;
+                images?: string[];
+                categoryId?: { name?: string };
+                moq?: number;
+                availableStock: number;
+                wholesaler?: { companyName: string };
+                pricing: { unitPricePaise: number; appliedPricingTier: string; slabs: { minQty: number; maxQty?: number; pricePaise: number }[] };
+              }) => {
+                const moq = p.moq || 1;
+                const q = prodQtys[p._id] || moq;
+                const imgSrc = p.images?.[0] || getProductArt(p.name, p.categoryId?.name);
+                return (
+                  <Card key={p._id} className="p-4 space-y-2.5">
+                    <div className="flex justify-between items-start gap-3">
+                      <img
+                        src={imgSrc}
+                        alt={p.name}
+                        loading="lazy"
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).src = getProductFallbackSvg(p.name, p.categoryId?.name);
+                        }}
+                        className="w-16 h-16 rounded-xl object-cover border border-slate-200 bg-white shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[10px] font-bold text-blue-700 uppercase">{p.brand}</span>
+                          <Badge tone="blue">{p.pricing.appliedPricingTier}</Badge>
+                        </div>
+                        <h4 className="font-black text-sm text-slate-900 line-clamp-2">{p.name}</h4>
+                        <div className="text-[11px] text-slate-500">
+                          {p.packSize} • {p.wholesaler?.companyName} • Stock: {p.availableStock}
+                        </div>
+                      </div>
+                    </div>
+                    {p.pricing.slabs?.length > 0 && (
+                      <div className="text-[11px] bg-slate-50 p-2 rounded-xl space-y-0.5">
+                        {p.pricing.slabs.map((s, idx) => (
+                          <div key={idx} className="flex justify-between">
+                            <span>{s.minQty}{s.maxQty ? `–${s.maxQty}` : '+'} {p.unit}</span>
+                            <strong>{formatINR(s.pricePaise)}</strong>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t">
+                      <div>
+                        <div className="text-base font-black text-slate-900">{formatINR(p.pricing.unitPricePaise)}</div>
+                        <div className="text-[10px] text-slate-500">MOQ {moq} {p.unit}</div>
+                      </div>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="number"
+                          min={moq}
+                          value={q}
+                          onChange={(e) => setProdQtys({ ...prodQtys, [p._id]: Math.max(moq, Number(e.target.value) || moq) })}
+                          className="w-16 px-2 py-1 text-xs border rounded-lg text-center font-bold"
+                        />
+                        <Button
+                          size="sm"
+                          onClick={async () => {
+                            try {
+                              await api.post('/b2b/cart/items', { productId: p._id, quantity: q });
+                              await qc.invalidateQueries({ queryKey: ['b2b-cart'] });
+                              showOk(`Added ${q} × ${p.name} to Bulk Cart`);
+                            } catch (e) {
+                              showErr(e);
+                            }
+                          }}
+                        >
+                          Add
+                        </Button>
+                      </div>
+                    </div>
+                  </Card>
+                );
+              }
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 3. COMPARE SUPPLIERS */}
+      {activeTab === 'compare' && (
+        <Card className="p-4 overflow-x-auto space-y-3">
+          <div className="flex justify-between items-center">
+            <h3 className="font-black text-base">Compare Suppliers & Contract Pricing</h3>
+            <input
+              value={prodSearch}
+              onChange={(e) => setProdSearch(e.target.value)}
+              placeholder="Filter product (e.g. Atta, Oil)..."
+              className="px-3 py-1.5 text-xs rounded-xl border"
+            />
+          </div>
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left text-slate-500 border-b">
+                <th className="py-2">Product</th>
+                <th>Wholesaler</th>
+                <th>Effective Price</th>
+                <th>MOQ</th>
+                <th>Delivery Fee</th>
+                <th>Dispatch</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {(compareQ.data || []).map((r: { productId: string; name: string; wholesalerName: string; effectiveUnitPricePaise: number; moq: number; deliveryChargePaise: number; dispatchTimeHours: number }) => (
+                <tr key={`${r.productId}-${r.wholesalerName}`}>
+                  <td className="py-2.5 font-bold">{r.name}</td>
+                  <td className="text-blue-700 font-semibold">{r.wholesalerName}</td>
+                  <td className="font-black text-emerald-700">{formatINR(r.effectiveUnitPricePaise)}</td>
+                  <td>{r.moq}</td>
+                  <td>{formatINR(r.deliveryChargePaise)}</td>
+                  <td>{r.dispatchTimeHours} hrs</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+
+      {/* 4. BULK CART WITH AUTOMATIC MULTI-SUPPLIER SPLIT */}
+      {activeTab === 'cart' && (
+        <div className="space-y-4">
+          {supplierGroups.length === 0 ? (
+            <Card className="p-10 text-center space-y-3">
+              <ShoppingCart className="w-10 h-10 text-slate-300 mx-auto" />
+              <p className="text-sm font-bold text-slate-700">Your B2B Bulk Cart is Empty</p>
+              <Button size="sm" onClick={() => setActiveTab('marketplace')}>Browse Wholesale Products</Button>
+            </Card>
+          ) : (
+            <>
+              <div className="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 text-xs font-semibold text-blue-900">
+                One supplier per purchase order: Your cart contains items from{' '}
+                <strong>{supplierGroups.length} supplier(s)</strong> and will generate{' '}
+                <strong>{supplierGroups.length} independent B2B Order(s) & GST Invoice(s)</strong>.
               </div>
-              <div className="flex flex-wrap gap-2">
-                {!o.goodsReceipt?.confirmedAt && (
-                  <>
+
+              {supplierGroups.map(
+                (grp: {
+                  wholesaler: { _id: string; companyName: string; dispatchTimeHours: number; freeDeliveryAbovePaise: number };
+                  items: {
+                    productId: string;
+                    name: string;
+                    images?: string[];
+                    unit: string;
+                    moq: number;
+                    quantity: number;
+                    unitPricePaise: number;
+                    appliedPricingTier: string;
+                    taxPaise: number;
+                    lineTotalWithGstPaise: number;
+                    nextSlab?: { minQty: number; pricePaise: number; qtyNeeded: number };
+                  }[];
+                  subtotalPaise: number;
+                  gstPaise: number;
+                  deliveryFeePaise: number;
+                  totalPaise: number;
+                }) => (
+                  <Card key={grp.wholesaler._id} className="p-5 space-y-3 border-slate-200">
+                    <div className="flex flex-wrap justify-between items-center border-b pb-3 gap-2">
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-blue-700">Independent Supplier Order</span>
+                        <h3 className="font-black text-base text-slate-900">{grp.wholesaler.companyName}</h3>
+                      </div>
+                      <div className="text-right text-xs">
+                        <div>Dispatch SLA: <strong>{grp.wholesaler.dispatchTimeHours} hrs</strong></div>
+                        <div>Supplier Order Total: <strong className="text-base text-slate-900">{formatINR(grp.totalPaise)}</strong></div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      {grp.items.map((item) => (
+                        <div key={item.productId} className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-center justify-between gap-3 text-xs">
+                          <div className="flex items-center gap-3">
+                            <img
+                              src={item.images?.[0] || getProductArt(item.name)}
+                              alt={item.name}
+                              className="w-12 h-12 rounded-xl object-cover border border-slate-200 bg-white shrink-0"
+                            />
+                            <div>
+                              <div className="font-bold text-slate-900">{item.name}</div>
+                              <div className="text-slate-500">
+                                {formatINR(item.unitPricePaise)}/{item.unit} ({item.appliedPricingTier}) • GST {formatINR(item.taxPaise)}
+                              </div>
+                              {item.nextSlab && (
+                                <div className="text-[11px] text-amber-700 font-semibold">
+                                  Add {item.nextSlab.qtyNeeded} more {item.unit} for {formatINR(item.nextSlab.pricePaise)}/{item.unit}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              min={item.moq}
+                              value={item.quantity}
+                              onChange={async (e) => {
+                                const q = Math.max(item.moq, Number(e.target.value) || item.moq);
+                                try {
+                                  await api.patch(`/b2b/cart/items/${item.productId}`, { quantity: q });
+                                  await qc.invalidateQueries({ queryKey: ['b2b-cart'] });
+                                } catch (err) {
+                                  showErr(err);
+                                }
+                              }}
+                              className="w-16 px-2 py-1 rounded-lg border text-center font-bold bg-white"
+                            />
+                            <strong className="w-24 text-right">{formatINR(item.lineTotalWithGstPaise)}</strong>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.delete(`/b2b/cart/items/${item.productId}`);
+                                await qc.invalidateQueries({ queryKey: ['b2b-cart'] });
+                              }}
+                              className="text-rose-600 p-1 hover:bg-rose-50 rounded-lg"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex flex-wrap justify-end gap-4 text-xs pt-2 text-slate-600">
+                      <span>Subtotal: <strong>{formatINR(grp.subtotalPaise)}</strong></span>
+                      <span>GST: <strong>{formatINR(grp.gstPaise)}</strong></span>
+                      <span>Delivery: <strong>{formatINR(grp.deliveryFeePaise)}</strong></span>
+                      <span className="text-slate-900">Supplier Total: <strong>{formatINR(grp.totalPaise)}</strong></span>
+                    </div>
+                  </Card>
+                )
+              )}
+
+              <Card className="p-5 space-y-4">
+                <div className="flex flex-wrap justify-between items-center gap-3">
+                  <div>
+                    <div className="text-xs text-slate-500">Grand Payable Across {supplierGroups.length} Order(s)</div>
+                    <div className="text-2xl font-black text-slate-900">{formatINR(cartSummary.grandTotalPaise)}</div>
+                    <div className="text-xs text-emerald-700 font-bold">
+                      Total Bulk Savings vs MRP: {formatINR(cartSummary.totalSavingsVsMrpPaise)}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <select
+                      value={checkoutMode}
+                      onChange={(e) => setCheckoutMode(e.target.value as 'upi' | 'bank_transfer' | 'supplier_credit')}
+                      className="px-3 py-2 rounded-xl border bg-white font-semibold"
+                    >
+                      <option value="upi">UPI / Instant Transfer</option>
+                      <option value="bank_transfer">NEFT / RTGS Bank Transfer</option>
+                      <option value="supplier_credit">Wholesaler Supplier Credit</option>
+                    </select>
+                    <input
+                      value={checkoutNotes}
+                      onChange={(e) => setCheckoutNotes(e.target.value)}
+                      placeholder="Delivery note (optional)"
+                      className="px-3 py-2 rounded-xl border"
+                    />
+                    <Button disabled={cartSummary.hasBlockingIssues} onClick={handleCheckoutSplit}>
+                      Place {supplierGroups.length} Independent Order(s)
+                    </Button>
+                  </div>
+                </div>
+              </Card>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* 5. B2B ORDERS WITH TIMELINE, INVOICES, MODIFICATIONS, CANCEL, REORDER */}
+      {activeTab === 'orders' && (
+        <div className="space-y-3">
+          {orders.map(
+            (o: {
+              _id: string;
+              orderNumber: string;
+              invoiceNumber?: string;
+              status: string;
+              totalPaise: number;
+              paymentMode: string;
+              createdAt: string;
+              statusHistory?: { status: string; timestamp: string; note?: string }[];
+              pendingModification?: { reason: string; buyerApproved?: boolean; proposedItems?: { quantity: number; unitPricePaise: number }[] };
+            }) => (
+              <Card key={o._id} className="p-4 space-y-3">
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <div>
+                    <div className="font-black text-sm">{o.orderNumber}</div>
+                    <div className="text-xs text-slate-500">
+                      {formatDateIST(o.createdAt)} • {o.paymentMode.toUpperCase()} {o.invoiceNumber ? `• ${o.invoiceNumber}` : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-black text-base">{formatINR(o.totalPaise)}</span>
+                    <StatusPill status={o.status} />
+                  </div>
+                </div>
+
+                {o.statusHistory && o.statusHistory.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 text-[11px]">
+                    {o.statusHistory.map((h, idx) => (
+                      <span key={idx} className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold">
+                        {h.status} ({formatDateIST(h.timestamp)})
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {o.pendingModification && !o.pendingModification.buyerApproved && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap justify-between items-center gap-2 text-xs">
+                    <span className="font-semibold text-amber-900">
+                      <AlertTriangle className="w-3.5 h-3.5 inline mr-1" />
+                      Wholesaler proposed modification: {o.pendingModification.reason}
+                    </span>
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        onClick={async () => {
+                          await api.post(`/b2b/orders/${o._id}/approve-modification`, { approve: true });
+                          await qc.invalidateQueries({ queryKey: ['b2b-my-orders'] });
+                          showOk('Modification approved');
+                        }}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={async () => {
+                          await api.post(`/b2b/orders/${o._id}/approve-modification`, { approve: false });
+                          await qc.invalidateQueries({ queryKey: ['b2b-my-orders'] });
+                          showOk('Modification rejected');
+                        }}
+                      >
+                        Reject
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2 pt-2 border-t">
+                  <Button size="sm" variant="outline" onClick={() => setInvoiceOrderId(o._id)}>
+                    <Printer className="w-3.5 h-3.5 mr-1" /> GST Invoice
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      try {
+                        await api.post(`/b2b/orders/${o._id}/reorder`);
+                        await qc.invalidateQueries({ queryKey: ['b2b-cart'] });
+                        showOk(`Items from ${o.orderNumber} added to Bulk Cart`);
+                        setActiveTab('cart');
+                      } catch (e) {
+                        showErr(e);
+                      }
+                    }}
+                  >
+                    Reorder
+                  </Button>
+                  {['dispatched', 'in_transit'].includes(o.status) && (
                     <Button
                       size="sm"
-                      variant="outline"
                       onClick={async () => {
-                        await api.post(`/b2b/orders/${o._id}/goods-receipt`, {});
-                        setMsg('Goods receipt confirmed!');
+                        await api.post(`/b2b/orders/${o._id}/goods-receipt`, { notes: 'Stock verified on receipt' });
                         await qc.invalidateQueries({ queryKey: ['b2b-my-orders'] });
+                        showOk('Goods receipt confirmed');
                       }}
                     >
-                      Confirm Goods Receipt
+                      Confirm Receipt
                     </Button>
+                  )}
+                  {!['dispatched', 'in_transit', 'delivered', 'cancelled', 'rejected'].includes(o.status) && (
                     <Button
                       size="sm"
-                      variant="ghost"
+                      variant="danger"
                       onClick={async () => {
-                        await api.post(`/b2b/orders/${o._id}/goods-receipt`, { shortQtyNotes: 'Reported short/damaged delivery claim' });
-                        setMsg('Short/damaged claim submitted.');
-                        await qc.invalidateQueries({ queryKey: ['b2b-my-orders'] });
+                        try {
+                          await api.post(`/b2b/orders/${o._id}/cancel`, { reason: 'Cancelled by buyer before dispatch' });
+                          await qc.invalidateQueries({ queryKey: ['b2b-my-orders'] });
+                          showOk(`${o.orderNumber} cancelled & stock released`);
+                        } catch (e) {
+                          showErr(e);
+                        }
                       }}
                     >
-                      Report Short / Damaged
+                      Cancel Order
                     </Button>
-                  </>
+                  )}
+                </div>
+              </Card>
+            )
+          )}
+        </div>
+      )}
+
+      {/* 6. PURCHASE ORDERS + CONVERT TO ORDER */}
+      {activeTab === 'pos' && (
+        <div className="space-y-3">
+          {pos.map((p: { _id: string; poNumber: string; totalPaise: number; status: string; wholesalerId?: { companyName: string }; items: { productName: string; quantity: number }[] }) => (
+            <Card key={p._id} className="p-4 flex flex-wrap justify-between items-center gap-3">
+              <div>
+                <h4 className="font-extrabold text-sm">{p.poNumber} • {p.wholesalerId?.companyName}</h4>
+                <p className="text-xs text-slate-500">
+                  {p.items?.map((i) => `${i.productName} × ${i.quantity}`).join(', ')}
+                </p>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <span className="font-black text-base">{formatINR(p.totalPaise)}</span>
+                <StatusPill status={p.status} />
+                {p.status !== 'converted_to_order' && p.status !== 'cancelled' && (
+                  <Button
+                    size="sm"
+                    onClick={async () => {
+                      try {
+                        await api.patch(`/b2b/purchase-orders/${p._id}/convert`, { paymentMode: 'upi' });
+                        await Promise.all([
+                          qc.invalidateQueries({ queryKey: ['my-pos'] }),
+                          qc.invalidateQueries({ queryKey: ['b2b-my-orders'] }),
+                        ]);
+                        showOk(`${p.poNumber} converted into confirmed B2B Order`);
+                        setActiveTab('orders');
+                      } catch (e) {
+                        showErr(e);
+                      }
+                    }}
+                  >
+                    Convert to Order
+                  </Button>
                 )}
               </div>
             </Card>
@@ -151,8 +712,9 @@ export function BusinessBuyerDashboard() {
         </div>
       )}
 
+      {/* 7. RFQs & QUOTATIONS */}
       {activeTab === 'rfqs' && (
-        <div className="space-y-5">
+        <div className="space-y-4">
           <Card className="p-5">
             <h3 className="font-extrabold text-base mb-3">Create Request for Quotation (RFQ)</h3>
             <form
@@ -160,67 +722,46 @@ export function BusinessBuyerDashboard() {
                 e.preventDefault();
                 try {
                   await api.post('/b2b/rfqs', {
-                    ...rfqForm,
+                    productName: rfqForm.productName,
                     requiredQuantity: Number(rfqForm.requiredQuantity),
-                    expectedPricePaise: toPaiseInput(Number(rfqForm.expectedRupees)),
+                    unit: rfqForm.unit,
+                    requiredDeliveryDate: rfqForm.requiredDeliveryDate,
+                    deliveryPincode: rfqForm.deliveryPincode,
+                    deliveryLocation: rfqForm.deliveryLocation,
+                    expectedPricePaise: toPaiseInput(Number(rfqForm.expectedPriceRupees)),
                   });
-                  setMsg('RFQ published to wholesalers!');
-                  await qc.invalidateQueries({ queryKey: ['b2b-my-rfqs'] });
-                } catch (err) { setMsg(getApiError(err)); }
+                  showOk('RFQ published to verified Bhopal wholesalers');
+                  await qc.invalidateQueries({ queryKey: ['my-rfqs'] });
+                } catch (err) {
+                  showErr(err);
+                }
               }}
-              className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm"
+              className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-sm"
             >
-              <input required placeholder="Product Name" value={rfqForm.productName} onChange={(e) => setRfqForm({ ...rfqForm, productName: e.target.value })} className="px-3 py-2 border rounded-xl" />
-              <input required type="number" placeholder="Quantity" value={rfqForm.requiredQuantity} onChange={(e) => setRfqForm({ ...rfqForm, requiredQuantity: e.target.value })} className="px-3 py-2 border rounded-xl" />
-              <input required type="number" placeholder="Target Price/Unit (₹)" value={rfqForm.expectedRupees} onChange={(e) => setRfqForm({ ...rfqForm, expectedRupees: e.target.value })} className="px-3 py-2 border rounded-xl" />
-              <input required placeholder="Delivery Location" value={rfqForm.deliveryLocation} onChange={(e) => setRfqForm({ ...rfqForm, deliveryLocation: e.target.value })} className="sm:col-span-2 px-3 py-2 border rounded-xl" />
-              <Button type="submit">Publish RFQ</Button>
+              <input placeholder="Product (e.g. MP Sharbati Atta 50kg)" value={rfqForm.productName} onChange={(e) => setRfqForm({ ...rfqForm, productName: e.target.value })} className="sm:col-span-2 px-3 py-2 border rounded-xl" required />
+              <input type="number" placeholder="Qty" value={rfqForm.requiredQuantity} onChange={(e) => setRfqForm({ ...rfqForm, requiredQuantity: e.target.value })} className="px-3 py-2 border rounded-xl" required />
+              <input type="number" placeholder="Target ₹/unit" value={rfqForm.expectedPriceRupees} onChange={(e) => setRfqForm({ ...rfqForm, expectedPriceRupees: e.target.value })} className="px-3 py-2 border rounded-xl" />
+              <Button type="submit" className="sm:col-span-4 sm:w-fit">Submit RFQ</Button>
             </form>
           </Card>
-
-          {rfqs.map((r: { _id: string; rfqNumber: string; productName: string; requiredQuantity: number; unit: string; expectedPricePaise: number; status: string; quotations: Array<{ _id: string; quotationNumber: string; offeredPricePerUnitPaise: number; totalOfferedPaise: number; status: string; wholesalerId?: { companyName: string } }> }) => (
-            <Card key={r._id} className="p-5 space-y-3">
+          {rfqs.map((r: { _id: string; rfqNumber: string; productName: string; requiredQuantity: number; unit: string; status: string; quotations?: { _id: string; offeredPricePerUnitPaise: number; status: string; wholesalerId?: { companyName: string } }[] }) => (
+            <Card key={r._id} className="p-4 space-y-2.5">
               <div className="flex justify-between items-center">
-                <div>
-                  <span className="font-extrabold">{r.rfqNumber} — {r.productName}</span>
-                  <p className="text-xs text-slate-500">Qty: {r.requiredQuantity} {r.unit} • Target: {formatINR(r.expectedPricePaise)}/unit</p>
-                </div>
+                <div><strong>{r.rfqNumber}</strong> — {r.productName} ({r.requiredQuantity} {r.unit})</div>
                 <StatusPill status={r.status} />
               </div>
               {r.quotations?.map((q) => (
-                <div key={q._id} className="p-3 rounded-xl bg-surface flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div key={q._id} className="p-3 bg-surface rounded-xl border border-slate-200 flex flex-wrap justify-between items-center gap-2 text-xs">
                   <div>
-                    <div className="font-bold">{q.quotationNumber} • {q.wholesalerId?.companyName}</div>
-                    <div>Offered: <strong>{formatINR(q.offeredPricePerUnitPaise)}/unit</strong> (Total {formatINR(q.totalOfferedPaise)})</div>
+                    <strong>{q.wholesalerId?.companyName || 'Wholesaler'}</strong> quoted{' '}
+                    <span className="font-extrabold text-blue-700">{formatINR(q.offeredPricePerUnitPaise)}/{r.unit}</span>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <StatusPill status={q.status} />
-                    {['submitted', 'revised'].includes(q.status) && (
-                      <>
-                        <Button
-                          size="sm"
-                          onClick={async () => {
-                            await api.post(`/b2b/quotations/${q._id}/respond`, { action: 'accept' });
-                            setMsg('Quotation accepted! Draft Purchase Order created.');
-                            await qc.invalidateQueries({ queryKey: ['b2b-my-rfqs'] });
-                            await qc.invalidateQueries({ queryKey: ['b2b-my-pos'] });
-                          }}
-                        >
-                          Accept & Create PO
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={async () => {
-                            await api.post(`/b2b/quotations/${q._id}/respond`, { action: 'request_revision', message: 'Please offer a better bulk rate' });
-                            await qc.invalidateQueries({ queryKey: ['b2b-my-rfqs'] });
-                          }}
-                        >
-                          Negotiate
-                        </Button>
-                      </>
-                    )}
-                  </div>
+                  {q.status === 'pending' ? (
+                    <div className="flex gap-2">
+                      <Button size="sm" onClick={async () => { await api.post(`/b2b/quotations/${q._id}/respond`, { action: 'accept' }); await qc.invalidateQueries({ queryKey: ['my-rfqs'] }); await qc.invalidateQueries({ queryKey: ['my-pos'] }); showOk('Quotation accepted & PO generated'); }}>Accept Quote → PO</Button>
+                      <Button size="sm" variant="outline" onClick={async () => { await api.post(`/b2b/quotations/${q._id}/respond`, { action: 'reject' }); await qc.invalidateQueries({ queryKey: ['my-rfqs'] }); }}>Reject</Button>
+                    </div>
+                  ) : <StatusPill status={q.status} />}
                 </div>
               ))}
             </Card>
@@ -228,26 +769,41 @@ export function BusinessBuyerDashboard() {
         </div>
       )}
 
-      {activeTab === 'pos' && (
-        <div className="space-y-3">
-          <h2 className="text-lg font-extrabold">Purchase Orders</h2>
-          {pos.map((po: { _id: string; poNumber: string; totalPaise: number; status: string; wholesalerId?: { companyName: string }; paymentTerms: string }) => (
-            <Card key={po._id} className="p-4 flex justify-between items-center text-sm">
-              <div>
-                <div className="font-extrabold">{po.poNumber} • {po.wholesalerId?.companyName}</div>
-                <div className="text-xs text-slate-500">Terms: {po.paymentTerms}</div>
-              </div>
-              <div className="flex items-center gap-3">
-                <StatusPill status={po.status} />
-                <span className="font-black text-blue-700">{formatINR(po.totalPaise)}</span>
-              </div>
-            </Card>
-          ))}
-        </div>
+      {/* 8 & 9. INVOICES & PAYMENTS */}
+      {(activeTab === 'invoices' || activeTab === 'payments') && (
+        <Card className="p-4 overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left text-slate-500 border-b">
+                <th className="py-2">Invoice / Order</th>
+                <th>Date</th>
+                <th>Mode</th>
+                <th>Payment Status</th>
+                <th>Amount</th>
+                <th>Invoice</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {orders.map((o: { _id: string; orderNumber: string; invoiceNumber?: string; createdAt: string; paymentMode: string; paymentStatus: string; totalPaise: number }) => (
+                <tr key={o._id}>
+                  <td className="py-2.5 font-bold">{o.invoiceNumber || `INV-${o.orderNumber}`} <span className="text-slate-400 font-normal">({o.orderNumber})</span></td>
+                  <td>{formatDateIST(o.createdAt)}</td>
+                  <td className="uppercase">{o.paymentMode}</td>
+                  <td><StatusPill status={o.paymentStatus} /></td>
+                  <td className="font-black">{formatINR(o.totalPaise)}</td>
+                  <td>
+                    <Button size="sm" variant="outline" onClick={() => setInvoiceOrderId(o._id)}>View / Print</Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
       )}
 
+      {/* 10. SUPPLIER CREDIT */}
       {activeTab === 'supplier_credit' && (
-        <div className="space-y-5">
+        <div className="space-y-4">
           <Card className="p-5">
             <h3 className="font-extrabold text-base mb-3">Apply for Wholesaler Supplier Credit</h3>
             <form
@@ -259,9 +815,11 @@ export function BusinessBuyerDashboard() {
                     requestedLimitPaise: toPaiseInput(Number(supApplyForm.requestedLimitRupees)),
                     durationDays: Number(supApplyForm.durationDays),
                   });
-                  setMsg('Supplier credit application submitted!');
+                  showOk('Supplier credit application submitted!');
                   await qc.invalidateQueries({ queryKey: ['my-supplier-credit'] });
-                } catch (err) { setMsg(getApiError(err)); }
+                } catch (err) {
+                  showErr(err);
+                }
               }}
               className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-sm"
             >
@@ -294,6 +852,7 @@ export function BusinessBuyerDashboard() {
                     onClick={async () => {
                       await api.post(`/b2b/supplier-credit/${a._id}/repay`, { amountPaise: toPaiseInput(Number(repayInput[a._id])) });
                       await qc.invalidateQueries({ queryKey: ['my-supplier-credit'] });
+                      showOk('Supplier credit repayment recorded');
                     }}
                   >
                     Repay Supplier Credit
@@ -305,6 +864,54 @@ export function BusinessBuyerDashboard() {
         </div>
       )}
 
+      {/* 11. RETURNS & COMPLAINTS */}
+      {activeTab === 'returns' && (
+        <div className="space-y-4">
+          <Card className="p-5 space-y-3">
+            <h3 className="font-black text-base">Submit B2B Return / Short-Supply Claim</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <select value={returnOrderId || orders[0]?._id || ''} onChange={(e) => setReturnOrderId(e.target.value)} className="px-3 py-2 border rounded-xl bg-white">
+                {orders.map((o: { _id: string; orderNumber: string }) => (
+                  <option key={o._id} value={o._id}>{o.orderNumber}</option>
+                ))}
+              </select>
+              <select value={returnType} onChange={(e) => setReturnType(e.target.value as typeof returnType)} className="px-3 py-2 border rounded-xl bg-white">
+                <option value="damaged">Damaged Goods</option>
+                <option value="short_supply">Short Supply</option>
+                <option value="quality_issue">Quality Issue</option>
+                <option value="wrong_item">Wrong Item Delivered</option>
+              </select>
+              <input value={returnNotes} onChange={(e) => setReturnNotes(e.target.value)} placeholder="Describe issue clearly..." className="px-3 py-2 border rounded-xl" />
+            </div>
+            <Button
+              size="sm"
+              onClick={async () => {
+                try {
+                  await api.post('/b2b/returns', { orderId: returnOrderId || orders[0]?._id, type: returnType, notes: returnNotes });
+                  setReturnNotes('');
+                  await qc.invalidateQueries({ queryKey: ['b2b-returns'] });
+                  showOk('Return / short-supply claim registered');
+                } catch (e) {
+                  showErr(e);
+                }
+              }}
+            >
+              Submit Claim
+            </Button>
+          </Card>
+          {returns.map((r: { _id: string; returnNumber: string; orderNumber: string; type: string; notes: string; status: string }) => (
+            <Card key={r._id} className="p-4 flex justify-between items-center text-xs">
+              <div>
+                <strong>{r.returnNumber}</strong> ({r.orderNumber}) • <span className="uppercase font-semibold">{r.type}</span>
+                <p className="text-slate-600">{r.notes}</p>
+              </div>
+              <StatusPill status={r.status} />
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {/* 12. BUSINESS FINANCE (MOCK LENDER ADAPTER - TEST DATA PRESERVED) */}
       {activeTab === 'lender' && (
         <div className="space-y-4">
           <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-900">
@@ -322,7 +929,7 @@ export function BusinessBuyerDashboard() {
                   consentAccepted: loanForm.consent,
                   kycConfirmed: loanForm.kyc,
                 });
-                setMsg('B2B Mock Lender Application evaluated (TEST DATA).');
+                showOk('B2B Mock Lender Application evaluated (TEST DATA).');
                 await qc.invalidateQueries({ queryKey: ['my-lender-apps'] });
               }}
               className="space-y-3 text-sm"
@@ -342,14 +949,113 @@ export function BusinessBuyerDashboard() {
         </div>
       )}
 
-      {activeTab === 'profile' && profile && (
-        <Card className="p-5 space-y-2 text-sm">
-          <h3 className="font-extrabold text-base">Business Buyer Verification</h3>
-          <p><strong>Business Name:</strong> {profile.businessName}</p>
-          <p><strong>Type:</strong> {profile.businessType}</p>
-          <p><strong>GSTIN:</strong> {profile.gstin || 'Not provided (Exempt category)'}</p>
-          <StatusPill status={profile.verificationStatus} />
+      {/* 13 & 14. PROFILE & KYC DOCUMENTS */}
+      {(activeTab === 'profile' || activeTab === 'kyc') && profile && (
+        <Card className="p-6 space-y-4 text-xs">
+          <div className="flex justify-between items-center border-b pb-3">
+            <div>
+              <span className="font-mono font-bold text-blue-700">{profile.businessBuyerCode}</span>
+              <h3 className="font-black text-lg text-slate-900">{profile.businessName}</h3>
+            </div>
+            <StatusPill status={profile.verificationStatus} />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <p><strong>Business Type:</strong> {profile.businessType}</p>
+            <p><strong>Mobile:</strong> +91 {profile.mobile}</p>
+            <p><strong>Email:</strong> {profile.businessEmail || '—'}</p>
+            <p><strong>GSTIN:</strong> {profile.gstin || 'Not provided (Exempt category)'}</p>
+            <p className="sm:col-span-2"><strong>Address:</strong> {profile.businessAddress}, {profile.city} ({profile.pincode})</p>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+            {['panCard', 'shopPhoto', 'ownerPhoto', 'businessCertificate'].map((key) => {
+              const doc = profile.documents?.[key];
+              return (
+                <div key={key} className="p-3 rounded-xl border bg-slate-50">
+                  <div className="font-bold text-slate-800 mb-1 uppercase text-[10px]">{key}</div>
+                  {doc?.previewUrl ? (
+                    <a href={doc.previewUrl} target="_blank" rel="noreferrer" className="text-blue-700 font-bold underline">
+                      View Secure File
+                    </a>
+                  ) : (
+                    <span className="text-slate-400">Not uploaded</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </Card>
+      )}
+
+      {/* 15. NOTIFICATIONS */}
+      {activeTab === 'notifications' && (
+        <div className="space-y-2.5">
+          {notifications.map((n: { _id: string; title: string; message: string; createdAt: string }) => (
+            <Card key={n._id} className="p-4 text-xs flex justify-between items-start gap-2">
+              <div>
+                <div className="font-black text-slate-900">{n.title}</div>
+                <p className="text-slate-600 mt-0.5">{n.message}</p>
+              </div>
+              <span className="text-[10px] text-slate-400 shrink-0">{formatDateIST(n.createdAt)}</span>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {/* GST INVOICE PRINT MODAL */}
+      {invoiceOrderId && invoiceQ.data && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-2xl w-full p-6 space-y-4 shadow-2xl max-h-[85vh] overflow-y-auto">
+            <div className="flex justify-between items-start border-b pb-3">
+              <div>
+                <div className="text-xs font-mono font-bold text-blue-700">{invoiceQ.data.invoiceNumber}</div>
+                <h3 className="text-lg font-black text-slate-900">B2B Wholesale Tax Invoice</h3>
+              </div>
+              <div className="flex gap-2">
+                <Button size="sm" variant="outline" onClick={() => window.print()}>Print</Button>
+                <Button size="sm" onClick={() => setInvoiceOrderId(null)}>Close</Button>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-4 text-xs">
+              <div>
+                <p className="font-black text-slate-800">Supplier (Seller)</p>
+                <p>{invoiceQ.data.wholesaler?.companyName}</p>
+                <p>GSTIN: {invoiceQ.data.wholesaler?.gstin || '—'}</p>
+                <p>{invoiceQ.data.wholesaler?.address}</p>
+              </div>
+              <div>
+                <p className="font-black text-slate-800">Business Buyer</p>
+                <p>{invoiceQ.data.buyer?.businessName} ({invoiceQ.data.buyer?.businessBuyerCode || 'B2B'})</p>
+                <p>GSTIN: {invoiceQ.data.buyer?.gstin || 'Unregistered / Exempt'}</p>
+                <p>{invoiceQ.data.buyer?.address?.line1}, {invoiceQ.data.buyer?.address?.pincode}</p>
+              </div>
+            </div>
+            <table className="w-full text-xs border-t">
+              <thead>
+                <tr className="text-left text-slate-500 border-b">
+                  <th className="py-2">Item</th>
+                  <th>Qty</th>
+                  <th>Rate</th>
+                  <th>GST</th>
+                  <th>Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {invoiceQ.data.order?.items?.map((it: { productId: string; name: string; quantity: number; unit: string; unitPricePaise: number; taxPaise: number; lineTotalPaise: number }) => (
+                  <tr key={it.productId}>
+                    <td className="py-2 font-bold">{it.name}</td>
+                    <td>{it.quantity} {it.unit}</td>
+                    <td>{formatINR(it.unitPricePaise)}</td>
+                    <td>{formatINR(it.taxPaise)}</td>
+                    <td className="font-black">{formatINR(it.lineTotalPaise)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="text-right text-sm font-black border-t pt-3">
+              Grand Total: {formatINR(invoiceQ.data.order?.totalPaise || 0)}
+            </div>
+          </div>
+        </div>
       )}
     </DashboardShell>
   );

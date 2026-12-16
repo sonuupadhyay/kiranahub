@@ -6,6 +6,7 @@ import { api, getApiError } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { ProductCard, ProductItem } from '../../components/ProductCard';
 import { EmptyState } from '../../components/ui/Primitives';
+import { GradientSection } from '../../components/gradient/MouseGradientSystem';
 
 export function MarketplacePage() {
   const [params, setParams] = useSearchParams();
@@ -74,7 +75,7 @@ export function MarketplacePage() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+      <GradientSection variant="soft-blue" className="p-5 border border-blue-100/75 flex flex-wrap items-center justify-between gap-4 mb-6">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900">B2C Kirana Grocery Marketplace</h1>
           <p className="text-xs text-slate-500">
@@ -98,7 +99,7 @@ export function MarketplacePage() {
             <option value="rating">Customer Rating</option>
           </select>
         </div>
-      </div>
+      </GradientSection>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Sidebar Filters */}

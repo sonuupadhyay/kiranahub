@@ -88,17 +88,17 @@ export function getProductArt(name: string, category?: string): string {
     return CATEGORY_SLUG_MAP[category];
   }
   const n = (name || '').toLowerCase();
-  if (n.includes('atta') || n.includes('flour')) return '/images/categories/atta-flour.jpg';
-  if (n.includes('rice') || n.includes('basmati')) return '/images/categories/rice.jpg';
-  if (n.includes('dal') || n.includes('pulses')) return '/images/categories/pulses-dal.jpg';
-  if (n.includes('oil')) return '/images/categories/edible-oil.jpg';
+  if (n.includes('atta') || n.includes('flour') || n.includes('maida') || n.includes('besan') || n.includes('suji')) return '/images/categories/atta-flour.jpg';
+  if (n.includes('rice') || n.includes('basmati') || n.includes('kolam') || n.includes('poha')) return '/images/categories/rice.jpg';
+  if (n.includes('dal') || n.includes('pulses') || n.includes('chana') || n.includes('toor') || n.includes('moong') || n.includes('urad')) return '/images/categories/pulses-dal.jpg';
+  if (n.includes('oil') || n.includes('soyabean') || n.includes('mustard') || n.includes('groundnut')) return '/images/categories/edible-oil.jpg';
   if (n.includes('ghee')) return '/images/categories/ghee.jpg';
   if (n.includes('salt') || n.includes('sugar')) return '/images/categories/sugar-salt.jpg';
-  if (n.includes('masala') || n.includes('mirch')) return '/images/categories/spices-masala.jpg';
-  if (n.includes('milk') || n.includes('butter') || n.includes('paneer')) return '/images/categories/dairy-products.jpg';
-  if (n.includes('biscuit') || n.includes('bhujia')) return '/images/categories/snacks-biscuits.jpg';
-  if (n.includes('tea') || n.includes('coffee')) return '/images/categories/beverages.jpg';
-  if (n.includes('almond') || n.includes('cashew')) return '/images/categories/dry-fruits.jpg';
+  if (n.includes('masala') || n.includes('mirch') || n.includes('haldi') || n.includes('spice') || n.includes('jeera')) return '/images/categories/spices-masala.jpg';
+  if (n.includes('milk') || n.includes('butter') || n.includes('paneer') || n.includes('curd') || n.includes('dahi')) return '/images/categories/dairy-products.jpg';
+  if (n.includes('biscuit') || n.includes('bhujia') || n.includes('parle') || n.includes('snack') || n.includes('namkeen')) return '/images/categories/snacks-biscuits.jpg';
+  if (n.includes('tea') || n.includes('coffee') || n.includes('ctc') || n.includes('juice')) return '/images/categories/beverages.jpg';
+  if (n.includes('almond') || n.includes('cashew') || n.includes('raisin') || n.includes('pistachio') || n.includes('kaju')) return '/images/categories/dry-fruits.jpg';
   if (n.includes('onion') || n.includes('potato')) return '/images/categories/vegetables.jpg';
   if (n.includes('apple') || n.includes('banana')) return '/images/categories/fruits.jpg';
   if (n.includes('surf') || n.includes('detergent')) return '/images/categories/household-products.jpg';
