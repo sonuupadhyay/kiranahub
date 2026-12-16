@@ -21,6 +21,7 @@ import shopkeeperRoutes from './modules/shopkeeper/shopkeeper.routes.js';
 import b2bRoutes from './modules/b2b/b2b.routes.js';
 import b2bMarketplaceRoutes from './modules/b2b/b2bMarketplace.routes.js';
 import businessBuyersRoutes from './modules/b2b/businessBuyers.routes.js';
+import wholesalersRoutes from './modules/b2b/wholesalers.routes.js';
 import lenderRoutes from './modules/finance/lender.routes.js';
 import paymentRoutes from './modules/finance/payments.routes.js';
 import deliveryRoutes from './modules/delivery/delivery.routes.js';
@@ -159,6 +160,8 @@ export function createApp() {
   app.use('/api', b2cOrderRoutes);
   app.use('/api/shopkeeper', shopkeeperRoutes);
   app.use('/api/business-buyers', businessBuyersRoutes);
+  app.use('/api/wholesalers', wholesalersRoutes);
+  app.use('/api/wholesaler', wholesalersRoutes);
   app.use('/api/b2b', b2bMarketplaceRoutes);
   app.use('/api/b2b', b2bRoutes);
   app.use('/api', lenderRoutes);

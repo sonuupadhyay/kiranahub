@@ -133,6 +133,7 @@ router.get(
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const q = String(req.query.q || '').trim();
     const qty = Math.max(1, Number(req.query.qty) || 10);
+    const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
     if (!q) return ok(res, []);
 
     const products = await Product.find({
@@ -142,7 +143,11 @@ router.get(
     }).lean();
 
     const wholesalerIds = [...new Set(products.map((p) => String(p.sellerId)))];
-    const wholesalers = await Wholesaler.find({ _id: { $in: wholesalerIds }, approvalStatus: 'approved' }).lean();
+    const wsQuery: Record<string, unknown> = { _id: { $in: wholesalerIds }, approvalStatus: 'approved' };
+    if (pincode) {
+      wsQuery.serviceablePincodes = pincode;
+    }
+    const wholesalers = await Wholesaler.find(wsQuery).lean();
     const wMap = new Map(wholesalers.map((w) => [String(w._id), w]));
 
     const comparisons = [];
@@ -790,6 +795,13 @@ router.post(
 async function getMyWholesaler(userId: unknown) {
   const w = await Wholesaler.findOne({ $or: [{ ownerId: userId }, { staffIds: userId }] });
   if (!w) throw new AppError(404, 'Wholesaler profile not found', 'WHOLESALER_NOT_FOUND');
+  if (w.approvalStatus !== 'approved') {
+    throw new AppError(
+      403,
+      `Wholesaler account is ${w.approvalStatus.replace(/_/g, ' ')} and pending verification.`,
+      'WHOLESALER_ACCOUNT_NOT_APPROVED'
+    );
+  }
   return w;
 }
 

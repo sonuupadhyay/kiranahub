@@ -244,7 +244,12 @@ router.get(
       filter.categoryId = new Types.ObjectId(categoryId);
     }
     if (wholesalerId && Types.ObjectId.isValid(wholesalerId)) {
-      filter.sellerId = new Types.ObjectId(wholesalerId);
+      if (wsFilterIds) {
+        const isEligible = wsFilterIds.some((id) => String(id) === wholesalerId);
+        filter.sellerId = isEligible ? new Types.ObjectId(wholesalerId) : { $in: [] };
+      } else {
+        filter.sellerId = new Types.ObjectId(wholesalerId);
+      }
     } else if (wsFilterIds) {
       filter.sellerId = { $in: wsFilterIds };
     }
@@ -343,10 +348,20 @@ router.get(
 );
 
 // Helper to build structured supplier-grouped persistent B2B cart
-async function buildB2BCartSummary(userId: Types.ObjectId | string) {
+async function buildB2BCartSummary(userId: Types.ObjectId | string, requestedPincode?: string) {
+  let activePincode = requestedPincode && /^\d{6}$/.test(requestedPincode) ? requestedPincode : '';
+  if (!activePincode) {
+    const [buyer, defAddr] = await Promise.all([
+      User.findById(userId).select('deliveryLocation').lean(),
+      Address.findOne({ userId }).sort({ isDefault: -1 }).lean(),
+    ]);
+    activePincode = buyer?.deliveryLocation?.pincode || defAddr?.pincode || '';
+  }
+
   const cart = await Cart.findOne({ userId, mode: 'b2b' }).lean();
   if (!cart || cart.items.length === 0) {
     return {
+      activePincode: activePincode || null,
       supplierGroups: [],
       summary: {
         itemCount: 0,
@@ -413,12 +428,20 @@ async function buildB2BCartSummary(userId: Types.ObjectId | string) {
     totalSavingsVsMrpPaise += lineSavingsPaise;
 
     if (!groupMap.has(wsId)) {
+      const servesPincode =
+        !activePincode || (wholesaler.serviceablePincodes || []).includes(activePincode);
+      const grpIssues: string[] = [];
+      if (!servesPincode) {
+        grpIssues.push(`${wholesaler.companyName} does not deliver to pincode ${activePincode}`);
+      }
       groupMap.set(wsId, {
         wholesaler: {
           _id: wholesaler._id,
           companyName: wholesaler.companyName,
           category: wholesaler.category,
           pincode: wholesaler.pincode,
+          serviceablePincodes: wholesaler.serviceablePincodes || [],
+          unavailableForDelivery: !servesPincode,
           minOrderPaise: wholesaler.minOrderPaise || 0,
           deliveryChargePaise: wholesaler.deliveryChargePaise || 0,
           freeDeliveryAbovePaise: wholesaler.freeDeliveryAbovePaise || 0,
@@ -432,12 +455,17 @@ async function buildB2BCartSummary(userId: Types.ObjectId | string) {
         totalPaise: 0,
         savingsVsMrpPaise: 0,
         minOrderShortfallPaise: 0,
-        issues: [],
+        issues: grpIssues,
       });
     }
 
     const group = groupMap.get(wsId)!;
+    const servesPincode =
+      !activePincode || (wholesaler.serviceablePincodes || []).includes(activePincode);
     const itemIssues: string[] = [];
+    if (!servesPincode) {
+      itemIssues.push(`Unavailable for delivery to pincode ${activePincode}`);
+    }
     if (cartItem.quantity < moq) {
       itemIssues.push(`Minimum order quantity is ${moq}`);
     }
@@ -504,6 +532,7 @@ async function buildB2BCartSummary(userId: Types.ObjectId | string) {
   }
 
   return {
+    activePincode: activePincode || null,
     supplierGroups,
     summary: {
       itemCount: supplierGroups.reduce((s, g) => s + g.items.length, 0),
@@ -524,7 +553,8 @@ router.get(
   '/cart',
   authenticate,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    return ok(res, await buildB2BCartSummary(req.user!._id));
+    const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
+    return ok(res, await buildB2BCartSummary(req.user!._id, pincode));
   })
 );
 
@@ -536,10 +566,11 @@ router.post(
     z.object({
       productId: z.string().min(12),
       quantity: z.number().int().min(1).max(100000),
+      pincode: z.string().regex(/^\d{6}$/).optional(),
     })
   ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    const { productId, quantity } = req.body;
+    const { productId, quantity, pincode } = req.body;
     const product = await Product.findOne({ _id: productId, sellerType: 'wholesaler', isActive: true });
     if (!product) {
       throw new AppError(404, 'Wholesale product not found', 'PRODUCT_NOT_FOUND');
@@ -547,6 +578,13 @@ router.post(
     const ws = await Wholesaler.findOne({ _id: product.sellerId, approvalStatus: 'approved' });
     if (!ws) {
       throw new AppError(400, 'Wholesaler is currently inactive', 'WHOLESALER_INACTIVE');
+    }
+    if (pincode && !(ws.serviceablePincodes || []).includes(pincode)) {
+      throw new AppError(
+        400,
+        `Sorry! This product from "${ws.companyName}" is currently unavailable for delivery to pincode ${pincode}.`,
+        'PINCODE_NOT_SERVICEABLE'
+      );
     }
 
     const moq = product.moq || 1;
@@ -723,6 +761,18 @@ router.post(
           const wholesaler = await Wholesaler.findById(wholesalerIdStr);
           if (!wholesaler || wholesaler.approvalStatus !== 'approved') {
             throw new AppError(400, 'Selected wholesaler is currently unavailable', 'WHOLESALER_UNAVAILABLE');
+          }
+          if (
+            body.fulfillmentType !== 'self_pickup' &&
+            address?.pincode &&
+            !(wholesaler.serviceablePincodes || []).includes(address.pincode)
+          ) {
+            throw new AppError(
+              400,
+              `Wholesaler "${wholesaler.companyName}" does not deliver to pincode ${address.pincode}. Remove unavailable items or choose an eligible address.`,
+              'PINCODE_NOT_SERVICEABLE',
+              { wholesalerId: String(wholesaler._id), pincode: address.pincode }
+            );
           }
 
           const orderNumber = generateRef('B2B');

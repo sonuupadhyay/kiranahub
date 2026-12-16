@@ -38,13 +38,13 @@ export function MarketplacePage() {
       if (search) qs.set('search', search);
       if (brand) qs.set('brand', brand);
       if (maxRupees) qs.set('maxPricePaise', String(Number(maxRupees) * 100));
-      return (await api.get(`/products?${qs.toString()}`)).data.data;
+      return (await api.get(`/products/search?${qs.toString()}`)).data.data;
     },
   });
 
   const { data: cartData } = useQuery({
-    queryKey: ['cart', 'b2c', Boolean(user)],
-    queryFn: async () => (await api.get('/carts?mode=b2c')).data.data,
+    queryKey: ['cart', 'b2c', Boolean(user), pincode],
+    queryFn: async () => (await api.get(`/carts?mode=b2c&pincode=${pincode}`)).data.data,
     enabled: Boolean(user),
   });
 
@@ -58,7 +58,7 @@ export function MarketplacePage() {
   const handleAdd = async (productId: string, quantity: number) => {
     if (!user) return navigate('/login');
     try {
-      await api.post('/carts/items', { mode: 'b2c', productId, quantity });
+      await api.post('/carts/items', { mode: 'b2c', productId, quantity, pincode });
       await qc.invalidateQueries({ queryKey: ['cart'] });
     } catch (err) {
       alert(getApiError(err));
@@ -194,8 +194,8 @@ export function MarketplacePage() {
             </div>
           ) : products.length === 0 ? (
             <EmptyState
-              title="No products matched your filters"
-              description="Try changing your category, brand, or Bhopal pincode."
+              title={`No products deliverable to pincode ${pincode}`}
+              description="Try changing your delivery pincode in the header, or adjust category/search filters."
             />
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">

@@ -10,7 +10,7 @@ import { formatINR } from '../../utils/format';
 export function CheckoutPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { user } = useAppStore();
+  const { user, pincode } = useAppStore();
 
   const [selectedAddressId, setSelectedAddressId] = useState('');
   const [paymentMode, setPaymentMode] = useState<
@@ -24,15 +24,19 @@ export function CheckoutPage() {
   const [error, setError] = useState('');
   const [resultOrders, setResultOrders] = useState<Array<{ _id: string; orderNumber: string; totalPaise: number; paymentStatus: string }>>([]);
 
-  const { data: cart } = useQuery({
-    queryKey: ['cart', 'b2c', Boolean(user)],
-    queryFn: async () => (await api.get('/carts?mode=b2c')).data.data,
-    enabled: Boolean(user),
-  });
-
   const { data: addresses = [] } = useQuery({
     queryKey: ['addresses'],
     queryFn: async () => (await api.get('/addresses')).data.data,
+    enabled: Boolean(user),
+  });
+
+  const activeAddressId = selectedAddressId || addresses[0]?._id || '';
+  const activeAddressObj = addresses.find((a: { _id: string }) => a._id === activeAddressId);
+  const activeCheckoutPincode = activeAddressObj?.pincode || pincode;
+
+  const { data: cart } = useQuery({
+    queryKey: ['cart', 'b2c', Boolean(user), activeCheckoutPincode],
+    queryFn: async () => (await api.get(`/carts?mode=b2c&pincode=${activeCheckoutPincode}`)).data.data,
     enabled: Boolean(user),
   });
 
@@ -41,8 +45,6 @@ export function CheckoutPage() {
     queryFn: async () => (await api.get('/lender-applications/my')).data.data,
     enabled: Boolean(user),
   });
-
-  const activeAddressId = selectedAddressId || addresses[0]?._id || '';
   const approvedLoans = (lenderData?.applications || []).filter((l: { status: string }) =>
     ['approved', 'agreement_pending', 'disbursed'].includes(l.status)
   );
@@ -237,20 +239,65 @@ export function CheckoutPage() {
       <div className="lg:col-span-4 space-y-4">
         <Card className="p-5 space-y-4 sticky top-24">
           <h2 className="text-base font-extrabold text-slate-900">Order Summary</h2>
-          {groups.map((g: { sellerId: string; sellerName: string; subtotalPaise: number; items: Array<{ productId: string; name: string; quantity: number; lineTotalPaise: number }> }) => (
-            <div key={g.sellerId} className="p-3 rounded-xl bg-surface space-y-1.5 text-xs">
-              <div className="font-extrabold text-blue-700 flex justify-between">
-                <span>{g.sellerName}</span>
-                <span>{formatINR(g.subtotalPaise)}</span>
+          {cart?.hasUnavailableItems && fulfillmentType !== 'store_pickup' && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-800 space-y-2">
+              <div>
+                One or more sellers in your cart do not deliver to pincode {activeCheckoutPincode}. Remove unavailable
+                items or select a different delivery address.
               </div>
-              {g.items.map((i) => (
-                <div key={i.productId} className="flex justify-between text-slate-600">
-                  <span>{i.name} × {i.quantity}</span>
-                  <span>{formatINR(i.lineTotalPaise)}</span>
-                </div>
-              ))}
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={async () => {
+                  const unavailableGroups = groups.filter(
+                    (g: { isServiceableForPincode?: boolean }) => g.isServiceableForPincode === false
+                  );
+                  for (const ug of unavailableGroups) {
+                    for (const it of ug.items) {
+                      await api.patch(`/carts/items/${it.productId}`, { mode: 'b2c', quantity: 0 });
+                    }
+                  }
+                  await qc.invalidateQueries({ queryKey: ['cart'] });
+                }}
+              >
+                Remove Unavailable Items
+              </Button>
             </div>
-          ))}
+          )}
+          {groups.map(
+            (g: {
+              sellerId: string;
+              sellerName: string;
+              isServiceableForPincode?: boolean;
+              subtotalPaise: number;
+              items: Array<{ productId: string; name: string; quantity: number; lineTotalPaise: number }>;
+            }) => (
+              <div
+                key={g.sellerId}
+                className={`p-3 rounded-xl space-y-1.5 text-xs ${
+                  g.isServiceableForPincode === false && fulfillmentType !== 'store_pickup'
+                    ? 'bg-rose-50 border border-rose-200'
+                    : 'bg-surface'
+                }`}
+              >
+                <div className="font-extrabold text-blue-700 flex justify-between">
+                  <span>{g.sellerName}</span>
+                  <span>{formatINR(g.subtotalPaise)}</span>
+                </div>
+                {g.isServiceableForPincode === false && fulfillmentType !== 'store_pickup' && (
+                  <div className="text-[11px] font-bold text-rose-700">
+                    Unavailable for pincode {activeCheckoutPincode}
+                  </div>
+                )}
+                {g.items.map((i) => (
+                  <div key={i.productId} className="flex justify-between text-slate-600">
+                    <span>{i.name} × {i.quantity}</span>
+                    <span>{formatINR(i.lineTotalPaise)}</span>
+                  </div>
+                ))}
+              </div>
+            )
+          )}
 
           <div>
             <label className="block text-xs font-bold text-slate-600 mb-1">Coupon Code (Try BHOPAL50)</label>
@@ -270,7 +317,13 @@ export function CheckoutPage() {
 
           {error && <p className="text-xs font-bold text-rose-600 bg-rose-50 p-2.5 rounded-xl">{error}</p>}
 
-          <Button size="lg" className="w-full" loading={busy} disabled={groups.length === 0} onClick={handleCheckout}>
+          <Button
+            size="lg"
+            className="w-full"
+            loading={busy}
+            disabled={groups.length === 0 || (Boolean(cart?.hasUnavailableItems) && fulfillmentType !== 'store_pickup')}
+            onClick={handleCheckout}
+          >
             <CreditCard className="w-4 h-4" /> Confirm & Place Order
           </Button>
           <p className="text-[11px] text-slate-400 flex items-center justify-center gap-1">

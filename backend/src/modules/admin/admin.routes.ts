@@ -19,6 +19,8 @@ import {
   Wholesaler,
 } from '../../models/Business.js';
 import { attachSignedDocumentUrls } from '../b2b/businessBuyers.routes.js';
+import { attachWholesalerSignedDocUrls } from '../b2b/wholesalers.routes.js';
+import adminDetailRoutes from './adminDetail.routes.js';
 import { Category, Product } from '../../models/Catalog.js';
 import { Order, PurchaseOrder, RFQ } from '../../models/Orders.js';
 import {
@@ -54,6 +56,7 @@ import { notificationService } from '../../services/notifications.js';
 const router = Router();
 
 router.use(authenticate, requireAdminAccess);
+router.use('/records', adminDetailRoutes);
 
 // 1. DASHBOARD KPIs (Date filtered, real DB records)
 router.get(
@@ -721,6 +724,433 @@ router.patch(
     });
 
     return ok(res, { ...b.toObject(), documents: attachSignedDocumentUrls(b.documents) }, 'Business buyer reactivated');
+  })
+);
+
+// 7C. DEDICATED ADMIN WHOLESALER VERIFICATION & KYC WORKFLOW
+router.get(
+  '/wholesalers/service-pincodes',
+  requirePermission('wholesalers.manage'),
+  asyncHandler(async (req, res) => {
+    const pincodeFilter = req.query.pincode ? String(req.query.pincode).trim() : '';
+    const search = req.query.search ? String(req.query.search).trim() : '';
+    const f: Record<string, unknown> = {};
+    if (pincodeFilter) f.serviceablePincodes = pincodeFilter;
+    if (search) {
+      f.$or = [
+        { wholesalerCode: { $regex: search, $options: 'i' } },
+        { companyName: { $regex: search, $options: 'i' } },
+        { pincode: { $regex: search, $options: 'i' } },
+        { serviceablePincodes: { $regex: search, $options: 'i' } },
+      ];
+    }
+
+    const wholesalers = await Wholesaler.find(f)
+      .select('wholesalerCode companyName businessType pincode serviceablePincodes city approvalStatus updatedAt')
+      .sort({ updatedAt: -1 })
+      .lean();
+
+    const coverageMap = new Map<
+      string,
+      { pincode: string; wholesalers: { _id: string; wholesalerCode?: string; companyName: string; approvalStatus: string }[] }
+    >();
+    for (const w of wholesalers) {
+      for (const pin of w.serviceablePincodes || []) {
+        if (pincodeFilter && pin !== pincodeFilter) continue;
+        if (!coverageMap.has(pin)) {
+          coverageMap.set(pin, { pincode: pin, wholesalers: [] });
+        }
+        coverageMap.get(pin)!.wholesalers.push({
+          _id: String(w._id),
+          wholesalerCode: w.wholesalerCode,
+          companyName: w.companyName,
+          approvalStatus: w.approvalStatus,
+        });
+      }
+    }
+
+    const pincodeCoverage = Array.from(coverageMap.values())
+      .map((entry) => ({
+        pincode: entry.pincode,
+        wholesalerCount: entry.wholesalers.length,
+        overlapping: entry.wholesalers.length > 1,
+        wholesalers: entry.wholesalers,
+      }))
+      .sort((a, b) => b.wholesalerCount - a.wholesalerCount || a.pincode.localeCompare(b.pincode));
+
+    return ok(res, {
+      wholesalers: wholesalers.map((w) => ({
+        ...w,
+        totalServiceablePincodes: (w.serviceablePincodes || []).length,
+      })),
+      pincodeCoverage,
+      totalWholesalers: wholesalers.length,
+      totalUniquePincodes: pincodeCoverage.length,
+    });
+  })
+);
+
+router.get(
+  '/wholesalers',
+  requirePermission('wholesalers.manage'),
+  asyncHandler(async (req, res) => {
+    const { page, limit, skip } = parsePagination(req.query as Record<string, unknown>);
+    const search = req.query.search ? String(req.query.search).trim() : '';
+    const status = req.query.status ? String(req.query.status).trim() : '';
+    const businessType = req.query.businessType ? String(req.query.businessType).trim() : '';
+    const category = req.query.category ? String(req.query.category).trim() : '';
+
+    const f: Record<string, unknown> = {};
+    if (status) f.approvalStatus = status;
+    if (businessType) f.businessType = businessType;
+    if (category) f.wholesaleCategories = category;
+    if (search) {
+      f.$or = [
+        { wholesalerCode: { $regex: search, $options: 'i' } },
+        { companyName: { $regex: search, $options: 'i' } },
+        { 'ownerDetails.fullName': { $regex: search, $options: 'i' } },
+        { mobile: { $regex: search, $options: 'i' } },
+        { gstin: { $regex: search, $options: 'i' } },
+        { fssaiNumber: { $regex: search, $options: 'i' } },
+        { pincode: { $regex: search, $options: 'i' } },
+      ];
+    }
+
+    const [items, total, counts] = await Promise.all([
+      Wholesaler.find(f)
+        .populate('ownerId', 'fullName mobile email status')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Wholesaler.countDocuments(f),
+      Wholesaler.aggregate([{ $group: { _id: '$approvalStatus', count: { $sum: 1 } } }]),
+    ]);
+
+    return ok(res, {
+      items: items.map((item) => ({
+        ...item,
+        documents: attachWholesalerSignedDocUrls(item.documents),
+      })),
+      statusCounts: Object.fromEntries(counts.map((c) => [c._id, c.count])),
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+    });
+  })
+);
+
+router.get(
+  '/wholesalers/:id',
+  requirePermission('wholesalers.manage'),
+  asyncHandler(async (req, res) => {
+    const w = await Wholesaler.findById(req.params.id)
+      .populate('ownerId', 'fullName mobile email status lastLoginAt')
+      .lean();
+    if (!w) throw new AppError(404, 'Wholesaler application not found');
+
+    const [productsCount, orderStats, creditAccountsCount] = await Promise.all([
+      Product.countDocuments({ sellerType: 'wholesaler', sellerId: w._id }),
+      Order.aggregate([
+        { $match: { sellerType: 'wholesaler', sellerId: w._id, orderType: 'b2b' } },
+        { $group: { _id: null, count: { $sum: 1 }, totalPaise: { $sum: '$totalPaise' } } },
+      ]),
+      SupplierCreditAccount.countDocuments({ wholesalerId: w._id, status: 'active' }),
+    ]);
+
+    return ok(res, {
+      ...w,
+      documents: attachWholesalerSignedDocUrls(w.documents),
+      stats: {
+        productsCount,
+        ordersCount: orderStats[0]?.count || 0,
+        totalSalesPaise: orderStats[0]?.totalPaise || 0,
+        creditAccountsCount,
+      },
+    });
+  })
+);
+
+router.patch(
+  '/wholesalers/:id/review',
+  requirePermission('sellers.verify'),
+  validate(z.object({ notes: z.string().optional() })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const w = await Wholesaler.findByIdAndUpdate(
+      req.params.id,
+      {
+        approvalStatus: 'under_review',
+        verificationNotes: req.body.notes,
+        verifiedBy: req.user!._id,
+      },
+      { new: true }
+    );
+    if (!w) throw new AppError(404, 'Wholesaler not found');
+
+    await UserRole.updateOne(
+      { userId: w.ownerId, role: 'wholesaler' },
+      { approvalStatus: 'under_review', notes: req.body.notes },
+      { upsert: true }
+    );
+    await notificationService.dispatch({
+      userId: w.ownerId,
+      event: 'REGISTRATION',
+      title: 'Wholesaler KYC Under Review',
+      message: `Your wholesale supplier application "${w.companyName}" (${w.wholesalerCode || ''}) is under review by our verification team.`,
+    });
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: 'WHOLESALER_UNDER_REVIEW',
+      resourceType: 'Wholesaler',
+      resourceId: String(w._id),
+      details: { notes: req.body.notes, wholesalerCode: w.wholesalerCode },
+      req,
+    });
+
+    return ok(res, { ...w.toObject(), documents: attachWholesalerSignedDocUrls(w.documents) }, 'Wholesaler marked under review');
+  })
+);
+
+router.patch(
+  '/wholesalers/:id/approve',
+  requirePermission('sellers.verify'),
+  validate(z.object({ notes: z.string().optional(), panVerified: z.boolean().default(true) })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const w = await Wholesaler.findById(req.params.id);
+    if (!w) throw new AppError(404, 'Wholesaler not found');
+
+    if (!w.wholesalerCode) {
+      w.wholesalerCode = generateRef('WS');
+    }
+    w.approvalStatus = 'approved';
+    w.verifiedBy = req.user!._id;
+    w.verifiedAt = new Date();
+    w.verificationNotes = req.body.notes || 'Approved by Admin Verification Team';
+    w.rejectionReason = undefined;
+    w.suspensionReason = undefined;
+    w.requestedDocuments = [];
+    if (req.body.panVerified) {
+      w.panStatus = 'verified';
+    }
+    await w.save();
+
+    await User.updateOne(
+      { _id: w.ownerId },
+      { $addToSet: { roles: 'wholesaler' }, $set: { status: 'active' } }
+    );
+    await UserRole.updateOne(
+      { userId: w.ownerId, role: 'wholesaler' },
+      { approvalStatus: 'approved', approvedBy: req.user!._id, approvedAt: new Date(), notes: w.verificationNotes },
+      { upsert: true }
+    );
+
+    await notificationService.dispatch({
+      userId: w.ownerId,
+      event: 'SELLER_APPROVED',
+      title: 'Wholesale Supplier Approved!',
+      message: `Congratulations! "${w.companyName}" (${w.wholesalerCode}) is verified and active. Sign in to manage bulk products and orders.`,
+      metadata: { wholesalerCode: w.wholesalerCode },
+    });
+    await publishDomainEvent({
+      eventType: 'SELLER_APPROVED',
+      aggregateType: 'Wholesaler',
+      aggregateId: String(w._id),
+      payload: { kind: 'WHOLESALER_APPROVED', wholesalerCode: w.wholesalerCode, status: 'approved' },
+      targetUserIds: [String(w.ownerId)],
+    });
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: 'WHOLESALER_APPROVED',
+      resourceType: 'Wholesaler',
+      resourceId: String(w._id),
+      details: { wholesalerCode: w.wholesalerCode, notes: w.verificationNotes },
+      req,
+    });
+
+    return ok(res, { ...w.toObject(), documents: attachWholesalerSignedDocUrls(w.documents) }, 'Wholesaler approved and activated');
+  })
+);
+
+router.patch(
+  '/wholesalers/:id/reject',
+  requirePermission('sellers.verify'),
+  validate(z.object({ reason: z.string().min(5, 'Rejection reason (min 5 characters) is mandatory') })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const w = await Wholesaler.findByIdAndUpdate(
+      req.params.id,
+      {
+        approvalStatus: 'rejected',
+        rejectionReason: req.body.reason,
+        verificationNotes: req.body.reason,
+        verifiedBy: req.user!._id,
+        verifiedAt: new Date(),
+      },
+      { new: true }
+    );
+    if (!w) throw new AppError(404, 'Wholesaler not found');
+
+    await UserRole.updateOne(
+      { userId: w.ownerId, role: 'wholesaler' },
+      { approvalStatus: 'rejected', approvedBy: req.user!._id, approvedAt: new Date(), notes: req.body.reason },
+      { upsert: true }
+    );
+    await notificationService.dispatch({
+      userId: w.ownerId,
+      event: 'SELLER_REJECTED',
+      title: 'Wholesale Application Rejected',
+      message: `Your wholesale application "${w.companyName}" was rejected: ${req.body.reason}. Review and resubmit documents.`,
+      metadata: { reason: req.body.reason },
+    });
+    await publishDomainEvent({
+      eventType: 'SELLER_REJECTED',
+      aggregateType: 'Wholesaler',
+      aggregateId: String(w._id),
+      payload: { kind: 'WHOLESALER_REJECTED', status: 'rejected', reason: req.body.reason },
+      targetUserIds: [String(w.ownerId)],
+    });
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: 'WHOLESALER_REJECTED',
+      resourceType: 'Wholesaler',
+      resourceId: String(w._id),
+      details: { reason: req.body.reason, wholesalerCode: w.wholesalerCode },
+      req,
+    });
+
+    return ok(res, { ...w.toObject(), documents: attachWholesalerSignedDocUrls(w.documents) }, 'Wholesaler application rejected');
+  })
+);
+
+router.patch(
+  '/wholesalers/:id/request-documents',
+  requirePermission('sellers.verify'),
+  validate(
+    z.object({
+      requestedDocuments: z.array(z.string().min(2)).min(1, 'Select at least one document to request'),
+      notes: z.string().min(3, 'Provide clear instructions for the wholesaler'),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const w = await Wholesaler.findByIdAndUpdate(
+      req.params.id,
+      {
+        approvalStatus: 'additional_docs_required',
+        requestedDocuments: req.body.requestedDocuments,
+        verificationNotes: req.body.notes,
+        verifiedBy: req.user!._id,
+      },
+      { new: true }
+    );
+    if (!w) throw new AppError(404, 'Wholesaler not found');
+
+    await UserRole.updateOne(
+      { userId: w.ownerId, role: 'wholesaler' },
+      { approvalStatus: 'additional_docs_required', notes: req.body.notes },
+      { upsert: true }
+    );
+    await notificationService.dispatch({
+      userId: w.ownerId,
+      event: 'SELLER_REJECTED',
+      title: 'Additional KYC / Certification Required',
+      message: `Please upload ${req.body.requestedDocuments.join(', ')}: ${req.body.notes}`,
+      metadata: { requestedDocuments: req.body.requestedDocuments, notes: req.body.notes },
+    });
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: 'WHOLESALER_DOCS_REQUESTED',
+      resourceType: 'Wholesaler',
+      resourceId: String(w._id),
+      details: req.body,
+      req,
+    });
+
+    return ok(res, { ...w.toObject(), documents: attachWholesalerSignedDocUrls(w.documents) }, 'Additional documents requested from wholesaler');
+  })
+);
+
+router.patch(
+  '/wholesalers/:id/suspend',
+  requirePermission('wholesalers.manage'),
+  validate(z.object({ reason: z.string().min(5, 'Audit suspension reason is required') })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const w = await Wholesaler.findByIdAndUpdate(
+      req.params.id,
+      {
+        approvalStatus: 'suspended',
+        suspensionReason: req.body.reason,
+        verificationNotes: req.body.reason,
+      },
+      { new: true }
+    );
+    if (!w) throw new AppError(404, 'Wholesaler not found');
+
+    await UserRole.updateOne(
+      { userId: w.ownerId, role: 'wholesaler' },
+      { approvalStatus: 'suspended', notes: req.body.reason },
+      { upsert: true }
+    );
+    await notificationService.dispatch({
+      userId: w.ownerId,
+      event: 'SELLER_SUSPENDED',
+      title: 'Wholesaler Account Suspended',
+      message: `Wholesale access for "${w.companyName}" is suspended: ${req.body.reason}. Existing orders remain preserved.`,
+    });
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: 'WHOLESALER_SUSPENDED',
+      resourceType: 'Wholesaler',
+      resourceId: String(w._id),
+      details: { reason: req.body.reason, wholesalerCode: w.wholesalerCode },
+      req,
+    });
+
+    return ok(res, { ...w.toObject(), documents: attachWholesalerSignedDocUrls(w.documents) }, 'Wholesaler account suspended');
+  })
+);
+
+router.patch(
+  '/wholesalers/:id/reactivate',
+  requirePermission('wholesalers.manage'),
+  validate(z.object({ notes: z.string().optional() })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const w = await Wholesaler.findByIdAndUpdate(
+      req.params.id,
+      {
+        approvalStatus: 'approved',
+        suspensionReason: undefined,
+        verificationNotes: req.body.notes || 'Reactivated by Admin',
+        verifiedBy: req.user!._id,
+        verifiedAt: new Date(),
+      },
+      { new: true }
+    );
+    if (!w) throw new AppError(404, 'Wholesaler not found');
+
+    await UserRole.updateOne(
+      { userId: w.ownerId, role: 'wholesaler' },
+      { approvalStatus: 'approved', notes: 'Reactivated' },
+      { upsert: true }
+    );
+    await notificationService.dispatch({
+      userId: w.ownerId,
+      event: 'SELLER_APPROVED',
+      title: 'Wholesaler Account Reactivated',
+      message: `Your wholesale supplier privileges for "${w.companyName}" have been restored.`,
+    });
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: 'WHOLESALER_REACTIVATED',
+      resourceType: 'Wholesaler',
+      resourceId: String(w._id),
+      details: { notes: req.body.notes, wholesalerCode: w.wholesalerCode },
+      req,
+    });
+
+    return ok(res, { ...w.toObject(), documents: attachWholesalerSignedDocUrls(w.documents) }, 'Wholesaler reactivated');
   })
 );
 

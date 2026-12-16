@@ -6,8 +6,8 @@ import { validate } from '../../middleware/security.js';
 import { withTransactionOrFallback } from '../../config/db.js';
 import { Inventory, Product, StockMovement } from '../../models/Catalog.js';
 import { Cart, Delivery, Order } from '../../models/Orders.js';
-import { Shop } from '../../models/Business.js';
-import { Address } from '../../models/User.js';
+import { Shop, Wholesaler } from '../../models/Business.js';
+import { Address, User } from '../../models/User.js';
 import {
   FinancialLedgerEntry,
   LenderApplication,
@@ -159,17 +159,42 @@ router.get(
   authenticate,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const mode = req.query.mode === 'b2b' ? 'b2b' : 'b2c';
+    const requestedPincode = req.query.pincode ? String(req.query.pincode).trim() : '';
+    let activePincode = /^\d{6}$/.test(requestedPincode) ? requestedPincode : '';
+    if (!activePincode) {
+      const [u, defAddr] = await Promise.all([
+        User.findById(req.user!._id).select('deliveryLocation').lean(),
+        Address.findOne({ userId: req.user!._id }).sort({ isDefault: -1 }).lean(),
+      ]);
+      activePincode = u?.deliveryLocation?.pincode || defAddr?.pincode || '';
+    }
+
     const cart = await Cart.findOne({ userId: req.user!._id, mode }).populate('items.productId').lean();
     if (!cart) {
-      return ok(res, { mode, items: [], shopGroups: [], subtotalPaise: 0 });
+      return ok(res, { mode, activePincode: activePincode || null, items: [], shopGroups: [], subtotalPaise: 0, hasUnavailableItems: false });
     }
 
     const sellerIds = [...new Set(cart.items.map((i) => String(i.sellerId)))];
-    const shops = await Shop.find({ _id: { $in: sellerIds } }).select('name slug minOrderPaise deliveryFeePaise freeDeliveryAbovePaise').lean();
+    const [shops, wholesalers] = await Promise.all([
+      Shop.find({ _id: { $in: sellerIds } }).select('name slug minOrderPaise deliveryFeePaise freeDeliveryAbovePaise serviceablePincodes').lean(),
+      Wholesaler.find({ _id: { $in: sellerIds } }).select('companyName slug minOrderPaise deliveryChargePaise freeDeliveryAbovePaise serviceablePincodes').lean(),
+    ]);
     const shopMap = new Map(shops.map((s) => [String(s._id), s]));
+    const wsMap = new Map(wholesalers.map((w) => [String(w._id), w]));
 
     let subtotalPaise = 0;
-    const groupsMap = new Map<string, { sellerId: string; sellerName: string; items: unknown[]; subtotalPaise: number }>();
+    let hasUnavailableItems = false;
+    const groupsMap = new Map<
+      string,
+      {
+        sellerId: string;
+        sellerName: string;
+        serviceablePincodes: string[];
+        isServiceableForPincode: boolean;
+        items: unknown[];
+        subtotalPaise: number;
+      }
+    >();
 
     for (const item of cart.items) {
       const prod = item.productId as unknown as {
@@ -192,9 +217,15 @@ router.get(
       const sid = String(item.sellerId);
       if (!groupsMap.has(sid)) {
         const s = shopMap.get(sid);
+        const w = wsMap.get(sid);
+        const pins = s?.serviceablePincodes || w?.serviceablePincodes || [];
+        const isServiceableForPincode = !activePincode || pins.includes(activePincode);
+        if (!isServiceableForPincode) hasUnavailableItems = true;
         groupsMap.set(sid, {
           sellerId: sid,
-          sellerName: s?.name || 'Seller',
+          sellerName: s?.name || w?.companyName || 'Seller',
+          serviceablePincodes: pins,
+          isServiceableForPincode,
           items: [],
           subtotalPaise: 0,
         });
@@ -211,16 +242,19 @@ router.get(
         unitPricePaise: unitPrice,
         mrpPaise: prod.mrpPaise,
         lineTotalPaise: lineTotal,
+        isAvailableForPincode: grp.isServiceableForPincode,
       });
       grp.subtotalPaise += lineTotal;
     }
 
     return ok(res, {
       mode,
+      activePincode: activePincode || null,
       couponCode: cart.couponCode,
       items: cart.items,
       shopGroups: Array.from(groupsMap.values()),
       subtotalPaise,
+      hasUnavailableItems,
       multiSellerSplitCount: groupsMap.size,
     });
   })
@@ -234,13 +268,27 @@ router.post(
       mode: z.enum(['b2c', 'b2b']).default('b2c'),
       productId: z.string(),
       quantity: z.number().int().min(1).max(10000).default(1),
+      pincode: z.string().regex(/^\d{6}$/).optional(),
     })
   ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    const { mode, productId, quantity } = req.body;
+    const { mode, productId, quantity, pincode } = req.body;
     const product = await Product.findById(productId);
     if (!product || !product.isActive) {
       throw new AppError(404, 'Product unavailable', 'PRODUCT_UNAVAILABLE');
+    }
+    if (pincode) {
+      const sellerPins =
+        product.sellerType === 'wholesaler'
+          ? (await Wholesaler.findById(product.sellerId).select('serviceablePincodes').lean())?.serviceablePincodes || []
+          : (await Shop.findById(product.sellerId).select('serviceablePincodes').lean())?.serviceablePincodes || [];
+      if (!sellerPins.includes(pincode)) {
+        throw new AppError(
+          400,
+          'Sorry! This product is currently unavailable for delivery to your pincode.',
+          'PINCODE_NOT_SERVICEABLE'
+        );
+      }
     }
     const inv = await Inventory.findOne({ sellerId: product.sellerId, productId: product._id });
     if (!inv || inv.availableStock < quantity) {

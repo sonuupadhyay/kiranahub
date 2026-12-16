@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { authenticate, AuthenticatedRequest } from '../../middleware/auth.js';
+import { authenticate, AuthenticatedRequest, optionalAuth } from '../../middleware/auth.js';
 import { validate } from '../../middleware/security.js';
+import { PincodeServiceArea, Shop, Wholesaler } from '../../models/Business.js';
 import { Address, User } from '../../models/User.js';
 import { Notification, SupportTicket } from '../../models/Platform.js';
 import { Product } from '../../models/Catalog.js';
@@ -25,6 +26,122 @@ const addressSchema = z.object({
   lng: z.number().optional(),
   isDefault: z.boolean().default(false),
 });
+
+router.get(
+  '/customer/delivery-location',
+  optionalAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    let pincode = req.query.pincode ? String(req.query.pincode).trim() : '';
+    let areaName = '';
+    let city = '';
+    let state = '';
+    let source: 'saved' | 'default_address' | 'query' | 'fallback' = 'fallback';
+
+    if (req.user) {
+      if (req.user.deliveryLocation?.pincode && /^\d{6}$/.test(req.user.deliveryLocation.pincode)) {
+        pincode = req.user.deliveryLocation.pincode;
+        areaName = req.user.deliveryLocation.areaName || '';
+        city = req.user.deliveryLocation.city || '';
+        state = req.user.deliveryLocation.state || '';
+        source = 'saved';
+      } else {
+        const defAddr = await Address.findOne({ userId: req.user._id }).sort({ isDefault: -1, createdAt: -1 }).lean();
+        if (defAddr && /^\d{6}$/.test(defAddr.pincode)) {
+          pincode = defAddr.pincode;
+          areaName = defAddr.line1;
+          city = defAddr.city;
+          state = defAddr.state;
+          source = 'default_address';
+        }
+      }
+    } else if (/^\d{6}$/.test(pincode)) {
+      source = 'query';
+    }
+
+    if (!/^\d{6}$/.test(pincode)) {
+      return ok(res, {
+        pincode: '',
+        areaName: '',
+        city: '',
+        state: '',
+        source: 'unset',
+        shopCount: 0,
+        wholesalerCount: 0,
+        isServiceable: false,
+      });
+    }
+
+    const [area, shopCount, wholesalerCount] = await Promise.all([
+      PincodeServiceArea.findOne({ pincode }).lean(),
+      Shop.countDocuments({ approvalStatus: 'approved', serviceablePincodes: pincode }),
+      Wholesaler.countDocuments({ approvalStatus: 'approved', serviceablePincodes: pincode }),
+    ]);
+
+    return ok(res, {
+      pincode,
+      areaName: areaName || area?.areaName || `Pincode ${pincode}`,
+      city: city || area?.city || '',
+      state: state || area?.state || '',
+      source,
+      shopCount,
+      wholesalerCount,
+      isServiceable: shopCount > 0 || wholesalerCount > 0 || Boolean(area?.isServiceable),
+    });
+  })
+);
+
+router.post(
+  '/customer/delivery-location',
+  optionalAuth,
+  validate(
+    z.object({
+      pincode: z.string().regex(/^\d{6}$/, 'Enter a valid 6-digit Indian pincode'),
+      areaName: z.string().max(120).optional(),
+      city: z.string().max(80).optional(),
+      state: z.string().max(80).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const pincode = String(req.body.pincode).trim();
+    const [area, shopCount, wholesalerCount] = await Promise.all([
+      PincodeServiceArea.findOne({ pincode }).lean(),
+      Shop.countDocuments({ approvalStatus: 'approved', serviceablePincodes: pincode }),
+      Wholesaler.countDocuments({ approvalStatus: 'approved', serviceablePincodes: pincode }),
+    ]);
+
+    const areaName = req.body.areaName?.trim() || area?.areaName || `Area ${pincode}`;
+    const city = req.body.city?.trim() || area?.city || 'India';
+    const state = req.body.state?.trim() || area?.state || '';
+
+    if (req.user) {
+      await User.updateOne(
+        { _id: req.user._id },
+        {
+          $set: {
+            deliveryLocation: {
+              pincode,
+              areaName,
+              city,
+              state,
+              updatedAt: new Date(),
+            },
+          },
+        }
+      );
+    }
+
+    return ok(res, {
+      pincode,
+      areaName,
+      city,
+      state,
+      shopCount,
+      wholesalerCount,
+      isServiceable: shopCount > 0 || wholesalerCount > 0 || Boolean(area?.isServiceable),
+      persisted: Boolean(req.user),
+    }, 'Delivery location updated');
+  })
+);
 
 router.get(
   '/addresses',

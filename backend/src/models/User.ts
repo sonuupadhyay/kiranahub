@@ -20,6 +20,13 @@ export interface IUser extends Document {
   activeRole: RoleName;
   status: 'active' | 'suspended' | 'deletion_requested' | 'deleted';
   wishlistProductIds: Types.ObjectId[];
+  deliveryLocation?: {
+    pincode: string;
+    areaName?: string;
+    city?: string;
+    state?: string;
+    updatedAt?: Date;
+  };
   notificationPrefs: {
     inApp: boolean;
     email: boolean;
@@ -57,6 +64,13 @@ const userSchema = new Schema<IUser>(
       index: true,
     },
     wishlistProductIds: [{ type: Schema.Types.ObjectId, ref: 'Product' }],
+    deliveryLocation: {
+      pincode: { type: String, trim: true },
+      areaName: { type: String, trim: true },
+      city: { type: String, trim: true },
+      state: { type: String, trim: true },
+      updatedAt: Date,
+    },
     notificationPrefs: {
       inApp: { type: Boolean, default: true },
       email: { type: Boolean, default: true },

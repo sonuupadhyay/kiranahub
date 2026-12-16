@@ -280,20 +280,48 @@ const businessProfileSchema = new Schema<IBusinessProfile>(
 
 export const BusinessProfile = mongoose.model<IBusinessProfile>('BusinessProfile', businessProfileSchema);
 
+export interface IWholesalerOwnerDetails {
+  fullName: string;
+  mobile: string;
+  email?: string;
+  panNumber?: string;
+  designation?: string;
+  address?: string;
+  pincode?: string;
+  district?: string;
+  city?: string;
+  state?: string;
+}
+
 export interface IWholesaler extends Document {
+  wholesalerCode?: string;
   ownerId: Types.ObjectId;
   companyName: string;
   slug: string;
   category: string;
+  businessType?: string;
+  registrationType?: string;
+  wholesaleCategories: string[];
+  productsSupplied: string[];
+  brandsDistributed: string[];
   description: string;
   mobile: string;
   email?: string;
+  panNumber?: string;
+  panStatus?: 'pending' | 'verified' | 'rejected';
   gstin?: string;
+  fssaiNumber?: string;
+  fssaiExpiryDate?: Date;
+  operatingSince?: number;
   address: string;
+  warehouseAddress?: string;
   pincode: string;
+  district?: string;
   city: string;
   state: string;
+  country?: string;
   serviceablePincodes: string[];
+  deliveryAvailable: boolean;
   minOrderPaise: number;
   deliveryChargePaise: number;
   freeDeliveryAbovePaise: number;
@@ -302,26 +330,54 @@ export interface IWholesaler extends Document {
   ratingAvg: number;
   ratingCount: number;
   approvalStatus: ApprovalStatus;
+  verificationNotes?: string;
+  requestedDocuments?: string[];
+  rejectionReason?: string;
+  suspensionReason?: string;
+  ownerDetails?: IWholesalerOwnerDetails;
+  documents: IBusinessDocument[];
+  termsAcceptedAt?: Date;
+  privacyAcceptedAt?: Date;
+  submittedAt?: Date;
+  verifiedBy?: Types.ObjectId;
+  verifiedAt?: Date;
   isFeatured: boolean;
   bannerImage?: string;
   staffIds: Types.ObjectId[];
+  createdAt?: Date;
+  updatedAt?: Date;
 }
 
 const wholesalerSchema = new Schema<IWholesaler>(
   {
+    wholesalerCode: { type: String, unique: true, sparse: true, trim: true, uppercase: true },
     ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     companyName: { type: String, required: true, trim: true },
     slug: { type: String, required: true, unique: true, lowercase: true },
-    category: { type: String, required: true, default: 'Grocery Wholesalers' },
+    category: { type: String, required: true, default: 'Grocery Wholesaler' },
+    businessType: { type: String, default: 'Grocery Wholesaler', trim: true },
+    registrationType: { type: String, default: 'Sole Proprietorship', trim: true },
+    wholesaleCategories: { type: [String], default: [] },
+    productsSupplied: { type: [String], default: [] },
+    brandsDistributed: { type: [String], default: [] },
     description: { type: String, default: '' },
-    mobile: { type: String, required: true },
-    email: String,
+    mobile: { type: String, required: true, index: true },
+    email: { type: String, trim: true, lowercase: true },
+    panNumber: { type: String, uppercase: true, trim: true },
+    panStatus: { type: String, enum: ['pending', 'verified', 'rejected'], default: 'pending' },
     gstin: { type: String, uppercase: true, trim: true },
+    fssaiNumber: { type: String, trim: true },
+    fssaiExpiryDate: Date,
+    operatingSince: Number,
     address: { type: String, required: true },
+    warehouseAddress: { type: String, default: '' },
     pincode: { type: String, required: true, index: true },
+    district: { type: String, default: 'Bhopal' },
     city: { type: String, default: 'Bhopal' },
     state: { type: String, default: 'Madhya Pradesh' },
+    country: { type: String, default: 'India' },
     serviceablePincodes: { type: [String], default: [], index: true },
+    deliveryAvailable: { type: Boolean, default: true },
     minOrderPaise: { type: Number, default: 250000 },
     deliveryChargePaise: { type: Number, default: 15000 },
     freeDeliveryAbovePaise: { type: Number, default: 1500000 },
@@ -335,13 +391,67 @@ const wholesalerSchema = new Schema<IWholesaler>(
       default: 'pending',
       index: true,
     },
+    verificationNotes: String,
+    requestedDocuments: { type: [String], default: [] },
+    rejectionReason: String,
+    suspensionReason: String,
+    ownerDetails: {
+      fullName: String,
+      mobile: String,
+      email: String,
+      panNumber: String,
+      designation: { type: String, default: 'Owner' },
+      address: String,
+      pincode: String,
+      district: String,
+      city: String,
+      state: String,
+    },
+    documents: [
+      {
+        name: String,
+        url: String,
+        fileKey: String,
+        publicId: String,
+        storageType: { type: String, enum: ['cloudinary', 'local_private'], default: 'local_private' },
+        docType: String,
+        mimeType: String,
+        sizeBytes: Number,
+        uploadedAt: { type: Date, default: Date.now },
+      },
+    ],
+    termsAcceptedAt: Date,
+    privacyAcceptedAt: Date,
+    submittedAt: { type: Date, default: Date.now },
+    verifiedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    verifiedAt: Date,
     isFeatured: { type: Boolean, default: false },
     bannerImage: String,
     staffIds: [{ type: Schema.Types.ObjectId, ref: 'User' }],
   },
   { timestamps: true }
 );
-wholesalerSchema.index({ companyName: 'text', category: 'text' });
+wholesalerSchema.pre('save', function (next) {
+  const normalizedPin = typeof this.pincode === 'string' ? this.pincode.trim() : '';
+  if (normalizedPin) {
+    this.pincode = normalizedPin;
+  }
+  const cleanSet = new Set<string>();
+  for (const raw of this.serviceablePincodes || []) {
+    const p = String(raw || '').trim();
+    if (/^\d{6}$/.test(p)) {
+      cleanSet.add(p);
+    }
+  }
+  if (cleanSet.size === 0 && /^\d{6}$/.test(normalizedPin)) {
+    cleanSet.add(normalizedPin);
+  }
+  this.serviceablePincodes = Array.from(cleanSet);
+  next();
+});
+
+wholesalerSchema.index({ companyName: 'text', category: 'text', businessType: 'text' });
+wholesalerSchema.index({ approvalStatus: 1, serviceablePincodes: 1 });
 
 export const Wholesaler = mongoose.model<IWholesaler>('Wholesaler', wholesalerSchema);
 

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Building2,
@@ -97,6 +98,7 @@ const DOC_LABELS: { key: keyof NonNullable<BusinessBuyerRecord['documents']>; la
 ];
 
 export function AdminBusinessBuyersModule({ onNotify }: { onNotify: (msg: string) => void }) {
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -371,7 +373,7 @@ export function AdminBusinessBuyersModule({ onNotify }: { onNotify: (msg: string
                     <td className="pr-3">
                       <button
                         type="button"
-                        onClick={() => setSelectedId(b._id)}
+                        onClick={() => navigate(`/admin/records/business_buyer/${b._id}?from=business-buyers`)}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold hover:bg-blue-100"
                       >
                         <FileCheck2 className="w-3.5 h-3.5" /> {docCount}/5 Docs
@@ -387,8 +389,12 @@ export function AdminBusinessBuyersModule({ onNotify }: { onNotify: (msg: string
                     </td>
                     <td className="py-2">
                       <div className="flex flex-wrap gap-1.5">
-                        <Button size="sm" variant="outline" onClick={() => setSelectedId(b._id)}>
-                          <Eye className="w-3.5 h-3.5 mr-1" /> Inspect
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => navigate(`/admin/records/business_buyer/${b._id}?from=business-buyers`)}
+                        >
+                          <Eye className="w-3.5 h-3.5 mr-1" /> View Details
                         </Button>
                         {b.verificationStatus !== 'approved' && b.verificationStatus !== 'suspended' && (
                           <Button

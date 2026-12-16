@@ -19,6 +19,7 @@ import { CustomerDashboard } from './pages/customer/CustomerDashboard';
 import { ShopkeeperDashboard } from './pages/shopkeeper/ShopkeeperDashboard';
 import { BusinessBuyerDashboard } from './pages/business-buyer/BusinessBuyerDashboard';
 import { WholesalerDashboard } from './pages/wholesaler/WholesalerDashboard';
+import { WholesalerStatusPage } from './pages/wholesaler/WholesalerStatusPage';
 import { DeliveryDashboard } from './pages/delivery/DeliveryDashboard';
 import { AdminDashboard } from './pages/admin/AdminDashboard';
 import { AdminLoginPage } from './pages/admin/AdminLoginPage';
@@ -176,10 +177,41 @@ function AppPortalRouter() {
                 />
               )}
               {CURRENT_PORTAL === 'wholesaler' && (
-                <Route
-                  path="/dashboard/wholesaler"
-                  element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard /></ProtectedRoute>}
-                />
+                <>
+                  <Route path="/registration-status" element={<WholesalerStatusPage />} />
+                  <Route
+                    path="/dashboard"
+                    element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/dashboard/wholesaler"
+                    element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/products"
+                    element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="products" /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/orders"
+                    element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="orders" /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/inventory"
+                    element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory" /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/payments"
+                    element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="payments" /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/business-profile"
+                    element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="profile" /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/service-areas"
+                    element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="service_areas" /></ProtectedRoute>}
+                  />
+                </>
               )}
               {CURRENT_PORTAL === 'business' && (
                 <>

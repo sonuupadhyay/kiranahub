@@ -123,8 +123,23 @@ export function B2BAuthPage() {
   };
 
   return (
-    <div className="min-h-[82vh] rh-hero-light-fade flex items-center justify-center p-4" data-rh-glow="hero">
-      <div className="w-full max-w-md space-y-4">
+    <div
+      className="min-h-[82vh] relative flex items-center justify-center p-4 overflow-hidden bg-white"
+      data-rh-glow="hero"
+      style={{
+        backgroundImage: `url('/images/portal-login-cover.jpg')`,
+        backgroundSize: 'cover',
+        backgroundPosition: 'center',
+      }}
+    >
+      <div
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          background:
+            'radial-gradient(640px circle at var(--rh-page-x, 55%) var(--rh-page-y, 40%), rgba(56, 189, 248, 0.16), rgba(248, 203, 70, 0.1) 42%, transparent 72%), linear-gradient(125deg, rgba(255,255,255,0.72) 0%, rgba(240,249,255,0.58) 52%, rgba(255,255,255,0.82) 100%)',
+        }}
+      />
+      <div className="w-full max-w-md space-y-4 relative z-10">
         <Link to="/b2b" className="text-xs font-bold text-blue-700 hover:underline inline-flex items-center gap-1">
           <ArrowLeft className="w-3.5 h-3.5" /> Back to B2B Wholesale Home
         </Link>

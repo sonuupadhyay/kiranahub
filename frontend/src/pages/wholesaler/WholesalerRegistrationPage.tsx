@@ -1,0 +1,1196 @@
+import { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  CheckCircle2,
+  FileCheck2,
+  FileText,
+  Lock,
+  MapPin,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Truck,
+  UploadCloud,
+  UserCheck,
+} from 'lucide-react';
+import { api, getApiError } from '../../services/api';
+import { Button, Card } from '../../components/ui/Primitives';
+import { ServiceablePincodeInput } from '../../components/ui/ServiceablePincodeInput';
+
+interface UploadedDoc {
+  url: string;
+  previewUrl: string;
+  fileKey: string;
+  storageType?: 'cloudinary' | 'local_private';
+  mimeType: string;
+  sizeBytes: number;
+  name: string;
+}
+
+type WholesalerDocSlot =
+  | 'panProof'
+  | 'businessCertificate'
+  | 'gstCertificate'
+  | 'companyPhoto'
+  | 'fssaiCertificate'
+  | 'ownerPhoto';
+
+const WHOLESALER_BUSINESS_TYPES = [
+  'Grocery Wholesaler',
+  'FMCG Distributor',
+  'Rice Mill',
+  'Flour Mill',
+  'Oil Distributor',
+  'Pulses Wholesaler',
+  'Dry Fruits Wholesaler',
+  'Packaged Food Distributor',
+  'Beverage Distributor',
+  'Dairy Supplier',
+  'Restaurant Supply Vendor',
+  'Other Wholesale Business',
+] as const;
+
+const WHOLESALER_REGISTRATION_TYPES = [
+  'Sole Proprietorship',
+  'Partnership',
+  'Limited Liability Partnership (LLP)',
+  'Private Limited Company',
+  'Public Limited Company',
+  'Other Registered Business',
+] as const;
+
+const WHOLESALE_CATEGORIES = [
+  'Grocery',
+  'Atta & Flour',
+  'Rice',
+  'Pulses',
+  'Edible Oil',
+  'FMCG',
+  'Dairy',
+  'Beverages',
+  'Packaged Foods',
+  'Dry Fruits',
+  'Restaurant Supplies',
+] as const;
+
+const STEP_LABELS = [
+  { id: 1, title: 'Business Details', icon: Building2 },
+  { id: 2, title: 'Address & Warehouse', icon: MapPin },
+  { id: 3, title: 'Owner Details', icon: UserCheck },
+  { id: 4, title: 'KYC & FSSAI Docs', icon: FileCheck2 },
+  { id: 5, title: 'Wholesale Profile', icon: Truck },
+] as const;
+
+export function WholesalerRegistrationPage() {
+  const navigate = useNavigate();
+  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
+  const [err, setErr] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [uploadingSlot, setUploadingSlot] = useState<WholesalerDocSlot | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number>(0);
+
+  // Step 1: Business Details
+  const [biz, setBiz] = useState({
+    companyName: '',
+    businessType: 'Grocery Wholesaler' as (typeof WHOLESALER_BUSINESS_TYPES)[number],
+    registrationType: 'Sole Proprietorship' as (typeof WHOLESALER_REGISTRATION_TYPES)[number],
+    panNumber: '',
+    gstin: '',
+    email: '',
+    mobile: '',
+    password: '',
+    confirmPassword: '',
+  });
+
+  // Step 2: Address Details
+  const [addr, setAddr] = useState({
+    address: '',
+    pincode: '462001',
+    district: 'Bhopal',
+    city: 'Bhopal',
+    state: 'Madhya Pradesh',
+    country: 'India',
+    sameWarehouse: true,
+    warehouseAddress: '',
+    serviceablePincodes: ['462001'] as string[],
+  });
+
+  // Step 3: Owner / Authorized Representative Details
+  const [owner, setOwner] = useState({
+    sameContact: true,
+    ownerName: '',
+    ownerDesignation: 'Owner / Proprietor',
+    ownerMobile: '',
+    ownerEmail: '',
+    ownerPanNumber: '',
+    ownerAddress: '',
+    ownerPincode: '462001',
+    ownerDistrict: 'Bhopal',
+    ownerCity: 'Bhopal',
+    ownerState: 'Madhya Pradesh',
+  });
+
+  // Step 4: Documents & FSSAI Certifications
+  const [fssai, setFssai] = useState({
+    fssaiNumber: '',
+    fssaiExpiryDate: '',
+  });
+  const [docs, setDocs] = useState<Partial<Record<WholesalerDocSlot, UploadedDoc>>>({});
+
+  // Step 5: Wholesale Profile & Consent
+  const [profile, setProfile] = useState({
+    wholesaleCategories: ['Grocery', 'Atta & Flour', 'Rice'] as string[],
+    productsSuppliedText: 'Basmati Rice, Chakki Atta, Toor Dal, Mustard Oil',
+    brandsDistributedText: 'Bansal Mills, Malwa Pulses, Daawat Pro',
+    deliveryAvailable: true,
+    dispatchTimeHours: 12,
+    minOrderRupees: 2500,
+    operatingSince: 2016,
+    description: '',
+    termsAccepted: false,
+    privacyAccepted: false,
+  });
+
+  const isCompanyType = [
+    'Limited Liability Partnership (LLP)',
+    'Private Limited Company',
+    'Public Limited Company',
+  ].includes(biz.registrationType);
+
+  const isFoodBusiness = biz.businessType !== 'Other Wholesale Business';
+
+  const handleFileUpload = async (slot: WholesalerDocSlot, file?: File | null) => {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setErr('Each KYC document must be smaller than 5 MB');
+      return;
+    }
+    setErr('');
+    setUploadingSlot(slot);
+    setUploadProgress(15);
+    try {
+      const formData = new FormData();
+      formData.append('docType', slot);
+      formData.append('file', file);
+      const res = await api.post('/wholesalers/upload-kyc', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        onUploadProgress: (evt) => {
+          if (evt.total) {
+            setUploadProgress(Math.round((evt.loaded * 100) / evt.total));
+          }
+        },
+      });
+      const uploaded = res.data.data as UploadedDoc;
+      setDocs((prev) => ({ ...prev, [slot]: uploaded }));
+    } catch (e) {
+      setErr(getApiError(e));
+    } finally {
+      setUploadingSlot(null);
+      setUploadProgress(0);
+    }
+  };
+
+  const validateStep = (targetStep: number): string | null => {
+    if (targetStep === 1) {
+      if (biz.companyName.trim().length < 2) return 'Enter your Company / Wholesale Business Name';
+      if (isCompanyType && !biz.panNumber.trim()) {
+        return `Business PAN Number is required for ${biz.registrationType}`;
+      }
+      if (biz.panNumber.trim() && !/^[A-Z]{5}\d{4}[A-Z]$/.test(biz.panNumber.trim().toUpperCase())) {
+        return 'Enter a valid 10-character Business PAN (e.g. ABCDE1234F)';
+      }
+      if (biz.gstin.trim() && !/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(biz.gstin.trim().toUpperCase())) {
+        return 'GSTIN is optional — leave blank to skip, or enter full 15-character GSTIN (e.g. 24AAAGM0289C1Z5)';
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(biz.email.trim())) return 'Enter a valid business email address';
+      if (!/^[6-9]\d{9}$/.test(biz.mobile)) return 'Enter a valid 10-digit Indian business mobile number';
+      if (biz.password.length < 6) return 'Password must be at least 6 characters';
+      if (biz.password !== biz.confirmPassword) return 'Passwords do not match';
+    }
+    if (targetStep === 2) {
+      if (addr.address.trim().length < 5) return 'Enter your complete business street address';
+      if (!/^\d{6}$/.test(addr.pincode)) return 'Enter a valid 6-digit business pincode';
+      if (addr.district.trim().length < 2) return 'Enter your district name';
+      if (addr.city.trim().length < 2) return 'Enter your city name';
+      if (addr.state.trim().length < 2) return 'Enter your state name';
+      if (!addr.sameWarehouse && addr.warehouseAddress.trim().length < 5) {
+        return 'Enter your warehouse address or select Same as Business Address';
+      }
+      if (addr.serviceablePincodes.length === 0) {
+        return 'Add at least one 6-digit serviceable delivery pincode';
+      }
+    }
+    if (targetStep === 3) {
+      if (owner.ownerName.trim().length < 2) return 'Enter Owner / Authorized Representative Full Name';
+      const effectiveMobile = owner.sameContact ? biz.mobile : owner.ownerMobile;
+      if (!/^[6-9]\d{9}$/.test(effectiveMobile)) return 'Enter a valid 10-digit owner mobile number';
+      if (owner.ownerPanNumber.trim() && !/^[A-Z]{5}\d{4}[A-Z]$/.test(owner.ownerPanNumber.trim().toUpperCase())) {
+        return 'Enter a valid 10-character Owner PAN';
+      }
+      if (!biz.panNumber.trim() && !owner.ownerPanNumber.trim()) {
+        return 'Provide either Business PAN (Step 1) or Owner PAN (Step 3) for KYC verification';
+      }
+      if (owner.ownerAddress.trim().length < 5) return 'Enter owner contact/residential address';
+      if (!/^\d{6}$/.test(owner.ownerPincode)) return 'Enter a valid 6-digit owner pincode';
+    }
+    if (targetStep === 4) {
+      if (!docs.panProof) return 'Upload Business PAN Card / PAN Proof';
+      if (!docs.businessCertificate) return 'Upload Business Registration Certificate';
+      if (!docs.companyPhoto) return 'Upload Company / Business Premise Photograph';
+      if (isFoodBusiness) {
+        if (!/^\d{14}$/.test(fssai.fssaiNumber.trim())) {
+          return 'Enter a valid 14-digit FSSAI License / Registration Number for your food wholesale business';
+        }
+        if (!docs.fssaiCertificate) {
+          return 'Upload your FSSAI Food License Certificate';
+        }
+      }
+    }
+    if (targetStep === 5) {
+      if (profile.wholesaleCategories.length === 0) return 'Select at least one wholesale product category';
+      if (addr.serviceablePincodes.length === 0) return 'Add at least one valid 6-digit serviceable pincode in Step 2';
+      if (profile.description.trim().length < 10) return 'Provide a brief business description (at least 10 characters)';
+      if (!profile.termsAccepted || !profile.privacyAccepted) {
+        return 'Accept both Terms & Conditions and Privacy Policy to submit registration';
+      }
+    }
+    return null;
+  };
+
+  const goNext = () => {
+    const v = validateStep(step);
+    if (v) {
+      setErr(v);
+      return;
+    }
+    setErr('');
+    if (step === 2 && !owner.ownerAddress) {
+      setOwner((prev) => ({
+        ...prev,
+        ownerAddress: addr.address,
+        ownerPincode: addr.pincode,
+        ownerDistrict: addr.district,
+        ownerCity: addr.city,
+        ownerState: addr.state,
+        ownerMobile: prev.ownerMobile || biz.mobile,
+        ownerEmail: prev.ownerEmail || biz.email,
+      }));
+    }
+    setStep((s) => Math.min(5, s + 1) as 1 | 2 | 3 | 4 | 5);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const v = validateStep(5);
+    if (v) {
+      setErr(v);
+      return;
+    }
+    setErr('');
+    setSubmitting(true);
+    try {
+      const documentsPayload = (Object.entries(docs) as [WholesalerDocSlot, UploadedDoc | undefined][])
+        .filter(([, val]) => Boolean(val))
+        .map(([docType, val]) => ({
+          docType,
+          name: val!.name,
+          url: val!.url,
+          fileKey: val!.fileKey,
+          storageType: val!.storageType || 'local_private',
+          mimeType: val!.mimeType,
+          sizeBytes: val!.sizeBytes,
+        }));
+
+      const payload = {
+        companyName: biz.companyName.trim(),
+        businessType: biz.businessType,
+        registrationType: biz.registrationType,
+        panNumber: biz.panNumber.trim().toUpperCase() || undefined,
+        gstin: biz.gstin.trim().toUpperCase() || undefined,
+        email: biz.email.trim().toLowerCase(),
+        mobile: biz.mobile,
+        password: biz.password,
+
+        address: addr.address.trim(),
+        warehouseAddress: addr.sameWarehouse ? addr.address.trim() : addr.warehouseAddress.trim(),
+        pincode: addr.pincode,
+        district: addr.district.trim(),
+        city: addr.city.trim(),
+        state: addr.state.trim(),
+        country: addr.country.trim() || 'India',
+
+        ownerName: owner.ownerName.trim(),
+        ownerMobile: owner.sameContact ? biz.mobile : owner.ownerMobile,
+        ownerEmail: (owner.sameContact ? biz.email : owner.ownerEmail).trim() || undefined,
+        ownerPanNumber: owner.ownerPanNumber.trim().toUpperCase() || undefined,
+        ownerDesignation: owner.ownerDesignation.trim(),
+        ownerAddress: owner.ownerAddress.trim(),
+        ownerPincode: owner.ownerPincode,
+        ownerDistrict: owner.ownerDistrict.trim(),
+        ownerCity: owner.ownerCity.trim(),
+        ownerState: owner.ownerState.trim(),
+
+        fssaiNumber: fssai.fssaiNumber.trim() || undefined,
+        fssaiExpiryDate: fssai.fssaiExpiryDate || undefined,
+        documents: documentsPayload,
+
+        wholesaleCategories: profile.wholesaleCategories,
+        productsSupplied: profile.productsSuppliedText
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        brandsDistributed: profile.brandsDistributedText
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        serviceablePincodes: addr.serviceablePincodes,
+        deliveryAvailable: profile.deliveryAvailable,
+        dispatchTimeHours: Number(profile.dispatchTimeHours) || 24,
+        minOrderPaise: Math.max(100, Number(profile.minOrderRupees) || 2500) * 100,
+        operatingSince: Number(profile.operatingSince) || undefined,
+        description: profile.description.trim(),
+        termsAccepted: true as const,
+        privacyAccepted: true as const,
+      };
+
+      const res = await api.post('/wholesalers/register', payload);
+      const data = res.data.data;
+      sessionStorage.setItem('rashanhub_ws_pending', JSON.stringify(data));
+      navigate('/registration-status');
+    } catch (e) {
+      setErr(getApiError(e));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const toggleCategory = (cat: string) => {
+    setProfile((prev) => ({
+      ...prev,
+      wholesaleCategories: prev.wholesaleCategories.includes(cat)
+        ? prev.wholesaleCategories.filter((c) => c !== cat)
+        : [...prev.wholesaleCategories, cat],
+    }));
+  };
+
+  const renderDocUploadCard = (slot: WholesalerDocSlot, label: string, hint: string, required: boolean) => {
+    const file = docs[slot];
+    const isUploading = uploadingSlot === slot;
+    const isPdf = file?.mimeType === 'application/pdf';
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white/90 p-4 space-y-3 shadow-xs">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="text-xs font-extrabold text-slate-900">
+              {label} {required ? <span className="text-rose-600">*</span> : <span className="text-slate-400">(Optional)</span>}
+            </div>
+            <p className="text-[11px] text-slate-500 mt-0.5">{hint}</p>
+          </div>
+          {file && (
+            <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+              Uploaded
+            </span>
+          )}
+        </div>
+
+        {file ? (
+          <div className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {isPdf ? (
+                <div className="w-12 h-12 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+                  <FileText className="w-6 h-6" />
+                </div>
+              ) : (
+                <img
+                  src={file.previewUrl}
+                  alt={label}
+                  className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0"
+                />
+              )}
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-800 truncate">{file.name}</div>
+                <div className="text-[11px] text-slate-500">{(file.sizeBytes / 1024).toFixed(1)} KB · Private Vault</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <label className="cursor-pointer px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-blue-700 hover:bg-blue-50">
+                Replace
+                <input
+                  type="file"
+                  className="hidden"
+                  accept=".jpg,.jpeg,.png,.webp,.pdf"
+                  onChange={(e) => handleFileUpload(slot, e.target.files?.[0])}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => setDocs((prev) => ({ ...prev, [slot]: undefined }))}
+                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50"
+                title="Remove document"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        ) : (
+          <label className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-xl border-2 border-dashed border-sky-200 bg-sky-50/40 hover:bg-sky-50 cursor-pointer transition">
+            <UploadCloud className="w-6 h-6 text-blue-600" />
+            <span className="text-xs font-bold text-blue-700">
+              {isUploading ? `Uploading securely... ${uploadProgress}%` : 'Click to Upload JPG, PNG or PDF (max 5 MB)'}
+            </span>
+            <input
+              type="file"
+              className="hidden"
+              accept=".jpg,.jpeg,.png,.webp,.pdf"
+              disabled={isUploading}
+              onChange={(e) => handleFileUpload(slot, e.target.files?.[0])}
+            />
+          </label>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div
+      className="relative min-h-[calc(100vh-88px)] py-8 px-4 sm:px-6 overflow-hidden bg-white"
+      style={{
+        backgroundImage: `url('/images/portal-login-cover.jpg')`,
+        backgroundSize: 'cover',
+        backgroundPosition: 'center',
+      }}
+    >
+      <div
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          background:
+            'radial-gradient(760px circle at var(--rh-page-x, 68%) var(--rh-page-y, 34%), rgba(56, 189, 248, 0.16), rgba(248, 203, 70, 0.11) 42%, transparent 75%), linear-gradient(115deg, rgba(255, 255, 255, 0.80) 0%, rgba(240, 249, 255, 0.72) 55%, rgba(255, 255, 255, 0.86) 100%)',
+        }}
+      />
+
+      <div className="relative z-10 max-w-5xl mx-auto space-y-6">
+        {/* Header Branding Card */}
+        <Card className="backdrop-blur-2xl bg-white/92 border border-white rounded-3xl p-6 sm:p-8 shadow-lg">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <div className="px-3 py-2 rounded-2xl bg-sky-50 border border-sky-100 shrink-0">
+                <img src="/images/rashanhub-logo.png?v=3d" alt="RashanHub" className="h-11 w-auto object-contain" />
+              </div>
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-full">
+                  <Sparkles className="w-3 h-3 text-amber-500" /> WHOLESALE SUPPLIER ONBOARDING (B2B)
+                </div>
+                <h1 className="text-2xl sm:text-3xl font-black text-slate-900 mt-1">
+                  Register as a Wholesale Supplier
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-2xl">
+                  Join RasahanHub&apos;s wholesale marketplace and connect your business with verified retail stores,
+                  restaurants, hotels and bulk buyers.
+                </p>
+              </div>
+            </div>
+            <div className="text-right space-y-1">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 border border-blue-200 text-xs font-extrabold text-blue-800">
+                <Lock className="w-3.5 h-3.5" /> Role Locked: Wholesaler (B2B)
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Already registered?{' '}
+                <Link to="/login" className="font-bold text-blue-700 hover:underline">
+                  Supplier Sign In
+                </Link>{' '}
+                ·{' '}
+                <Link to="/registration-status" className="font-bold text-blue-700 hover:underline">
+                  Track Status
+                </Link>
+              </div>
+            </div>
+          </div>
+
+          {/* Locked Account Purpose Strip */}
+          <div className="mt-5 grid sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+            <div>
+              <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Account Purpose</label>
+              <select
+                disabled
+                value="wholesaler"
+                className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-slate-100 text-xs font-extrabold text-slate-800 cursor-not-allowed"
+              >
+                <option value="wholesaler">Wholesaler / Wholesale Supplier (B2B)</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-2 text-xs text-slate-600">
+              <ShieldCheck className="w-5 h-5 text-blue-600 shrink-0" />
+              <span>
+                This dedicated portal provisions verified <strong>Wholesaler (B2B Supplier)</strong> accounts only.
+                Applications appear directly in Admin Verification for KYC &amp; FSSAI review.
+              </span>
+            </div>
+          </div>
+
+          {/* 5-Step Progress Bar */}
+          <div className="mt-6 grid grid-cols-5 gap-2">
+            {STEP_LABELS.map((s) => {
+              const Icon = s.icon;
+              const active = step === s.id;
+              const done = step > s.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    if (s.id < step) {
+                      setErr('');
+                      setStep(s.id as 1 | 2 | 3 | 4 | 5);
+                    }
+                  }}
+                  className={`p-2.5 rounded-2xl border text-left transition ${
+                    active
+                      ? 'bg-gradient-to-r from-blue-600 to-blue-700 text-white border-blue-700 shadow-sm'
+                      : done
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-white text-slate-500 border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-black uppercase">Step {s.id}</span>
+                    {done ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Icon className="w-3.5 h-3.5" />}
+                  </div>
+                  <div className="text-xs font-bold mt-1 truncate">{s.title}</div>
+                </button>
+              );
+            })}
+          </div>
+        </Card>
+
+        {/* Form Body */}
+        <Card className="backdrop-blur-2xl bg-white/95 border border-white rounded-3xl p-6 sm:p-8 shadow-lg">
+          <form onSubmit={handleSubmit} className="space-y-6">
+            {err && (
+              <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700">
+                {err}
+              </div>
+            )}
+
+            {/* STEP 1: BUSINESS DETAILS */}
+            {step === 1 && (
+              <div className="space-y-4">
+                <h2 className="text-lg font-extrabold text-slate-900">Step 1: Business &amp; Company Details</h2>
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Business / Company Name *</label>
+                    <input
+                      required
+                      value={biz.companyName}
+                      onChange={(e) => setBiz({ ...biz, companyName: e.target.value })}
+                      placeholder="e.g. Bansal Agro & Grain Mills Pvt Ltd"
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Business Type *</label>
+                    <select
+                      value={biz.businessType}
+                      onChange={(e) =>
+                        setBiz({ ...biz, businessType: e.target.value as (typeof WHOLESALER_BUSINESS_TYPES)[number] })
+                      }
+                      className="w-full h-11 px-3 rounded-xl border border-slate-300 text-sm bg-white"
+                    >
+                      {WHOLESALER_BUSINESS_TYPES.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Business Registration Type *</label>
+                    <select
+                      value={biz.registrationType}
+                      onChange={(e) =>
+                        setBiz({
+                          ...biz,
+                          registrationType: e.target.value as (typeof WHOLESALER_REGISTRATION_TYPES)[number],
+                        })
+                      }
+                      className="w-full h-11 px-3 rounded-xl border border-slate-300 text-sm bg-white"
+                    >
+                      {WHOLESALER_REGISTRATION_TYPES.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Business PAN Number {isCompanyType ? '*' : '(Where Applicable)'}
+                    </label>
+                    <input
+                      maxLength={10}
+                      value={biz.panNumber}
+                      onChange={(e) => setBiz({ ...biz, panNumber: e.target.value.toUpperCase() })}
+                      placeholder="ABCDE1234F"
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm uppercase font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      GSTIN <span className="text-slate-400 font-normal">(Optional)</span>
+                    </label>
+                    <input
+                      maxLength={15}
+                      value={biz.gstin}
+                      onChange={(e) => setBiz({ ...biz, gstin: e.target.value.toUpperCase() })}
+                      placeholder="Optional — leave blank if unregistered"
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm uppercase font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Business Email Address *</label>
+                    <input
+                      required
+                      type="email"
+                      value={biz.email}
+                      onChange={(e) => setBiz({ ...biz, email: e.target.value })}
+                      placeholder="orders@company.in"
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Business Mobile Number *</label>
+                    <input
+                      required
+                      maxLength={10}
+                      value={biz.mobile}
+                      onChange={(e) => setBiz({ ...biz, mobile: e.target.value.replace(/\D/g, '') })}
+                      placeholder="10-digit Indian mobile"
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Portal Password *</label>
+                    <input
+                      required
+                      type="password"
+                      minLength={6}
+                      value={biz.password}
+                      onChange={(e) => setBiz({ ...biz, password: e.target.value })}
+                      placeholder="Min 6 characters"
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Confirm Password *</label>
+                    <input
+                      required
+                      type="password"
+                      minLength={6}
+                      value={biz.confirmPassword}
+                      onChange={(e) => setBiz({ ...biz, confirmPassword: e.target.value })}
+                      placeholder="Re-enter password"
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* STEP 2: ADDRESS DETAILS */}
+            {step === 2 && (
+              <div className="space-y-4">
+                <h2 className="text-lg font-extrabold text-slate-900">Step 2: Business &amp; Warehouse Address</h2>
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Complete Business Address *</label>
+                    <textarea
+                      required
+                      rows={2}
+                      value={addr.address}
+                      onChange={(e) => setAddr({ ...addr, address: e.target.value })}
+                      placeholder="Plot No., Mandi / Industrial Area, Road, Landmark"
+                      className="w-full p-3 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Business Address Pincode *</label>
+                    <input
+                      required
+                      maxLength={6}
+                      value={addr.pincode}
+                      onChange={(e) => {
+                        const nextPin = e.target.value.replace(/\D/g, '');
+                        setAddr((prev) => {
+                          let nextService = prev.serviceablePincodes;
+                          if (/^\d{6}$/.test(nextPin) && !nextService.includes(nextPin)) {
+                            nextService = [nextPin, ...nextService];
+                          }
+                          return { ...prev, pincode: nextPin, serviceablePincodes: nextService };
+                        });
+                      }}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">District *</label>
+                    <input
+                      required
+                      value={addr.district}
+                      onChange={(e) => setAddr({ ...addr, district: e.target.value })}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">City *</label>
+                    <input
+                      required
+                      value={addr.city}
+                      onChange={(e) => setAddr({ ...addr, city: e.target.value })}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">State *</label>
+                    <input
+                      required
+                      value={addr.state}
+                      onChange={(e) => setAddr({ ...addr, state: e.target.value })}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Country *</label>
+                    <input
+                      required
+                      value={addr.country}
+                      onChange={(e) => setAddr({ ...addr, country: e.target.value })}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div className="sm:col-span-2 pt-2">
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={addr.sameWarehouse}
+                        onChange={(e) => setAddr({ ...addr, sameWarehouse: e.target.checked })}
+                      />
+                      Dispatch Warehouse / Godown is at the same business address above
+                    </label>
+                  </div>
+                  {!addr.sameWarehouse && (
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Warehouse / Godown Address *</label>
+                      <textarea
+                        rows={2}
+                        value={addr.warehouseAddress}
+                        onChange={(e) => setAddr({ ...addr, warehouseAddress: e.target.value })}
+                        placeholder="Godown No., Logistics Park, Highway, City"
+                        className="w-full p-3 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                  )}
+                  <div className="sm:col-span-2 pt-2">
+                    <ServiceablePincodeInput
+                      businessPincode={addr.pincode}
+                      pincodes={addr.serviceablePincodes}
+                      onChange={(nextPins) => setAddr((prev) => ({ ...prev, serviceablePincodes: nextPins }))}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* STEP 3: OWNER DETAILS */}
+            {step === 3 && (
+              <div className="space-y-4">
+                <h2 className="text-lg font-extrabold text-slate-900">Step 3: Owner / Authorized Representative</h2>
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-blue-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={owner.sameContact}
+                    onChange={(e) =>
+                      setOwner({
+                        ...owner,
+                        sameContact: e.target.checked,
+                        ownerMobile: e.target.checked ? biz.mobile : owner.ownerMobile,
+                        ownerEmail: e.target.checked ? biz.email : owner.ownerEmail,
+                      })
+                    }
+                  />
+                  Use Business Mobile &amp; Email as Owner Contact Information
+                </label>
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Owner / Rep Full Name *</label>
+                    <input
+                      required
+                      value={owner.ownerName}
+                      onChange={(e) => setOwner({ ...owner, ownerName: e.target.value })}
+                      placeholder="Full legal name"
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Relationship / Designation *</label>
+                    <select
+                      value={owner.ownerDesignation}
+                      onChange={(e) => setOwner({ ...owner, ownerDesignation: e.target.value })}
+                      className="w-full h-11 px-3 rounded-xl border border-slate-300 text-sm bg-white"
+                    >
+                      <option value="Owner / Proprietor">Owner / Proprietor</option>
+                      <option value="Partner">Managing Partner</option>
+                      <option value="Director">Director</option>
+                      <option value="Authorized Representative">Authorized Representative</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Owner Mobile Number *</label>
+                    <input
+                      required
+                      maxLength={10}
+                      disabled={owner.sameContact}
+                      value={owner.sameContact ? biz.mobile : owner.ownerMobile}
+                      onChange={(e) => setOwner({ ...owner, ownerMobile: e.target.value.replace(/\D/g, '') })}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm font-mono disabled:bg-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Owner Email Address</label>
+                    <input
+                      type="email"
+                      disabled={owner.sameContact}
+                      value={owner.sameContact ? biz.email : owner.ownerEmail}
+                      onChange={(e) => setOwner({ ...owner, ownerEmail: e.target.value })}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm disabled:bg-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Owner PAN Number {!biz.panNumber ? '*' : '(Optional)'}
+                    </label>
+                    <input
+                      maxLength={10}
+                      value={owner.ownerPanNumber}
+                      onChange={(e) => setOwner({ ...owner, ownerPanNumber: e.target.value.toUpperCase() })}
+                      placeholder="ABCDE1234F"
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm uppercase font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Owner Pincode *</label>
+                    <input
+                      required
+                      maxLength={6}
+                      value={owner.ownerPincode}
+                      onChange={(e) => setOwner({ ...owner, ownerPincode: e.target.value.replace(/\D/g, '') })}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm font-mono"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Residential / Contact Address *
+                    </label>
+                    <input
+                      required
+                      value={owner.ownerAddress}
+                      onChange={(e) => setOwner({ ...owner, ownerAddress: e.target.value })}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Owner District *</label>
+                    <input
+                      required
+                      value={owner.ownerDistrict}
+                      onChange={(e) => setOwner({ ...owner, ownerDistrict: e.target.value })}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Owner City &amp; State *</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        required
+                        placeholder="City"
+                        value={owner.ownerCity}
+                        onChange={(e) => setOwner({ ...owner, ownerCity: e.target.value })}
+                        className="h-11 px-3 rounded-xl border border-slate-300 text-sm"
+                      />
+                      <input
+                        required
+                        placeholder="State"
+                        value={owner.ownerState}
+                        onChange={(e) => setOwner({ ...owner, ownerState: e.target.value })}
+                        className="h-11 px-3 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* STEP 4: DOCUMENTS & FSSAI */}
+            {step === 4 && (
+              <div className="space-y-5">
+                <div>
+                  <h2 className="text-lg font-extrabold text-slate-900">
+                    Step 4: Business KYC &amp; Food Certifications
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    All files are stored privately inside RasahanHub&apos;s encrypted document vault with signed admin access.
+                  </p>
+                </div>
+
+                {/* FSSAI License Input Card */}
+                <div className="p-4 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-3">
+                  <div className="text-xs font-extrabold text-blue-900">
+                    FSSAI License / Registration Details{' '}
+                    {isFoodBusiness ? <span className="text-rose-600">(Required for Food Businesses)</span> : '(If Applicable)'}
+                  </div>
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">14-Digit FSSAI Number</label>
+                      <input
+                        maxLength={14}
+                        value={fssai.fssaiNumber}
+                        onChange={(e) => setFssai({ ...fssai, fssaiNumber: e.target.value.replace(/\D/g, '') })}
+                        placeholder="e.g. 11424010001234"
+                        className="w-full h-10 px-3 rounded-xl border border-slate-300 text-sm font-mono bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">FSSAI Validity / Expiry Date</label>
+                      <input
+                        type="date"
+                        value={fssai.fssaiExpiryDate}
+                        onChange={(e) => setFssai({ ...fssai, fssaiExpiryDate: e.target.value })}
+                        className="w-full h-10 px-3 rounded-xl border border-slate-300 text-sm bg-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid md:grid-cols-2 gap-4">
+                  {renderDocUploadCard('panProof', 'Business PAN Card / PAN Proof', 'Clear copy of Company or Proprietor PAN card', true)}
+                  {renderDocUploadCard(
+                    'businessCertificate',
+                    'Business Registration Certificate',
+                    'Shop & Establishment, Partnership Deed, LLP, COI, or Udyam Certificate',
+                    true
+                  )}
+                  {renderDocUploadCard(
+                    'companyPhoto',
+                    'Company / Warehouse Photograph',
+                    'Front signboard or wholesale godown exterior photograph',
+                    true
+                  )}
+                  {renderDocUploadCard(
+                    'gstCertificate',
+                    'GST Registration Certificate',
+                    'Optional — upload only if your business is GST registered',
+                    false
+                  )}
+                  {renderDocUploadCard(
+                    'fssaiCertificate',
+                    'FSSAI Certificate Upload',
+                    'Required for grocery, grain mills, dairy, beverage & packaged food suppliers',
+                    isFoodBusiness
+                  )}
+                  {renderDocUploadCard(
+                    'ownerPhoto',
+                    'Owner / Representative Photograph',
+                    'Passport-size or clear photo of the authorized representative',
+                    false
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* STEP 5: WHOLESALE PROFILE & FINAL REVIEW */}
+            {step === 5 && (
+              <div className="space-y-5">
+                <h2 className="text-lg font-extrabold text-slate-900">Step 5: Wholesale Profile &amp; Final Review</h2>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-2">
+                    Select Wholesale Categories Supplied *
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {WHOLESALE_CATEGORIES.map((cat) => {
+                      const active = profile.wholesaleCategories.includes(cat);
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => toggleCategory(cat)}
+                          className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                            active
+                              ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-sky-50'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Products Supplied (Comma separated)
+                    </label>
+                    <input
+                      value={profile.productsSuppliedText}
+                      onChange={(e) => setProfile({ ...profile, productsSuppliedText: e.target.value })}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Brands Distributed (Comma separated)
+                    </label>
+                    <input
+                      value={profile.brandsDistributedText}
+                      onChange={(e) => setProfile({ ...profile, brandsDistributedText: e.target.value })}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Serviceable Pincodes ({addr.serviceablePincodes.length})
+                    </label>
+                    <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-mono text-slate-700 flex flex-wrap gap-1.5 items-center justify-between">
+                      <span className="truncate">{addr.serviceablePincodes.join(', ')}</span>
+                      <button
+                        type="button"
+                        onClick={() => setStep(2)}
+                        className="text-blue-700 font-sans font-bold hover:underline shrink-0"
+                      >
+                        Edit in Step 2
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Dispatch (Hrs)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={profile.dispatchTimeHours}
+                        onChange={(e) => setProfile({ ...profile, dispatchTimeHours: Number(e.target.value) })}
+                        className="w-full h-11 px-3 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Min Order (₹)</label>
+                      <input
+                        type="number"
+                        min={100}
+                        value={profile.minOrderRupees}
+                        onChange={(e) => setProfile({ ...profile, minOrderRupees: Number(e.target.value) })}
+                        className="w-full h-11 px-3 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Since Year</label>
+                      <input
+                        type="number"
+                        min={1900}
+                        max={new Date().getFullYear()}
+                        value={profile.operatingSince}
+                        onChange={(e) => setProfile({ ...profile, operatingSince: Number(e.target.value) })}
+                        className="w-full h-11 px-3 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={profile.deliveryAvailable}
+                    onChange={(e) => setProfile({ ...profile, deliveryAvailable: e.target.checked })}
+                  />
+                  Direct Wholesale Fleet / Transport Delivery Available across serviceable pincodes
+                </label>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Short Business Description *</label>
+                  <textarea
+                    required
+                    rows={3}
+                    value={profile.description}
+                    onChange={(e) => setProfile({ ...profile, description: e.target.value })}
+                    placeholder="Describe your wholesale supply capacity, quality standards, and fulfillment SLA..."
+                    className="w-full p-3 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+
+                {/* Review Summary */}
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 grid sm:grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <div className="font-extrabold text-slate-800 mb-1">Summary Check</div>
+                    <div>Company: <strong>{biz.companyName}</strong> ({biz.businessType})</div>
+                    <div>Entity: <strong>{biz.registrationType}</strong> · PAN: <span className="font-mono">{biz.panNumber || owner.ownerPanNumber}</span></div>
+                    <div>FSSAI: <span className="font-mono">{fssai.fssaiNumber || 'N/A'}</span> · GSTIN: <span className="font-mono">{biz.gstin || 'Optional'}</span></div>
+                  </div>
+                  <div>
+                    <div className="font-extrabold text-slate-800 mb-1">Owner &amp; Documents</div>
+                    <div>Owner: <strong>{owner.ownerName}</strong> ({owner.sameContact ? biz.mobile : owner.ownerMobile})</div>
+                    <div>City: {addr.city}, {addr.district} - {addr.pincode}</div>
+                    <div>Uploaded Documents: <strong>{Object.values(docs).filter(Boolean).length} verified vault files</strong></div>
+                  </div>
+                </div>
+
+                <div className="space-y-2 text-xs text-slate-700">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={profile.termsAccepted}
+                      onChange={(e) => setProfile({ ...profile, termsAccepted: e.target.checked })}
+                    />
+                    I accept RasahanHub&apos;s Wholesale Supplier Terms &amp; Conditions and Marketplace Governance Rules.
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={profile.privacyAccepted}
+                      onChange={(e) => setProfile({ ...profile, privacyAccepted: e.target.checked })}
+                    />
+                    I authorize RasahanHub Admin Verification Team to verify my business PAN, GSTIN, FSSAI &amp; KYC documents.
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {/* Navigation Footer */}
+            <div className="pt-4 border-t border-slate-200 flex items-center justify-between gap-3">
+              {step > 1 ? (
+                <Button type="button" variant="secondary" onClick={() => setStep((s) => (s - 1) as 1 | 2 | 3 | 4 | 5)}>
+                  <ArrowLeft className="w-4 h-4 mr-1.5" /> Back
+                </Button>
+              ) : (
+                <div />
+              )}
+
+              {step < 5 ? (
+                <Button type="button" onClick={goNext}>
+                  Save &amp; Continue <ArrowRight className="w-4 h-4 ml-1.5" />
+                </Button>
+              ) : (
+                <Button type="submit" loading={submitting} size="lg">
+                  Submit Wholesale Supplier Registration
+                </Button>
+              )}
+            </div>
+          </form>
+        </Card>
+      </div>
+    </div>
+  );
+}

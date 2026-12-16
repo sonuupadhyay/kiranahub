@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { DashboardShell } from '../../layouts/DashboardShell';
 import { api, getApiError } from '../../services/api';
+import { useAppStore } from '../../store/useAppStore';
 import { Button, Card, StatCard, StatusPill, Badge } from '../../components/ui/Primitives';
 import { formatDateIST, formatINR, getProductArt, getProductFallbackSvg, toPaiseInput } from '../../utils/format';
 
@@ -44,7 +45,9 @@ export type BusinessBuyerTab =
 export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab?: BusinessBuyerTab }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const { pincode: storePincode } = useAppStore();
   const [activeTab, setActiveTab] = useState<string>(defaultTab);
+  const [selectedAddressId, setSelectedAddressId] = useState<string>('');
   const [msg, setMsg] = useState('');
   const [errMsg, setErrMsg] = useState('');
 
@@ -82,17 +85,27 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
     queryFn: async () => (await api.get('/business-buyers/profile')).data.data,
     retry: false,
   });
+  const addressesQ = useQuery({
+    queryKey: ['addresses'],
+    queryFn: async () => (await api.get('/addresses')).data.data,
+  });
+  const savedAddresses = addressesQ.data || [];
+  const activeAddressObj = savedAddresses.find((a: { _id: string }) => a._id === selectedAddressId) || savedAddresses[0];
+  const effectiveCheckoutPincode = activeAddressObj?.pincode || profileQ.data?.pincode || storePincode;
+
   const cartQ = useQuery({
-    queryKey: ['b2b-cart'],
-    queryFn: async () => (await api.get('/b2b/cart')).data.data,
+    queryKey: ['b2b-cart', effectiveCheckoutPincode],
+    queryFn: async () => (await api.get('/b2b/cart', { params: { pincode: effectiveCheckoutPincode } })).data.data,
   });
   const productsQ = useQuery({
-    queryKey: ['b2b-dashboard-products', prodSearch],
-    queryFn: async () => (await api.get('/b2b/products', { params: { q: prodSearch || undefined, limit: 24 } })).data.data,
+    queryKey: ['b2b-dashboard-products', storePincode, prodSearch],
+    queryFn: async () =>
+      (await api.get('/b2b/products', { params: { pincode: storePincode, q: prodSearch || undefined, limit: 24 } })).data.data,
   });
   const compareQ = useQuery({
-    queryKey: ['b2b-dashboard-compare', prodSearch],
-    queryFn: async () => (await api.get('/b2b/compare', { params: { q: prodSearch || 'Atta', qty: 25 } })).data.data,
+    queryKey: ['b2b-dashboard-compare', storePincode, prodSearch],
+    queryFn: async () =>
+      (await api.get('/b2b/compare', { params: { pincode: storePincode, q: prodSearch || 'Atta', qty: 25 } })).data.data,
   });
   const ordersQ = useQuery({
     queryKey: ['b2b-my-orders'],
@@ -193,6 +206,7 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
   const handleCheckoutSplit = async () => {
     try {
       const res = await api.post('/b2b/cart/checkout', {
+        addressId: activeAddressObj?._id,
         paymentMode: checkoutMode,
         fulfillmentType: 'wholesaler_delivery',
         notes: checkoutNotes || undefined,
@@ -337,7 +351,7 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                           size="sm"
                           onClick={async () => {
                             try {
-                              await api.post('/b2b/cart/items', { productId: p._id, quantity: q });
+                              await api.post('/b2b/cart/items', { productId: p._id, quantity: q, pincode: storePincode });
                               await qc.invalidateQueries({ queryKey: ['b2b-cart'] });
                               showOk(`Added ${q} × ${p.name} to Bulk Cart`);
                             } catch (e) {
@@ -510,6 +524,25 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
               )}
 
               <Card className="p-5 space-y-4">
+                {savedAddresses.length > 0 && (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span className="font-bold text-slate-700">Delivering to Pincode: </span>
+                      <span className="font-mono font-extrabold text-blue-700">{effectiveCheckoutPincode}</span>
+                    </div>
+                    <select
+                      value={activeAddressObj?._id || ''}
+                      onChange={(e) => setSelectedAddressId(e.target.value)}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white font-semibold"
+                    >
+                      {savedAddresses.map((a: { _id: string; label: string; line1: string; pincode: string }) => (
+                        <option key={a._id} value={a._id}>
+                          {a.label} — {a.line1} ({a.pincode})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div className="flex flex-wrap justify-between items-center gap-3">
                   <div>
                     <div className="text-xs text-slate-500">Grand Payable Across {supplierGroups.length} Order(s)</div>

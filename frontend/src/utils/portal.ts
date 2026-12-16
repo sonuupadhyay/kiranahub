@@ -33,7 +33,7 @@ export const PORTAL_CONFIG: Record<PortalMode, PortalMeta> = {
   shopkeeper: {
     mode: 'shopkeeper',
     label: 'Retail Shopkeeper',
-    port: 5176,
+    port: 5177,
     homePath: '/dashboard/shopkeeper',
     loginPath: '/login',
     requiredRole: 'retail_shopkeeper',
@@ -42,7 +42,7 @@ export const PORTAL_CONFIG: Record<PortalMode, PortalMeta> = {
   wholesaler: {
     mode: 'wholesaler',
     label: 'Wholesaler & Distributor',
-    port: 5177,
+    port: 5176,
     homePath: '/dashboard/wholesaler',
     loginPath: '/login',
     requiredRole: 'wholesaler',
@@ -79,7 +79,10 @@ export function resolveCurrentPortal(): PortalMode {
   ) {
     return 'admin';
   }
-  const envMode = String(import.meta.env.VITE_PORTAL_MODE || '').trim().toLowerCase() as PortalMode;
+  const rawEnvMode = String(import.meta.env.VITE_PORTAL_MODE || '').trim().toLowerCase();
+  const rawViteMode = String(import.meta.env.MODE || '').trim().toLowerCase();
+  const candidate = (rawEnvMode === 'business-buyer' ? 'business' : rawEnvMode) || (rawViteMode === 'business-buyer' ? 'business' : rawViteMode);
+  const envMode = candidate as PortalMode;
   if (VALID_PORTALS.has(envMode)) {
     return envMode;
   }

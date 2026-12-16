@@ -98,43 +98,6 @@ export function AdminPagination({
   );
 }
 
-export function DetailDrawer({
-  open,
-  title,
-  record,
-  onClose,
-}: {
-  open: boolean;
-  title: string;
-  record: Record<string, unknown> | null;
-  onClose: () => void;
-}) {
-  if (!open || !record) return null;
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="fixed inset-0 bg-slate-950/50" onClick={onClose} />
-      <div className="relative z-10 w-full max-w-lg bg-white h-full shadow-2xl flex flex-col">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-          <h3 className="font-extrabold text-sm text-slate-900">{title}</h3>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-3">
-          {Object.entries(record).map(([key, val]) => (
-            <div key={key} className="border-b border-slate-100 pb-2">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{key}</p>
-              <pre className="mt-0.5 text-xs text-slate-800 whitespace-pre-wrap break-all font-sans">
-                {typeof val === 'object' && val !== null ? JSON.stringify(val, null, 2) : String(val ?? '—')}
-              </pre>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export function ConfirmDialog({
   open,
   title,

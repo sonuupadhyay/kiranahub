@@ -91,15 +91,16 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
 
   const wholesalersQ = useQuery({
     queryKey: ['b2b-wholesalers', pincode],
-    queryFn: async () => (await api.get('/b2b/wholesalers')).data.data,
+    queryFn: async () => (await api.get(`/b2b/wholesalers?pincode=${pincode}`)).data.data,
   });
 
   const productsQ = useQuery({
-    queryKey: ['b2b-products-browse', search, selectedCategory, selectedWholesaler, selectedBrand],
+    queryKey: ['b2b-products-browse', pincode, search, selectedCategory, selectedWholesaler, selectedBrand],
     queryFn: async () =>
       (
         await api.get('/b2b/products', {
           params: {
+            pincode,
             q: search || undefined,
             categoryId: selectedCategory || undefined,
             wholesalerId: selectedWholesaler || undefined,
@@ -111,11 +112,11 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
   });
 
   const compareQ = useQuery({
-    queryKey: ['b2b-compare', search, compareQty],
+    queryKey: ['b2b-compare', pincode, search, compareQty],
     queryFn: async () =>
       (
         await api.get('/b2b/compare', {
-          params: { q: search || 'Atta', qty: compareQty },
+          params: { pincode, q: search || 'Atta', qty: compareQty },
         })
       ).data.data,
   });
@@ -182,7 +183,7 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
     const qty = cardQtys[p._id] || p.moq || 1;
     try {
       setAddingId(p._id);
-      await api.post('/b2b/cart/items', { productId: p._id, quantity: qty });
+      await api.post('/b2b/cart/items', { productId: p._id, quantity: qty, pincode });
       await qc.invalidateQueries({ queryKey: ['b2b-cart'] });
       setCartFeedback({
         type: 'ok',

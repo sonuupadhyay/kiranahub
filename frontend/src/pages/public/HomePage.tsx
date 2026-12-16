@@ -47,13 +47,13 @@ export function HomePage() {
   });
 
   const { data: wholesaleData } = useQuery({
-    queryKey: ['home-wholesale-products'],
-    queryFn: async () => (await api.get('/products?mode=b2b&limit=8')).data.data,
+    queryKey: ['home-wholesale-products', pincode],
+    queryFn: async () => (await api.get(`/products?mode=b2b&pincode=${pincode}&limit=8`)).data.data,
   });
 
   const { data: cartData } = useQuery({
-    queryKey: ['cart', 'b2c', Boolean(user)],
-    queryFn: async () => (await api.get('/carts?mode=b2c')).data.data,
+    queryKey: ['cart', 'b2c', Boolean(user), pincode],
+    queryFn: async () => (await api.get(`/carts?mode=b2c&pincode=${pincode}`)).data.data,
     enabled: Boolean(user),
   });
 
@@ -75,7 +75,7 @@ export function HomePage() {
       return;
     }
     try {
-      await api.post('/carts/items', { mode: 'b2c', productId, quantity });
+      await api.post('/carts/items', { mode: 'b2c', productId, quantity, pincode });
       await qc.invalidateQueries({ queryKey: ['cart'] });
     } catch (err) {
       alert(getApiError(err));

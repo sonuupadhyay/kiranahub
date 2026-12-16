@@ -19,7 +19,7 @@ const envSchema = z.object({
   CORS_ORIGINS: z
     .string()
     .default(
-      'http://localhost:5173,http://127.0.0.1:5173,http://localhost:5175,http://127.0.0.1:5175,https://kiranahub-customer.vercel.app'
+      'http://localhost:5173,http://127.0.0.1:5173,http://localhost:5175,http://127.0.0.1:5175,http://localhost:5176,http://127.0.0.1:5176,http://localhost:5177,http://127.0.0.1:5177,http://localhost:5178,http://127.0.0.1:5178,http://localhost:5179,http://127.0.0.1:5179,https://kiranahub-customer.vercel.app'
     ),
   SUPER_ADMIN_MOBILE: z.string().regex(/^[6-9]\d{9}$/).default('8319955741'),
   SUPER_ADMIN_PASSWORD: z.string().min(6).optional(),

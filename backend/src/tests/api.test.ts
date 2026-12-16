@@ -5,9 +5,9 @@ import { createApp } from '../app.js';
 import { connectDB } from '../config/db.js';
 import { seedDatabase } from '../seeds/seed.js';
 import { signHmac } from '../utils/crypto.js';
-import { Inventory, Product } from '../models/Catalog.js';
-import { Shop } from '../models/Business.js';
-import { User } from '../models/User.js';
+import { Category, Inventory, Product } from '../models/Catalog.js';
+import { Shop, Wholesaler } from '../models/Business.js';
+import { Address, User, UserRole } from '../models/User.js';
 
 const app = createApp();
 
@@ -775,4 +775,503 @@ describe('11. Wholesale Slabs, Persistent Multi-Supplier Cart Split, Invoice, Mo
     expect(reorderRes.status).toBe(200);
     expect(reorderRes.body.data.summary.itemCount).toBeGreaterThanOrEqual(1);
   }, 20000);
+
+  it('12. Wholesaler 5-Step Registration, Private KYC, FSSAI Validation, Admin Approval Workflow & Operations', async () => {
+    // 1. Upload private KYC files (panProof, businessCertificate, companyPhoto, fssaiCertificate)
+    const pngBuffer = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+
+    const uploadSlot = async (docType: string) => {
+      const upRes = await request(app)
+        .post('/api/wholesalers/upload-kyc')
+        .field('docType', docType)
+        .attach('file', pngBuffer, `${docType}.png`);
+      expect(upRes.status).toBe(201);
+      expect(upRes.body.data.previewUrl).toContain('/api/wholesalers/documents/file/');
+      return {
+        docType,
+        name: upRes.body.data.name,
+        url: upRes.body.data.url,
+        fileKey: upRes.body.data.fileKey,
+        storageType: upRes.body.data.storageType,
+        mimeType: upRes.body.data.mimeType,
+        sizeBytes: upRes.body.data.sizeBytes,
+        previewUrl: upRes.body.data.previewUrl,
+      };
+    };
+
+    const panProof = await uploadSlot('panProof');
+    const businessCertificate = await uploadSlot('businessCertificate');
+    const companyPhoto = await uploadSlot('companyPhoto');
+    const fssaiCertificate = await uploadSlot('fssaiCertificate');
+
+    // Verify private KYC route denies unsigned unauthenticated access
+    const unsignedRes = await request(app).get(`/api/wholesalers/documents/file/${encodeURIComponent(panProof.fileKey)}`);
+    expect(unsignedRes.status).toBe(403);
+    const signedRes = await request(app).get(panProof.previewUrl);
+    expect(signedRes.status).toBe(200);
+
+    const wsMobile = `9829${Math.floor(100000 + Math.random() * 899999)}`;
+    const wsEmail = `mill-${Date.now()}@rashanhub.in`;
+
+    // 2. Food business without FSSAI number must fail cleanly
+    const badFssaiRes = await request(app)
+      .post('/api/wholesalers/register')
+      .send({
+        companyName: 'Narmada Agro Flour Mills',
+        businessType: 'Flour Mill',
+        registrationType: 'Private Limited Company',
+        panNumber: 'AABCN1234F',
+        email: wsEmail,
+        mobile: wsMobile,
+        password: 'Password@123',
+        address: 'Plot 12, Mandideep Industrial Area',
+        pincode: '462001',
+        district: 'Bhopal',
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+        country: 'India',
+        ownerName: 'Ramesh Agarwal',
+        ownerMobile: wsMobile,
+        ownerAddress: 'E-4 Arera Colony',
+        ownerPincode: '462016',
+        ownerDistrict: 'Bhopal',
+        ownerCity: 'Bhopal',
+        ownerState: 'Madhya Pradesh',
+        documents: [panProof, businessCertificate, companyPhoto],
+        wholesaleCategories: ['Atta & Flour', 'Grocery'],
+        serviceablePincodes: ['462001', '462016'],
+        deliveryAvailable: true,
+        dispatchTimeHours: 12,
+        minOrderPaise: 300000,
+        description: 'Direct chakki flour supplier across Bhopal and MP districts.',
+        termsAccepted: true,
+        privacyAccepted: true,
+      });
+    expect(badFssaiRes.status).toBe(400);
+    expect(badFssaiRes.body.code).toBe('FSSAI_REQUIRED');
+
+    // 3. Submit full valid 5-step Wholesaler registration
+    const regRes = await request(app)
+      .post('/api/wholesalers/register')
+      .send({
+        companyName: 'Narmada Agro Flour Mills',
+        businessType: 'Flour Mill',
+        registrationType: 'Private Limited Company',
+        panNumber: 'AABCN1234F',
+        email: wsEmail,
+        mobile: wsMobile,
+        password: 'Password@123',
+        address: 'Plot 12, Mandideep Industrial Area',
+        pincode: '462001',
+        district: 'Bhopal',
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+        country: 'India',
+        ownerName: 'Ramesh Agarwal',
+        ownerMobile: wsMobile,
+        ownerAddress: 'E-4 Arera Colony',
+        ownerPincode: '462016',
+        ownerDistrict: 'Bhopal',
+        ownerCity: 'Bhopal',
+        ownerState: 'Madhya Pradesh',
+        fssaiNumber: '11424010009988',
+        fssaiExpiryDate: '2028-12-31',
+        documents: [panProof, businessCertificate, companyPhoto, fssaiCertificate],
+        wholesaleCategories: ['Atta & Flour', 'Grocery'],
+        productsSupplied: ['Chakki Atta 25kg', 'Maida 50kg'],
+        brandsDistributed: ['Narmada Gold'],
+        serviceablePincodes: ['462001', '462016'],
+        deliveryAvailable: true,
+        dispatchTimeHours: 12,
+        minOrderPaise: 300000,
+        operatingSince: 2014,
+        description: 'Direct chakki flour supplier across Bhopal and MP districts.',
+        termsAccepted: true,
+        privacyAccepted: true,
+      });
+    expect(regRes.status).toBe(201);
+    expect(regRes.body.data.wholesalerCode).toMatch(/^WS-/);
+    expect(regRes.body.data.approvalStatus).toBe('pending');
+    expect(regRes.body.data.user.roles).toEqual(['wholesaler']);
+
+    const wholesalerId = regRes.body.data.wholesalerId;
+    const resubToken = regRes.body.data.resubmissionToken;
+
+    // Duplicate registration must fail with 409
+    const dupRes = await request(app)
+      .post('/api/wholesalers/register')
+      .send({
+        companyName: 'Narmada Agro Flour Mills Duplicate',
+        businessType: 'Flour Mill',
+        registrationType: 'Private Limited Company',
+        panNumber: 'AABCN1234F',
+        email: `dup-${Date.now()}@rashanhub.in`,
+        mobile: wsMobile,
+        password: 'Password@123',
+        address: 'Plot 12, Mandideep',
+        pincode: '462001',
+        district: 'Bhopal',
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+        ownerName: 'Ramesh Agarwal',
+        ownerMobile: wsMobile,
+        ownerAddress: 'E-4 Arera Colony',
+        ownerPincode: '462016',
+        ownerDistrict: 'Bhopal',
+        ownerCity: 'Bhopal',
+        ownerState: 'Madhya Pradesh',
+        fssaiNumber: '11424010009988',
+        documents: [panProof, businessCertificate, companyPhoto, fssaiCertificate],
+        wholesaleCategories: ['Atta & Flour'],
+        serviceablePincodes: ['462001'],
+        description: 'Direct chakki flour supplier across Bhopal and MP districts.',
+        termsAccepted: true,
+        privacyAccepted: true,
+      });
+    expect(dupRes.status).toBe(409);
+
+    // 4. Pending wholesaler login must be blocked (both Password and OTP)
+    const pendingLogin = await request(app)
+      .post('/api/wholesalers/login')
+      .send({ mobile: wsMobile, password: 'Password@123' });
+    expect(pendingLogin.status).toBe(403);
+    expect(pendingLogin.body.code).toBe('WHOLESALER_ACCOUNT_NOT_APPROVED');
+
+    // 5. Admin inspects /api/admin/wholesalers (must NOT appear under Business Buyers)
+    const adminWsList = await request(app)
+      .get(`/api/admin/wholesalers?search=${encodeURIComponent(wsMobile)}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(adminWsList.status).toBe(200);
+    expect(adminWsList.body.data.items.some((w: { _id: string }) => w._id === wholesalerId)).toBe(true);
+
+    const adminBbCheck = await request(app)
+      .get(`/api/admin/business-buyers?search=${encodeURIComponent(wsMobile)}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(adminBbCheck.status).toBe(200);
+    expect(adminBbCheck.body.data.items.length).toBe(0);
+
+    // Admin marks under review -> requests docs -> wholesaler resubmits -> admin approves
+    const reviewRes = await request(app)
+      .patch(`/api/admin/wholesalers/${wholesalerId}/review`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ notes: 'Verifying FSSAI and MCA entity registration' });
+    expect(reviewRes.status).toBe(200);
+    expect(reviewRes.body.data.approvalStatus).toBe('under_review');
+
+    const reqDocsRes = await request(app)
+      .patch(`/api/admin/wholesalers/${wholesalerId}/request-documents`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ requestedDocuments: ['FSSAI Certificate'], notes: 'Please upload clearer FSSAI scan' });
+    expect(reqDocsRes.status).toBe(200);
+    expect(reqDocsRes.body.data.approvalStatus).toBe('additional_docs_required');
+
+    const newFssai = await uploadSlot('fssaiCertificate');
+    const resubmitRes = await request(app)
+      .put('/api/wholesalers/documents')
+      .set('x-kyc-token', resubToken)
+      .send({ documents: [newFssai], notes: 'Uploaded crisp FSSAI scan' });
+    expect(resubmitRes.status).toBe(200);
+    expect(resubmitRes.body.data.approvalStatus).toBe('pending');
+
+    const approveRes = await request(app)
+      .patch(`/api/admin/wholesalers/${wholesalerId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ notes: 'All KYC and FSSAI credentials verified', panVerified: true });
+    expect(approveRes.status).toBe(200);
+    expect(approveRes.body.data.approvalStatus).toBe('approved');
+    expect(approveRes.body.data.panStatus).toBe('verified');
+
+    // 6. Approved Wholesaler signs in via Password & OTP + uses wholesaler dashboard endpoints
+    const okLogin = await request(app)
+      .post('/api/wholesalers/login')
+      .send({ mobile: wsMobile, password: 'Password@123' });
+    expect(okLogin.status).toBe(200);
+    const newWsToken = okLogin.body.data.accessToken;
+    expect(okLogin.body.data.user.activeRole).toBe('wholesaler');
+
+    const otpSend = await request(app).post('/api/wholesalers/send-otp').send({ mobile: wsMobile });
+    expect(otpSend.status).toBe(200);
+    const devOtp = otpSend.body.data.devOtp;
+    expect(devOtp).toHaveLength(6);
+
+    const otpVerify = await request(app)
+      .post('/api/wholesalers/verify-otp')
+      .send({ mobile: wsMobile, otp: devOtp });
+    expect(otpVerify.status).toBe(200);
+    expect(otpVerify.body.data.user.activeRole).toBe('wholesaler');
+
+    // Dashboard summary, deliveries, settlements, notifications
+    const summaryRes = await request(app)
+      .get('/api/wholesalers/dashboard/summary')
+      .set('Authorization', `Bearer ${newWsToken}`);
+    expect(summaryRes.status).toBe(200);
+    expect(summaryRes.body.data.wholesaler.companyName).toBe('Narmada Agro Flour Mills');
+
+    // Suspend -> blocked -> Reactivate -> allowed
+    const suspRes = await request(app)
+      .patch(`/api/admin/wholesalers/${wholesalerId}/suspend`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Compliance audit check requested' });
+    expect(suspRes.status).toBe(200);
+    expect(suspRes.body.data.approvalStatus).toBe('suspended');
+
+    const blockedAfterSuspend = await request(app)
+      .post('/api/wholesalers/login')
+      .send({ mobile: wsMobile, password: 'Password@123' });
+    expect(blockedAfterSuspend.status).toBe(403);
+
+    const reactivateRes = await request(app)
+      .patch(`/api/admin/wholesalers/${wholesalerId}/reactivate`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ notes: 'Audit cleared' });
+    expect(reactivateRes.status).toBe(200);
+    expect(reactivateRes.body.data.approvalStatus).toBe('approved');
+  }, 25000);
+});
+
+describe('13. Real-Time Pincode-Based Product Visibility & Multi-Service Pincodes', () => {
+  it('enforces multi-pincode visibility across search, autocomplete, detail, dynamic updates, admin overlap & checkout', async () => {
+    const bcrypt = await import('bcryptjs');
+    const hash = await bcrypt.default.hash('Password@123', 10);
+    const cat = await Category.findOne({ isActive: true });
+    expect(cat).toBeTruthy();
+
+    const makeWholesaler = async (label: string, mobile: string, pins: string[], productName: string) => {
+      const u = await User.create({
+        fullName: `${label} Owner`,
+        mobile,
+        email: `${label.toLowerCase().replace(/\s+/g, '-')}-${Date.now()}@test.in`,
+        passwordHash: hash,
+        roles: ['wholesaler'],
+        activeRole: 'wholesaler',
+        status: 'active',
+      });
+      await UserRole.create({ userId: u._id, role: 'wholesaler', approvalStatus: 'approved' });
+      const ws = await Wholesaler.create({
+        wholesalerCode: `WS-${Math.floor(10000 + Math.random() * 89999)}`,
+        ownerId: u._id,
+        companyName: label,
+        slug: `${label.toLowerCase().replace(/\s+/g, '-')}-${Date.now()}`,
+        category: 'Grocery Wholesaler',
+        businessType: 'Grocery Wholesaler',
+        mobile,
+        address: `${label} Mandi Road`,
+        pincode: pins[0],
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+        serviceablePincodes: pins,
+        approvalStatus: 'approved',
+      });
+      const prod = await Product.create({
+        sellerType: 'wholesaler',
+        sellerId: ws._id,
+        categoryId: cat!._id,
+        name: productName,
+        slug: `${productName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now()}`,
+        brand: 'RasahanTrade',
+        sku: `SKU-${Math.floor(100000 + Math.random() * 899999)}`,
+        unit: 'carton',
+        packSize: '25 KG Bag',
+        mrpPaise: 240000,
+        sellingPricePaise: 200000,
+        wholesalePricePaise: 200000,
+        moq: 2,
+        maxOrderQty: 500,
+        isActive: true,
+        moderationStatus: 'approved',
+      });
+      await Inventory.create({
+        sellerType: 'wholesaler',
+        sellerId: ws._id,
+        productId: prod._id,
+        totalStock: 300,
+        reservedStock: 0,
+        availableStock: 300,
+      });
+      const loginRes = await request(app).post('/api/wholesalers/login').send({ mobile, password: 'Password@123' });
+      expect(loginRes.status).toBe(200);
+      return { ws, prod, token: loginRes.body.data.accessToken as string };
+    };
+
+    const wsA = await makeWholesaler('Wholesaler Alpha PIN', '9829880001', ['462001', '462002', '462003'], 'PinTest Rice Alpha');
+    const wsB = await makeWholesaler('Wholesaler Beta PIN', '9829880002', ['110001', '110002', '110003'], 'PinTest DelhiUniqueRice Beta');
+    const wsC = await makeWholesaler('Wholesaler Gamma PIN', '9829880003', ['462001', '462004'], 'PinTest Rice Gamma');
+
+    // Customer saves delivery location = 462001
+    const setLoc462 = await request(app)
+      .post('/api/customer/delivery-location')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ pincode: '462001' });
+    expect(setLoc462.status).toBe(200);
+    expect(setLoc462.body.data.pincode).toBe('462001');
+
+    const getLoc = await request(app)
+      .get('/api/customer/delivery-location')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(getLoc.status).toBe(200);
+    expect(getLoc.body.data.pincode).toBe('462001');
+
+    // Test Case 1: 462001 returns A & C, hides B across products/search/autocomplete
+    const res462 = await request(app).get('/api/products?mode=b2b&pincode=462001&search=PinTest&limit=20');
+    expect(res462.status).toBe(200);
+    const ids462 = res462.body.data.items.map((p: { _id: string }) => p._id);
+    expect(ids462).toContain(String(wsA.prod._id));
+    expect(ids462).toContain(String(wsC.prod._id));
+    expect(ids462).not.toContain(String(wsB.prod._id));
+
+    const auto462 = await request(app).get('/api/products/autocomplete?q=PinTest&mode=b2b&pincode=462001');
+    expect(auto462.status).toBe(200);
+    expect(auto462.body.data.some((p: { _id: string }) => p._id === String(wsB.prod._id))).toBe(false);
+
+    // Test Case 2: Switch customer pincode to 110001 -> only B appears
+    const res110 = await request(app).get('/api/products/search?q=PinTest&mode=b2b&pincode=110001');
+    expect(res110.status).toBe(200);
+    const ids110 = res110.body.data.items.map((p: { _id: string }) => p._id);
+    expect(ids110).toEqual([String(wsB.prod._id)]);
+
+    // Test Case 3: Wholesaler A adds 110001 dynamically -> A immediately becomes visible in 110001
+    const addPinRes = await request(app)
+      .put('/api/wholesaler/serviceable-pincodes')
+      .set('Authorization', `Bearer ${wsA.token}`)
+      .send({ serviceablePincodes: ['462001', '462002', '462003', '110001'] });
+    expect(addPinRes.status).toBe(200);
+    expect(addPinRes.body.data.totalLocations).toBe(4);
+
+    const res110AfterAdd = await request(app).get('/api/products?mode=b2b&pincode=110001&search=PinTest');
+    expect(res110AfterAdd.body.data.items.map((p: { _id: string }) => p._id)).toContain(String(wsA.prod._id));
+
+    // Admin monitor detects overlap on 110001 across A and B
+    const adminPinCov = await request(app)
+      .get('/api/admin/wholesalers/service-pincodes?pincode=110001')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(adminPinCov.status).toBe(200);
+    expect(adminPinCov.body.data.pincodeCoverage[0].overlapping).toBe(true);
+    expect(adminPinCov.body.data.pincodeCoverage[0].wholesalerCount).toBeGreaterThanOrEqual(2);
+
+    // Test Case 4: Wholesaler A removes 462001 -> A disappears from 462001 & detail/add-to-cart blocks A
+    const remPinRes = await request(app)
+      .put('/api/wholesaler/serviceable-pincodes')
+      .set('Authorization', `Bearer ${wsA.token}`)
+      .send({ serviceablePincodes: ['462002', '462003', '110001'] });
+    expect(remPinRes.status).toBe(200);
+    expect(remPinRes.body.data.serviceablePincodes).not.toContain('462001');
+
+    const res462AfterRem = await request(app).get('/api/products?mode=b2b&pincode=462001&search=PinTest');
+    expect(res462AfterRem.body.data.items.map((p: { _id: string }) => p._id)).not.toContain(String(wsA.prod._id));
+
+    const detailUnavailable = await request(app).get(`/api/products/${wsA.prod._id}?pincode=462001`);
+    expect(detailUnavailable.status).toBe(200);
+    expect(detailUnavailable.body.data.deliveryAvailability.isAvailable).toBe(false);
+    expect(detailUnavailable.body.data.deliveryAvailability.message).toContain('unavailable');
+
+    const cartAddBlocked = await request(app)
+      .post('/api/b2b/cart/items')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ productId: String(wsA.prod._id), quantity: 2, pincode: '462001' });
+    expect(cartAddBlocked.status).toBe(400);
+    expect(cartAddBlocked.body.code).toBe('PINCODE_NOT_SERVICEABLE');
+
+    // Test Case 5: Buyer adds B (serves 110001), switches checkout address to 462001 -> Cart flags blocking & checkout rejects
+    await request(app).delete('/api/carts?mode=b2b').set('Authorization', `Bearer ${buyerToken}`);
+    const addBIn110 = await request(app)
+      .post('/api/b2b/cart/items')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ productId: String(wsB.prod._id), quantity: 2, pincode: '110001' });
+    expect(addBIn110.status).toBe(200);
+
+    const cartReval462 = await request(app)
+      .get('/api/b2b/cart?pincode=462001')
+      .set('Authorization', `Bearer ${buyerToken}`);
+    expect(cartReval462.status).toBe(200);
+    expect(cartReval462.body.data.summary.hasBlockingIssues).toBe(true);
+
+    const buyerUser = await User.findOne({ mobile: '9828000001' });
+    const bhopalAddr = await Address.create({
+      userId: buyerUser!._id,
+      label: 'Bhopal Office',
+      recipientName: 'Ankit Store',
+      mobile: '9828000001',
+      line1: 'MP Nagar Zone 2',
+      pincode: '462001',
+      city: 'Bhopal',
+      state: 'Madhya Pradesh',
+      addressType: 'business',
+    });
+
+    const checkoutBlocked = await request(app)
+      .post('/api/b2b/cart/checkout')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ addressId: String(bhopalAddr._id), paymentMode: 'upi' });
+    expect(checkoutBlocked.status).toBe(400);
+    expect(checkoutBlocked.body.code).toBe('PINCODE_NOT_SERVICEABLE');
+
+    // Clean cart after test
+    await request(app).delete('/api/carts?mode=b2b').set('Authorization', `Bearer ${buyerToken}`);
+
+    // Test Case 6: Search outside service area returns empty results gracefully
+    const outsideSearch = await request(app).get('/api/products/search?q=DelhiUniqueRice&mode=b2b&pincode=462001');
+    expect(outsideSearch.status).toBe(200);
+    expect(outsideSearch.body.data.items).toEqual([]);
+    expect(outsideSearch.body.data.pagination.total).toBe(0);
+  }, 25000);
+});
+
+describe('14. Enterprise Full-Page Admin Detail Views (/api/admin/records/:entityType/:id)', () => {
+  it('returns populated entity details, related records, stats, masks secrets & enforces RBAC across modules', async () => {
+    const [custUser, sampleWs, sampleShop, sampleProd] = await Promise.all([
+      User.findOne({ mobile: '9826000001' }).lean(),
+      Wholesaler.findOne().lean(),
+      Shop.findOne().lean(),
+      Product.findOne().lean(),
+    ]);
+    expect(custUser).toBeTruthy();
+    expect(sampleWs).toBeTruthy();
+    expect(sampleShop).toBeTruthy();
+    expect(sampleProd).toBeTruthy();
+
+    // Super admin fetches full customer, wholesaler, shop & product detail views
+    const [custDet, wsDet, shopDet, prodDet] = await Promise.all([
+      request(app).get(`/api/admin/records/customer/${custUser!._id}`).set('Authorization', `Bearer ${adminToken}`),
+      request(app).get(`/api/admin/records/wholesaler/${sampleWs!._id}`).set('Authorization', `Bearer ${adminToken}`),
+      request(app).get(`/api/admin/records/shop/${sampleShop!._id}`).set('Authorization', `Bearer ${adminToken}`),
+      request(app).get(`/api/admin/records/product/${sampleProd!._id}`).set('Authorization', `Bearer ${adminToken}`),
+    ]);
+
+    expect(custDet.status).toBe(200);
+    expect(custDet.body.data.record.passwordHash).toBeUndefined();
+    expect(Array.isArray(custDet.body.data.related.orders)).toBe(true);
+    expect(Array.isArray(custDet.body.data.related.addresses)).toBe(true);
+
+    expect(wsDet.status).toBe(200);
+    expect(wsDet.body.data.record.companyName).toBe(sampleWs!.companyName);
+    expect(Array.isArray(wsDet.body.data.related.products)).toBe(true);
+    expect(typeof wsDet.body.data.stats.totalSalesPaise).toBe('number');
+
+    expect(shopDet.status).toBe(200);
+    expect(shopDet.body.data.record.name).toBe(sampleShop!.name);
+
+    expect(prodDet.status).toBe(200);
+    expect(prodDet.body.data.record.sku).toBe(sampleProd!.sku);
+    expect(prodDet.body.data.related.seller).toBeTruthy();
+
+    // Orders & Payments lists -> pick first of each if present and verify detail endpoint
+    const ordListRes = await request(app).get('/api/admin/orders?orderType=b2c').set('Authorization', `Bearer ${adminToken}`);
+    expect(ordListRes.status).toBe(200);
+    if (ordListRes.body.data.length > 0) {
+      const ordDet = await request(app)
+        .get(`/api/admin/records/order/${ordListRes.body.data[0]._id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(ordDet.status).toBe(200);
+      expect(ordDet.body.data.record.orderNumber).toBe(ordListRes.body.data[0].orderNumber);
+    }
+
+    // Non-admin user must receive 403
+    const custDenied = await request(app)
+      .get(`/api/admin/records/wholesaler/${sampleWs!._id}`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(custDenied.status).toBe(403);
+  }, 15000);
 });

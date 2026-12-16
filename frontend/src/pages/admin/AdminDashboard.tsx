@@ -6,6 +6,8 @@ import { Card } from '../../components/ui/Primitives';
 import { AdminOverview } from './AdminOverview';
 import { AdminEntitiesAndOrders } from './AdminEntitiesAndOrders';
 import { AdminBusinessBuyersModule, AdminB2BCategoriesPanel } from './AdminBusinessBuyersModule';
+import { AdminWholesalersModule } from './AdminWholesalersModule';
+import { AdminRecordDetailPage, ENTITY_BACK_TAB } from './AdminRecordDetailPage';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
 
@@ -50,7 +52,6 @@ function resolveTabFromRoute(pathname: string, requestedTab: string | null, fall
 const ENTITIES_TABS = new Set([
   'customers',
   'shops',
-  'wholesalers',
   'delivery-partners',
   'seller-verification',
   'pincodes',
@@ -80,15 +81,25 @@ export function AdminDashboard() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
+  const recordMatch = location.pathname.match(/^\/admin\/records\/([^/]+)\/([^/]+)/);
+  const matchedDetailType = recordMatch?.[1];
+  const matchedDetailId = recordMatch?.[2];
   const firstPermitted = ADMIN_37_MODULES.find((m) => hasAdminPermission(user, m.permission))?.id || 'overview';
-  const initialTab = resolveTabFromRoute(location.pathname, requestedTab, firstPermitted);
+  const initialTab = matchedDetailType
+    ? requestedTab || ENTITY_BACK_TAB[matchedDetailType]?.tab || 'overview'
+    : resolveTabFromRoute(location.pathname, requestedTab, firstPermitted);
   const [activeTab, setActiveTabState] = useState(initialTab);
   const [toast, setToast] = useState('');
 
   useEffect(() => {
+    if (matchedDetailType) {
+      const parentTab = searchParams.get('from') || ENTITY_BACK_TAB[matchedDetailType]?.tab || 'overview';
+      setActiveTabState((prev) => (prev === parentTab ? prev : parentTab));
+      return;
+    }
     const resolved = resolveTabFromRoute(location.pathname, requestedTab, firstPermitted);
     setActiveTabState((prev) => (prev === resolved ? prev : resolved));
-  }, [location.pathname, requestedTab, firstPermitted]);
+  }, [location.pathname, requestedTab, firstPermitted, matchedDetailType, searchParams]);
 
   const setActiveTab = (tabId: string) => {
     setActiveTabState(tabId);
@@ -116,7 +127,13 @@ export function AdminDashboard() {
         </div>
       )}
 
-      {!isPermitted ? (
+      {matchedDetailType && matchedDetailId ? (
+        <AdminRecordDetailPage
+          entityType={matchedDetailType}
+          recordId={matchedDetailId}
+          onNotify={notify}
+        />
+      ) : !isPermitted ? (
         <Card className="p-8 text-center space-y-2">
           <h2 className="text-base font-extrabold text-rose-700">Restricted Module</h2>
           <p className="text-xs text-slate-600">
@@ -131,6 +148,8 @@ export function AdminDashboard() {
         />
       ) : activeTab === 'business-buyers' ? (
         <AdminBusinessBuyersModule onNotify={notify} />
+      ) : activeTab === 'wholesalers' ? (
+        <AdminWholesalersModule onNotify={notify} />
       ) : activeTab === 'categories' ? (
         <div className="space-y-5">
           <AdminEntitiesAndOrders tab="categories" onNotify={notify} />

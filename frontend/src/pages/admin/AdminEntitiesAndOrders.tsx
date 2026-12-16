@@ -1,9 +1,10 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, getApiError } from '../../services/api';
 import { Badge, Button, Card } from '../../components/ui/Primitives';
 import { formatDateIST, formatINR } from '../../utils/format';
-import { AdminPagination, ConfirmDialog, DetailDrawer, ToolbarBar, downloadRowsAsCsv } from './AdminShared';
+import { AdminPagination, ConfirmDialog, ToolbarBar, downloadRowsAsCsv } from './AdminShared';
 
 export function AdminEntitiesAndOrders({
   tab,
@@ -12,11 +13,11 @@ export function AdminEntitiesAndOrders({
   tab: string;
   onNotify: (msg: string) => void;
 }) {
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [page, setPage] = useState(1);
-  const [drawerItem, setDrawerItem] = useState<Record<string, unknown> | null>(null);
   const [confirmState, setConfirmState] = useState<{
     title: string;
     desc: string;
@@ -62,6 +63,11 @@ export function AdminEntitiesAndOrders({
   const pincodesQ = useQuery({
     queryKey: ['admin-pincodes'],
     queryFn: async () => (await api.get('/admin/pincodes')).data.data,
+    enabled: tab === 'pincodes' || tab === 'service-areas',
+  });
+  const wsPincodesQ = useQuery({
+    queryKey: ['admin-ws-pincodes-tab'],
+    queryFn: async () => (await api.get('/admin/wholesalers/service-pincodes')).data.data,
     enabled: tab === 'pincodes' || tab === 'service-areas',
   });
 
@@ -118,7 +124,6 @@ export function AdminEntitiesAndOrders({
 
   return (
     <div className="space-y-4">
-      <DetailDrawer open={Boolean(drawerItem)} title="Record Inspector" record={drawerItem} onClose={() => setDrawerItem(null)} />
       <ConfirmDialog
         open={Boolean(confirmState)}
         title={confirmState?.title || ''}
@@ -171,8 +176,12 @@ export function AdminEntitiesAndOrders({
                     </td>
                     <td>{formatDateIST(u.createdAt)}</td>
                     <td className="flex gap-2 py-2">
-                      <Button size="sm" variant="outline" onClick={() => setDrawerItem(u)}>
-                        Inspect
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => navigate(`/admin/records/customer/${u._id}?from=customers`)}
+                      >
+                        View Details
                       </Button>
                       <Button
                         size="sm"
@@ -255,8 +264,22 @@ export function AdminEntitiesAndOrders({
                         <Badge tone={verif === 'approved' ? 'green' : verif === 'pending' ? 'amber' : 'red'}>{verif}</Badge>
                       </td>
                       <td className="flex flex-wrap gap-1.5 py-2">
-                        <Button size="sm" variant="outline" onClick={() => setDrawerItem(row)}>
-                          Details
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            const detailType =
+                              entityType === 'businesses'
+                                ? 'business_buyer'
+                                : entityType === 'shops'
+                                ? 'shop'
+                                : entityType === 'wholesalers'
+                                ? 'wholesaler'
+                                : 'delivery';
+                            navigate(`/admin/records/${detailType}/${String(row._id)}?from=${tab}`);
+                          }}
+                        >
+                          View Details
                         </Button>
                         {verif !== 'approved' && (
                           <Button
@@ -340,8 +363,15 @@ export function AdminEntitiesAndOrders({
                         <Badge tone={st === 'approved' ? 'green' : st === 'pending' ? 'amber' : 'red'}>{st}</Badge>
                       </div>
                       <div className="flex gap-1.5">
-                        <Button size="sm" variant="outline" onClick={() => setDrawerItem(item)}>
-                          View
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            const detailType = grp.apiType === 'business' ? 'business_buyer' : grp.apiType;
+                            navigate(`/admin/records/${detailType}/${String(item._id)}?from=seller-verification`);
+                          }}
+                        >
+                          View Details
                         </Button>
                         <Button
                           size="sm"
@@ -481,6 +511,35 @@ export function AdminEntitiesAndOrders({
               </tbody>
             </table>
           </Card>
+
+          <Card className="p-4 lg:col-span-3 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-extrabold text-sm">
+                Wholesaler Delivery Coverage &amp; Overlapping Pincodes ({wsPincodesQ.data?.totalUniquePincodes || 0} Pincodes)
+              </h3>
+            </div>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+              {(wsPincodesQ.data?.wholesalers || []).map(
+                (w: {
+                  _id: string;
+                  companyName: string;
+                  pincode: string;
+                  serviceablePincodes: string[];
+                  totalServiceablePincodes: number;
+                }) => (
+                  <div key={w._id} className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1">
+                    <div className="flex items-center justify-between font-bold text-slate-900">
+                      <span className="truncate">{w.companyName}</span>
+                      <Badge tone="blue">{w.totalServiceablePincodes}</Badge>
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-600">
+                      {(w.serviceablePincodes || []).join(', ')}
+                    </div>
+                  </div>
+                )
+              )}
+            </div>
+          </Card>
         </div>
       )}
 
@@ -551,6 +610,35 @@ export function AdminEntitiesAndOrders({
               </tbody>
             </table>
           </Card>
+
+          <Card className="p-4 lg:col-span-3 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-extrabold text-sm">
+                Wholesaler Delivery Coverage &amp; Overlapping Pincodes ({wsPincodesQ.data?.totalUniquePincodes || 0} Pincodes)
+              </h3>
+            </div>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+              {(wsPincodesQ.data?.wholesalers || []).map(
+                (w: {
+                  _id: string;
+                  companyName: string;
+                  pincode: string;
+                  serviceablePincodes: string[];
+                  totalServiceablePincodes: number;
+                }) => (
+                  <div key={w._id} className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1">
+                    <div className="flex items-center justify-between font-bold text-slate-900">
+                      <span className="truncate">{w.companyName}</span>
+                      <Badge tone="blue">{w.totalServiceablePincodes}</Badge>
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-600">
+                      {(w.serviceablePincodes || []).join(', ')}
+                    </div>
+                  </div>
+                )
+              )}
+            </div>
+          </Card>
         </div>
       )}
 
@@ -587,6 +675,13 @@ export function AdminEntitiesAndOrders({
                     <td>{p.channel?.toUpperCase()} • {formatINR(p.sellingPricePaise || p.wholesalePricePaise)}</td>
                     <td><Badge tone={p.moderationStatus === 'approved' ? 'green' : p.moderationStatus === 'rejected' ? 'red' : 'amber'}>{p.moderationStatus}</Badge></td>
                     <td className="flex gap-1.5 py-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => navigate(`/admin/records/product/${p._id}?from=product-moderation`)}
+                      >
+                        View Details
+                      </Button>
                       <Button
                         size="sm"
                         onClick={async () => {
@@ -662,8 +757,12 @@ export function AdminEntitiesAndOrders({
                       <td><Badge tone="blue">{String(o.paymentMethod)} • {String(o.paymentStatus)}</Badge></td>
                       <td><Badge tone={o.status === 'delivered' ? 'green' : 'amber'}>{String(o.status)}</Badge></td>
                       <td>
-                        <Button size="sm" variant="outline" onClick={() => setDrawerItem(o)}>
-                          Breakdown
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => navigate(`/admin/records/order/${String(o._id)}?from=${tab}`)}
+                        >
+                          View Details
                         </Button>
                       </td>
                     </tr>
@@ -699,7 +798,15 @@ export function AdminEntitiesAndOrders({
                   <td className="font-bold">{formatINR(Number(p.totalPaise || 0))}</td>
                   <td>{String(p.paymentTerms || '—')}</td>
                   <td><Badge tone="blue">{String(p.status)}</Badge></td>
-                  <td><Button size="sm" variant="outline" onClick={() => setDrawerItem(p)}>View</Button></td>
+                  <td>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => navigate(`/admin/records/purchase_order/${String(p._id)}?from=purchase-orders`)}
+                    >
+                      View Details
+                    </Button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -731,7 +838,15 @@ export function AdminEntitiesAndOrders({
                   <td>{formatINR(Number(r.expectedPricePaise || 0))}</td>
                   <td>{(r.buyerId as { fullName?: string })?.fullName || '—'}</td>
                   <td><Badge tone="amber">{String(r.status)}</Badge></td>
-                  <td><Button size="sm" variant="outline" onClick={() => setDrawerItem(r)}>View</Button></td>
+                  <td>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => navigate(`/admin/records/rfq/${String(r._id)}?from=rfqs`)}
+                    >
+                      View Details
+                    </Button>
+                  </td>
                 </tr>
               ))}
             </tbody>

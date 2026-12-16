@@ -1,18 +1,19 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Box, Layers, ShieldAlert } from 'lucide-react';
 import { api, getApiError } from '../../services/api';
 import { Badge, Button, Card, StatCard } from '../../components/ui/Primitives';
 import { formatDateIST, formatINR, toPaiseInput } from '../../utils/format';
-import { ConfirmDialog, DetailDrawer, ToolbarBar, downloadRowsAsCsv } from './AdminShared';
+import { ConfirmDialog, ToolbarBar, downloadRowsAsCsv } from './AdminShared';
 import { Bar3DChart, DonutPie3DChart } from '../../components/charts3d/Chart3D';
 
 export function AdminFinanceCredit({ tab, onNotify }: { tab: string; onNotify: (m: string) => void }) {
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
   const [creditChartMode, setCreditChartMode] = useState<'3d' | '2d'>('3d');
-  const [drawerItem, setDrawerItem] = useState<Record<string, unknown> | null>(null);
   const [confirmState, setConfirmState] = useState<{
     title: string;
     desc: string;
@@ -60,7 +61,6 @@ export function AdminFinanceCredit({ tab, onNotify }: { tab: string; onNotify: (
 
   return (
     <div className="space-y-4">
-      <DetailDrawer open={Boolean(drawerItem)} title="Financial Record Details" record={drawerItem} onClose={() => setDrawerItem(null)} />
       <ConfirmDialog
         open={Boolean(confirmState)}
         title={confirmState?.title || ''}
@@ -106,7 +106,15 @@ export function AdminFinanceCredit({ tab, onNotify }: { tab: string; onNotify: (
                         </Badge>
                       </td>
                       <td>{formatDateIST(String(p.createdAt))}</td>
-                      <td><Button size="sm" variant="outline" onClick={() => setDrawerItem(p)}>Ledger</Button></td>
+                      <td>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => navigate(`/admin/records/payment/${String(p._id)}?from=payments`)}
+                        >
+                          View Details
+                        </Button>
+                      </td>
                     </tr>
                   ))}
               </tbody>
@@ -136,6 +144,13 @@ export function AdminFinanceCredit({ tab, onNotify }: { tab: string; onNotify: (
                   <td>{r.reason}</td>
                   <td><Badge tone={r.status === 'processed' ? 'green' : r.status === 'rejected' ? 'red' : 'amber'}>{r.status}</Badge></td>
                   <td className="flex gap-2 py-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => navigate(`/admin/records/refund/${r._id}?from=refunds`)}
+                    >
+                      View Details
+                    </Button>
                     {r.status !== 'processed' && (
                       <Button
                         size="sm"
@@ -228,7 +243,14 @@ export function AdminFinanceCredit({ tab, onNotify }: { tab: string; onNotify: (
                     <td className="text-amber-700">{formatINR(s.commissionPaise)}</td>
                     <td className="font-extrabold text-emerald-700">{formatINR(s.netPayablePaise)}</td>
                     <td><Badge tone={s.status === 'settled' ? 'green' : 'amber'}>{s.status}</Badge></td>
-                    <td>
+                    <td className="flex gap-1.5 py-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => navigate(`/admin/records/settlement/${s._id}?from=settlements`)}
+                      >
+                        View Details
+                      </Button>
                       {s.status !== 'settled' && (
                         <Button
                           size="sm"
@@ -271,6 +293,7 @@ export function AdminFinanceCredit({ tab, onNotify }: { tab: string; onNotify: (
                 <th>Outstanding</th>
                 <th>Duration</th>
                 <th>Status</th>
+                <th>Details</th>
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -282,6 +305,15 @@ export function AdminFinanceCredit({ tab, onNotify }: { tab: string; onNotify: (
                   <td className="font-bold text-rose-700">{formatINR(Number(a.outstandingPaise || 0))}</td>
                   <td>{String(a.durationDays)} days</td>
                   <td><Badge tone={a.status === 'active' ? 'green' : 'red'}>{String(a.status)}</Badge></td>
+                  <td>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => navigate(`/admin/records/shopkeeper_credit/${String(a._id)}?from=shopkeeper-credit`)}
+                    >
+                      View Details
+                    </Button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -304,6 +336,7 @@ export function AdminFinanceCredit({ tab, onNotify }: { tab: string; onNotify: (
                 <th>Outstanding</th>
                 <th>Duration</th>
                 <th>Status</th>
+                <th>Details</th>
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -315,6 +348,15 @@ export function AdminFinanceCredit({ tab, onNotify }: { tab: string; onNotify: (
                   <td className="font-bold text-rose-700">{formatINR(Number(a.outstandingPaise || 0))}</td>
                   <td>{String(a.durationDays)} days</td>
                   <td><Badge tone={a.status === 'active' ? 'green' : 'amber'}>{String(a.status)}</Badge></td>
+                  <td>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => navigate(`/admin/records/supplier_credit/${String(a._id)}?from=supplier-credit`)}
+                    >
+                      View Details
+                    </Button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -414,7 +456,15 @@ export function AdminFinanceCredit({ tab, onNotify }: { tab: string; onNotify: (
                   <td className="font-bold">{formatINR(Number(app.approvedAmountPaise || 0))}</td>
                   <td><Badge tone="blue">{String(app.status)}</Badge></td>
                   <td><Badge tone={app.isTestData ? 'amber' : 'green'}>{app.isTestData ? 'TEST DATA' : 'LIVE'}</Badge></td>
-                  <td><Button size="sm" variant="outline" onClick={() => setDrawerItem(app)}>KFS / Audit</Button></td>
+                  <td>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => navigate(`/admin/records/lender_app/${String(app._id)}?from=lender-transactions`)}
+                    >
+                      View Details
+                    </Button>
+                  </td>
                 </tr>
               ))}
             </tbody>
