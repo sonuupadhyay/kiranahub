@@ -22,6 +22,7 @@ const envSchema = z.object({
       'http://localhost:5173,http://127.0.0.1:5173,http://localhost:5175,http://127.0.0.1:5175,https://kiranahub-customer.vercel.app'
     ),
   SUPER_ADMIN_MOBILE: z.string().regex(/^[6-9]\d{9}$/).default('8319955741'),
+  SUPER_ADMIN_PASSWORD: z.string().min(6).optional(),
   OTP_MODE: z.enum(['mock', 'live']).default('mock'),
   PAYMENT_MODE: z.enum(['sandbox', 'live']).default('sandbox'),
   PAYMENT_WEBHOOK_SECRET: z.string().min(8).default('kiranasetu_dev_webhook_secret_xyz123'),

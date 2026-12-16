@@ -1,3 +1,4 @@
+import bcrypt from 'bcryptjs';
 import { DEFAULT_STAFF_ROLE_PERMISSIONS } from '../middleware/auth.js';
 import { env } from '../config/env.js';
 import {
@@ -130,19 +131,26 @@ export async function ensureEnterpriseDefaults() {
     ]);
   }
 
-  // Configure authorized primary Super Admin mobile (requires OTP ownership verification / password setup before activation)
+  // Configure authorized primary Super Admin mobile (hashes optional SUPER_ADMIN_PASSWORD from server env when unset)
   const adminMobile = env.SUPER_ADMIN_MOBILE;
-  let primaryAdmin = await User.findOne({ mobile: adminMobile });
+  let primaryAdmin = await User.findOne({ mobile: adminMobile }).select('+passwordHash');
+  const initialAdminHash = env.SUPER_ADMIN_PASSWORD
+    ? await bcrypt.hash(env.SUPER_ADMIN_PASSWORD, 10)
+    : undefined;
   if (!primaryAdmin) {
     primaryAdmin = await User.create({
       fullName: 'RashanHub Super Admin',
       mobile: adminMobile,
+      passwordHash: initialAdminHash,
       roles: ['super_admin', 'customer'],
       activeRole: 'super_admin',
     });
   } else {
     if (!primaryAdmin.roles.includes('super_admin')) {
       primaryAdmin.roles.push('super_admin');
+    }
+    if (!primaryAdmin.passwordHash && initialAdminHash) {
+      primaryAdmin.passwordHash = initialAdminHash;
     }
     primaryAdmin.activeRole = 'super_admin';
     await primaryAdmin.save();
