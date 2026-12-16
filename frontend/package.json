@@ -4,8 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "dev:admin": "vite --port 5175 --mode admin",
+    "dev": "vite --port 5173 --strictPort --mode customer",
+    "dev:customer": "vite --port 5173 --strictPort --mode customer",
+    "dev:admin": "vite --port 5175 --strictPort --mode admin",
+    "dev:shopkeeper": "vite --port 5176 --strictPort --mode shopkeeper",
+    "dev:wholesaler": "vite --port 5177 --strictPort --mode wholesaler",
+    "dev:business": "vite --port 5178 --strictPort --mode business",
+    "dev:delivery": "vite --port 5179 --strictPort --mode delivery",
     "build": "tsc -b && vite build",
     "build:admin": "tsc -b && vite build --mode admin",
     "preview": "vite preview"

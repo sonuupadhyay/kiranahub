@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, getApiError } from '../../services/api';
 import { useAppStore, RoleName } from '../../store/useAppStore';
 import { Button, Card, Badge } from '../../components/ui/Primitives';
+import { CURRENT_PORTAL, PORTAL_CONFIG } from '../../utils/portal';
 
 const ROLE_HOME: Record<RoleName, string> = {
   customer: '/dashboard/customer',
@@ -26,8 +27,9 @@ const DEMO_USERS = [
 export function LoginPage() {
   const navigate = useNavigate();
   const { setAuth } = useAppStore();
+  const portalMeta = PORTAL_CONFIG[CURRENT_PORTAL];
   const [authTab, setAuthTab] = useState<'password' | 'otp'>('password');
-  const [mobile, setMobile] = useState('9826000001');
+  const [mobile, setMobile] = useState(portalMeta.defaultMobile);
   const [password, setPassword] = useState('Password@123');
   const [otpCode, setOtpCode] = useState('');
   const [devOtpHint, setDevOtpHint] = useState('');
@@ -53,7 +55,11 @@ export function LoginPage() {
       const res = await api.post('/auth/login', payload);
       const { user, accessToken, refreshToken } = res.data.data;
       setAuth({ user, accessToken, refreshToken });
-      navigate(ROLE_HOME[user.activeRole as RoleName] || '/dashboard/customer');
+      if (CURRENT_PORTAL !== 'customer') {
+        navigate(portalMeta.homePath);
+      } else {
+        navigate(ROLE_HOME[user.activeRole as RoleName] || '/dashboard/customer');
+      }
     } catch (err) {
       setError(getApiError(err));
     } finally {
@@ -65,8 +71,8 @@ export function LoginPage() {
     <div className="max-w-lg mx-auto px-4 py-12">
       <Card className="p-6 sm:p-8 space-y-5">
         <div>
-          <Badge tone="green">SECURE AUTHENTICATION</Badge>
-          <h1 className="text-2xl font-extrabold text-slate-900 mt-2">Sign in to RashanHub</h1>
+          <Badge tone="green">SECURE AUTHENTICATION • {portalMeta.label.toUpperCase()}</Badge>
+          <h1 className="text-2xl font-extrabold text-slate-900 mt-2">Sign in to {portalMeta.label}</h1>
           <p className="text-xs text-slate-500 mt-1">Access B2C shopping, Digital Khata, B2B Wholesale, POS, or Admin</p>
         </div>
 

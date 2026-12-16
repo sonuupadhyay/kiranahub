@@ -5,6 +5,12 @@
   "scripts": {
     "dev:backend": "npm --prefix backend run dev",
     "dev:frontend": "npm --prefix frontend run dev",
+    "dev:customer": "npm --prefix frontend run dev:customer",
+    "dev:admin": "npm --prefix frontend run dev:admin",
+    "dev:shopkeeper": "npm --prefix frontend run dev:shopkeeper",
+    "dev:wholesaler": "npm --prefix frontend run dev:wholesaler",
+    "dev:business": "npm --prefix frontend run dev:business",
+    "dev:delivery": "npm --prefix frontend run dev:delivery",
     "seed": "npm --prefix backend run seed",
     "test:backend": "npm --prefix backend test",
     "build": "npm --prefix backend run build && npm --prefix frontend run build"

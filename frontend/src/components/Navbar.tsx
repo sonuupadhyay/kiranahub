@@ -17,6 +17,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useAppStore, RoleName } from '../store/useAppStore';
 import { api } from '../services/api';
 import { formatINR } from '../utils/format';
+import { CURRENT_PORTAL, PORTAL_CONFIG } from '../utils/portal';
 
 const ROLE_DASHBOARD_MAP: Record<RoleName, { label: string; path: string }> = {
   customer: { label: 'Customer Dashboard', path: '/dashboard/customer' },
@@ -297,14 +298,21 @@ export function Navbar() {
                       <p className="text-xs text-slate-500">+91 {user.mobile}</p>
                     </div>
                     <Link
-                      to={ROLE_DASHBOARD_MAP[user.activeRole]?.path || '/dashboard/customer'}
+                      to={
+                        CURRENT_PORTAL === 'customer'
+                          ? ROLE_DASHBOARD_MAP[user.activeRole]?.path || '/dashboard/customer'
+                          : PORTAL_CONFIG[CURRENT_PORTAL].homePath
+                      }
                       onClick={() => setShowProfileMenu(false)}
                       className="flex items-center gap-2 px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 rounded-xl mt-1"
                     >
                       <LayoutDashboard className="w-4 h-4" />
-                      Open {ROLE_DASHBOARD_MAP[user.activeRole]?.label}
+                      Open{' '}
+                      {CURRENT_PORTAL === 'customer'
+                        ? ROLE_DASHBOARD_MAP[user.activeRole]?.label
+                        : PORTAL_CONFIG[CURRENT_PORTAL].label}
                     </Link>
-                    {user.roles.length > 1 && (
+                    {CURRENT_PORTAL === 'customer' && user.roles.length > 1 && (
                       <div className="mt-1 pt-1 border-t border-slate-100">
                         <p className="px-3 py-1 text-[10px] font-bold uppercase text-slate-400">Switch Role</p>
                         {user.roles.map((r) => (
@@ -327,7 +335,7 @@ export function Navbar() {
                       onClick={() => {
                         logout();
                         setShowProfileMenu(false);
-                        navigate('/');
+                        navigate(PORTAL_CONFIG[CURRENT_PORTAL].loginPath);
                       }}
                       className="w-full flex items-center gap-2 px-3 py-2 text-sm font-semibold text-rose-600 hover:bg-rose-50 rounded-xl mt-1"
                     >

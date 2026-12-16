@@ -19,31 +19,24 @@ import { WholesalerDashboard } from './pages/wholesaler/WholesalerDashboard';
 import { DeliveryDashboard } from './pages/delivery/DeliveryDashboard';
 import { AdminDashboard } from './pages/admin/AdminDashboard';
 import { AdminLoginPage } from './pages/admin/AdminLoginPage';
-import { useAppStore } from './store/useAppStore';
+import { useAppStore, RoleName } from './store/useAppStore';
 import { useRealtimeEvents } from './hooks/useRealtimeEvents';
-
-const ADMIN_HOSTNAME = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
-const IS_ADMIN_HOST =
-  ADMIN_HOSTNAME === 'kiranahub-admin-seven.vercel.app' ||
-  ADMIN_HOSTNAME.startsWith('kiranahub-admin') ||
-  ADMIN_HOSTNAME === 'rashanhub-admin.onrender.com';
-const IS_ADMIN_PORTAL = import.meta.env.VITE_PORTAL_MODE === 'admin' || IS_ADMIN_HOST;
-
-function isAuthorizedAdminUser(user: ReturnType<typeof useAppStore.getState>['user']): boolean {
-  if (!user) return false;
-  return Boolean(
-    user.roles?.includes('super_admin') ||
-      user.roles?.includes('admin') ||
-      user.activeRole === 'super_admin' ||
-      user.activeRole === 'admin' ||
-      user.adminStaffRole ||
-      (user.adminPermissions && user.adminPermissions.length > 0)
-  );
-}
+import {
+  CURRENT_PORTAL,
+  PORTAL_CONFIG,
+  isAuthorizedAdminUser,
+  isAuthorizedForPortalRole,
+} from './utils/portal';
 
 function AdminPortalRootRedirect() {
   const user = useAppStore((s) => s.user);
   return <Navigate to={isAuthorizedAdminUser(user) ? '/admin' : '/admin/login'} replace />;
+}
+
+function DedicatedPortalRootRedirect() {
+  const user = useAppStore((s) => s.user);
+  const meta = PORTAL_CONFIG[CURRENT_PORTAL];
+  return <Navigate to={user ? meta.homePath : meta.loginPath} replace />;
 }
 
 const queryClient = new QueryClient({
@@ -55,9 +48,33 @@ const queryClient = new QueryClient({
   },
 });
 
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
+function ProtectedRoute({
+  children,
+  requiredRole,
+}: {
+  children: React.ReactNode;
+  requiredRole?: RoleName;
+}) {
   const user = useAppStore((s) => s.user);
-  if (!user) return <Navigate to="/login" replace />;
+  const meta = PORTAL_CONFIG[CURRENT_PORTAL];
+  if (!user) return <Navigate to={meta.loginPath} replace />;
+  if (CURRENT_PORTAL !== 'customer' && requiredRole && !isAuthorizedForPortalRole(user, requiredRole)) {
+    return (
+      <div className="min-h-[70vh] flex items-center justify-center p-6 text-slate-900">
+        <div className="max-w-md w-full bg-white border border-slate-200 shadow-lg rounded-2xl p-6 text-center space-y-3">
+          <h1 className="text-xl font-extrabold text-rose-600">403 — {meta.label} Access Required</h1>
+          <p className="text-xs text-slate-600">
+            Signed-in account ({user.fullName}) does not hold an active <strong>{requiredRole}</strong> role for this portal.
+          </p>
+          <div className="flex justify-center gap-3 pt-2">
+            <Link to="/login" className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
+              Sign in with {meta.label} Account
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
   return <>{children}</>;
 }
 
@@ -100,11 +117,83 @@ function PublicLayout({ children }: { children: React.ReactNode }) {
 }
 
 export function App() {
+  if (CURRENT_PORTAL === 'admin') {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/admin/login" element={<AdminLoginPage />} />
+            <Route
+              path="/admin/*"
+              element={
+                <AdminProtectedRoute>
+                  <AdminDashboard />
+                </AdminProtectedRoute>
+              }
+            />
+            <Route
+              path="/dashboard/admin"
+              element={
+                <AdminProtectedRoute>
+                  <AdminDashboard />
+                </AdminProtectedRoute>
+              }
+            />
+            <Route path="*" element={<AdminPortalRootRedirect />} />
+          </Routes>
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+  }
+
+  if (CURRENT_PORTAL !== 'customer') {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <PublicLayout>
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/register" element={<RegisterPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/page/:slug" element={<CmsPageView />} />
+              <Route path="/faq" element={<FaqPage />} />
+              {CURRENT_PORTAL === 'shopkeeper' && (
+                <Route
+                  path="/dashboard/shopkeeper"
+                  element={<ProtectedRoute requiredRole="retail_shopkeeper"><ShopkeeperDashboard /></ProtectedRoute>}
+                />
+              )}
+              {CURRENT_PORTAL === 'wholesaler' && (
+                <Route
+                  path="/dashboard/wholesaler"
+                  element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard /></ProtectedRoute>}
+                />
+              )}
+              {CURRENT_PORTAL === 'business' && (
+                <Route
+                  path="/dashboard/business"
+                  element={<ProtectedRoute requiredRole="business_buyer"><BusinessBuyerDashboard /></ProtectedRoute>}
+                />
+              )}
+              {CURRENT_PORTAL === 'delivery' && (
+                <Route
+                  path="/dashboard/delivery"
+                  element={<ProtectedRoute requiredRole="delivery_partner"><DeliveryDashboard /></ProtectedRoute>}
+                />
+              )}
+              <Route path="*" element={<DedicatedPortalRootRedirect />} />
+            </Routes>
+          </PublicLayout>
+        </BrowserRouter>
+      </QueryClientProvider>
+    );
+  }
+
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <Routes>
-          {/* Independent Enterprise Admin Portal (no public shopping chrome) */}
+          {/* Independent Enterprise Admin Routes (no public shopping chrome) */}
           <Route path="/admin/login" element={<AdminLoginPage />} />
           <Route
             path="/admin/*"
@@ -123,35 +212,31 @@ export function App() {
             }
           />
 
-          {/* Public + Role Dashboards */}
+          {/* Customer Storefront + Multi-Role Dashboards */}
           <Route
             path="*"
             element={
-              IS_ADMIN_PORTAL ? (
-                <AdminPortalRootRedirect />
-              ) : (
-                <PublicLayout>
-                  <Routes>
-                    <Route path="/" element={<HomePage />} />
-                    <Route path="/marketplace" element={<MarketplacePage />} />
-                    <Route path="/shops/:slug" element={<ShopDetailPage />} />
-                    <Route path="/product/:id" element={<ProductDetailPage />} />
-                    <Route path="/b2b" element={<B2BMarketplacePage />} />
-                    <Route path="/login" element={<LoginPage />} />
-                    <Route path="/register" element={<RegisterPage />} />
-                    <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-                    <Route path="/page/:slug" element={<CmsPageView />} />
-                    <Route path="/faq" element={<FaqPage />} />
-                    <Route path="/checkout" element={<ProtectedRoute><CheckoutPage /></ProtectedRoute>} />
-                    <Route path="/dashboard/customer" element={<ProtectedRoute><CustomerDashboard /></ProtectedRoute>} />
-                    <Route path="/dashboard/shopkeeper" element={<ProtectedRoute><ShopkeeperDashboard /></ProtectedRoute>} />
-                    <Route path="/dashboard/business" element={<ProtectedRoute><BusinessBuyerDashboard /></ProtectedRoute>} />
-                    <Route path="/dashboard/wholesaler" element={<ProtectedRoute><WholesalerDashboard /></ProtectedRoute>} />
-                    <Route path="/dashboard/delivery" element={<ProtectedRoute><DeliveryDashboard /></ProtectedRoute>} />
-                    <Route path="*" element={<Navigate to="/" replace />} />
-                  </Routes>
-                </PublicLayout>
-              )
+              <PublicLayout>
+                <Routes>
+                  <Route path="/" element={<HomePage />} />
+                  <Route path="/marketplace" element={<MarketplacePage />} />
+                  <Route path="/shops/:slug" element={<ShopDetailPage />} />
+                  <Route path="/product/:id" element={<ProductDetailPage />} />
+                  <Route path="/b2b" element={<B2BMarketplacePage />} />
+                  <Route path="/login" element={<LoginPage />} />
+                  <Route path="/register" element={<RegisterPage />} />
+                  <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+                  <Route path="/page/:slug" element={<CmsPageView />} />
+                  <Route path="/faq" element={<FaqPage />} />
+                  <Route path="/checkout" element={<ProtectedRoute><CheckoutPage /></ProtectedRoute>} />
+                  <Route path="/dashboard/customer" element={<ProtectedRoute><CustomerDashboard /></ProtectedRoute>} />
+                  <Route path="/dashboard/shopkeeper" element={<ProtectedRoute><ShopkeeperDashboard /></ProtectedRoute>} />
+                  <Route path="/dashboard/business" element={<ProtectedRoute><BusinessBuyerDashboard /></ProtectedRoute>} />
+                  <Route path="/dashboard/wholesaler" element={<ProtectedRoute><WholesalerDashboard /></ProtectedRoute>} />
+                  <Route path="/dashboard/delivery" element={<ProtectedRoute><DeliveryDashboard /></ProtectedRoute>} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              </PublicLayout>
             }
           />
         </Routes>
