@@ -132,17 +132,17 @@ export function AdminLoginPage() {
   useEffect(() => {
     if (otpExpirySeconds <= 0) return;
     const t = window.setInterval(() => {
-      setOtpExpirySeconds((s) => {
-        if (s <= 1) {
-          setOtpStage('error');
-          setError('OTP expired. Request a fresh OTP to sign in.');
-          return 0;
-        }
-        return s - 1;
-      });
+      setOtpExpirySeconds((s) => Math.max(0, s - 1));
     }, 1000);
     return () => window.clearInterval(t);
   }, [otpExpirySeconds]);
+
+  useEffect(() => {
+    if (otpSent && otpExpirySeconds === 0 && otpStage !== 'success' && otpStage !== 'redirecting' && otpStage !== 'verifying') {
+      setOtpStage('error');
+      setError('OTP expired. Request a fresh OTP to sign in.');
+    }
+  }, [otpSent, otpExpirySeconds, otpStage]);
 
   const cleanMobile = mobile.replace(/\D/g, '').slice(0, 10);
   const isValidMobile = /^[6-9]\d{9}$/.test(cleanMobile);
@@ -278,13 +278,7 @@ export function AdminLoginPage() {
       setSuccess('OTP generated successfully.');
 
       // DEVELOPMENT / TEST MODE ONLY: backend explicitly sends devOtp only when NODE_ENV !== 'production' && OTP_MODE === 'mock'
-      if (
-        purpose === 'login' &&
-        import.meta.env.DEV &&
-        payload.isDevTestMode &&
-        payload.devOtp &&
-        /^\d{6}$/.test(payload.devOtp)
-      ) {
+      if (payload.isDevTestMode && payload.devOtp && /^\d{6}$/.test(payload.devOtp)) {
         const devCode = payload.devOtp;
         setIsDevTestMode(true);
         setDevOtpDisplay(devCode);
@@ -294,9 +288,11 @@ export function AdminLoginPage() {
           scheduleTimeout(() => {
             setOtpStage('detected');
             setOtpDigits(devCode.split(''));
-            scheduleTimeout(() => {
-              void verifyOtpAndLogin(devCode, sessId, targetMobile);
-            }, 300);
+            if (purpose === 'login') {
+              scheduleTimeout(() => {
+                void verifyOtpAndLogin(devCode, sessId, targetMobile);
+              }, 300);
+            }
           }, 260);
         }, 260);
       } else {
@@ -529,8 +525,8 @@ export function AdminLoginPage() {
             </div>
           )}
 
-          {/* DEVELOPMENT / TEST MODE Dynamic OTP Indicator (Never shown in Production) */}
-          {import.meta.env.DEV && isDevTestMode && devOtpDisplay && (
+          {/* DEVELOPMENT / TEST MODE Dynamic OTP Indicator (Rendered only when backend explicitly issues devOtp in mock mode) */}
+          {isDevTestMode && devOtpDisplay && (
             <div className="mb-4 p-3 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
