@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api, getApiError } from '../../services/api';
 import { useAppStore, RoleName } from '../../store/useAppStore';
 import { Button, Card, Badge } from '../../components/ui/Primitives';
@@ -15,22 +15,13 @@ const ROLE_HOME: Record<RoleName, string> = {
   super_admin: '/admin',
 };
 
-const DEMO_USERS = [
-  { label: 'Customer (Aarav)', mobile: '9826000001', role: 'Customer' },
-  { label: 'Shopkeeper (Mahesh)', mobile: '9827000001', role: 'Shopkeeper + POS + Khata' },
-  { label: 'Business Buyer (Ankit)', mobile: '9828000001', role: 'Business Buyer' },
-  { label: 'Wholesaler (Bansal)', mobile: '9829000001', role: 'Wholesaler' },
-  { label: 'Delivery Partner (Ravi)', mobile: '9825000001', role: 'Delivery' },
-  { label: 'Super Admin', mobile: '9999000001', role: 'Super Admin' },
-];
-
 export function LoginPage() {
   const navigate = useNavigate();
   const { setAuth } = useAppStore();
   const portalMeta = PORTAL_CONFIG[CURRENT_PORTAL];
   const [authTab, setAuthTab] = useState<'password' | 'otp'>('password');
-  const [mobile, setMobile] = useState(portalMeta.defaultMobile);
-  const [password, setPassword] = useState('Password@123');
+  const [mobile, setMobile] = useState('');
+  const [password, setPassword] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [devOtpHint, setDevOtpHint] = useState('');
   const [error, setError] = useState('');
@@ -157,37 +148,12 @@ export function LoginPage() {
             Forgot Password?
           </Link>
         </div>
-
-        {/* Local Dev Quick Demo Switcher */}
-        <div className="pt-4 border-t border-slate-100">
-          <p className="text-[11px] font-bold uppercase text-slate-400 mb-2">
-            Local Dev Quick-Fill (Password: Password@123)
-          </p>
-          <div className="grid grid-cols-2 gap-1.5">
-            {DEMO_USERS.map((d) => (
-              <button
-                key={d.mobile}
-                type="button"
-                onClick={() => {
-                  setMobile(d.mobile);
-                  setPassword('Password@123');
-                  setAuthTab('password');
-                }}
-                className="text-left p-2 rounded-xl bg-surface hover:bg-blue-50 border border-slate-200/70 text-[11px]"
-              >
-                <div className="font-bold text-slate-800">{d.label}</div>
-                <div className="text-slate-500">{d.mobile} • {d.role}</div>
-              </button>
-            ))}
-          </div>
-        </div>
       </Card>
     </div>
   );
 }
 
 export function RegisterPage() {
-  const [params] = useSearchParams();
   const navigate = useNavigate();
   const { setAuth } = useAppStore();
 
@@ -198,7 +164,7 @@ export function RegisterPage() {
     password: '',
     addressLine1: '',
     pincode: '462001',
-    requestedRole: params.get('role') || 'customer',
+    requestedRole: 'customer',
   });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -224,7 +190,7 @@ export function RegisterPage() {
       <Card className="p-6 sm:p-8 space-y-5">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900">Create RashanHub Account</h1>
-          <p className="text-xs text-slate-500 mt-1">Register for B2C Grocery, Business Buying, or Seller Onboarding</p>
+          <p className="text-xs text-slate-500 mt-1">Register for B2C Household Grocery Shopping</p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5">
@@ -284,10 +250,6 @@ export function RegisterPage() {
               className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm bg-white"
             >
               <option value="customer">Household Customer (B2C)</option>
-              <option value="business_buyer">Business Buyer (Kirana / Restaurant / Hotel)</option>
-              <option value="retail_shopkeeper">Retail Shopkeeper (Kirana Store Owner)</option>
-              <option value="wholesaler">Wholesaler / Distributor</option>
-              <option value="delivery_partner">Delivery Partner</option>
             </select>
           </div>
           {error && <p className="text-xs font-bold text-rose-600">{error}</p>}
