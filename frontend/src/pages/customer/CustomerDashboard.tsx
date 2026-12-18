@@ -12,7 +12,6 @@ import {
   Heart,
   HelpCircle,
   Home,
-  LayoutGrid,
   ListChecks,
   Lock,
   MapPin,
@@ -214,7 +213,6 @@ export function CustomerDashboard() {
 
   const tabs: NavTab[] = [
     { id: 'overview', label: t('customer:dashboard.tabs.overview'), icon: <Home className="w-4 h-4" /> },
-    { id: 'categories', label: t('customer:home.shopByCategory'), icon: <LayoutGrid className="w-4 h-4" /> },
     { id: 'shops', label: t('customer:home.nearbyStores'), icon: <Store className="w-4 h-4" />, badge: shops.length },
     { id: 'search', label: t('common:actions.search'), icon: <Search className="w-4 h-4" /> },
     { id: 'cart', label: t('common:nav.myCart'), icon: <ShoppingCart className="w-4 h-4" /> },
@@ -234,7 +232,6 @@ export function CustomerDashboard() {
   ];
 
   const handleTabChange = (id: string) => {
-    if (id === 'categories') return navigate('/categories');
     if (id === 'search') return navigate('/marketplace');
     if (id === 'cart') return setCartDrawerOpen(true);
     setActiveTab(id);
