@@ -12,6 +12,39 @@ const MODE_PORTS: Record<string, number> = {
   delivery: 5179,
 };
 
+let lastBackendWarnAt = 0;
+function logBackendOfflineOnce() {
+  const now = Date.now();
+  if (now - lastBackendWarnAt > 15_000) {
+    lastBackendWarnAt = now;
+    console.warn(
+      '[RashanHub Proxy] Backend API (http://127.0.0.1:5000) is offline or restarting. Start it with: npm --prefix C:\\Users\\Sonuu\\Desktop\\b2c\\backend run dev'
+    );
+  }
+}
+
+function attachSafeProxyHandlers(proxy: {
+  on: (event: string, listener: (...args: any[]) => void) => void;
+}) {
+  proxy.on('error', (err: NodeJS.ErrnoException) => {
+    if (err?.code === 'ECONNREFUSED') {
+      logBackendOfflineOnce();
+      return;
+    }
+    if (err?.code === 'ECONNRESET' || err?.code === 'ECONNABORTED' || err?.code === 'EPIPE') {
+      return;
+    }
+  });
+
+  proxy.on('proxyReqWs', (_proxyReq: unknown, _req: unknown, socket: { on: (e: string, fn: (err: NodeJS.ErrnoException) => void) => void }) => {
+    socket.on('error', (err: NodeJS.ErrnoException) => {
+      if (err?.code === 'ECONNABORTED' || err?.code === 'ECONNRESET' || err?.code === 'EPIPE') {
+        return;
+      }
+    });
+  });
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const portalKey = (env.VITE_PORTAL_MODE || mode || 'customer').trim().toLowerCase();
@@ -26,11 +59,13 @@ export default defineConfig(({ mode }) => {
         '/api': {
           target: 'http://127.0.0.1:5000',
           changeOrigin: true,
+          configure: attachSafeProxyHandlers,
         },
         '/ws': {
           target: 'ws://127.0.0.1:5000',
           ws: true,
           changeOrigin: true,
+          configure: attachSafeProxyHandlers,
         },
       },
     },

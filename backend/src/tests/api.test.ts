@@ -1557,3 +1557,217 @@ describe('17. Real-Time Dynamic Endpoints & Admin Customer Isolation', () => {
     expect(nonCust.length).toBe(0);
   });
 });
+
+describe('18. Enterprise Wholesaler ERP End-to-End Workflows & Isolation', () => {
+  it('verifies dashboard, multi-warehouse inventory ledger, slabs/schedules, encrypted bank, retailer CRM, credit ledger, tax invoice, delivery sync, reports & staff RBAC', async () => {
+    const uniq = Date.now().toString(36).toUpperCase().slice(-5);
+
+    // 1. Dashboard intelligence & 8 charts
+    const dashRes = await request(app)
+      .get('/api/wholesalers/erp/dashboard?range=30d')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(dashRes.status).toBe(200);
+    expect(typeof dashRes.body.data.stats.revenue.totalRevenuePaise).toBe('number');
+    expect(Array.isArray(dashRes.body.data.charts.dailySales)).toBe(true);
+    expect(Array.isArray(dashRes.body.data.charts.categorySales)).toBe(true);
+
+    // 2. Multi-Warehouse setup & ERP Product creation
+    const wh1Res = await request(app)
+      .get('/api/wholesalers/erp/warehouses')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(wh1Res.status).toBe(200);
+    expect(wh1Res.body.data.length).toBeGreaterThanOrEqual(1);
+    const primaryWhId = wh1Res.body.data[0]._id;
+
+    const wh2Res = await request(app)
+      .post('/api/wholesalers/erp/warehouses')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ code: `WH2-${uniq}`, name: 'Mandideep Annex Godown', address: 'Plot 18 Mandideep', city: 'Bhopal', pincode: '462046', capacityUnits: 15000 });
+    expect(wh2Res.status).toBe(201);
+    const secondWhId = wh2Res.body.data._id;
+
+    const cat = await Category.findOne({ isActive: true }).lean();
+    const prodRes = await request(app)
+      .post('/api/wholesalers/erp/products')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        categoryId: String(cat!._id),
+        name: `Enterprise Basmati Sack ${uniq}`,
+        brand: 'RoyalGrain',
+        sku: `ERP-${uniq}`,
+        barcode: `890${Date.now().toString().slice(-10)}`,
+        unit: 'bag',
+        packagingType: 'Jute Sack',
+        packSize: '25 KG Bag',
+        cartonQuantity: 1,
+        hsnCode: '1006',
+        gstBps: 500,
+        mrpPaise: 320000,
+        wholesalePricePaise: 260000,
+        bulkPricePaise: 240000,
+        moq: 2,
+        initialStock: 100,
+        warehouseId: primaryWhId,
+        slabs: [
+          { minQty: 2, maxQty: 10, pricePaise: 260000 },
+          { minQty: 11, pricePaise: 240000 },
+        ],
+      });
+    expect(prodRes.status).toBe(201);
+    const prodId = prodRes.body.data._id;
+
+    // 3. Scheduled promo price & backend pricing check
+    const schedRes = await request(app)
+      .post(`/api/wholesalers/erp/products/${prodId}/schedules`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        title: 'Launch Bulk Promo',
+        scheduleType: 'promotional',
+        pricePaise: 235000,
+        minQty: 5,
+        startsAt: new Date(Date.now() - 3600000).toISOString(),
+        endsAt: new Date(Date.now() + 86400000).toISOString(),
+      });
+    expect(schedRes.status).toBe(201);
+
+    const pricePreview = await request(app).get(`/api/b2b/pricing?productId=${prodId}&quantity=6`);
+    expect(pricePreview.status).toBe(200);
+    expect(pricePreview.body.data.unitPricePaise).toBe(235000);
+
+    // 4. Stock movement & Inter-warehouse transfer audit ledger
+    const movRes = await request(app)
+      .post(`/api/wholesalers/erp/inventory/${prodId}/movement`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ type: 'stock_in', qty: 50, warehouseId: primaryWhId, notes: 'Fresh mill arrival' });
+    expect(movRes.status).toBe(200);
+    expect(movRes.body.data.inventory.availableStock).toBe(150);
+
+    const trfRes = await request(app)
+      .post('/api/wholesalers/erp/warehouses/transfer')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ productId: prodId, fromWarehouseId: primaryWhId, toWarehouseId: secondWhId, qty: 25 });
+    expect(trfRes.status).toBe(200);
+
+    const ledgerMovs = await request(app)
+      .get(`/api/wholesalers/erp/inventory/movements?productId=${prodId}`)
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(ledgerMovs.status).toBe(200);
+    expect(ledgerMovs.body.data.length).toBeGreaterThanOrEqual(3);
+
+    // 5. Encrypted Bank Details (never echoes encrypted cipher)
+    const bankRes = await request(app)
+      .put('/api/wholesalers/bank-details')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ holderName: 'Bansal Agro Mills', bankName: 'HDFC Bank', accountNumber: '50200012349876', ifscCode: 'HDFC0001234', branchName: 'MP Nagar Bhopal' });
+    expect(bankRes.status).toBe(200);
+    expect(bankRes.body.data.accountNumberMasked).toContain('9876');
+    expect(JSON.stringify(bankRes.body.data)).not.toContain('50200012349876');
+
+    // 6. Retailer Access Request -> Wholesaler CRM Approve -> Credit Limit -> Price List
+    const wsDoc = await Wholesaler.findOne({ mobile: '9829000001' }).lean();
+    const reqAccess = await request(app)
+      .post('/api/b2b/retailers/request-access')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ wholesalerId: String(wsDoc!._id), notes: 'Monthly kirana supply request' });
+    expect(reqAccess.status).toBe(201);
+    const relId = reqAccess.body.data._id;
+
+    const crmList = await request(app)
+      .get('/api/wholesalers/erp/retailers?status=all')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(crmList.status).toBe(200);
+    expect(crmList.body.data.some((r: { _id: string }) => r._id === relId)).toBe(true);
+
+    const approveRel = await request(app)
+      .patch(`/api/wholesalers/erp/retailers/${relId}/status`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ status: 'approved' });
+    expect(approveRel.status).toBe(200);
+
+    const assignCred = await request(app)
+      .post(`/api/wholesalers/erp/retailers/${relId}/credit`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ creditLimitPaise: 5000000, durationDays: 30, status: 'active' });
+    expect(assignCred.status).toBe(200);
+    const creditAcctId = assignCred.body.data._id;
+
+    // 7. Order Lifecycle -> Tax Invoice -> Send -> Assign Delivery Partner -> Credit Repay
+    const orderRes = await request(app)
+      .post('/api/b2b/orders/checkout')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({
+        wholesalerId: String(wsDoc!._id),
+        items: [{ productId: prodId, quantity: 3 }],
+        paymentMode: 'supplier_credit',
+        fulfillmentType: 'wholesaler_delivery',
+        deliveryAddress: { recipientName: 'Ankit Store', mobile: '9828000001', line1: 'MP Nagar Zone 2', pincode: '462001', city: 'Bhopal', state: 'Madhya Pradesh' },
+        idempotencyKey: `ERP-ORD-${uniq}-${Date.now()}`,
+      });
+    expect(orderRes.status).toBe(201);
+    const b2bOrderId = orderRes.body.data.order._id;
+
+    const invRes = await request(app)
+      .post('/api/wholesalers/erp/invoices')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ orderId: b2bOrderId, documentType: 'tax_invoice' });
+    expect(invRes.status).toBe(201);
+    expect(invRes.body.data.cgstPaise + invRes.body.data.sgstPaise + invRes.body.data.igstPaise).toBeGreaterThan(0);
+
+    const dpRes = await request(app)
+      .get('/api/wholesalers/erp/delivery-partners')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(dpRes.status).toBe(200);
+    const dpId = dpRes.body.data[0]?._id;
+
+    const assignDelRes = await request(app)
+      .post(`/api/wholesalers/erp/orders/${b2bOrderId}/assign-delivery`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ deliveryPartnerId: dpId, transportName: 'Bansal Tempo', trackingCode: `TRK-${uniq}`, dispatchNow: true });
+    expect(assignDelRes.status).toBe(200);
+
+    if (dpId) {
+      const delJobs = await request(app)
+        .get('/api/delivery/my-jobs')
+        .set('Authorization', `Bearer ${deliveryToken}`);
+      expect(delJobs.status).toBe(200);
+    }
+
+    const repayRes = await request(app)
+      .post(`/api/wholesalers/erp/credit/${creditAcctId}/repayment`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ amountPaise: 50000, paymentMethod: 'upi', notes: 'Partial settlement' });
+    expect(repayRes.status).toBe(201);
+
+    // 8. Reports CSV & Finance Summary
+    const finSummary = await request(app)
+      .get('/api/wholesalers/erp/finance/summary')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(finSummary.status).toBe(200);
+    expect(finSummary.body.data.metrics.gmvPaise).toBeGreaterThan(0);
+
+    const gstReport = await request(app)
+      .get('/api/wholesalers/erp/reports?reportType=gst')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(gstReport.status).toBe(200);
+
+    // 9. Staff RBAC: staff with only 'view' permission blocked from credit settings (403)
+    const staffMobile = `97${Date.now().toString().slice(-8)}`;
+    const addStaff = await request(app)
+      .post('/api/wholesalers/erp/staff')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ fullName: 'Viewer Staff', mobile: staffMobile, password: 'Password@123', roleName: 'Viewer', permissions: ['view'] });
+    expect(addStaff.status).toBe(201);
+
+    const staffLogin = await request(app)
+      .post('/api/wholesalers/login')
+      .send({ mobile: staffMobile, password: 'Password@123' });
+    expect(staffLogin.status).toBe(200);
+    const staffToken = staffLogin.body.data.accessToken;
+
+    const staffDenied = await request(app)
+      .patch('/api/wholesalers/erp/credit/settings')
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({ defaultTenureDays: 45 });
+    expect(staffDenied.status).toBe(403);
+  }, 30000);
+});

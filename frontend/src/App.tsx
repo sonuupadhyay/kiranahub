@@ -161,6 +161,121 @@ function AppPortalRouter() {
   }
 
   if (CURRENT_PORTAL !== 'customer') {
+    if (CURRENT_PORTAL === 'wholesaler') {
+      return (
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter>
+            <Routes>
+              <Route
+                path="/dashboard"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="overview" /></ProtectedRoute>}
+              />
+              <Route
+                path="/dashboard/wholesaler"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="overview" /></ProtectedRoute>}
+              />
+              <Route
+                path="/onboarding"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="onboarding" /></ProtectedRoute>}
+              />
+              <Route
+                path="/business-profile"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="profile" /></ProtectedRoute>}
+              />
+              <Route
+                path="/products"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="products" /></ProtectedRoute>}
+              />
+              <Route
+                path="/inventory"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory" /></ProtectedRoute>}
+              />
+              <Route
+                path="/retailers"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="retailers" /></ProtectedRoute>}
+              />
+              <Route
+                path="/orders"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="orders" /></ProtectedRoute>}
+              />
+              <Route
+                path="/rfqs"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="rfqs" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit" /></ProtectedRoute>}
+              />
+              <Route
+                path="/invoices"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices" /></ProtectedRoute>}
+              />
+              <Route
+                path="/logistics"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="logistics" /></ProtectedRoute>}
+              />
+              <Route
+                path="/finance"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance" /></ProtectedRoute>}
+              />
+              <Route
+                path="/payments"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance" /></ProtectedRoute>}
+              />
+              <Route
+                path="/promotions"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promotions" /></ProtectedRoute>}
+              />
+              <Route
+                path="/reports"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports" /></ProtectedRoute>}
+              />
+              <Route
+                path="/staff"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="staff" /></ProtectedRoute>}
+              />
+              <Route
+                path="/warehouses"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="warehouses" /></ProtectedRoute>}
+              />
+              <Route
+                path="/notifications"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="notifications" /></ProtectedRoute>}
+              />
+              <Route
+                path="/support"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="support" /></ProtectedRoute>}
+              />
+              <Route
+                path="/settings"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="settings" /></ProtectedRoute>}
+              />
+              <Route
+                path="/service-areas"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="profile" /></ProtectedRoute>}
+              />
+              <Route
+                path="*"
+                element={
+                  <PublicLayout>
+                    <Routes>
+                      <Route path="/login" element={<LoginPage />} />
+                      <Route path="/register" element={<RegisterPage />} />
+                      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+                      <Route path="/registration-status" element={<WholesalerStatusPage />} />
+                      <Route path="/page/:slug" element={<CmsPageView />} />
+                      <Route path="/faq" element={<FaqPage />} />
+                      <Route path="*" element={<DedicatedPortalRootRedirect />} />
+                    </Routes>
+                  </PublicLayout>
+                }
+              />
+            </Routes>
+          </BrowserRouter>
+        </QueryClientProvider>
+      );
+    }
+
     return (
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
@@ -176,43 +291,6 @@ function AppPortalRouter() {
                   path="/dashboard/shopkeeper"
                   element={<ProtectedRoute requiredRole="retail_shopkeeper"><ShopkeeperDashboard /></ProtectedRoute>}
                 />
-              )}
-              {CURRENT_PORTAL === 'wholesaler' && (
-                <>
-                  <Route path="/registration-status" element={<WholesalerStatusPage />} />
-                  <Route
-                    path="/dashboard"
-                    element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard /></ProtectedRoute>}
-                  />
-                  <Route
-                    path="/dashboard/wholesaler"
-                    element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard /></ProtectedRoute>}
-                  />
-                  <Route
-                    path="/products"
-                    element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="products" /></ProtectedRoute>}
-                  />
-                  <Route
-                    path="/orders"
-                    element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="orders" /></ProtectedRoute>}
-                  />
-                  <Route
-                    path="/inventory"
-                    element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory" /></ProtectedRoute>}
-                  />
-                  <Route
-                    path="/payments"
-                    element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="payments" /></ProtectedRoute>}
-                  />
-                  <Route
-                    path="/business-profile"
-                    element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="profile" /></ProtectedRoute>}
-                  />
-                  <Route
-                    path="/service-areas"
-                    element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="service_areas" /></ProtectedRoute>}
-                  />
-                </>
               )}
               {CURRENT_PORTAL === 'business' && (
                 <>

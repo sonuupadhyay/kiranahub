@@ -1,0 +1,492 @@
+import React, { useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
+import {
+  BarChart3,
+  Bell,
+  BookOpen,
+  Boxes,
+  Building2,
+  ChevronDown,
+  ClipboardCheck,
+  FileCheck2,
+  FileText,
+  HelpCircle,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Package,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ReceiptIndianRupee,
+  RefreshCcw,
+  Search,
+  Settings,
+  ShieldCheck,
+  Tag,
+  Truck,
+  UserCircle2,
+  Users,
+  Wallet,
+  Warehouse,
+  Wifi,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { useAppStore } from '../store/useAppStore';
+import { api } from '../services/api';
+import { useRealtimeEvents } from '../hooks/useRealtimeEvents';
+import { formatDateIST } from '../utils/format';
+import { LanguageSwitcher } from '../components/LanguageSwitcher';
+import { useLanguage } from '../hooks/useLanguage';
+
+export interface WholesalerNavItem {
+  id: string;
+  sectionKey: 'core' | 'catalog' | 'trade' | 'finance' | 'growth' | 'ops';
+  icon: React.ReactNode;
+}
+
+export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
+  { id: 'overview', sectionKey: 'core', icon: <LayoutDashboard className="w-4 h-4" /> },
+  { id: 'onboarding', sectionKey: 'core', icon: <ShieldCheck className="w-4 h-4" /> },
+  { id: 'profile', sectionKey: 'core', icon: <Building2 className="w-4 h-4" /> },
+  { id: 'products', sectionKey: 'catalog', icon: <Tag className="w-4 h-4" /> },
+  { id: 'inventory', sectionKey: 'catalog', icon: <Boxes className="w-4 h-4" /> },
+  { id: 'retailers', sectionKey: 'trade', icon: <Users className="w-4 h-4" /> },
+  { id: 'orders', sectionKey: 'trade', icon: <Package className="w-4 h-4" /> },
+  { id: 'rfqs', sectionKey: 'trade', icon: <ClipboardCheck className="w-4 h-4" /> },
+  { id: 'credit', sectionKey: 'finance', icon: <BookOpen className="w-4 h-4" /> },
+  { id: 'invoices', sectionKey: 'finance', icon: <FileText className="w-4 h-4" /> },
+  { id: 'logistics', sectionKey: 'finance', icon: <Truck className="w-4 h-4" /> },
+  { id: 'finance', sectionKey: 'finance', icon: <Wallet className="w-4 h-4" /> },
+  { id: 'promotions', sectionKey: 'growth', icon: <ReceiptIndianRupee className="w-4 h-4" /> },
+  { id: 'reports', sectionKey: 'growth', icon: <BarChart3 className="w-4 h-4" /> },
+  { id: 'staff', sectionKey: 'ops', icon: <FileCheck2 className="w-4 h-4" /> },
+  { id: 'warehouses', sectionKey: 'ops', icon: <Warehouse className="w-4 h-4" /> },
+  { id: 'notifications', sectionKey: 'ops', icon: <Bell className="w-4 h-4" /> },
+  { id: 'support', sectionKey: 'ops', icon: <HelpCircle className="w-4 h-4" /> },
+  { id: 'settings', sectionKey: 'ops', icon: <Settings className="w-4 h-4" /> },
+];
+
+export interface WholesalerGlobalSearchResult {
+  type: 'product' | 'order' | 'retailer';
+  title: string;
+  subtitle: string;
+  tab: string;
+}
+
+export function WholesalerErpLayout({
+  activeTab,
+  onTabChange,
+  wholesalerProfile,
+  badges = {},
+  globalSearchItems = [],
+  children,
+}: {
+  activeTab: string;
+  onTabChange: (id: string) => void;
+  wholesalerProfile?: {
+    companyName?: string;
+    wholesalerCode?: string;
+    city?: string;
+    pincode?: string;
+    approvalStatus?: string;
+  };
+  badges?: Record<string, number | undefined>;
+  globalSearchItems?: WholesalerGlobalSearchResult[];
+  children: React.ReactNode;
+}) {
+  const { user, logout } = useAppStore();
+  const { t, isHindi } = useLanguage();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const { status: wsStatus } = useRealtimeEvents();
+
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [globalQuery, setGlobalQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+
+  const { data: notifications = [] } = useQuery({
+    queryKey: ['ws-notifications'],
+    queryFn: async () => (await api.get('/wholesalers/notifications')).data.data,
+    refetchInterval: 25_000,
+  });
+
+  const unreadCount = notifications.filter((n: { isRead?: boolean }) => !n.isRead).length;
+
+  const groupedSections = useMemo(() => {
+    const groups: Record<string, Array<WholesalerNavItem & { label: string }>> = {};
+    for (const item of WHOLESALER_19_MODULES) {
+      const sLabel = t(`wholesaler:erp.sections.${item.sectionKey}`);
+      if (!groups[sLabel]) groups[sLabel] = [];
+      groups[sLabel].push({
+        ...item,
+        label: t(`wholesaler:erp.modules.${item.id}`),
+      });
+    }
+    return Object.entries(groups);
+  }, [t]);
+
+  const activeModule = useMemo(
+    () => WHOLESALER_19_MODULES.find((m) => m.id === activeTab) || WHOLESALER_19_MODULES[0],
+    [activeTab]
+  );
+
+  const searchMatches = useMemo(() => {
+    const q = globalQuery.trim().toLowerCase();
+    if (!q) return [];
+    return globalSearchItems
+      .filter((item) => item.title.toLowerCase().includes(q) || item.subtitle.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [globalQuery, globalSearchItems]);
+
+  const handleLogout = () => {
+    logout();
+    navigate('/login');
+  };
+
+  return (
+    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs z-40 lg:hidden"
+          onClick={() => setMobileOpen(false)}
+        />
+      )}
+
+      {/* Collapsible Sticky Blue-Fading Enterprise Sidebar */}
+      <aside
+        className={`fixed lg:sticky lg:top-0 lg:h-screen lg:max-h-screen lg:self-start inset-y-0 left-0 z-50 flex flex-col overflow-hidden rh-sidebar-blue-fade text-white border-r border-blue-950/40 shadow-2xl transition-all duration-200 ${
+          sidebarCollapsed ? 'w-20' : 'w-72'
+        } ${mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
+      >
+        <div className="px-4 py-3.5 border-b border-blue-400/20 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => onTabChange('overview')}
+            className="flex items-center gap-2.5 text-left min-w-0"
+          >
+            <img
+              src="/images/rashanhub-logo.png?v=3d"
+              alt="RashanHub"
+              className="h-9 w-auto object-contain shrink-0 drop-shadow-[0_4px_8px_rgba(0,0,0,0.3)]"
+            />
+            {!sidebarCollapsed && (
+              <div className="min-w-0">
+                <div className="font-black text-sm tracking-tight text-white truncate">
+                  {wholesalerProfile?.companyName || 'RasahanHub'}
+                </div>
+                <div className="text-[10px] font-bold uppercase tracking-widest text-amber-300 truncate">
+                  {wholesalerProfile?.wholesalerCode || t('wholesaler:erp.portalLabel')}
+                </div>
+              </div>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((c) => !c)}
+            className="hidden lg:inline-flex p-1.5 rounded-lg bg-white/10 text-blue-100 hover:text-white hover:bg-white/20"
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileOpen(false)}
+            className="lg:hidden p-1.5 rounded-lg text-blue-100 hover:text-white"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 py-3 space-y-4">
+          {groupedSections.map(([sectionTitle, items]) => (
+            <div key={sectionTitle} className="space-y-1">
+              {!sidebarCollapsed && (
+                <div className="px-3 text-[10px] font-black uppercase tracking-wider text-blue-200/80">
+                  {sectionTitle}
+                </div>
+              )}
+              {items.map((item) => {
+                const isActive = item.id === activeTab;
+                const badgeVal = badges[item.id] ?? (item.id === 'notifications' && unreadCount > 0 ? unreadCount : undefined);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      onTabChange(item.id);
+                      setMobileOpen(false);
+                    }}
+                    title={sidebarCollapsed ? item.label : undefined}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-all duration-150 ${
+                      isActive
+                        ? 'bg-gradient-to-r from-white via-amber-50/95 to-yellow-100/90 text-blue-950 font-extrabold shadow-md shadow-blue-950/20'
+                        : 'text-blue-100/90 hover:text-white hover:bg-white/10'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span className={isActive ? 'text-blue-700 shrink-0' : 'text-blue-200 shrink-0'}>
+                        {item.icon}
+                      </span>
+                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    </span>
+                    {!sidebarCollapsed && badgeVal !== undefined && badgeVal > 0 && (
+                      <span
+                        className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${
+                          isActive ? 'bg-blue-600 text-white' : 'bg-amber-400 text-slate-950'
+                        }`}
+                      >
+                        {badgeVal}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+
+        <div className="p-3 border-t border-blue-400/20 space-y-2 bg-blue-950/25">
+          {!sidebarCollapsed && (
+            <div className="px-2.5 py-2 rounded-xl bg-white/10 border border-white/10">
+              <div className="text-[11px] font-extrabold text-white truncate">
+                {user?.fullName || wholesalerProfile?.companyName}
+              </div>
+              <div className="text-[10px] font-bold text-amber-300">
+                {wholesalerProfile?.city || 'Bhopal'} • {wholesalerProfile?.pincode || ''}
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full py-2 px-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 text-rose-100 text-xs font-bold flex items-center justify-center gap-1.5 border border-rose-300/20"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            {!sidebarCollapsed && <span>{t('common:nav.logout')}</span>}
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-blue-100/80 shadow-xs px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="lg:hidden p-2 rounded-xl border border-slate-200 bg-white text-slate-700"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-base lg:text-lg font-black text-slate-900 truncate">
+                  {t(`wholesaler:erp.modules.${activeModule.id}`)}
+                </h1>
+                <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-100">
+                  {t(`wholesaler:erp.sections.${activeModule.sectionKey}`)}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 truncate">
+                {wholesalerProfile?.companyName || 'RasahanHub Supplier'} • {wholesalerProfile?.wholesalerCode || ''}
+              </p>
+            </div>
+          </div>
+
+          {/* Global Product / Order / Retailer Search */}
+          <div className="relative flex-1 min-w-[200px] max-w-md order-3 xl:order-2">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={globalQuery}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setTimeout(() => setSearchFocused(false), 180)}
+              onChange={(e) => setGlobalQuery(e.target.value)}
+              placeholder={t('wholesaler:erp.searchPlaceholder')}
+              className="w-full h-9 pl-9 pr-3 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400"
+            />
+            {searchFocused && searchMatches.length > 0 && (
+              <div className="absolute left-0 right-0 mt-1.5 bg-white rounded-2xl border border-slate-200 shadow-xl z-50 overflow-hidden">
+                {searchMatches.map((m, idx) => (
+                  <button
+                    key={`${m.type}-${idx}`}
+                    type="button"
+                    onMouseDown={() => {
+                      onTabChange(m.tab);
+                      setGlobalQuery('');
+                      setSearchFocused(false);
+                    }}
+                    className="w-full text-left px-3.5 py-2 hover:bg-blue-50/70 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900 truncate">{m.title}</div>
+                      <div className="text-[11px] text-slate-500 truncate">{m.subtitle}</div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-bold uppercase shrink-0">
+                      {m.type}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 order-2 xl:order-3">
+            <LanguageSwitcher variant="compact" />
+
+            <span
+              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                wsStatus === 'connected'
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-slate-100 text-slate-500 border-slate-200'
+              }`}
+            >
+              {wsStatus === 'connected' ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
+              {wsStatus === 'connected' ? (isHindi ? 'लाइव' : 'Live') : (isHindi ? 'पोलिंग' : 'Sync')}
+            </span>
+
+            <button
+              type="button"
+              onClick={() => onTabChange('support')}
+              className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-blue-50 text-slate-700 text-xs font-semibold"
+              title={t('wholesaler:erp.common.helpSupport')}
+            >
+              <HelpCircle className="w-3.5 h-3.5 text-blue-600" />
+              <span className="hidden md:inline">{t('wholesaler:erp.common.helpSupport')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => qc.invalidateQueries()}
+              className="p-2 rounded-xl bg-slate-100 hover:bg-blue-50 text-slate-600"
+              title={t('wholesaler:erp.common.refresh')}
+            >
+              <RefreshCcw className="w-3.5 h-3.5" />
+            </button>
+
+            {/* Notifications Bell */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setNotifOpen((o) => !o);
+                  setProfileOpen(false);
+                }}
+                className="relative p-2 rounded-xl bg-slate-100 hover:bg-blue-50 text-slate-700"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3 space-y-2 z-50">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                    <span className="text-xs font-black text-slate-900">
+                      {t('wholesaler:erp.modules.notifications')} ({unreadCount})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotifOpen(false);
+                        onTabChange('notifications');
+                      }}
+                      className="text-[11px] font-bold text-blue-600"
+                    >
+                      {t('common:actions.viewAll')}
+                    </button>
+                  </div>
+                  <div className="max-h-60 overflow-y-auto space-y-1.5">
+                    {notifications.length === 0 ? (
+                      <p className="text-xs text-slate-500 py-3 text-center">
+                        {isHindi ? 'कोई सूचना नहीं' : 'No notifications'}
+                      </p>
+                    ) : (
+                      notifications.slice(0, 5).map((n: { _id: string; title: string; message: string; createdAt: string; isRead: boolean }) => (
+                        <div key={n._id} className={`p-2 rounded-xl text-[11px] ${n.isRead ? 'bg-slate-50' : 'bg-blue-50 border border-blue-100'}`}>
+                          <div className="font-bold text-slate-900">{n.title}</div>
+                          <div className="text-slate-600 truncate">{n.message}</div>
+                          <div className="text-[10px] text-slate-400 mt-0.5">{formatDateIST(n.createdAt)}</div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Profile Dropdown */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileOpen((o) => !o);
+                  setNotifOpen(false);
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-blue-50 text-xs font-bold text-slate-800"
+              >
+                <UserCircle2 className="w-4 h-4 text-blue-700" />
+                <span className="hidden md:inline max-w-[110px] truncate">{user?.fullName || 'Account'}</span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+              </button>
+              {profileOpen && (
+                <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl border border-slate-200 shadow-2xl p-2 space-y-1 z-50 text-xs">
+                  <div className="px-3 py-2 border-b border-slate-100">
+                    <div className="font-extrabold text-slate-900 truncate">{user?.fullName}</div>
+                    <div className="text-[11px] text-slate-500">+91 {user?.mobile}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onTabChange('profile');
+                      setProfileOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-blue-50 font-semibold"
+                  >
+                    {t('wholesaler:erp.modules.profile')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onTabChange('onboarding');
+                      setProfileOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-blue-50 font-semibold"
+                  >
+                    {t('wholesaler:erp.modules.onboarding')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onTabChange('settings');
+                      setProfileOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-blue-50 font-semibold"
+                  >
+                    {t('wholesaler:erp.modules.settings')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-rose-50 text-rose-600 font-bold"
+                  >
+                    {t('common:nav.logout')}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 lg:p-6 space-y-5">{children}</main>
+      </div>
+    </div>
+  );
+}

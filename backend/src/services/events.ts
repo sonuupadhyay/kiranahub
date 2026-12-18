@@ -43,7 +43,14 @@ export const internalEventBus = new EventEmitter();
 export function attachWebSocketServer(server: http.Server) {
   const wss = new WebSocketServer({ server, path: '/ws' });
 
+  wss.on('error', (err) => {
+    logger.warn({ err }, 'WebSocket server transient socket error');
+  });
+
   wss.on('connection', async (ws, req) => {
+    ws.on('error', () => {
+      // Prevent uncaught socket errors when clients abort during HMR or navigation
+    });
     try {
       const url = new URL(req.url || '/ws', `http://${req.headers.host || 'localhost'}`);
       const token = url.searchParams.get('token') || '';
@@ -60,7 +67,7 @@ export function attachWebSocketServer(server: http.Server) {
 
       const client: AuthedSocket = { ws, userId: String(user._id), roles: user.roles };
       clients.add(client);
-      ws.send(JSON.stringify({ type: 'CONNECTED', userId: client.userId, timestamp: new Date().toISOString() }));
+      ws.send(JSON.stringify({ eventType: 'CONNECTED', type: 'CONNECTED', userId: client.userId, timestamp: new Date().toISOString() }));
 
       ws.on('close', () => {
         clients.delete(client);

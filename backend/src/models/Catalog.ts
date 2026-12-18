@@ -29,12 +29,13 @@ const categorySchema = new Schema<ICategory>(
 
 export const Category = mongoose.model<ICategory>('Category', categorySchema);
 
-export type ProductUnit = 'piece' | 'kg' | 'g' | 'l' | 'ml' | 'pack' | 'box' | 'carton';
+export type ProductUnit = 'piece' | 'kg' | 'g' | 'l' | 'ml' | 'pack' | 'box' | 'carton' | 'bag';
 
 export interface IProduct extends Document {
   sellerType: 'shop' | 'wholesaler';
   sellerId: Types.ObjectId;
   categoryId: Types.ObjectId;
+  subcategory?: string;
   name: string;
   nameI18n?: { en?: string; hi?: string };
   slug: string;
@@ -55,6 +56,10 @@ export interface IProduct extends Document {
   sellingPricePaise: number;
   wholesalePricePaise?: number;
   bulkPricePaise?: number;
+  promotionalPricePaise?: number;
+  promotionalStartsAt?: Date;
+  promotionalEndsAt?: Date;
+  status?: 'draft' | 'pending' | 'active' | 'rejected' | 'inactive' | 'out_of_stock';
   gstBps: number; // e.g., 500 = 5%
   moq: number;
   maxOrderQty: number;
@@ -74,6 +79,7 @@ const productSchema = new Schema<IProduct>(
     sellerType: { type: String, enum: ['shop', 'wholesaler'], required: true, index: true },
     sellerId: { type: Schema.Types.ObjectId, required: true, index: true },
     categoryId: { type: Schema.Types.ObjectId, ref: 'Category', required: true, index: true },
+    subcategory: { type: String, trim: true },
     name: { type: String, required: true, trim: true },
     nameI18n: { en: String, hi: String },
     slug: { type: String, required: true, index: true },
@@ -85,7 +91,7 @@ const productSchema = new Schema<IProduct>(
     images: { type: [String], default: [] },
     unit: {
       type: String,
-      enum: ['piece', 'kg', 'g', 'l', 'ml', 'pack', 'box', 'carton'],
+      enum: ['piece', 'kg', 'g', 'l', 'ml', 'pack', 'box', 'carton', 'bag'],
       default: 'pack',
     },
     packSize: { type: String, required: true, default: '1 Unit' },
@@ -98,6 +104,14 @@ const productSchema = new Schema<IProduct>(
     sellingPricePaise: { type: Number, required: true, min: 0 },
     wholesalePricePaise: { type: Number, min: 0 },
     bulkPricePaise: { type: Number, min: 0 },
+    promotionalPricePaise: { type: Number, min: 0 },
+    promotionalStartsAt: Date,
+    promotionalEndsAt: Date,
+    status: {
+      type: String,
+      enum: ['draft', 'pending', 'active', 'rejected', 'inactive', 'out_of_stock'],
+      default: 'active',
+    },
     gstBps: { type: Number, default: 500, min: 0 },
     moq: { type: Number, default: 1, min: 1 },
     maxOrderQty: { type: Number, default: 500, min: 1 },
@@ -125,6 +139,7 @@ export interface IQuantityPriceSlab extends Document {
   minQty: number;
   maxQty?: number;
   pricePaise: number;
+  isActive?: boolean;
 }
 
 const quantityPriceSlabSchema = new Schema<IQuantityPriceSlab>(
@@ -134,6 +149,7 @@ const quantityPriceSlabSchema = new Schema<IQuantityPriceSlab>(
     minQty: { type: Number, required: true, min: 1 },
     maxQty: { type: Number },
     pricePaise: { type: Number, required: true, min: 1 },
+    isActive: { type: Boolean, default: true },
   },
   { timestamps: true }
 );
@@ -174,9 +190,15 @@ export interface IInventory extends Document {
   availableStock: number;
   damagedStock: number;
   lowStockThreshold: number;
+  warehouseStocks?: {
+    warehouseId: Types.ObjectId;
+    warehouseName: string;
+    qty: number;
+  }[];
   batches: {
     batchNo: string;
     qty: number;
+    warehouseId?: Types.ObjectId;
     expiryDate?: Date;
     purchasePricePaise?: number;
     receivedAt: Date;
@@ -193,10 +215,18 @@ const inventorySchema = new Schema<IInventory>(
     availableStock: { type: Number, required: true, default: 0, min: 0 },
     damagedStock: { type: Number, required: true, default: 0, min: 0 },
     lowStockThreshold: { type: Number, default: 10, min: 0 },
+    warehouseStocks: [
+      {
+        warehouseId: { type: Schema.Types.ObjectId, ref: 'WholesalerWarehouse' },
+        warehouseName: String,
+        qty: { type: Number, default: 0, min: 0 },
+      },
+    ],
     batches: [
       {
         batchNo: { type: String, required: true },
         qty: { type: Number, required: true, min: 0 },
+        warehouseId: { type: Schema.Types.ObjectId, ref: 'WholesalerWarehouse' },
         expiryDate: Date,
         purchasePricePaise: Number,
         receivedAt: { type: Date, default: Date.now },
@@ -213,12 +243,19 @@ export interface IStockMovement extends Document {
   inventoryId: Types.ObjectId;
   sellerId: Types.ObjectId;
   productId: Types.ObjectId;
-  type: 'stock_in' | 'stock_out' | 'reserve' | 'release' | 'sale' | 'return' | 'damaged' | 'adjustment';
+  warehouseId?: Types.ObjectId;
+  warehouseName?: string;
+  type: 'stock_in' | 'stock_out' | 'reserve' | 'release' | 'sale' | 'return' | 'damaged' | 'adjustment' | 'transfer';
   deltaQty: number;
+  previousStock?: number;
+  updatedStock?: number;
+  batchNo?: string;
+  expiryDate?: Date;
   referenceType?: string;
   referenceId?: string;
   notes?: string;
   createdBy: Types.ObjectId;
+  staffMemberName?: string;
 }
 
 const stockMovementSchema = new Schema<IStockMovement>(
@@ -226,18 +263,97 @@ const stockMovementSchema = new Schema<IStockMovement>(
     inventoryId: { type: Schema.Types.ObjectId, ref: 'Inventory', required: true, index: true },
     sellerId: { type: Schema.Types.ObjectId, required: true, index: true },
     productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
+    warehouseId: { type: Schema.Types.ObjectId, ref: 'WholesalerWarehouse' },
+    warehouseName: String,
     type: {
       type: String,
-      enum: ['stock_in', 'stock_out', 'reserve', 'release', 'sale', 'return', 'damaged', 'adjustment'],
+      enum: ['stock_in', 'stock_out', 'reserve', 'release', 'sale', 'return', 'damaged', 'adjustment', 'transfer'],
       required: true,
     },
     deltaQty: { type: Number, required: true },
+    previousStock: Number,
+    updatedStock: Number,
+    batchNo: String,
+    expiryDate: Date,
     referenceType: String,
     referenceId: String,
     notes: String,
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    staffMemberName: String,
   },
   { timestamps: true }
 );
 
 export const StockMovement = mongoose.model<IStockMovement>('StockMovement', stockMovementSchema);
+
+export interface IWholesalePriceHistory extends Document {
+  wholesalerId: Types.ObjectId;
+  productId: Types.ObjectId;
+  priceType: 'wholesale' | 'bulk' | 'slab' | 'contract' | 'promotional' | 'scheduled';
+  previousPricePaise: number;
+  newPricePaise: number;
+  reason?: string;
+  changedBy: Types.ObjectId;
+  changedByName?: string;
+}
+
+const wholesalePriceHistorySchema = new Schema<IWholesalePriceHistory>(
+  {
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true, index: true },
+    priceType: {
+      type: String,
+      enum: ['wholesale', 'bulk', 'slab', 'contract', 'promotional', 'scheduled'],
+      default: 'wholesale',
+    },
+    previousPricePaise: { type: Number, required: true },
+    newPricePaise: { type: Number, required: true },
+    reason: String,
+    changedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    changedByName: String,
+  },
+  { timestamps: true }
+);
+
+export const WholesalePriceHistory = mongoose.model<IWholesalePriceHistory>(
+  'WholesalePriceHistory',
+  wholesalePriceHistorySchema
+);
+
+export interface IWholesalePriceSchedule extends Document {
+  wholesalerId: Types.ObjectId;
+  productId: Types.ObjectId;
+  title: string;
+  scheduleType: 'promotional' | 'scheduled' | 'bulk_discount';
+  pricePaise: number;
+  minQty: number;
+  startsAt: Date;
+  endsAt: Date;
+  isActive: boolean;
+  createdBy: Types.ObjectId;
+}
+
+const wholesalePriceScheduleSchema = new Schema<IWholesalePriceSchedule>(
+  {
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true, index: true },
+    title: { type: String, required: true, trim: true },
+    scheduleType: {
+      type: String,
+      enum: ['promotional', 'scheduled', 'bulk_discount'],
+      default: 'promotional',
+    },
+    pricePaise: { type: Number, required: true, min: 1 },
+    minQty: { type: Number, default: 1, min: 1 },
+    startsAt: { type: Date, required: true },
+    endsAt: { type: Date, required: true },
+    isActive: { type: Boolean, default: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+  },
+  { timestamps: true }
+);
+
+export const WholesalePriceSchedule = mongoose.model<IWholesalePriceSchedule>(
+  'WholesalePriceSchedule',
+  wholesalePriceScheduleSchema
+);

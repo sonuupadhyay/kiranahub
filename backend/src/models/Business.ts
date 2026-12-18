@@ -330,11 +330,36 @@ export interface IWholesaler extends Document {
   country?: string;
   serviceablePincodes: string[];
   deliveryAvailable: boolean;
+  deliveryRadiusKm?: number;
+  deliveryDays?: string[];
+  warehouseLocations?: string[];
   minOrderPaise: number;
   deliveryChargePaise: number;
   freeDeliveryAbovePaise: number;
   dispatchTimeHours: number;
   supplierCreditEnabled: boolean;
+  requireRetailerApproval?: boolean;
+  bankDetails?: {
+    holderName?: string;
+    bankName?: string;
+    accountNumberMasked?: string;
+    accountNumberEncrypted?: string;
+    ifscCode?: string;
+    branchName?: string;
+    verified?: boolean;
+    updatedAt?: Date;
+  };
+  invoiceConfig?: {
+    seriesPrefix?: string;
+    nextSeq?: number;
+    defaultTerms?: string;
+  };
+  creditSettings?: {
+    defaultTenureDays?: number;
+    maxOutstandingPaise?: number;
+    requireApproval?: boolean;
+    terms?: string;
+  };
   ratingAvg: number;
   ratingCount: number;
   approvalStatus: ApprovalStatus;
@@ -386,11 +411,36 @@ const wholesalerSchema = new Schema<IWholesaler>(
     country: { type: String, default: 'India' },
     serviceablePincodes: { type: [String], default: [], index: true },
     deliveryAvailable: { type: Boolean, default: true },
+    deliveryRadiusKm: { type: Number, default: 25 },
+    deliveryDays: { type: [String], default: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] },
+    warehouseLocations: { type: [String], default: [] },
     minOrderPaise: { type: Number, default: 250000 },
     deliveryChargePaise: { type: Number, default: 15000 },
     freeDeliveryAbovePaise: { type: Number, default: 1500000 },
     dispatchTimeHours: { type: Number, default: 24 },
     supplierCreditEnabled: { type: Boolean, default: true },
+    requireRetailerApproval: { type: Boolean, default: false },
+    bankDetails: {
+      holderName: String,
+      bankName: String,
+      accountNumberMasked: String,
+      accountNumberEncrypted: { type: String, select: false },
+      ifscCode: String,
+      branchName: String,
+      verified: { type: Boolean, default: false },
+      updatedAt: Date,
+    },
+    invoiceConfig: {
+      seriesPrefix: { type: String, default: 'RH-INV' },
+      nextSeq: { type: Number, default: 1001 },
+      defaultTerms: { type: String, default: 'Supply subject to Indore/Bhopal jurisdiction. Pay within agreed credit days.' },
+    },
+    creditSettings: {
+      defaultTenureDays: { type: Number, default: 30 },
+      maxOutstandingPaise: { type: Number, default: 50000000 },
+      requireApproval: { type: Boolean, default: true },
+      terms: { type: String, default: 'Standard B2B net credit settlement terms' },
+    },
     ratingAvg: { type: Number, default: 4.6 },
     ratingCount: { type: Number, default: 0 },
     approvalStatus: {
@@ -462,6 +512,45 @@ wholesalerSchema.index({ companyName: 'text', category: 'text', businessType: 't
 wholesalerSchema.index({ approvalStatus: 1, serviceablePincodes: 1 });
 
 export const Wholesaler = mongoose.model<IWholesaler>('Wholesaler', wholesalerSchema);
+
+export interface IWholesalerWarehouse extends Document {
+  wholesalerId: Types.ObjectId;
+  code: string;
+  name: string;
+  address: string;
+  city: string;
+  state: string;
+  pincode: string;
+  managerName?: string;
+  managerMobile?: string;
+  capacityUnits: number;
+  isPrimary: boolean;
+  isActive: boolean;
+}
+
+const wholesalerWarehouseSchema = new Schema<IWholesalerWarehouse>(
+  {
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    code: { type: String, required: true, uppercase: true, trim: true },
+    name: { type: String, required: true, trim: true },
+    address: { type: String, required: true, trim: true },
+    city: { type: String, default: 'Bhopal', trim: true },
+    state: { type: String, default: 'Madhya Pradesh', trim: true },
+    pincode: { type: String, required: true, trim: true },
+    managerName: String,
+    managerMobile: String,
+    capacityUnits: { type: Number, default: 10000, min: 0 },
+    isPrimary: { type: Boolean, default: false },
+    isActive: { type: Boolean, default: true },
+  },
+  { timestamps: true }
+);
+wholesalerWarehouseSchema.index({ wholesalerId: 1, code: 1 }, { unique: true });
+
+export const WholesalerWarehouse = mongoose.model<IWholesalerWarehouse>(
+  'WholesalerWarehouse',
+  wholesalerWarehouseSchema
+);
 
 export interface IDeliveryPartner extends Document {
   userId: Types.ObjectId;

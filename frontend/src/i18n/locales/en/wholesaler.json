@@ -83,5 +83,49 @@
     "pendingPos": "Pending POs",
     "openRfqs": "Open Buyer RFQs",
     "settledEarnings": "Settled Payouts"
+  },
+  "erp": {
+    "portalLabel": "Wholesale ERP",
+    "searchPlaceholder": "Search SKU, order, or retailer...",
+    "sections": {
+      "core": "Command & Business",
+      "catalog": "Catalog & Stock",
+      "trade": "Retailers & Orders",
+      "finance": "Credit, Tax & Payouts",
+      "growth": "Growth & Intelligence",
+      "ops": "Operations & System"
+    },
+    "modules": {
+      "overview": "Overview",
+      "onboarding": "Business Onboarding",
+      "profile": "Business Profile",
+      "products": "Product Management",
+      "inventory": "Inventory Management",
+      "retailers": "Retailer Management",
+      "orders": "B2B Order Management",
+      "rfqs": "RFQ & Quotations",
+      "credit": "Retailer Credit / Udhaar",
+      "invoices": "Invoice & Tax Management",
+      "logistics": "Delivery & Logistics",
+      "finance": "Finance & Payouts",
+      "promotions": "Offers & Promotions",
+      "reports": "Reports & Analytics",
+      "staff": "Staff Management",
+      "warehouses": "Warehouse Management",
+      "notifications": "Notifications",
+      "support": "Support Tickets",
+      "settings": "Settings"
+    },
+    "common": {
+      "helpSupport": "Help & Support",
+      "exportCsv": "Export CSV",
+      "exportExcel": "Export Excel",
+      "printPdf": "Print / PDF",
+      "refresh": "Refresh",
+      "saveChanges": "Save Changes",
+      "viewDetails": "View Details",
+      "close": "Close",
+      "noRecords": "No matching records found"
+    }
   }
 }

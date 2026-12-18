@@ -31,7 +31,7 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   STOCK_UPDATED: ['admin-', 'shopkeeper-', 'wholesaler-', 'ws-', 'marketplace', 'home-', 'products', 'b2b-', 'cart'],
   SETTLEMENT_COMPLETED: ['admin-', 'shopkeeper-', 'wholesaler-', 'ws-', 'analytics-'],
   COMMISSION_UPDATED: ['admin-', 'commissions', 'analytics-'],
-  NOTIFICATION_DISPATCHED: ['notifications', 'admin-notif'],
+  NOTIFICATION_DISPATCHED: ['notifications', 'admin-notif', 'ws-notifications'],
 };
 
 export function useRealtimeEvents() {
@@ -50,6 +50,7 @@ export function useRealtimeEvents() {
     let closedByUser = false;
     let attempt = 0;
     let retryTimer: number | undefined;
+    let connectTimer: number | undefined;
 
     const connect = () => {
       if (closedByUser) return;
@@ -64,14 +65,20 @@ export function useRealtimeEvents() {
         wsBase = `${proto}//${window.location.host}`;
       }
       const url = `${wsBase}/ws?token=${encodeURIComponent(accessToken)}`;
-      ws = new WebSocket(url);
+      const socket = new WebSocket(url);
+      ws = socket;
 
-      ws.onopen = () => {
+      socket.onopen = () => {
+        if (closedByUser) {
+          socket.close();
+          return;
+        }
         attempt = 0;
         setStatus('connected');
       };
 
-      ws.onmessage = (msg) => {
+      socket.onmessage = (msg) => {
+        if (closedByUser) return;
         try {
           const evt = JSON.parse(msg.data) as RealtimeDomainEvent;
           if (!evt?.eventType || evt.eventType === 'CONNECTED') return;
@@ -88,24 +95,35 @@ export function useRealtimeEvents() {
         }
       };
 
-      ws.onclose = () => {
+      socket.onclose = (evt) => {
         if (closedByUser) return;
+        // Do not loop forever if backend explicitly rejected invalid/expired token or inactive account
+        if (evt.code === 4001 || evt.code === 4003) {
+          setStatus('disconnected');
+          return;
+        }
         setStatus('reconnecting');
-        const delay = Math.min(15000, 1500 * Math.pow(1.6, attempt++));
+        const delay = Math.min(30000, 2000 * Math.pow(1.6, attempt++));
         retryTimer = window.setTimeout(connect, delay);
       };
 
-      ws.onerror = () => {
-        ws?.close();
+      socket.onerror = () => {
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.close();
+        }
       };
     };
 
-    connect();
+    // Short debounce prevents React.StrictMode dev double-mount from opening and aborting a mid-handshake WS socket
+    connectTimer = window.setTimeout(connect, 180);
 
     return () => {
       closedByUser = true;
+      if (connectTimer) window.clearTimeout(connectTimer);
       if (retryTimer) window.clearTimeout(retryTimer);
-      ws?.close();
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.close();
+      }
     };
   }, [accessToken, queryClient]);
 

@@ -83,5 +83,49 @@
     "pendingPos": "लंबित POs",
     "openRfqs": "खुले खरीदार RFQ",
     "settledEarnings": "सेटल भुगतान"
+  },
+  "erp": {
+    "portalLabel": "थोक ERP पोर्टल",
+    "searchPlaceholder": "SKU, ऑर्डर या खुदरा विक्रेता खोजें...",
+    "sections": {
+      "core": "नियंत्रण और व्यवसाय",
+      "catalog": "कैटलॉग और स्टॉक",
+      "trade": "खुदरा विक्रेता और ऑर्डर",
+      "finance": "क्रेडिट, कर और भुगतान",
+      "growth": "विकास और विश्लेषण",
+      "ops": "संचालन और सिस्टम"
+    },
+    "modules": {
+      "overview": "सारांश",
+      "onboarding": "व्यवसाय ऑनबोर्डिंग",
+      "profile": "व्यवसाय प्रोफ़ाइल",
+      "products": "उत्पाद प्रबंधन",
+      "inventory": "इन्वेंटरी प्रबंधन",
+      "retailers": "खुदरा विक्रेता CRM",
+      "orders": "B2B ऑर्डर प्रबंधन",
+      "rfqs": "RFQ और कोटेशन",
+      "credit": "खुदरा क्रेडिट / उधार",
+      "invoices": "चालान और GST कर",
+      "logistics": "डिलीवरी और लॉजिस्टिक्स",
+      "finance": "वित्त और पेआउट",
+      "promotions": "ऑफ़र और प्रमोशन",
+      "reports": "रिपोर्ट और एनालिटिक्स",
+      "staff": "स्टाफ़ प्रबंधन",
+      "warehouses": "गोदाम प्रबंधन",
+      "notifications": "सूचनाएँ",
+      "support": "सहायता टिकट",
+      "settings": "सेटिंग्स"
+    },
+    "common": {
+      "helpSupport": "सहायता और सपोर्ट",
+      "exportCsv": "CSV निर्यात",
+      "exportExcel": "Excel निर्यात",
+      "printPdf": "प्रिंट / PDF",
+      "refresh": "रीफ़्रेश",
+      "saveChanges": "परिवर्तन सहेजें",
+      "viewDetails": "विवरण देखें",
+      "close": "बंद करें",
+      "noRecords": "कोई रिकॉर्ड नहीं मिला"
+    }
   }
 }

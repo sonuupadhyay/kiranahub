@@ -1,0 +1,235 @@
+import mongoose, { Document, Schema, Types } from 'mongoose';
+
+export const WHOLESALER_STAFF_PERMISSIONS = [
+  'view',
+  'create',
+  'edit',
+  'delete',
+  'approve',
+  'export',
+  'manage_inventory',
+  'manage_orders',
+  'manage_finance',
+] as const;
+
+export type WholesalerStaffPermission = (typeof WHOLESALER_STAFF_PERMISSIONS)[number];
+
+export interface IRetailerRelationship extends Document {
+  wholesalerId: Types.ObjectId;
+  buyerId: Types.ObjectId;
+  shopId?: Types.ObjectId;
+  businessProfileId?: Types.ObjectId;
+  businessName: string;
+  ownerName: string;
+  mobile: string;
+  email?: string;
+  address?: string;
+  pincode?: string;
+  gstin?: string;
+  status: 'pending' | 'approved' | 'rejected' | 'active' | 'inactive' | 'blocked';
+  priceListName?: string;
+  notes?: string;
+  approvedBy?: Types.ObjectId;
+  approvedAt?: Date;
+}
+
+const retailerRelationshipSchema = new Schema<IRetailerRelationship>(
+  {
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    shopId: { type: Schema.Types.ObjectId, ref: 'Shop' },
+    businessProfileId: { type: Schema.Types.ObjectId, ref: 'BusinessProfile' },
+    businessName: { type: String, required: true, trim: true },
+    ownerName: { type: String, required: true, trim: true },
+    mobile: { type: String, required: true, trim: true },
+    email: { type: String, trim: true, lowercase: true },
+    address: String,
+    pincode: { type: String, index: true },
+    gstin: { type: String, uppercase: true, trim: true },
+    status: {
+      type: String,
+      enum: ['pending', 'approved', 'rejected', 'active', 'inactive', 'blocked'],
+      default: 'pending',
+      index: true,
+    },
+    priceListName: { type: String, default: 'Standard Wholesale' },
+    notes: String,
+    approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    approvedAt: Date,
+  },
+  { timestamps: true }
+);
+retailerRelationshipSchema.index({ wholesalerId: 1, buyerId: 1 }, { unique: true });
+
+export const RetailerRelationship = mongoose.model<IRetailerRelationship>(
+  'RetailerRelationship',
+  retailerRelationshipSchema
+);
+
+export type WholesaleDocType =
+  | 'tax_invoice'
+  | 'proforma_invoice'
+  | 'delivery_challan'
+  | 'credit_note'
+  | 'debit_note';
+
+export interface IWholesaleInvoice extends Document {
+  invoiceNumber: string;
+  invoiceSeries: string;
+  documentType: WholesaleDocType;
+  wholesalerId: Types.ObjectId;
+  buyerId: Types.ObjectId;
+  orderId?: Types.ObjectId;
+  orderNumber?: string;
+  poNumber?: string;
+  sellerTaxInfo: {
+    companyName: string;
+    gstin?: string;
+    panNumber?: string;
+    address: string;
+    state: string;
+    pincode: string;
+  };
+  buyerTaxInfo: {
+    name: string;
+    gstin?: string;
+    mobile: string;
+    email?: string;
+    address: string;
+    state: string;
+    pincode: string;
+  };
+  items: {
+    productId?: Types.ObjectId;
+    name: string;
+    sku?: string;
+    hsnCode?: string;
+    unit?: string;
+    quantity: number;
+    unitPricePaise: number;
+    taxablePaise: number;
+    gstBps: number;
+    cgstPaise: number;
+    sgstPaise: number;
+    igstPaise: number;
+    lineTotalPaise: number;
+  }[];
+  subtotalPaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
+  taxPaise: number;
+  deliveryPaise: number;
+  totalPaise: number;
+  notes?: string;
+  status: 'draft' | 'issued' | 'sent' | 'cancelled';
+  sentAt?: Date;
+  sentToEmail?: string;
+  createdBy: Types.ObjectId;
+}
+
+const wholesaleInvoiceSchema = new Schema<IWholesaleInvoice>(
+  {
+    invoiceNumber: { type: String, required: true, unique: true, trim: true },
+    invoiceSeries: { type: String, required: true, default: 'RH-INV' },
+    documentType: {
+      type: String,
+      enum: ['tax_invoice', 'proforma_invoice', 'delivery_challan', 'credit_note', 'debit_note'],
+      default: 'tax_invoice',
+      index: true,
+    },
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    orderId: { type: Schema.Types.ObjectId, ref: 'Order', index: true },
+    orderNumber: String,
+    poNumber: String,
+    sellerTaxInfo: {
+      companyName: String,
+      gstin: String,
+      panNumber: String,
+      address: String,
+      state: String,
+      pincode: String,
+    },
+    buyerTaxInfo: {
+      name: String,
+      gstin: String,
+      mobile: String,
+      email: String,
+      address: String,
+      state: String,
+      pincode: String,
+    },
+    items: [
+      {
+        productId: { type: Schema.Types.ObjectId, ref: 'Product' },
+        name: String,
+        sku: String,
+        hsnCode: String,
+        unit: String,
+        quantity: Number,
+        unitPricePaise: Number,
+        taxablePaise: Number,
+        gstBps: Number,
+        cgstPaise: Number,
+        sgstPaise: Number,
+        igstPaise: Number,
+        lineTotalPaise: Number,
+      },
+    ],
+    subtotalPaise: { type: Number, required: true },
+    cgstPaise: { type: Number, default: 0 },
+    sgstPaise: { type: Number, default: 0 },
+    igstPaise: { type: Number, default: 0 },
+    taxPaise: { type: Number, default: 0 },
+    deliveryPaise: { type: Number, default: 0 },
+    totalPaise: { type: Number, required: true },
+    notes: String,
+    status: { type: String, enum: ['draft', 'issued', 'sent', 'cancelled'], default: 'issued', index: true },
+    sentAt: Date,
+    sentToEmail: String,
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+  },
+  { timestamps: true }
+);
+wholesaleInvoiceSchema.index({ wholesalerId: 1, createdAt: -1 });
+
+export const WholesaleInvoice = mongoose.model<IWholesaleInvoice>(
+  'WholesaleInvoice',
+  wholesaleInvoiceSchema
+);
+
+export interface IWholesalerStaffMember extends Document {
+  wholesalerId: Types.ObjectId;
+  userId: Types.ObjectId;
+  fullName: string;
+  mobile: string;
+  email?: string;
+  roleName: string;
+  permissions: string[];
+  isActive: boolean;
+  lastLoginAt?: Date;
+  addedBy: Types.ObjectId;
+}
+
+const wholesalerStaffMemberSchema = new Schema<IWholesalerStaffMember>(
+  {
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    fullName: { type: String, required: true, trim: true },
+    mobile: { type: String, required: true, trim: true },
+    email: { type: String, trim: true, lowercase: true },
+    roleName: { type: String, required: true, default: 'Operations Executive' },
+    permissions: { type: [String], default: ['view'] },
+    isActive: { type: Boolean, default: true, index: true },
+    lastLoginAt: Date,
+    addedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+  },
+  { timestamps: true }
+);
+wholesalerStaffMemberSchema.index({ wholesalerId: 1, userId: 1 }, { unique: true });
+
+export const WholesalerStaffMember = mongoose.model<IWholesalerStaffMember>(
+  'WholesalerStaffMember',
+  wholesalerStaffMemberSchema
+);

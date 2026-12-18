@@ -5,7 +5,8 @@ import { withTransactionOrFallback } from '../../config/db.js';
 import { authenticate, AuthenticatedRequest, optionalAuth, recordAudit, requireRole } from '../../middleware/auth.js';
 import { validate } from '../../middleware/security.js';
 import { B2BCategoryConfig, BusinessProfile, Shop, Wholesaler } from '../../models/Business.js';
-import { Category, ContractPrice, Inventory, Product, QuantityPriceSlab } from '../../models/Catalog.js';
+import { Category, ContractPrice, Inventory, Product, QuantityPriceSlab, WholesalePriceSchedule } from '../../models/Catalog.js';
+import { RetailerRelationship, WholesaleInvoice } from '../../models/WholesalerErp.js';
 import {
   FinancialLedgerEntry,
   Payment,
@@ -83,7 +84,7 @@ export async function resolveWholesalePricingDetail(params: {
     params.product.wholesalePricePaise ?? params.product.sellingPricePaise;
 
   let unitPricePaise = baseUnitPricePaise;
-  let appliedPricingTier: 'contract' | 'slab' | 'bulk' | 'wholesale_base' = 'wholesale_base';
+  let appliedPricingTier: 'contract' | 'slab' | 'bulk' | 'wholesale_base' | 'promotional' = 'wholesale_base';
 
   if (currentSlab) {
     unitPricePaise = currentSlab.pricePaise;
@@ -94,6 +95,22 @@ export async function resolveWholesalePricingDetail(params: {
   ) {
     unitPricePaise = params.product.bulkPricePaise;
     appliedPricingTier = 'bulk';
+  }
+
+  // Apply active scheduled/promotional wholesaler price if lower
+  const now = new Date();
+  const activeSchedule = await WholesalePriceSchedule.findOne({
+    productId: params.product._id,
+    isActive: true,
+    minQty: { $lte: params.quantity },
+    startsAt: { $lte: now },
+    endsAt: { $gte: now },
+  })
+    .sort({ pricePaise: 1 })
+    .lean();
+  if (activeSchedule && activeSchedule.pricePaise < unitPricePaise) {
+    unitPricePaise = activeSchedule.pricePaise;
+    appliedPricingTier = 'promotional';
   }
 
   if (contractPricePaise !== null && contractPricePaise <= unitPricePaise) {
@@ -762,6 +779,20 @@ router.post(
           if (!wholesaler || wholesaler.approvalStatus !== 'approved') {
             throw new AppError(400, 'Selected wholesaler is currently unavailable', 'WHOLESALER_UNAVAILABLE');
           }
+          const rel = await RetailerRelationship.findOne({
+            wholesalerId: wholesaler._id,
+            buyerId: req.user!._id,
+          }).lean();
+          if (rel && (rel.status === 'blocked' || rel.status === 'rejected')) {
+            throw new AppError(403, `Ordering restricted by ${wholesaler.companyName}`, 'RETAILER_BLOCKED');
+          }
+          if (wholesaler.requireRetailerApproval && (!rel || !['approved', 'active'].includes(rel.status))) {
+            throw new AppError(
+              403,
+              `${wholesaler.companyName} requires retailer trade approval before placing bulk orders.`,
+              'RETAILER_APPROVAL_REQUIRED'
+            );
+          }
           if (
             body.fulfillmentType !== 'self_pickup' &&
             address?.pincode &&
@@ -1412,6 +1443,65 @@ router.post(
     });
 
     return ok(res, order, 'Modification proposal sent to buyer for approval');
+  })
+);
+
+// Retailer / Business Buyer requests wholesale trade access from a Wholesaler
+router.post(
+  '/retailers/request-access',
+  authenticate,
+  guardApprovedBusinessBuyerIfApplicable,
+  validate(z.object({ wholesalerId: z.string(), notes: z.string().optional() })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const ws = await Wholesaler.findById(req.body.wholesalerId);
+    if (!ws || ws.approvalStatus !== 'approved') {
+      throw new AppError(404, 'Wholesaler not found', 'NOT_FOUND');
+    }
+    const [bp, sh] = await Promise.all([
+      BusinessProfile.findOne({ userId: req.user!._id }).lean(),
+      Shop.findOne({ ownerId: req.user!._id }).lean(),
+    ]);
+    const rel = await RetailerRelationship.findOneAndUpdate(
+      { wholesalerId: ws._id, buyerId: req.user!._id },
+      {
+        wholesalerId: ws._id,
+        buyerId: req.user!._id,
+        shopId: sh?._id,
+        businessProfileId: bp?._id,
+        businessName: bp?.businessName || sh?.name || `${req.user!.fullName} Store`,
+        ownerName: bp?.ownerName || req.user!.fullName,
+        mobile: req.user!.mobile,
+        email: bp?.businessEmail || req.user!.email,
+        address: bp?.businessAddress || sh?.address || '',
+        pincode: bp?.pincode || sh?.pincode || '',
+        gstin: bp?.gstin || '',
+        status: 'pending',
+        notes: req.body.notes,
+      },
+      { upsert: true, new: true }
+    );
+
+    await notificationService.dispatch({
+      userId: String(ws.ownerId),
+      event: 'RETAILER_ACCESS_REQUEST',
+      title: `New Retailer Trade Request: ${rel.businessName}`,
+      message: `${rel.businessName} (${rel.pincode || 'Bhopal'}) requested wholesale buyer approval.`,
+      metadata: { retailerId: String(rel._id), wholesalerId: String(ws._id) },
+    });
+
+    return ok(res, rel, 'Retailer access request submitted to wholesaler', 201);
+  })
+);
+
+// Buyer view of WholesaleInvoices issued for their B2B order
+router.get(
+  '/orders/:id/invoices',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const order = await Order.findOne({ _id: req.params.id, buyerId: req.user!._id }).lean();
+    if (!order) throw new AppError(404, 'Order not found', 'NOT_FOUND');
+    const invoices = await WholesaleInvoice.find({ orderId: order._id }).sort({ createdAt: -1 }).lean();
+    return ok(res, invoices);
   })
 );
 

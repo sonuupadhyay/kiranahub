@@ -115,7 +115,16 @@ async function main() {
   }
 
   // Always run Vite from the actual frontend root so .env.<mode> loads cleanly
+  if (initCwd.toLowerCase().includes(`${path.sep}src${path.sep}`)) {
+    console.warn(`[RashanHub Notice] Launched from "${initCwd}". Automatically switching working directory to "${FRONTEND_ROOT}".`);
+  }
   process.chdir(FRONTEND_ROOT);
+
+  const backendUp = await isHostPortBusy(5000, '127.0.0.1') || await isHostPortBusy(5000, '::1');
+  if (!backendUp) {
+    console.warn('[RashanHub Notice] Backend API on http://127.0.0.1:5000 is not running yet.');
+    console.warn('Start it in another terminal with: npm --prefix C:\\Users\\Sonuu\\Desktop\\b2c\\backend run dev\n');
+  }
 
   const isFree = await checkPortFree(spec.port);
   if (!isFree) {

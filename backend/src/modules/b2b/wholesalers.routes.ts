@@ -7,10 +7,11 @@ import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { Wholesaler } from '../../models/Business.js';
 import { Category, Inventory, Product, QuantityPriceSlab } from '../../models/Catalog.js';
+import { AgreementTemplate, SignedAgreement } from '../../models/EnterpriseGovernance.js';
 import { Payment, Refund, Settlement, SupplierCreditAccount } from '../../models/Finance.js';
 import { B2BReturn, Delivery, Order, PurchaseOrder, Quotation, RFQ } from '../../models/Orders.js';
-import { Notification } from '../../models/Platform.js';
-import { OTPRequest, RoleName, User, UserRole } from '../../models/User.js';
+import { AuditLog, Notification, SupportTicket } from '../../models/Platform.js';
+import { OTPRequest, RoleName, Session, User, UserRole } from '../../models/User.js';
 import {
   authenticate,
   AuthenticatedRequest,
@@ -24,8 +25,11 @@ import { otpAdapter } from '../../integrations/adapters.js';
 import { notificationService } from '../../services/notifications.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
-import { generateOtpCode, generateRef, sha256, signHmac, verifyHmac } from '../../utils/crypto.js';
+import { encryptSensitive, generateOtpCode, generateRef, sha256, signHmac, verifyHmac } from '../../utils/crypto.js';
 import { createSessionTokens, verifyOtpOrThrow, verifyPasswordWithLockout } from '../auth/auth.routes.js';
+import { resolveApprovedWholesalerActor } from './wholesalerAuthHelper.js';
+import wholesalerErpCatalogRoutes from './wholesalerErpCatalog.routes.js';
+import wholesalerErpOperationsRoutes from './wholesalerErpOperations.routes.js';
 
 const router = Router();
 
@@ -280,6 +284,9 @@ const kycDocInputSchema = z.object({
     'companyPhoto',
     'fssaiCertificate',
     'ownerPhoto',
+    'ownerIdProof',
+    'bankProof',
+    'cancelledCheque',
   ]),
   name: z.string().min(1),
   url: z.string().min(1),
@@ -409,10 +416,24 @@ const registerWholesalerSchema = z.object({
   brandsDistributed: z.array(z.string().min(1)).default([]),
   serviceablePincodes: z.array(z.string().regex(/^\d{6}$/)).min(1, 'Specify at least one serviceable pincode'),
   deliveryAvailable: z.boolean().default(true),
+  deliveryRadiusKm: z.number().min(1).max(2000).default(25),
+  deliveryDays: z.array(z.string()).default(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']),
+  warehouseLocations: z.array(z.string()).default([]),
+  deliveryChargePaise: z.number().int().min(0).default(15000),
+  freeDeliveryAbovePaise: z.number().int().min(0).default(1500000),
   dispatchTimeHours: z.number().int().min(1).max(720).default(24),
   minOrderPaise: z.number().int().min(10000).default(250000),
   operatingSince: z.number().int().min(1900).max(new Date().getFullYear()).optional(),
   description: z.string().min(10, 'Provide a brief wholesale business description').max(1000),
+  bankDetails: z
+    .object({
+      holderName: z.string().optional(),
+      bankName: z.string().optional(),
+      accountNumber: z.string().optional(),
+      ifscCode: z.string().optional(),
+      branchName: z.string().optional(),
+    })
+    .optional(),
   termsAccepted: z.literal(true, { errorMap: () => ({ message: 'Accept Terms & Conditions to register' }) }),
   privacyAccepted: z.literal(true, { errorMap: () => ({ message: 'Accept Privacy Policy to register' }) }),
 });
@@ -570,9 +591,28 @@ router.post(
       country: body.country.trim() || 'India',
       serviceablePincodes: servicePins,
       deliveryAvailable: body.deliveryAvailable,
+      deliveryRadiusKm: body.deliveryRadiusKm,
+      deliveryDays: body.deliveryDays,
+      warehouseLocations: body.warehouseLocations,
+      deliveryChargePaise: body.deliveryChargePaise,
+      freeDeliveryAbovePaise: body.freeDeliveryAbovePaise,
       dispatchTimeHours: body.dispatchTimeHours,
       minOrderPaise: body.minOrderPaise,
       supplierCreditEnabled: true,
+      ...(body.bankDetails?.accountNumber
+        ? {
+            bankDetails: {
+              holderName: body.bankDetails.holderName,
+              bankName: body.bankDetails.bankName,
+              accountNumberMasked: `XXXX${body.bankDetails.accountNumber.slice(-4)}`,
+              accountNumberEncrypted: encryptSensitive(body.bankDetails.accountNumber),
+              ifscCode: body.bankDetails.ifscCode?.toUpperCase(),
+              branchName: body.bankDetails.branchName,
+              verified: false,
+              updatedAt: new Date(),
+            },
+          }
+        : {}),
       approvalStatus: 'pending',
       ownerDetails: {
         fullName: body.ownerName.trim(),
@@ -894,23 +934,190 @@ router.patch(
     z.object({
       description: z.string().min(5).max(1000).optional(),
       warehouseAddress: z.string().optional(),
+      address: z.string().optional(),
+      city: z.string().optional(),
+      state: z.string().optional(),
+      email: z.string().email().optional(),
       serviceablePincodes: z.array(z.string().regex(/^\d{6}$/)).min(1).optional(),
       wholesaleCategories: z.array(z.string()).optional(),
       productsSupplied: z.array(z.string()).optional(),
       brandsDistributed: z.array(z.string()).optional(),
       deliveryAvailable: z.boolean().optional(),
+      deliveryRadiusKm: z.number().min(1).max(2000).optional(),
+      deliveryDays: z.array(z.string()).optional(),
+      warehouseLocations: z.array(z.string()).optional(),
       dispatchTimeHours: z.number().int().min(1).max(720).optional(),
       minOrderPaise: z.number().int().min(0).optional(),
       deliveryChargePaise: z.number().int().min(0).optional(),
       freeDeliveryAbovePaise: z.number().int().min(0).optional(),
       supplierCreditEnabled: z.boolean().optional(),
+      requireRetailerApproval: z.boolean().optional(),
     })
   ),
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const w = await getApprovedWholesaler(req.user!._id);
+    const actor = await resolveApprovedWholesalerActor(req, 'edit');
+    const w = actor.wholesaler;
     Object.assign(w, req.body);
     await w.save();
     return ok(res, w, 'Wholesale profile updated');
+  })
+);
+
+// Encrypted Bank Details update (never echoes raw account number back)
+router.put(
+  '/bank-details',
+  authenticate,
+  requireRole('wholesaler'),
+  validate(
+    z.object({
+      holderName: z.string().min(2),
+      bankName: z.string().min(2),
+      accountNumber: z.string().min(6).max(24),
+      ifscCode: z.string().regex(/^[A-Za-z]{4}0[A-Za-z0-9]{6}$/, 'Enter a valid 11-character IFSC code'),
+      branchName: z.string().min(2),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'manage_finance');
+    const w = actor.wholesaler;
+    const rawAcct = req.body.accountNumber.trim();
+    w.bankDetails = {
+      holderName: req.body.holderName.trim(),
+      bankName: req.body.bankName.trim(),
+      accountNumberMasked: `${'X'.repeat(Math.max(4, rawAcct.length - 4))}${rawAcct.slice(-4)}`,
+      accountNumberEncrypted: encryptSensitive(rawAcct),
+      ifscCode: req.body.ifscCode.toUpperCase().trim(),
+      branchName: req.body.branchName.trim(),
+      verified: false,
+      updatedAt: new Date(),
+    };
+    await w.save();
+    await recordAudit({
+      actorId: actor.actorId,
+      actorRole: 'wholesaler',
+      action: 'WHOLESALER_BANK_UPDATED',
+      resourceType: 'Wholesaler',
+      resourceId: String(w._id),
+      req,
+      details: { bankName: w.bankDetails.bankName, ifscCode: w.bankDetails.ifscCode },
+    });
+    const safeObj = { ...w.bankDetails };
+    delete (safeObj as { accountNumberEncrypted?: string }).accountNumberEncrypted;
+    return ok(res, safeObj, 'Bank details securely encrypted and saved');
+  })
+);
+
+// Security Sessions & Login History
+router.get(
+  '/security/sessions',
+  authenticate,
+  requireRole('wholesaler'),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const [sessions, loginHistory] = await Promise.all([
+      Session.find({ userId: req.user!._id }).sort({ createdAt: -1 }).limit(20).lean(),
+      AuditLog.find({
+        actorId: req.user!._id,
+        action: { $in: ['WHOLESALER_LOGIN', 'USER_LOGIN', 'PASSWORD_RESET_OTP_VERIFIED', 'USER_LOGOUT', 'WHOLESALER_BANK_UPDATED'] },
+      })
+        .sort({ createdAt: -1 })
+        .limit(30)
+        .lean(),
+    ]);
+    return ok(res, { sessions, loginHistory });
+  })
+);
+
+router.delete(
+  '/security/sessions/:id',
+  authenticate,
+  requireRole('wholesaler'),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    await Session.deleteOne({ _id: req.params.id, userId: req.user!._id });
+    return ok(res, { id: req.params.id, revoked: true }, 'Session revoked');
+  })
+);
+
+// Legal Agreements for Wholesalers
+router.get(
+  '/agreements',
+  authenticate,
+  requireRole('wholesaler'),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'view');
+    const [templates, signed] = await Promise.all([
+      AgreementTemplate.find({ agreementType: { $in: ['wholesaler', 'platform', 'commission'] }, isActive: true }).lean(),
+      SignedAgreement.find({ partyId: actor.wholesaler._id }).sort({ signedAt: -1 }).lean(),
+    ]);
+    return ok(res, { templates, signed });
+  })
+);
+
+router.post(
+  '/agreements/:templateId/sign',
+  authenticate,
+  requireRole('wholesaler'),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'edit');
+    const tpl = await AgreementTemplate.findById(req.params.templateId);
+    if (!tpl) throw new AppError(404, 'Agreement template not found', 'NOT_FOUND');
+
+    const signed = await SignedAgreement.findOneAndUpdate(
+      { templateId: tpl._id, partyId: actor.wholesaler._id },
+      {
+        templateId: tpl._id,
+        agreementType: tpl.agreementType,
+        partyType: 'wholesaler',
+        partyId: actor.wholesaler._id,
+        partyName: actor.wholesaler.companyName,
+        templateVersion: tpl.version,
+        status: 'signed',
+        signedAt: new Date(),
+        acceptedIp: req.ip,
+        acceptedByUserId: actor.actorId,
+      },
+      { upsert: true, new: true }
+    );
+    return ok(res, signed, 'Legal agreement accepted & signed', 201);
+  })
+);
+
+// Wholesaler Support Tickets
+router.get(
+  '/support',
+  authenticate,
+  requireRole('wholesaler'),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const tickets = await SupportTicket.find({ userId: req.user!._id })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .lean();
+    return ok(res, tickets);
+  })
+);
+
+router.post(
+  '/support',
+  authenticate,
+  requireRole('wholesaler'),
+  validate(
+    z.object({
+      category: z.enum(['order', 'payment', 'credit', 'lending', 'seller', 'other']).default('seller'),
+      priority: z.enum(['low', 'medium', 'high', 'urgent']).default('medium'),
+      subject: z.string().min(3),
+      description: z.string().min(5),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const ticket = await SupportTicket.create({
+      ticketNumber: generateRef('TKT'),
+      userId: req.user!._id,
+      ticketType: 'wholesaler',
+      category: req.body.category,
+      priority: req.body.priority,
+      subject: req.body.subject,
+      description: req.body.description,
+    });
+    return ok(res, ticket, 'Support ticket raised', 201);
   })
 );
 
@@ -1352,5 +1559,9 @@ router.put(
     );
   })
 );
+
+// Mount modular Enterprise Wholesaler ERP routes
+router.use(wholesalerErpCatalogRoutes);
+router.use(wholesalerErpOperationsRoutes);
 
 export default router;
