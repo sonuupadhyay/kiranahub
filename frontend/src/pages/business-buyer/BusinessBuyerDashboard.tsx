@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -48,7 +48,7 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
   const { t, isHindi } = useLanguage();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { pincode: storePincode } = useAppStore();
+  const { pincode: storePincode, user } = useAppStore();
   const [activeTab, setActiveTab] = useState<string>(defaultTab);
   const [selectedAddressId, setSelectedAddressId] = useState<string>('');
   const [msg, setMsg] = useState('');
@@ -84,21 +84,24 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
   const [loanForm, setLoanForm] = useState({ requestedRupees: '100000', tenureDays: '60', consent: true, kyc: true });
 
   const profileQ = useQuery({
-    queryKey: ['b2b-buyer-profile'],
+    queryKey: ['b2b-buyer-profile', user?.id],
     queryFn: async () => (await api.get('/business-buyers/profile')).data.data,
+    enabled: Boolean(user),
     retry: false,
   });
   const addressesQ = useQuery({
-    queryKey: ['addresses'],
+    queryKey: ['addresses', user?.id],
     queryFn: async () => (await api.get('/addresses')).data.data,
+    enabled: Boolean(user),
   });
-  const savedAddresses = addressesQ.data || [];
+  const savedAddresses = Array.isArray(addressesQ.data) ? addressesQ.data : (addressesQ.data?.items || []);
   const activeAddressObj = savedAddresses.find((a: { _id: string }) => a._id === selectedAddressId) || savedAddresses[0];
-  const effectiveCheckoutPincode = activeAddressObj?.pincode || profileQ.data?.pincode || storePincode;
+  const effectiveCheckoutPincode = activeAddressObj?.pincode || profileQ.data?.profile?.pincode || storePincode;
 
   const cartQ = useQuery({
-    queryKey: ['b2b-cart', effectiveCheckoutPincode],
+    queryKey: ['b2b-cart', user?.id, effectiveCheckoutPincode],
     queryFn: async () => (await api.get('/b2b/cart', { params: { pincode: effectiveCheckoutPincode } })).data.data,
+    enabled: Boolean(user),
   });
   const productsQ = useQuery({
     queryKey: ['b2b-dashboard-products', storePincode, prodSearch],
@@ -111,40 +114,47 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
       (await api.get('/b2b/compare', { params: { pincode: storePincode, q: prodSearch || 'Atta', qty: 25 } })).data.data,
   });
   const ordersQ = useQuery({
-    queryKey: ['b2b-my-orders'],
+    queryKey: ['b2b-my-orders', user?.id],
     queryFn: async () => (await api.get('/orders/my?orderType=b2b')).data.data,
+    enabled: Boolean(user),
   });
   const rfqsQ = useQuery({
-    queryKey: ['my-rfqs'],
+    queryKey: ['my-rfqs', user?.id],
     queryFn: async () => (await api.get('/b2b/rfqs')).data.data,
+    enabled: Boolean(user),
   });
   const posQ = useQuery({
-    queryKey: ['my-pos'],
+    queryKey: ['my-pos', user?.id],
     queryFn: async () => (await api.get('/b2b/purchase-orders')).data.data,
+    enabled: Boolean(user),
   });
   const supCreditQ = useQuery({
-    queryKey: ['my-supplier-credit'],
+    queryKey: ['my-supplier-credit', user?.id],
     queryFn: async () => (await api.get('/b2b/supplier-credit/my')).data.data,
+    enabled: Boolean(user),
   });
   const wholesalersQ = useQuery({
     queryKey: ['b2b-wholesalers'],
     queryFn: async () => (await api.get('/b2b/wholesalers')).data.data,
   });
   const returnsQ = useQuery({
-    queryKey: ['b2b-returns'],
+    queryKey: ['b2b-returns', user?.id],
     queryFn: async () => (await api.get('/b2b/returns')).data.data,
+    enabled: Boolean(user),
   });
   const lenderQ = useQuery({
-    queryKey: ['my-lender-apps'],
+    queryKey: ['my-lender-apps', user?.id],
     queryFn: async () => (await api.get('/lender-applications/my')).data.data,
+    enabled: Boolean(user),
   });
   const notifsQ = useQuery({
-    queryKey: ['b2b-notifications'],
+    queryKey: ['b2b-notifications', user?.id],
     queryFn: async () => (await api.get('/notifications')).data.data,
+    enabled: Boolean(user),
   });
   const invoiceQ = useQuery({
     queryKey: ['b2b-invoice', invoiceOrderId],
-    enabled: Boolean(invoiceOrderId),
+    enabled: Boolean(user) && Boolean(invoiceOrderId),
     queryFn: async () => (await api.get(`/b2b/orders/${invoiceOrderId}/invoice`)).data.data,
   });
 
@@ -159,14 +169,16 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
     }
   }, [profile, navigate]);
 
-  const orders = ordersQ.data || [];
-  const rfqs = rfqsQ.data || [];
-  const pos = posQ.data || [];
-  const supAccounts = supCreditQ.data?.accounts || [];
-  const wholesalers = wholesalersQ.data || [];
-  const returns = returnsQ.data || [];
-  const b2bLoans = (lenderQ.data || []).filter((l: { lendingType: string }) => l.lendingType === 'b2b_business');
-  const notifications = notifsQ.data || [];
+  const orders = Array.isArray(ordersQ.data) ? ordersQ.data : (ordersQ.data?.items || []);
+  const rfqs = Array.isArray(rfqsQ.data) ? rfqsQ.data : (rfqsQ.data?.items || []);
+  const pos = Array.isArray(posQ.data) ? posQ.data : (posQ.data?.items || []);
+  const supAccounts = Array.isArray(supCreditQ.data?.accounts) ? supCreditQ.data.accounts : [];
+  const wholesalers = Array.isArray(wholesalersQ.data) ? wholesalersQ.data : (wholesalersQ.data?.items || []);
+  const returns = Array.isArray(returnsQ.data) ? returnsQ.data : (returnsQ.data?.items || []);
+  const lenderApps = Array.isArray(lenderQ.data) ? lenderQ.data : (lenderQ.data?.applications || []);
+  const b2bLoans = lenderApps.filter((l: { lendingType: string }) => l.lendingType === 'b2b_business');
+  const notifications = Array.isArray(notifsQ.data) ? notifsQ.data : (notifsQ.data?.items || []);
+  const compareRows = Array.isArray(compareQ.data) ? compareQ.data : (compareQ.data?.items || []);
 
   const supplierGroups = cartQ.data?.supplierGroups || [];
   const cartSummary = cartQ.data?.summary || {
@@ -241,6 +253,36 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
     >
       {msg && <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-900">{msg}</div>}
       {errMsg && <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-800">{errMsg}</div>}
+      {!profileQ.isLoading && profileQ.isError && !profile && (
+        <div className="mb-4 p-4 rounded-2xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div>
+            <p className="font-extrabold text-amber-950">
+              {isHindi
+                ? 'इस खाते के लिए Business Buyer प्रोफ़ाइल सक्रिय नहीं है'
+                : 'No Business Buyer KYC profile is linked to this account yet'}
+            </p>
+            <p className="text-amber-800 mt-0.5">
+              {isHindi
+                ? 'थोक मूल्य, GST इनवॉइस और B2B चेकआउट का उपयोग करने के लिए अपने व्यवसाय का पंजीकरण करें या Business Buyer खाते से लॉग इन करें।'
+                : 'Register your business or sign in with an approved Business Buyer account to unlock wholesale checkout, GST invoices, and supplier credit.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              to="/b2b/register"
+              className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold transition"
+            >
+              {isHindi ? 'व्यवसाय पंजीकृत करें' : 'Register Business'}
+            </Link>
+            <Link
+              to="/b2b/login"
+              className="px-3.5 py-2 rounded-xl bg-white border border-amber-300 hover:bg-amber-100 text-amber-950 font-bold transition"
+            >
+              {isHindi ? 'B2B लॉगिन' : 'B2B Login'}
+            </Link>
+          </div>
+        </div>
+      )}
 
       {/* 1. OVERVIEW */}
       {activeTab === 'overview' && (
@@ -404,11 +446,11 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
               </tr>
             </thead>
             <tbody className="divide-y">
-              {(compareQ.data || []).map((r: { productId: string; name: string; wholesalerName: string; effectiveUnitPricePaise: number; moq: number; deliveryChargePaise: number; dispatchTimeHours: number }) => (
+              {compareRows.map((r: { productId: string; productName?: string; name?: string; wholesalerName: string; unitPriceForQtyPaise?: number; effectiveUnitPricePaise?: number; moq: number; deliveryChargePaise: number; dispatchTimeHours: number }) => (
                 <tr key={`${r.productId}-${r.wholesalerName}`}>
-                  <td className="py-2.5 font-bold">{r.name}</td>
+                  <td className="py-2.5 font-bold">{r.productName || r.name}</td>
                   <td className="text-blue-700 font-semibold">{r.wholesalerName}</td>
-                  <td className="font-black text-emerald-700">{formatINR(r.effectiveUnitPricePaise)}</td>
+                  <td className="font-black text-emerald-700">{formatINR(r.unitPriceForQtyPaise ?? r.effectiveUnitPricePaise ?? 0)}</td>
                   <td>{r.moq}</td>
                   <td>{formatINR(r.deliveryChargePaise)}</td>
                   <td>{r.dispatchTimeHours} hrs</td>
@@ -1000,6 +1042,18 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
       )}
 
       {/* 13 & 14. PROFILE & KYC DOCUMENTS */}
+      {(activeTab === 'profile' || activeTab === 'kyc') && !profile && (
+        <Card className="p-6 text-center space-y-3 text-xs">
+          <p className="font-bold text-slate-700">
+            {isHindi ? 'कोई Business Buyer KYC प्रोफ़ाइल नहीं मिली।' : 'No Business Buyer KYC profile found for this account.'}
+          </p>
+          <div className="flex justify-center gap-2">
+            <Link to="/b2b/register" className="px-4 py-2 rounded-xl bg-blue-600 text-white font-bold">
+              {isHindi ? 'व्यवसाय पंजीकृत करें' : 'Register Business Buyer'}
+            </Link>
+          </div>
+        </Card>
+      )}
       {(activeTab === 'profile' || activeTab === 'kyc') && profile && (
         <Card className="p-6 space-y-4 text-xs">
           <div className="flex justify-between items-center border-b pb-3">

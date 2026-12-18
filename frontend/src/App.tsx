@@ -57,13 +57,15 @@ const queryClient = new QueryClient({
 function ProtectedRoute({
   children,
   requiredRole,
+  loginPath,
 }: {
   children: React.ReactNode;
   requiredRole?: RoleName;
+  loginPath?: string;
 }) {
   const user = useAppStore((s) => s.user);
   const meta = PORTAL_CONFIG[CURRENT_PORTAL];
-  if (!user) return <Navigate to={meta.loginPath} replace />;
+  if (!user) return <Navigate to={loginPath || meta.loginPath} replace />;
   if (CURRENT_PORTAL !== 'customer' && requiredRole && !isAuthorizedForPortalRole(user, requiredRole)) {
     return (
       <div className="min-h-[70vh] flex items-center justify-center p-6 text-slate-900">
@@ -379,23 +381,23 @@ function AppPortalRouter() {
                   <Route path="/b2b/products" element={<B2BMarketplacePage initialFocus="products" />} />
                   <Route
                     path="/b2b/dashboard"
-                    element={<ProtectedRoute><BusinessBuyerDashboard /></ProtectedRoute>}
+                    element={<ProtectedRoute loginPath="/b2b/login"><BusinessBuyerDashboard /></ProtectedRoute>}
                   />
                   <Route
                     path="/b2b/cart"
-                    element={<ProtectedRoute><BusinessBuyerDashboard defaultTab="cart" /></ProtectedRoute>}
+                    element={<ProtectedRoute loginPath="/b2b/login"><BusinessBuyerDashboard defaultTab="cart" /></ProtectedRoute>}
                   />
                   <Route
                     path="/b2b/orders"
-                    element={<ProtectedRoute><BusinessBuyerDashboard defaultTab="orders" /></ProtectedRoute>}
+                    element={<ProtectedRoute loginPath="/b2b/login"><BusinessBuyerDashboard defaultTab="orders" /></ProtectedRoute>}
                   />
                   <Route
                     path="/b2b/purchase-orders"
-                    element={<ProtectedRoute><BusinessBuyerDashboard defaultTab="pos" /></ProtectedRoute>}
+                    element={<ProtectedRoute loginPath="/b2b/login"><BusinessBuyerDashboard defaultTab="pos" /></ProtectedRoute>}
                   />
                   <Route
                     path="/b2b/rfq"
-                    element={<ProtectedRoute><BusinessBuyerDashboard defaultTab="rfqs" /></ProtectedRoute>}
+                    element={<ProtectedRoute loginPath="/b2b/login"><BusinessBuyerDashboard defaultTab="rfqs" /></ProtectedRoute>}
                   />
                   <Route path="/login" element={<LoginPage />} />
                   <Route path="/register" element={<RegisterPage />} />
