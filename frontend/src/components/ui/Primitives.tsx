@@ -99,10 +99,10 @@ export function StatCard({
   tone?: 'green' | 'amber' | 'blue' | 'slate';
 }) {
   const iconBg = {
-    green: 'bg-gradient-to-br from-blue-50 to-sky-100/80 text-blue-600',
-    amber: 'bg-gradient-to-br from-amber-50 to-yellow-100/80 text-amber-600',
-    blue: 'bg-gradient-to-br from-sky-50 to-blue-100/80 text-blue-600',
-    slate: 'bg-gradient-to-br from-slate-100 to-slate-200/70 text-slate-700',
+    green: 'bg-gradient-to-br from-blue-50 to-sky-100/90 text-blue-600 ring-1 ring-inset ring-blue-200/70 shadow-sm',
+    amber: 'bg-gradient-to-br from-amber-50 to-yellow-100/90 text-amber-600 ring-1 ring-inset ring-amber-200/80 shadow-sm',
+    blue: 'bg-gradient-to-br from-sky-50 to-blue-100/90 text-blue-600 ring-1 ring-inset ring-sky-200/70 shadow-sm',
+    slate: 'bg-gradient-to-br from-slate-100 to-slate-200/80 text-slate-700 ring-1 ring-inset ring-slate-200 shadow-sm',
   };
   const topFade = {
     green: 'rh-fade-bar-blue',
@@ -111,15 +111,15 @@ export function StatCard({
     slate: 'rh-fade-bar-orange',
   };
   return (
-    <Card className="p-4 sm:p-5 overflow-hidden bg-gradient-to-br from-white via-white to-slate-50/70">
-      <div className={`absolute top-0 inset-x-0 h-[2px] ${topFade[tone]}`} />
+    <Card className="p-4 sm:p-5 overflow-hidden bg-gradient-to-br from-white via-white to-slate-50/80 hover:-translate-y-0.5">
+      <div className={`absolute top-0 inset-x-0 h-[2.5px] ${topFade[tone]}`} />
       <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">{label}</p>
-          <p className="mt-1.5 text-2xl font-extrabold text-slate-900">{value}</p>
-          {subtext && <p className="mt-1 text-xs text-slate-500">{subtext}</p>}
+        <div className="min-w-0">
+          <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider truncate">{label}</p>
+          <p className="mt-1.5 text-2xl font-extrabold text-slate-900 tabular-nums tracking-tight">{value}</p>
+          {subtext && <p className="mt-1 text-[11px] font-medium text-slate-500 truncate">{subtext}</p>}
         </div>
-        {icon && <div className={`p-2.5 rounded-xl ${iconBg[tone]}`}>{icon}</div>}
+        {icon && <div className={`p-2.5 rounded-xl shrink-0 ${iconBg[tone]}`}>{icon}</div>}
       </div>
     </Card>
   );

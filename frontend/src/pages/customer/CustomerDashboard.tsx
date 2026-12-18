@@ -2,10 +2,12 @@ import React, { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowRight,
   Award,
   Bell,
   BookOpenCheck,
   Calendar,
+  Clock,
   Copy,
   CreditCard,
   Download,
@@ -19,7 +21,9 @@ import {
   Printer,
   Repeat,
   Search,
+  ShoppingBag,
   ShoppingCart,
+  Sparkles,
   Store,
   Tag,
   Trash2,
@@ -324,44 +328,371 @@ export function CustomerDashboard() {
       {/* A. OVERVIEW */}
       {activeTab === 'overview' && (
         <div className="space-y-6">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <StatCard label={isHindi ? 'कुल ऑर्डर' : 'Total Orders'} value={orders.length} icon={<Package className="w-5 h-5" />} />
-            <StatCard label={t('customer:dashboard.activeOrders')} value={activeOrders.length} tone="blue" icon={<Truck className="w-5 h-5" />} />
-            <StatCard label={isHindi ? 'पूर्ण ऑर्डर' : 'Completed Orders'} value={completedOrders.length} />
-            <StatCard label={isHindi ? 'रद्द ऑर्डर' : 'Cancelled Orders'} value={cancelledOrders.length} tone="slate" />
-            <StatCard label={isHindi ? 'कुल बचत' : 'Total Savings'} value={formatINR(totalSavingsPaise)} tone="blue" icon={<Tag className="w-5 h-5" />} />
-            <StatCard label={t('customer:dashboard.khataBalance')} value={formatINR(khataData?.totalOutstandingPaise || 0)} tone="amber" icon={<BookOpenCheck className="w-5 h-5" />} />
-            <StatCard label={isHindi ? 'आगामी पुनर्भुगतान' : 'Upcoming Due'} value={upcomingDue.length} tone="amber" icon={<Calendar className="w-5 h-5" />} />
-            <StatCard label={isHindi ? 'वॉलेट बैलेंस' : 'Wallet Balance'} value={formatINR(walletData?.balancePaise || 0)} icon={<Wallet className="w-5 h-5" />} />
-          </div>
-
-          <Card className="p-5">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-base font-extrabold text-slate-900">{t('customer:dashboard.tabs.orders')}</h2>
-              <div className="flex gap-2">
-                <Button size="sm" variant="outline" onClick={() => setActiveTab('orders')}>{t('common:actions.viewAll')}</Button>
-                <Button size="sm" onClick={() => navigate('/marketplace')}>{isHindi ? 'नया ऑर्डर करें' : 'Shop Now'}</Button>
+          {/* Welcome Command Banner */}
+          <Card className="rh-hero-light-fade p-5 sm:p-6 border border-blue-200/80 overflow-hidden">
+            <div className="absolute top-0 inset-x-0 h-[3px] rh-fade-bar-blue" />
+            <div className="relative z-10 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/90 border border-blue-200 text-blue-700 text-xs font-extrabold shadow-xs">
+                    <MapPin className="w-3.5 h-3.5 text-blue-600" />
+                    {pincode} • {areaName}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 border border-amber-200/90 text-amber-900 text-xs font-bold">
+                    <Store className="w-3.5 h-3.5 text-amber-600" />
+                    {shops.length} {isHindi ? 'सक्रिय स्टोर' : 'Active Stores'}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 border border-blue-200/80 text-blue-800 text-xs font-bold">
+                    <Award className="w-3.5 h-3.5 text-blue-600" />
+                    {rewardsData?.loyaltyPoints || 0} {isHindi ? 'पॉइंट्स' : 'Points'}
+                  </span>
+                </div>
+                <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+                  {t('customer:dashboard.welcome', { name: user?.fullName?.split(' ')[0] || t('common:roles.customer') })}
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 max-w-2xl">
+                  {isHindi
+                    ? 'अपने ऑर्डर ट्रैक करें, डिजिटल खाता और वॉलेट बैलेंस देखें, मासिक बजट प्लान करें और नजदीकी किराना स्टोर से तुरंत खरीदारी करें।'
+                    : 'Track live deliveries, monitor your Digital Khata & wallet savings, plan your monthly ration budget, and shop nearby kirana stores.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <Button size="md" onClick={() => navigate('/marketplace')}>
+                  <ShoppingBag className="w-4 h-4" />
+                  {isHindi ? 'खरीदारी शुरू करें' : 'Explore Marketplace'}
+                </Button>
+                <Button size="md" variant="accent" onClick={() => setActiveTab('shops')}>
+                  <Store className="w-4 h-4" />
+                  {isHindi ? 'नजदीकी स्टोर' : 'Nearby Stores'}
+                </Button>
+                <Button size="md" variant="outline" onClick={() => setCartDrawerOpen(true)}>
+                  <ShoppingCart className="w-4 h-4" />
+                  {t('common:nav.myCart')}
+                </Button>
               </div>
             </div>
-            {orders.length === 0 ? (
-              <p className="text-xs text-slate-500">{isHindi ? 'अभी कोई ऑर्डर नहीं है।' : 'No orders placed yet.'}</p>
-            ) : (
-              orders.slice(0, 5).map((o: { _id: string; orderNumber: string; totalPaise: number; status: string; createdAt: string }) => (
-                <div key={o._id} className="flex items-center justify-between py-2.5 border-b border-slate-100 last:border-0 text-sm">
-                  <div>
-                    <button type="button" onClick={() => navigate(`/orders/${o._id}`)} className="font-bold text-blue-700 hover:underline">
-                      {o.orderNumber}
-                    </button>
-                    <span className="text-xs text-slate-400 ml-2">{formatDateIST(o.createdAt)}</span>
+          </Card>
+
+          {/* 8 KPI Cards Grid */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCard
+              label={isHindi ? 'कुल ऑर्डर' : 'Total Orders'}
+              value={orders.length}
+              subtext={isHindi ? `${completedOrders.length} पूर्ण ऑर्डर` : `${completedOrders.length} delivered`}
+              icon={<Package className="w-5 h-5" />}
+            />
+            <StatCard
+              label={t('customer:dashboard.activeOrders')}
+              value={activeOrders.length}
+              subtext={isHindi ? 'लाइव ट्रैकिंग उपलब्ध' : 'Live delivery tracking'}
+              tone="blue"
+              icon={<Truck className="w-5 h-5" />}
+            />
+            <StatCard
+              label={isHindi ? 'पूर्ण ऑर्डर' : 'Completed Orders'}
+              value={completedOrders.length}
+              subtext={isHindi ? 'सफल डिलीवरी' : 'Successful deliveries'}
+              icon={<ShoppingBag className="w-5 h-5" />}
+            />
+            <StatCard
+              label={isHindi ? 'रद्द ऑर्डर' : 'Cancelled Orders'}
+              value={cancelledOrders.length}
+              subtext={isHindi ? 'रद्द व रिफंड अनुरोध' : 'Cancelled & rejected'}
+              tone="slate"
+              icon={<Clock className="w-5 h-5" />}
+            />
+            <StatCard
+              label={isHindi ? 'कुल बचत' : 'Total Savings'}
+              value={formatINR(totalSavingsPaise)}
+              subtext={isHindi ? 'कूपन और MRP छूट' : 'Coupons & MRP savings'}
+              tone="blue"
+              icon={<Tag className="w-5 h-5" />}
+            />
+            <StatCard
+              label={t('customer:dashboard.khataBalance')}
+              value={formatINR(khataData?.totalOutstandingPaise || 0)}
+              subtext={isHindi ? `${khataAccounts.length} सक्रिय खाता` : `${khataAccounts.length} khata account(s)`}
+              tone="amber"
+              icon={<BookOpenCheck className="w-5 h-5" />}
+            />
+            <StatCard
+              label={isHindi ? 'आगामी पुनर्भुगतान' : 'Upcoming Due'}
+              value={upcomingDue.length}
+              subtext={isHindi ? `${overdueAccounts.length} अतिदेय` : `${overdueAccounts.length} overdue`}
+              tone="amber"
+              icon={<Calendar className="w-5 h-5" />}
+            />
+            <StatCard
+              label={isHindi ? 'वॉलेट बैलेंस' : 'Wallet Balance'}
+              value={formatINR(walletData?.balancePaise || 0)}
+              subtext={isHindi ? `${(walletData?.transactions || []).length} लेनदेन` : `${(walletData?.transactions || []).length} transaction(s)`}
+              icon={<Wallet className="w-5 h-5" />}
+            />
+          </div>
+
+          {/* 2-Column Interactive Overview Grid */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+            {/* Left Column: Recent Orders + Nearby Stores */}
+            <div className="xl:col-span-7 space-y-5">
+              <Card className="p-5 overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-100">
+                      <Package className="w-4 h-4" />
+                    </span>
+                    <div>
+                      <h2 className="text-base font-extrabold text-slate-900">{t('customer:dashboard.tabs.orders')}</h2>
+                      <p className="text-[11px] text-slate-500">
+                        {isHindi ? 'ताज़ा खरीदारी और ऑर्डर स्थिति' : 'Latest grocery purchases & live status'}
+                      </p>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-3">
-                    <StatusPill status={o.status} />
-                    <span className="font-extrabold">{formatINR(o.totalPaise)}</span>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="outline" onClick={() => setActiveTab('orders')}>
+                      {t('common:actions.viewAll')}
+                    </Button>
+                    <Button size="sm" onClick={() => navigate('/marketplace')}>
+                      {isHindi ? 'नया ऑर्डर करें' : 'Shop Now'}
+                    </Button>
                   </div>
                 </div>
-              ))
-            )}
-          </Card>
+                {orders.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-blue-200/80 bg-gradient-to-br from-blue-50/40 via-white to-amber-50/40 p-6 text-center">
+                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-100 to-sky-100 text-blue-600 flex items-center justify-center mx-auto shadow-xs">
+                      <ShoppingBag className="w-6 h-6" />
+                    </div>
+                    <p className="mt-3 text-sm font-extrabold text-slate-900">
+                      {isHindi ? 'अभी कोई ऑर्डर नहीं है' : 'No orders placed yet'}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500 max-w-sm mx-auto">
+                      {isHindi
+                        ? `पिनकोड ${pincode} के नजदीकी स्टोर से ताज़ा किराना सामान ऑर्डर करें।`
+                        : `Start your first order from verified kirana stores delivering to pincode ${pincode}.`}
+                    </p>
+                    <div className="mt-4 flex flex-wrap justify-center gap-2">
+                      <Button size="sm" onClick={() => navigate('/marketplace')}>
+                        {isHindi ? 'उत्पाद देखें' : 'Browse Products'} <ArrowRight className="w-3.5 h-3.5" />
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => setActiveTab('shops')}>
+                        {isHindi ? 'स्टोर देखें' : 'View Nearby Stores'}
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {orders.slice(0, 5).map((o: { _id: string; orderNumber: string; totalPaise: number; status: string; createdAt: string }) => (
+                      <div key={o._id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm hover:bg-blue-50/30 px-2 -mx-2 rounded-xl transition-colors">
+                        <div>
+                          <button type="button" onClick={() => navigate(`/orders/${o._id}`)} className="font-bold text-blue-700 hover:underline">
+                            {o.orderNumber}
+                          </button>
+                          <div className="text-[11px] text-slate-400 mt-0.5">{formatDateIST(o.createdAt)}</div>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <StatusPill status={o.status} />
+                          <span className="font-extrabold text-slate-900 tabular-nums">{formatINR(o.totalPaise)}</span>
+                          <Button size="sm" variant="ghost" onClick={() => navigate(`/orders/${o._id}`)}>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+
+              <Card className="p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-200/80">
+                      <Store className="w-4 h-4" />
+                    </span>
+                    <div>
+                      <h2 className="text-base font-extrabold text-slate-900">
+                        {isHindi ? `${pincode} में नजदीकी स्टोर` : `Nearby Stores in ${pincode}`}
+                      </h2>
+                      <p className="text-[11px] text-slate-500">
+                        {isHindi ? 'तेज़ डिलीवरी और भरोसेमंद स्थानीय दुकानें' : 'Verified hyperlocal kirana partners serving your area'}
+                      </p>
+                    </div>
+                  </div>
+                  <Button size="sm" variant="outline" onClick={() => setActiveTab('shops')}>
+                    {t('common:actions.viewAll')} ({shops.length})
+                  </Button>
+                </div>
+                {shops.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-3">
+                    {isHindi ? 'इस पिनकोड में अभी कोई सक्रिय स्टोर उपलब्ध नहीं है।' : `No active stores listed for pincode ${pincode} yet.`}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {shops.slice(0, 4).map((s: { _id: string; slug: string; name: string; address: string; estimatedDeliveryMins: number }) => (
+                      <div
+                        key={s._id}
+                        className="p-3.5 rounded-xl bg-gradient-to-br from-slate-50/90 via-white to-blue-50/40 border border-slate-200/80 hover:border-blue-300 transition-all flex flex-col justify-between gap-2.5"
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <h3 className="font-extrabold text-sm text-slate-900 line-clamp-1">{s.name}</h3>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
+                              {s.estimatedDeliveryMins} mins
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 mt-1 line-clamp-1">{s.address}</p>
+                        </div>
+                        <Button size="sm" variant="outline" className="w-full" onClick={() => navigate(`/shops/${s.slug}`)}>
+                          {t('customer:home.viewStore')}
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            </div>
+
+            {/* Right Column: Monthly Budget + Offers + Account Quick Summary */}
+            <div className="xl:col-span-5 space-y-5">
+              <Card className="p-5 overflow-hidden bg-gradient-to-br from-white via-blue-50/30 to-amber-50/30">
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-100">
+                      <Calendar className="w-4 h-4" />
+                    </span>
+                    <div>
+                      <h2 className="text-base font-extrabold text-slate-900">
+                        {isHindi ? 'मासिक किराना प्लानर' : 'Monthly Budget Snapshot'}
+                      </h2>
+                      <p className="text-[11px] text-slate-500">{plannerData?.monthKey || (isHindi ? 'वर्तमान माह' : 'Current Month')}</p>
+                    </div>
+                  </div>
+                  <Button size="sm" variant="outline" onClick={() => setActiveTab('planner')}>
+                    {isHindi ? 'प्रबंधित करें' : 'Manage'}
+                  </Button>
+                </div>
+                {(() => {
+                  const limit = plannerData?.budgetLimitPaise || 0;
+                  const spent = plannerData?.spentPaise || 0;
+                  const pct = limit > 0 ? Math.min(100, Math.round((spent / limit) * 100)) : 0;
+                  return (
+                    <div className="space-y-3">
+                      <div className="flex items-baseline justify-between text-xs">
+                        <span className="text-slate-600 font-medium">
+                          {isHindi ? 'खर्च:' : 'Spent:'} <strong className="text-slate-900">{formatINR(spent)}</strong>
+                        </span>
+                        <span className="text-slate-600 font-medium">
+                          {isHindi ? 'बजट सीमा:' : 'Limit:'} <strong className="text-blue-700">{formatINR(limit)}</strong>
+                        </span>
+                      </div>
+                      <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden border border-slate-200/70">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-blue-600 via-sky-500 to-amber-400 transition-all duration-500"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
+                        <span className="text-slate-500 font-medium">
+                          {isHindi ? 'रेफ़रल कोड:' : 'Referral:'}{' '}
+                          <strong className="text-blue-700">{rewardsData?.referralCode || 'RASHAN'}</strong>
+                        </span>
+                        {rewardsData?.referralCode && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(rewardsData.referralCode);
+                              showOk(isHindi ? 'रेफ़रल कोड कॉपी किया गया' : 'Referral code copied');
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:text-blue-800"
+                          >
+                            <Copy className="w-3 h-3" /> {isHindi ? 'कॉपी' : 'Copy'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </Card>
+
+              <Card className="p-5">
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-200/80">
+                      <Sparkles className="w-4 h-4" />
+                    </span>
+                    <div>
+                      <h2 className="text-base font-extrabold text-slate-900">
+                        {isHindi ? 'ऑफ़र और सक्रिय गतिविधि' : 'Active Offers & Shortcuts'}
+                      </h2>
+                      <p className="text-[11px] text-slate-500">
+                        {isHindi ? 'तुरंत बचत और अकाउंट शॉर्टकट' : 'Apply promo codes or jump to saved lists'}
+                      </p>
+                    </div>
+                  </div>
+                  <Button size="sm" variant="outline" onClick={() => setActiveTab('coupons')}>
+                    {isHindi ? 'सभी ऑफ़र' : 'All Offers'}
+                  </Button>
+                </div>
+
+                <div className="space-y-2.5">
+                  {(rewardsData?.activeCoupons || coupons).slice(0, 2).map((c: { _id: string; code: string; title: string; description: string }) => (
+                    <div
+                      key={c._id}
+                      className="p-3 rounded-xl border border-dashed border-blue-300 bg-gradient-to-r from-blue-50/70 via-white to-amber-50/50 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <span className="inline-block text-xs font-black text-blue-700 tracking-wide">{c.code}</span>
+                        <div className="text-xs font-bold text-slate-800 truncate">{c.title}</div>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(c.code);
+                          showOk(`Coupon ${c.code} copied`);
+                        }}
+                      >
+                        <Copy className="w-3 h-3" /> {isHindi ? 'कॉपी' : 'Copy'}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 mt-4 pt-3 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('wishlist')}
+                    className="p-2.5 rounded-xl bg-slate-50 hover:bg-blue-50/70 border border-slate-200/80 text-left transition-colors"
+                  >
+                    <div className="text-[11px] font-semibold text-slate-500">{t('customer:dashboard.tabs.wishlist')}</div>
+                    <div className="text-sm font-extrabold text-slate-900 mt-0.5 tabular-nums">{wishlist.length}</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('family_list')}
+                    className="p-2.5 rounded-xl bg-slate-50 hover:bg-blue-50/70 border border-slate-200/80 text-left transition-colors"
+                  >
+                    <div className="text-[11px] font-semibold text-slate-500">{t('customer:dashboard.tabs.familyLists')}</div>
+                    <div className="text-sm font-extrabold text-slate-900 mt-0.5 tabular-nums">{familyLists.length}</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('subscriptions')}
+                    className="p-2.5 rounded-xl bg-slate-50 hover:bg-blue-50/70 border border-slate-200/80 text-left transition-colors"
+                  >
+                    <div className="text-[11px] font-semibold text-slate-500">{t('customer:dashboard.tabs.subscriptions')}</div>
+                    <div className="text-sm font-extrabold text-slate-900 mt-0.5 tabular-nums">{subscriptions.length}</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('notifications')}
+                    className="p-2.5 rounded-xl bg-slate-50 hover:bg-amber-50/70 border border-slate-200/80 text-left transition-colors"
+                  >
+                    <div className="text-[11px] font-semibold text-slate-500">{t('customer:dashboard.tabs.notifications')}</div>
+                    <div className="text-sm font-extrabold text-slate-900 mt-0.5 tabular-nums">{notificationsData?.unreadCount || 0}</div>
+                  </button>
+                </div>
+              </Card>
+            </div>
+          </div>
         </div>
       )}
 
