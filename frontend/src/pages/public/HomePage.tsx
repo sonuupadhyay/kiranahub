@@ -4,7 +4,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight,
   BookOpenCheck,
-  Building2,
   CheckCircle2,
   CreditCard,
   MapPin,
@@ -21,13 +20,13 @@ import { Badge, Button, Card } from '../../components/ui/Primitives';
 import { DynamicGradientBackground, GradientSection } from '../../components/gradient/MouseGradientSystem';
 import { formatINR, getCategoryImage, getProductArt } from '../../utils/format';
 import { useLanguage } from '../../hooks/useLanguage';
-import { localizeCatalogText, localizeField } from '../../i18n/helpers';
+import { localizeField } from '../../i18n/helpers';
 
 export function HomePage() {
   const { t, isHindi, language } = useLanguage();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { user, pincode, shoppingMode, setShoppingMode, setCartDrawerOpen } = useAppStore();
+  const { user, pincode, setShoppingMode, setCartDrawerOpen } = useAppStore();
 
   const { data: categories = [] } = useQuery({
     queryKey: ['categories'],
@@ -42,16 +41,6 @@ export function HomePage() {
   const { data: retailData } = useQuery({
     queryKey: ['home-retail-products', pincode],
     queryFn: async () => (await api.get(`/products?mode=b2c&pincode=${pincode}&limit=24`)).data.data,
-  });
-
-  const { data: wholesalers = [] } = useQuery({
-    queryKey: ['home-wholesalers', pincode],
-    queryFn: async () => (await api.get(`/b2b/wholesalers?pincode=${pincode}`)).data.data,
-  });
-
-  const { data: wholesaleData } = useQuery({
-    queryKey: ['home-wholesale-products', pincode],
-    queryFn: async () => (await api.get(`/products?mode=b2b&pincode=${pincode}&limit=8`)).data.data,
   });
 
   const { data: cartData } = useQuery({
@@ -119,7 +108,6 @@ export function HomePage() {
   };
 
   const retailProducts: ProductItem[] = retailData?.items || [];
-  const wholesaleProducts: ProductItem[] = wholesaleData?.items || [];
   const bestSellers = retailProducts.filter((p) => (p as unknown as { isBestSeller?: boolean }).isBestSeller).slice(0, 10);
   const heroSpotlight = bestSellers[0] || retailProducts[0];
   const heroMiniPicks = bestSellers.length > 2 ? bestSellers.slice(1, 3) : retailProducts.slice(1, 3);
@@ -166,7 +154,7 @@ export function HomePage() {
               {t('customer:home.heroSubtitle')}
             </p>
 
-            {/* Primary Mode Pills */}
+            {/* Primary Retail CTA */}
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
               <button
                 type="button"
@@ -177,16 +165,6 @@ export function HomePage() {
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-indigo-700 text-white text-xs sm:text-sm font-bold shadow-md shadow-blue-600/20 hover:-translate-y-0.5 transition-all"
               >
                 <Store className="w-4 h-4" /> {t('customer:home.shopHomeBtn')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShoppingMode('b2b');
-                  navigate('/b2b');
-                }}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white/95 hover:bg-sky-50 text-slate-800 border border-sky-200/90 text-xs sm:text-sm font-bold shadow-xs hover:-translate-y-0.5 transition-all"
-              >
-                <Building2 className="w-4 h-4 text-blue-600" /> {t('customer:home.buyBusinessBtn')}
               </button>
             </div>
 
@@ -257,7 +235,7 @@ export function HomePage() {
                   {isHindi ? 'इकोसिस्टम:' : 'Ecosystem:'}
                 </span>
                 <span className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 font-bold">⚡ {t('customer:home.pillFast')}</span>
-                <span className="px-2.5 py-1 rounded-full bg-sky-50 text-sky-700 font-bold">📦 {t('customer:home.pillSlab')}</span>
+                <span className="px-2.5 py-1 rounded-full bg-sky-50 text-sky-700 font-bold">🧺 {t('customer:home.pillSlab')}</span>
                 <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 font-bold">📒 {t('customer:home.pillKhata')}</span>
               </div>
             </div>
@@ -268,7 +246,7 @@ export function HomePage() {
                 <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" /> {isHindi ? 'सत्यापित भोपाल किराना स्टोर' : 'Verified Bhopal Kiranas'}
               </span>
               <span className="inline-flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" /> {isHindi ? 'GST थोक इनवॉइस' : 'GST Wholesale Invoices'}
+                <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" /> {isHindi ? 'तुरंत डिजिटल बिल' : 'Instant Digital Receipts'}
               </span>
               <span className="inline-flex items-center gap-1">
                 <Star className="w-3.5 h-3.5 fill-[#F8CB46] text-[#F8CB46]" /> {isHindi ? 'विनियमित ऋणदाता KFS तैयार' : 'Regulated Lender KFS Ready'}
@@ -280,8 +258,8 @@ export function HomePage() {
           <div className="lg:col-span-5 relative">
             <div className="absolute -top-3 right-3 z-20 px-3 py-1 rounded-full bg-gradient-to-r from-blue-600 to-sky-500 text-white text-[11px] font-black shadow-md rotate-2">
               {isHindi
-                ? `${shops.length} सक्रिय स्टोर • ${wholesalers.length} थोक विक्रेता`
-                : `${shops.length} Live Stores • ${wholesalers.length} Wholesalers`}
+                ? `${shops.length} सक्रिय किराना स्टोर`
+                : `${shops.length} Live Kirana Stores`}
             </div>
 
             <div
@@ -373,8 +351,8 @@ export function HomePage() {
                   <div className="text-[10px] text-slate-500">{isHindi ? 'किराना स्टोर' : 'Kirana Stores'}</div>
                 </div>
                 <div className="p-2 rounded-xl bg-blue-50/80 border border-blue-100">
-                  <div className="text-[11px] font-black text-slate-900">{t('customer:home.verifiedCount', { count: wholesalers.length })}</div>
-                  <div className="text-[10px] text-slate-500">{t('customer:home.verifiedWholesalers')}</div>
+                  <div className="text-[11px] font-black text-slate-900">{retailProducts.length} {isHindi ? 'उत्पाद' : 'Products'}</div>
+                  <div className="text-[10px] text-slate-500">{isHindi ? 'ताज़ा स्टॉक' : 'Fresh Catalog'}</div>
                 </div>
                 <div className="p-2 rounded-xl bg-amber-50/80 border border-amber-100">
                   <div className="text-[11px] font-black text-slate-900">{isHindi ? '0% छिपा शुल्क' : '0% Hidden'}</div>
@@ -573,8 +551,8 @@ export function HomePage() {
               </h2>
               <p className="text-xs text-slate-500">
                 {isHindi
-                  ? 'परिवारों, स्थानीय दुकानदारों और थोक खरीदारों के लिए निर्मित'
-                  : 'Built for Bhopal households, local shopkeepers & wholesale buyers'}
+                  ? 'परिवारों और भरोसेमंद स्थानीय किराना दुकानों के लिए निर्मित'
+                  : 'Built for Bhopal households & trusted neighborhood kirana stores'}
               </p>
             </div>
             <Link to="/page/how-it-works" className="text-xs font-bold text-blue-600 hover:underline">
@@ -585,14 +563,14 @@ export function HomePage() {
             {(isHindi
               ? [
                   ['01', 'अपना पिनकोड चुनें', 'लाइव स्टोर और डिलीवरी समय देखने के लिए अपना पिनकोड या GPS चुनें।'],
-                  ['02', 'रिटेल या थोक खरीदें', 'दैनिक किराना मँगाएँ या B2B थोक स्लैब दरों व MOQ की तुलना करें।'],
-                  ['03', 'लचीला भुगतान व क्रेडिट', 'UPI, नकद, दुकानदार डिजिटल खाता, सप्लायर क्रेडिट या ऋण से भुगतान करें।'],
+                  ['02', 'नज़दीकी किराना देखें', 'स्थानीय स्टोर से ताज़ा किराना, डेयरी और दैनिक आवश्यक सामग्री चुनें।'],
+                  ['03', 'लचीला भुगतान व खाता', 'UPI, नकद, दुकानदार डिजिटल खाता या आसान पर्सनल क्रेडिट से भुगतान करें।'],
                   ['04', 'तेज़ डिलीवरी व ट्रैकिंग', 'सत्यापित स्टॉक और डिजिटल बिल के साथ हर ऑर्डर चरण को लाइव ट्रैक करें।'],
                 ]
               : [
                   ['01', 'Pick Your Pincode', 'Select your Bhopal area or GPS to see live serviceable stores & ETA.'],
-                  ['02', 'Shop Retail or Bulk', 'Order daily groceries or compare B2B wholesale price slabs & MOQ.'],
-                  ['03', 'Flexible Payments & Credit', 'Pay via UPI, Cash, Shopkeeper Digital Khata, Supplier Credit, or Loan.'],
+                  ['02', 'Browse Local Kiranas', 'Explore fresh groceries, dairy, staples & daily essentials at retail prices.'],
+                  ['03', 'Flexible Payments & Khata', 'Pay via UPI, Cash, Shopkeeper Digital Khata, or personal financing.'],
                   ['04', 'Fast Delivery & Tracking', 'Track every order step live with verified stock & digital invoices.'],
                 ]
             ).map(([num, title, desc]) => (
@@ -612,84 +590,6 @@ export function HomePage() {
         </GradientSection>
       </section>
 
-      {/* B2B Wholesale Deals & Featured Distributors */}
-      <GradientSection variant="soft-blue" className="py-14">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8 relative z-10">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <Badge tone="amber" className="mb-2">
-                {isHindi ? 'B2B थोक मार्केटप्लेस' : 'B2B WHOLESALE MARKETPLACE'}
-              </Badge>
-              <h2 className="text-2xl sm:text-3xl font-black text-slate-900">{t('customer:home.wholesaleDeals')}</h2>
-              <p className="text-sm text-slate-600 mt-1">{t('customer:home.wholesaleSub')}</p>
-            </div>
-            <Link to="/b2b">
-              <Button size="lg" variant="primary">
-                {t('customer:home.openB2BPortal')} <ArrowRight className="w-4 h-4" />
-              </Button>
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {wholesalers.slice(0, 3).map(
-              (w: { _id: string; companyName: string; category: string; address: string; dispatchTimeHours: number; ratingAvg: number }) => (
-                <Link
-                  key={w._id}
-                  to="/b2b"
-                  data-rh-glow="card"
-                  className="rh-card-interactive bg-white/95 border border-sky-100 rounded-2xl p-4 shadow-card hover:shadow-hover transition-all"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-blue-700">{localizeCatalogText(w.category, language)}</span>
-                    <span className="text-xs font-black text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full">
-                      ★ {w.ratingAvg.toFixed(1)}
-                    </span>
-                  </div>
-                  <h3 className="text-base font-extrabold text-slate-900 mt-1.5">{w.companyName}</h3>
-                  <p className="text-xs text-slate-500 mt-1">{w.address}</p>
-                  <p className="text-xs text-blue-600 font-semibold mt-3">
-                    {isHindi
-                      ? `${w.dispatchTimeHours} घंटे में डिस्पैच • सप्लायर क्रेडिट तैयार`
-                      : `Dispatch in ${w.dispatchTimeHours}h • Supplier Credit Ready`}
-                  </p>
-                </Link>
-              )
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {wholesaleProducts.slice(0, 4).map((wp) => (
-              <div
-                key={wp._id}
-                data-rh-glow="card"
-                className="rh-card-interactive bg-white/95 border border-sky-100 text-slate-900 rounded-2xl p-4 shadow-card flex flex-col justify-between"
-              >
-                <div>
-                  <span className="text-[10px] font-bold uppercase text-blue-700 bg-blue-50 px-2 py-0.5 rounded">
-                    MOQ {wp.moq} • {isHindi ? 'थोक डील' : 'Bulk Deal'}
-                  </span>
-                  <h4 className="font-extrabold text-sm mt-2">
-                    {localizeField(wp.name, (wp as { nameI18n?: { en?: string; hi?: string } }).nameI18n, language)}
-                  </h4>
-                  <p className="text-xs text-slate-500">{wp.packSize}</p>
-                </div>
-                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
-                  <div>
-                    <div className="text-base font-black text-slate-900">{formatINR(wp.wholesalePricePaise)}</div>
-                    <div className="text-[11px] text-slate-400 line-through">
-                      {t('customer:marketplace.mrp')} {formatINR(wp.mrpPaise)}
-                    </div>
-                  </div>
-                  <Link to="/b2b">
-                    <Button size="sm">{isHindi ? 'स्लैब देखें' : 'View Slabs'}</Button>
-                  </Link>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </GradientSection>
-
       {/* Digital Khata & Credit Facility Introduction */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card className="p-6 bg-blue-50/60 border-blue-200">
@@ -706,12 +606,12 @@ export function HomePage() {
         <Card className="p-6 bg-sky-50/60 border-sky-200">
           <CreditCard className="w-8 h-8 text-sky-600 mb-3" />
           <h3 className="text-lg font-extrabold text-slate-900">
-            {isHindi ? 'सप्लायर क्रेडिट एवं विनियमित ऋण' : 'Supplier Credit & Regulated Financing'}
+            {isHindi ? 'तुरंत UPI एवं पारदर्शी ऋण सुविधा' : 'Instant UPI & Regulated Financing'}
           </h3>
           <p className="text-sm text-slate-600 mt-2 leading-relaxed">
             {isHindi
-              ? 'थोक विक्रेता किराना स्टोर व रेस्टोरेंट को B2B सप्लायर क्रेडिट व पारदर्शी KFS के साथ ऋण प्रदान करते हैं।'
-              : 'Wholesalers extend B2B supplier credit lines to Kiranas & restaurants, plus partner lender financing with upfront KFS & APR disclosures.'}
+              ? 'UPI, कार्ड, कैश ऑन डिलीवरी या पारदर्शी KFS एवं APR शर्तों वाले पार्टनर पर्सनल क्रेडिट से आसानी से भुगतान करें।'
+              : 'Pay smoothly via UPI, cards, Cash on Delivery, or partner personal financing with upfront KFS & APR disclosures.'}
           </p>
         </Card>
         <Card className="p-6 bg-amber-50/60 border-amber-200">
@@ -727,7 +627,7 @@ export function HomePage() {
         </Card>
       </section>
 
-      {/* Become Seller / Wholesaler CTAs */}
+      {/* Become Kirana Store & Delivery Partner CTAs */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 md:grid-cols-2 gap-6">
         <Card className="p-6 flex flex-col justify-between bg-surface">
           <div>
@@ -749,19 +649,19 @@ export function HomePage() {
         </Card>
         <Card className="p-6 flex flex-col justify-between bg-surface">
           <div>
-            <Badge tone="blue">{isHindi ? 'थोक विक्रेताओं और मिलों के लिए' : 'FOR WHOLESALERS & MILLS'}</Badge>
+            <Badge tone="blue">{isHindi ? 'स्थानीय डिलीवरी पार्टनर' : 'FAST NEIGHBORHOOD DELIVERY'}</Badge>
             <h3 className="text-xl font-extrabold text-slate-900 mt-2">
-              {isHindi ? 'सत्यापित व्यवसायों को थोक माल बेचें' : 'Sell Bulk Stock to Verified Businesses'}
+              {isHindi ? 'भोपाल में राशन डिलीवर करके कमाएँ' : 'Deliver Fresh Groceries & Earn Daily'}
             </h3>
             <p className="text-sm text-slate-600 mt-1">
               {isHindi
-                ? 'MOQ, थोक स्लैब दरें सेट करें, RFQ कोटेशन भेजें और B2B सप्लायर क्रेडिट दें।'
-                : 'Set MOQ, quantity price slabs, buyer-specific contract prices, respond to RFQs & offer supplier credit.'}
+                ? 'अपने पिनकोड के आसपास किराना ऑर्डर डिलीवर करें, लाइव रूट देखें और पारदर्शी भुगतान पाएँ।'
+                : 'Fulfill nearby kirana orders in your locality with live route tracking and instant payout summaries.'}
             </p>
           </div>
           <div className="mt-4">
-            <Link to="/register?role=wholesaler">
-              <Button variant="secondary">{isHindi ? 'थोक विक्रेता के रूप में जुड़ें' : 'Join as Wholesaler / Distributor'}</Button>
+            <Link to="/register?role=delivery_partner">
+              <Button variant="secondary">{isHindi ? 'डिलीवरी पार्टनर बनें' : 'Join as Delivery Partner'}</Button>
             </Link>
           </div>
         </Card>
@@ -806,7 +706,7 @@ export function HomePage() {
                 <p className="text-sm text-slate-500">
                   {isHindi
                     ? 'जैसे ही ग्राहक समीक्षाएँ सबमिट करेंगे, सत्यापित प्रतिक्रिया यहाँ लाइव दिखाई देगी।'
-                    : 'Verified customer and business buyer reviews will appear here as orders are reviewed.'}
+                    : 'Verified customer reviews will appear here as orders are reviewed.'}
                 </p>
               </Card>
             )}

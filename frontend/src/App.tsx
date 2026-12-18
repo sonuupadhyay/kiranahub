@@ -374,31 +374,8 @@ function AppPortalRouter() {
                   <Route path="/marketplace" element={<MarketplacePage />} />
                   <Route path="/shops/:slug" element={<ShopDetailPage />} />
                   <Route path="/product/:id" element={<ProductDetailPage />} />
-                  <Route path="/b2b" element={<B2BMarketplacePage />} />
-                  <Route path="/b2b/login" element={<B2BAuthPage />} />
-                  <Route path="/b2b/register" element={<B2BRegistrationPage />} />
-                  <Route path="/b2b/pending-approval" element={<B2BPendingApprovalPage />} />
-                  <Route path="/b2b/products" element={<B2BMarketplacePage initialFocus="products" />} />
-                  <Route
-                    path="/b2b/dashboard"
-                    element={<ProtectedRoute loginPath="/b2b/login"><BusinessBuyerDashboard /></ProtectedRoute>}
-                  />
-                  <Route
-                    path="/b2b/cart"
-                    element={<ProtectedRoute loginPath="/b2b/login"><BusinessBuyerDashboard defaultTab="cart" /></ProtectedRoute>}
-                  />
-                  <Route
-                    path="/b2b/orders"
-                    element={<ProtectedRoute loginPath="/b2b/login"><BusinessBuyerDashboard defaultTab="orders" /></ProtectedRoute>}
-                  />
-                  <Route
-                    path="/b2b/purchase-orders"
-                    element={<ProtectedRoute loginPath="/b2b/login"><BusinessBuyerDashboard defaultTab="pos" /></ProtectedRoute>}
-                  />
-                  <Route
-                    path="/b2b/rfq"
-                    element={<ProtectedRoute loginPath="/b2b/login"><BusinessBuyerDashboard defaultTab="rfqs" /></ProtectedRoute>}
-                  />
+                  <Route path="/b2b" element={<Navigate to="/" replace />} />
+                  <Route path="/b2b/*" element={<Navigate to="/" replace />} />
                   <Route path="/login" element={<LoginPage />} />
                   <Route path="/register" element={<RegisterPage />} />
                   <Route path="/forgot-password" element={<ForgotPasswordPage />} />

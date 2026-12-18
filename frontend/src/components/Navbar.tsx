@@ -48,6 +48,14 @@ export function Navbar() {
     setActiveRole,
     logout,
   } = useAppStore();
+  const isBusinessPortal = CURRENT_PORTAL === 'business';
+  const effectiveMode: 'b2c' | 'b2b' = isBusinessPortal ? shoppingMode : 'b2c';
+
+  useEffect(() => {
+    if (CURRENT_PORTAL === 'customer' && shoppingMode !== 'b2c') {
+      setShoppingMode('b2c');
+    }
+  }, [shoppingMode, setShoppingMode]);
 
   const [searchText, setSearchText] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -98,31 +106,31 @@ export function Navbar() {
   const topCoupon = (publicCoupons as Array<{ code: string; title: string; minOrderPaise?: number }>)[0];
 
   const { data: cartData } = useQuery({
-    queryKey: ['cart', shoppingMode, Boolean(user), pincode],
+    queryKey: ['cart', effectiveMode, Boolean(user), pincode],
     queryFn: async () =>
-      shoppingMode === 'b2b'
+      effectiveMode === 'b2b'
         ? (await api.get(`/b2b/cart?pincode=${pincode}`)).data.data
-        : (await api.get(`/carts?mode=${shoppingMode}&pincode=${pincode}`)).data.data,
+        : (await api.get(`/carts?mode=${effectiveMode}&pincode=${pincode}`)).data.data,
     enabled: Boolean(user),
   });
 
   const { data: suggestions } = useQuery({
-    queryKey: ['autocomplete', debouncedSearch, shoppingMode, pincode],
+    queryKey: ['autocomplete', debouncedSearch, effectiveMode, pincode],
     queryFn: async () =>
       (
         await api.get(
-          `/products/autocomplete?q=${encodeURIComponent(debouncedSearch)}&mode=${shoppingMode}&pincode=${pincode}`
+          `/products/autocomplete?q=${encodeURIComponent(debouncedSearch)}&mode=${effectiveMode}&pincode=${pincode}`
         )
       ).data.data,
     enabled: debouncedSearch.length >= 2,
   });
 
   const cartCount =
-    shoppingMode === 'b2b'
+    effectiveMode === 'b2b'
       ? cartData?.summary?.itemCount || 0
       : (cartData?.items || []).reduce((sum: number, i: { quantity: number }) => sum + i.quantity, 0);
   const cartTotalPaise =
-    shoppingMode === 'b2b'
+    effectiveMode === 'b2b'
       ? cartData?.summary?.grandTotalPaise || 0
       : cartData?.subtotalPaise || 0;
 
@@ -136,7 +144,7 @@ export function Navbar() {
     addRecentSearch(searchText);
     setShowSuggestions(false);
     navigate(
-      shoppingMode === 'b2b'
+      effectiveMode === 'b2b'
         ? `/b2b?search=${encodeURIComponent(searchText)}`
         : `/marketplace?search=${encodeURIComponent(searchText)}`
     );
@@ -227,6 +235,10 @@ export function Navbar() {
               ? isHindi
                 ? 'थोक विक्रेता • B2B सप्लायर पोर्टल'
                 : 'Wholesaler • B2B Supplier Portal'
+              : CURRENT_PORTAL === 'customer'
+              ? isHindi
+                ? 'ताज़ा किराना • तेज़ डिलीवरी'
+                : 'Fresh Groceries. Fast Delivery.'
               : t('common:brand.tagline')}
           </span>
           <span>
@@ -314,7 +326,7 @@ export function Navbar() {
                 onBlur={() => setTimeout(() => setShowSuggestions(false), 180)}
                 onChange={(e) => setSearchText(e.target.value)}
                 placeholder={
-                  shoppingMode === 'b2b'
+                  effectiveMode === 'b2b'
                     ? t('common:nav.searchWholesalePlaceholder')
                     : t('common:nav.searchPlaceholder')
                 }
@@ -395,7 +407,7 @@ export function Navbar() {
                   {t('common:nav.kycStatus')}
                 </Link>
               </div>
-            ) : (
+            ) : isBusinessPortal ? (
               <div className="hidden sm:flex bg-surface p-1 rounded-xl border border-slate-200">
                 <button
                   type="button"
@@ -422,7 +434,7 @@ export function Navbar() {
                   <Building2 className="w-3.5 h-3.5" /> {t('common:nav.businessB2B')}
                 </button>
               </div>
-            )}
+            ) : null}
 
             {user ? (
               <div className="relative">
@@ -444,7 +456,9 @@ export function Navbar() {
                     <Link
                       to={
                         CURRENT_PORTAL === 'customer'
-                          ? ROLE_DASHBOARD_MAP[user.activeRole]?.path || '/dashboard/customer'
+                          ? ['business_buyer', 'wholesaler'].includes(user.activeRole)
+                            ? '/dashboard/customer'
+                            : ROLE_DASHBOARD_MAP[user.activeRole]?.path || '/dashboard/customer'
                           : PORTAL_CONFIG[CURRENT_PORTAL].homePath
                       }
                       onClick={() => setShowProfileMenu(false)}
@@ -453,29 +467,37 @@ export function Navbar() {
                       <LayoutDashboard className="w-4 h-4" />
                       {t('common:nav.dashboard')}:{' '}
                       {CURRENT_PORTAL === 'customer'
-                        ? translateRole(user.activeRole, t)
+                        ? translateRole(
+                            ['business_buyer', 'wholesaler'].includes(user.activeRole) ? 'customer' : user.activeRole,
+                            t
+                          )
                         : translateRole(CURRENT_PORTAL, t)}
                     </Link>
-                    {CURRENT_PORTAL === 'customer' && user.roles.length > 1 && (
-                      <div className="mt-1 pt-1 border-t border-slate-100">
-                        <p className="px-3 py-1 text-[10px] font-bold uppercase text-slate-400">
-                          {isHindi ? 'भूमिका बदलें' : 'Switch Role'}
-                        </p>
-                        {user.roles.map((r) => (
-                          <button
-                            key={r}
-                            type="button"
-                            onClick={() => handleSwitchRole(r)}
-                            className={`w-full text-left px-3 py-1.5 text-xs rounded-lg flex items-center justify-between ${
-                              user.activeRole === r ? 'bg-blue-50 text-blue-700 font-bold' : 'text-slate-700 hover:bg-surface'
-                            }`}
-                          >
-                            <span>{translateRole(r, t)}</span>
-                            {user.activeRole === r && <span className="text-[10px]">{t('common:status.active')}</span>}
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    {CURRENT_PORTAL === 'customer' &&
+                      user.roles.filter((r) => r !== 'business_buyer' && r !== 'wholesaler').length > 1 && (
+                        <div className="mt-1 pt-1 border-t border-slate-100">
+                          <p className="px-3 py-1 text-[10px] font-bold uppercase text-slate-400">
+                            {isHindi ? 'भूमिका बदलें' : 'Switch Role'}
+                          </p>
+                          {user.roles
+                            .filter((r) => r !== 'business_buyer' && r !== 'wholesaler')
+                            .map((r) => (
+                              <button
+                                key={r}
+                                type="button"
+                                onClick={() => handleSwitchRole(r)}
+                                className={`w-full text-left px-3 py-1.5 text-xs rounded-lg flex items-center justify-between ${
+                                  user.activeRole === r
+                                    ? 'bg-blue-50 text-blue-700 font-bold'
+                                    : 'text-slate-700 hover:bg-surface'
+                                }`}
+                              >
+                                <span>{translateRole(r, t)}</span>
+                                {user.activeRole === r && <span className="text-[10px]">{t('common:status.active')}</span>}
+                              </button>
+                            ))}
+                        </div>
+                      )}
                     <button
                       type="button"
                       onClick={() => {
@@ -509,7 +531,7 @@ export function Navbar() {
             ) : (
               <button
                 type="button"
-                onClick={() => (shoppingMode === 'b2b' ? navigate('/b2b/cart') : setCartDrawerOpen(true))}
+                onClick={() => (effectiveMode === 'b2b' ? navigate('/b2b/cart') : setCartDrawerOpen(true))}
                 className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-sm transition-colors"
               >
                 <ShoppingCart className="w-4 h-4" />
@@ -538,7 +560,11 @@ export function Navbar() {
               </button>
             </div>
             <p className="text-xs text-slate-500 mb-3">
-              {t('common:pincode.subtitle')}
+              {CURRENT_PORTAL === 'customer'
+                ? isHindi
+                  ? 'उत्पाद और नज़दीकी किराना स्टोर आपके चुने हुए पिनकोड के अनुसार दिखते हैं।'
+                  : 'Products and nearby Kirana stores dynamically adjust to your delivery pincode.'
+                : t('common:pincode.subtitle')}
             </p>
             <div className="flex gap-2 mb-3">
               <input
