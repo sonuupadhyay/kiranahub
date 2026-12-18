@@ -1955,4 +1955,63 @@ describe('18. Enterprise Wholesaler ERP End-to-End Workflows & Isolation', () =>
       .set('Authorization', `Bearer ${custBToken}`);
     expect(isolatedInvoice.status).toBe(403);
   }, 30000);
+
+  it('20. Global Search, Suggestions, Filters-Meta, Combined Filtering & Retailer Serviceability', async () => {
+    const metaRes = await request(app).get('/api/products/filters-meta?mode=b2c&pincode=462001');
+    expect(metaRes.status).toBe(200);
+    expect(Array.isArray(metaRes.body.data.categories)).toBe(true);
+    expect(Array.isArray(metaRes.body.data.brands)).toBe(true);
+    expect(metaRes.body.data.priceBounds).toBeTruthy();
+
+    const sugRes = await request(app).get('/api/products/suggestions?q=rice&mode=b2c&pincode=462001');
+    expect(sugRes.status).toBe(200);
+    expect(Array.isArray(sugRes.body.data.items)).toBe(true);
+    expect(Array.isArray(sugRes.body.data.popularSearches)).toBe(true);
+    expect(Array.isArray(sugRes.body.data.trendingProducts)).toBe(true);
+
+    const autoRes = await request(app).get('/api/products/autocomplete?q=atta&mode=b2c&pincode=462001');
+    expect(autoRes.status).toBe(200);
+    expect(Array.isArray(autoRes.body.data)).toBe(true);
+
+    // Combined filtering + sorting + pagination
+    const brands = metaRes.body.data.brands as string[];
+    const cats = metaRes.body.data.categories as Array<{ slug: string }>;
+    const qs = new URLSearchParams({
+      mode: 'b2c',
+      pincode: '462001',
+      availability: 'in_stock',
+      minRating: '3',
+      sort: 'price_asc',
+      minPricePaise: '100',
+      maxPricePaise: '500000',
+    });
+    if (brands.length > 0) qs.set('brands', brands.slice(0, 2).join(','));
+    if (cats.length > 0) qs.set('categorySlugs', cats.slice(0, 2).map((c) => c.slug).join(','));
+
+    const filteredRes = await request(app).get(`/api/products/search?${qs.toString()}`);
+    expect(filteredRes.status).toBe(200);
+    expect(filteredRes.body.data.pagination).toBeTruthy();
+    for (const item of filteredRes.body.data.items) {
+      expect(item.availableStock).toBeGreaterThan(0);
+    }
+
+    // Highest discount sort
+    const discSort = await request(app).get('/api/products/search?mode=b2c&pincode=462001&sort=discount');
+    expect(discSort.status).toBe(200);
+    const discItems = discSort.body.data.items as Array<{ discountPct: number }>;
+    for (let i = 1; i < discItems.length; i++) {
+      expect(discItems[i - 1].discountPct).toBeGreaterThanOrEqual(discItems[i].discountPct);
+    }
+
+    // Non-matching search returns empty cleanly
+    const emptySearch = await request(app).get('/api/products/search?mode=b2c&pincode=462001&search=__no_such_grocery_xyz_999__');
+    expect(emptySearch.status).toBe(200);
+    expect(emptySearch.body.data.items).toHaveLength(0);
+    expect(emptySearch.body.data.pagination.total).toBe(0);
+
+    // Unserviceable pincode returns empty items
+    const badPinRes = await request(app).get('/api/products/search?mode=b2c&pincode=999999');
+    expect(badPinRes.status).toBe(200);
+    expect(badPinRes.body.data.items).toHaveLength(0);
+  }, 30000);
 });

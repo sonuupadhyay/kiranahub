@@ -24,6 +24,49 @@ export interface AuthUser {
   preferredLanguage?: 'en' | 'hi';
 }
 
+export interface SearchFilterState {
+  query: string;
+  categorySlugs: string[];
+  brands: string[];
+  subcategories: string[];
+  units: string[];
+  minRupees: string;
+  maxRupees: string;
+  minDiscountPct: string;
+  minRating: string;
+  availability: 'all' | 'in_stock' | 'out_of_stock' | 'deliverable';
+  sort: 'popular' | 'popularity' | 'price_asc' | 'price_desc' | 'discount' | 'newest' | 'rating';
+}
+
+export const DEFAULT_SEARCH_FILTERS: SearchFilterState = {
+  query: '',
+  categorySlugs: [],
+  brands: [],
+  subcategories: [],
+  units: [],
+  minRupees: '',
+  maxRupees: '',
+  minDiscountPct: '',
+  minRating: '',
+  availability: 'all',
+  sort: 'popular',
+};
+
+export function countActiveSearchFilters(f: SearchFilterState, selectedShopId?: string | null): number {
+  let count = 0;
+  if (f.query.trim()) count += 1;
+  count += f.categorySlugs.length;
+  count += f.brands.length;
+  count += f.subcategories.length;
+  count += f.units.length;
+  if (f.minRupees || f.maxRupees) count += 1;
+  if (f.minDiscountPct) count += 1;
+  if (f.minRating) count += 1;
+  if (f.availability !== 'all') count += 1;
+  if (selectedShopId) count += 1;
+  return count;
+}
+
 interface AppState {
   accessToken: string | null;
   refreshToken: string | null;
@@ -35,6 +78,8 @@ interface AppState {
   selectedShopName: string;
   recentSearches: string[];
   isCartDrawerOpen: boolean;
+  isSearchDrawerOpen: boolean;
+  searchFilters: SearchFilterState;
   language: 'en' | 'hi';
   setAuth: (payload: { accessToken: string; refreshToken?: string; user: AuthUser }) => void;
   setActiveRole: (role: RoleName, accessToken?: string) => void;
@@ -44,6 +89,9 @@ interface AppState {
   setSelectedShop: (shopId: string | null, shopName?: string) => void;
   addRecentSearch: (q: string) => void;
   setCartDrawerOpen: (open: boolean) => void;
+  setSearchDrawerOpen: (open: boolean) => void;
+  setSearchFilters: (patch: Partial<SearchFilterState>) => void;
+  resetSearchFilters: () => void;
   setLanguage: (lang: 'en' | 'hi') => void;
 }
 
@@ -60,6 +108,8 @@ export const useAppStore = create<AppState>()(
       selectedShopName: '',
       recentSearches: [],
       isCartDrawerOpen: false,
+      isSearchDrawerOpen: false,
+      searchFilters: DEFAULT_SEARCH_FILTERS,
       language: (() => {
         if (typeof window !== 'undefined') {
           const saved = window.localStorage.getItem('rashanhub_lang');
@@ -94,6 +144,12 @@ export const useAppStore = create<AppState>()(
           return { recentSearches: next };
         }),
       setCartDrawerOpen: (isCartDrawerOpen) => set({ isCartDrawerOpen }),
+      setSearchDrawerOpen: (isSearchDrawerOpen) => set({ isSearchDrawerOpen }),
+      setSearchFilters: (patch) =>
+        set((s) => ({
+          searchFilters: { ...s.searchFilters, ...patch },
+        })),
+      resetSearchFilters: () => set({ searchFilters: DEFAULT_SEARCH_FILTERS, selectedShopId: null, selectedShopName: '' }),
       setLanguage: (language) =>
         set((s) => {
           if (typeof window !== 'undefined') {

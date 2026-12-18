@@ -127,8 +127,9 @@ const productSchema = new Schema<IProduct>(
   },
   { timestamps: true }
 );
-productSchema.index({ name: 'text', brand: 'text', description: 'text', sku: 'text' });
+productSchema.index({ name: 'text', brand: 'text', description: 'text', sku: 'text', subcategory: 'text' });
 productSchema.index({ sellerType: 1, sellerId: 1, categoryId: 1, isActive: 1 });
+productSchema.index({ isActive: 1, moderationStatus: 1, unit: 1, sellingPricePaise: 1 });
 productSchema.index({ sellerId: 1, sku: 1 }, { unique: true });
 
 export const Product = mongoose.model<IProduct>('Product', productSchema);

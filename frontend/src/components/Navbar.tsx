@@ -11,12 +11,14 @@ import {
   LogOut,
   LayoutDashboard,
   Navigation,
+  SlidersHorizontal,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { useAppStore, RoleName } from '../store/useAppStore';
+import { countActiveSearchFilters, useAppStore, RoleName } from '../store/useAppStore';
 import { api } from '../services/api';
-import { formatINR, getCustomerDisplayName } from '../utils/format';
+import { formatINR, getCustomerDisplayName, getProductArt, getProductFallbackSvg } from '../utils/format';
 import { CURRENT_PORTAL, PORTAL_CONFIG } from '../utils/portal';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { useLanguage } from '../hooks/useLanguage';
@@ -41,13 +43,18 @@ export function Navbar() {
     setShoppingMode,
     pincode,
     areaName,
+    selectedShopId,
     setLocation,
     recentSearches,
     addRecentSearch,
     setCartDrawerOpen,
+    setSearchDrawerOpen,
+    searchFilters,
+    setSearchFilters,
     setActiveRole,
     logout,
   } = useAppStore();
+  const activeFilterCount = countActiveSearchFilters(searchFilters, selectedShopId);
   const isBusinessPortal = CURRENT_PORTAL === 'business';
   const effectiveMode: 'b2c' | 'b2b' = isBusinessPortal ? shoppingMode : 'b2c';
 
@@ -114,15 +121,18 @@ export function Navbar() {
     enabled: Boolean(user),
   });
 
-  const { data: suggestions } = useQuery({
-    queryKey: ['autocomplete', debouncedSearch, effectiveMode, pincode],
-    queryFn: async () =>
-      (
-        await api.get(
-          `/products/autocomplete?q=${encodeURIComponent(debouncedSearch)}&mode=${effectiveMode}&pincode=${pincode}`
-        )
-      ).data.data,
-    enabled: debouncedSearch.length >= 2,
+  const { data: suggestionPayload, isFetching: suggestionsLoading } = useQuery({
+    queryKey: ['suggestions-bar', debouncedSearch, effectiveMode, pincode, selectedShopId || ''],
+    queryFn: async ({ signal }) => {
+      const qs = new URLSearchParams({
+        q: debouncedSearch,
+        mode: effectiveMode,
+        pincode,
+      });
+      if (selectedShopId) qs.set('shopId', selectedShopId);
+      return (await api.get(`/products/suggestions?${qs.toString()}`, { signal })).data.data;
+    },
+    enabled: showSuggestions || debouncedSearch.length >= 2,
   });
 
   const cartCount =
@@ -140,13 +150,18 @@ export function Navbar() {
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!searchText.trim()) return;
-    addRecentSearch(searchText);
+    const clean = searchText.trim();
+    if (!clean) {
+      if (CURRENT_PORTAL === 'customer') setSearchDrawerOpen(true);
+      return;
+    }
+    addRecentSearch(clean);
+    setSearchFilters({ query: clean });
     setShowSuggestions(false);
     navigate(
       effectiveMode === 'b2b'
-        ? `/b2b?search=${encodeURIComponent(searchText)}`
-        : `/marketplace?search=${encodeURIComponent(searchText)}`
+        ? `/b2b?search=${encodeURIComponent(clean)}`
+        : `/marketplace?search=${encodeURIComponent(clean)}`
     );
   };
 
@@ -323,64 +338,228 @@ export function Navbar() {
                 type="text"
                 value={searchText}
                 onFocus={() => setShowSuggestions(true)}
-                onBlur={() => setTimeout(() => setShowSuggestions(false), 180)}
+                onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
                 onChange={(e) => setSearchText(e.target.value)}
                 placeholder={
                   effectiveMode === 'b2b'
                     ? t('common:nav.searchWholesalePlaceholder')
                     : t('common:nav.searchPlaceholder')
                 }
-                className="w-full pl-10 pr-9 py-2.5 bg-surface border border-slate-200/90 rounded-xl text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition-all shadow-inner"
+                className={`w-full pl-10 ${CURRENT_PORTAL === 'customer' ? 'pr-20' : 'pr-9'} py-2.5 bg-surface border border-slate-200/90 rounded-xl text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition-all shadow-inner`}
               />
               {searchText && (
                 <button
                   type="button"
+                  aria-label="Clear search text"
                   onClick={() => setSearchText('')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  className={`absolute ${CURRENT_PORTAL === 'customer' ? 'right-11' : 'right-3'} top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700`}
                 >
                   <X className="w-4 h-4" />
+                </button>
+              )}
+              {CURRENT_PORTAL === 'customer' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchFilters({ query: searchText });
+                    setShowSuggestions(false);
+                    setSearchDrawerOpen(true);
+                  }}
+                  aria-label={isHindi ? 'फ़िल्टर ड्रॉअर खोलें' : 'Open Advanced Filters'}
+                  title={isHindi ? 'खोज और फ़िल्टर (Ctrl+K)' : 'Search & Advanced Filters (Ctrl+K)'}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200/80 transition-colors text-[11px] font-extrabold"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  {activeFilterCount > 0 && (
+                    <span className="px-1 rounded-full bg-[#F8CB46] text-slate-950 text-[10px] leading-tight">
+                      {activeFilterCount}
+                    </span>
+                  )}
                 </button>
               )}
             </form>
 
             {showSuggestions && (
-              <div className="absolute left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-xl z-50 p-3">
-                {suggestions && suggestions.length > 0 ? (
-                  <div>
-                    <p className="text-[11px] font-bold text-slate-400 uppercase px-2 mb-1.5">{t('common:nav.trendingTags')}</p>
-                    {suggestions.map((s: { _id: string; name: string; brand: string; packSize: string; sellingPricePaise: number }) => (
-                      <Link
-                        key={s._id}
-                        to={`/product/${s._id}`}
-                        className="flex items-center justify-between px-2.5 py-2 rounded-xl hover:bg-surface text-sm"
+              <div className="absolute left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-xl z-50 p-3 max-h-[70vh] overflow-y-auto space-y-3">
+                {debouncedSearch.length >= 2 ? (
+                  <>
+                    <div className="flex items-center justify-between px-1">
+                      <span className="text-[11px] font-bold text-slate-500">
+                        {suggestionsLoading
+                          ? isHindi
+                            ? 'खोज रहे हैं...'
+                            : 'Searching...'
+                          : isHindi
+                          ? `${suggestionPayload?.totalMatches ?? 0} उत्पाद मिले`
+                          : `${suggestionPayload?.totalMatches ?? 0} result(s) found`}
+                      </span>
+                      <button
+                        type="button"
+                        onMouseDown={() => {
+                          addRecentSearch(debouncedSearch);
+                          setSearchFilters({ query: debouncedSearch });
+                          setShowSuggestions(false);
+                          if (CURRENT_PORTAL === 'customer') {
+                            setSearchDrawerOpen(true);
+                          } else {
+                            navigate(`/marketplace?search=${encodeURIComponent(debouncedSearch)}`);
+                          }
+                        }}
+                        className="text-[11px] font-extrabold text-blue-600 hover:underline"
                       >
-                        <div>
-                          <span className="font-semibold text-slate-800">{s.name}</span>
-                          <span className="text-xs text-slate-500 ml-2">({s.packSize})</span>
-                        </div>
-                        <span className="font-bold text-blue-600 text-xs">{formatINR(s.sellingPricePaise)}</span>
-                      </Link>
-                    ))}
-                  </div>
-                ) : (
-                  <div>
-                    <p className="text-[11px] font-bold text-slate-400 uppercase px-2 mb-1.5">{t('common:nav.recentSearches')}</p>
-                    <div className="flex flex-wrap gap-1.5 px-1">
-                      {recentSearches.map((r) => (
-                        <button
-                          key={r}
-                          type="button"
-                          onMouseDown={() => {
-                            setSearchText(r);
-                            navigate(`/marketplace?search=${encodeURIComponent(r)}`);
-                          }}
-                          className="text-xs px-2.5 py-1 rounded-full bg-surface hover:bg-blue-50 text-slate-700 font-medium border border-slate-200"
-                        >
-                          {r}
-                        </button>
-                      ))}
+                        {isHindi ? 'सभी फ़िल्टर के साथ देखें →' : 'Filter all results →'}
+                      </button>
                     </div>
-                  </div>
+
+                    {(suggestionPayload?.matchingCategories || []).length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 px-1">
+                        {(suggestionPayload.matchingCategories as Array<{ _id: string; name: string; slug: string }>).map((cat) => (
+                          <button
+                            key={cat._id}
+                            type="button"
+                            onMouseDown={() => {
+                              setShowSuggestions(false);
+                              navigate(`/marketplace?categorySlug=${cat.slug}`);
+                            }}
+                            className="text-[11px] px-2.5 py-0.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 font-bold border border-amber-200"
+                          >
+                            {cat.name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {(suggestionPayload?.items || []).length > 0 ? (
+                      <div className="divide-y divide-slate-100">
+                        {(
+                          suggestionPayload.items as Array<{
+                            _id: string;
+                            name: string;
+                            brand: string;
+                            packSize: string;
+                            sellingPricePaise: number;
+                            mrpPaise?: number;
+                            discountPct?: number;
+                            availableStock?: number;
+                            images?: string[];
+                          }>
+                        ).map((s) => (
+                          <Link
+                            key={s._id}
+                            to={`/product/${s._id}`}
+                            onClick={() => addRecentSearch(debouncedSearch)}
+                            className="flex items-center justify-between gap-2.5 px-2 py-2 rounded-xl hover:bg-surface text-sm"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <img
+                                src={s.images?.[0] || getProductArt(s.name)}
+                                alt={s.name}
+                                onError={(e) => {
+                                  e.currentTarget.src = getProductFallbackSvg(s.name);
+                                }}
+                                className="w-9 h-9 rounded-lg object-contain bg-white border border-slate-100 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="font-semibold text-slate-800 truncate">{s.name}</div>
+                                <div className="text-[11px] text-slate-500 truncate">
+                                  {s.brand} • {s.packSize} •{' '}
+                                  <span className={(s.availableStock ?? 0) > 0 ? 'text-emerald-600 font-bold' : 'text-rose-600 font-bold'}>
+                                    {(s.availableStock ?? 0) > 0 ? (isHindi ? 'उपलब्ध' : 'In Stock') : isHindi ? 'स्टॉक समाप्त' : 'Out of Stock'}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <span className="font-extrabold text-blue-600 text-xs">{formatINR(s.sellingPricePaise)}</span>
+                              {(s.discountPct || 0) > 0 && (
+                                <div className="text-[10px] font-bold text-amber-700">{s.discountPct}% OFF</div>
+                              )}
+                            </div>
+                          </Link>
+                        ))}
+                      </div>
+                    ) : !suggestionsLoading ? (
+                      <p className="text-xs text-slate-500 px-2 py-2 text-center">
+                        {isHindi ? `"${debouncedSearch}" के लिए कोई उत्पाद नहीं मिला` : `No products found matching "${debouncedSearch}"`}
+                      </p>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    {recentSearches.length > 0 && (
+                      <div>
+                        <p className="text-[11px] font-bold text-slate-400 uppercase px-1 mb-1.5">{t('common:nav.recentSearches')}</p>
+                        <div className="flex flex-wrap gap-1.5 px-1">
+                          {recentSearches.map((r) => (
+                            <button
+                              key={r}
+                              type="button"
+                              onMouseDown={() => {
+                                setSearchText(r);
+                                setSearchFilters({ query: r });
+                                navigate(`/marketplace?search=${encodeURIComponent(r)}`);
+                              }}
+                              className="text-xs px-2.5 py-1 rounded-full bg-surface hover:bg-blue-50 text-slate-700 font-medium border border-slate-200"
+                            >
+                              {r}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {(suggestionPayload?.popularSearches || []).length > 0 && (
+                      <div>
+                        <p className="text-[11px] font-bold text-blue-600 uppercase px-1 mb-1.5 flex items-center gap-1">
+                          <TrendingUp className="w-3 h-3" /> {isHindi ? 'लोकप्रिय खोजें' : 'Popular Searches'}
+                        </p>
+                        <div className="flex flex-wrap gap-1.5 px-1">
+                          {(suggestionPayload.popularSearches as string[]).map((tag) => (
+                            <button
+                              key={tag}
+                              type="button"
+                              onMouseDown={() => {
+                                setSearchText(tag);
+                                addRecentSearch(tag);
+                                setSearchFilters({ query: tag });
+                                navigate(`/marketplace?search=${encodeURIComponent(tag)}`);
+                              }}
+                              className="text-xs px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-600 hover:text-white text-blue-800 font-semibold border border-blue-100 transition-colors"
+                            >
+                              {tag}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {(suggestionPayload?.trendingProducts || []).length > 0 && (
+                      <div>
+                        <p className="text-[11px] font-bold text-slate-400 uppercase px-1 mb-1">{t('common:nav.trendingTags')}</p>
+                        {(
+                          suggestionPayload.trendingProducts as Array<{
+                            _id: string;
+                            name: string;
+                            packSize: string;
+                            sellingPricePaise: number;
+                          }>
+                        )
+                          .slice(0, 4)
+                          .map((tp) => (
+                            <Link
+                              key={tp._id}
+                              to={`/product/${tp._id}`}
+                              className="flex items-center justify-between px-2 py-1.5 rounded-xl hover:bg-surface text-xs"
+                            >
+                              <span className="font-semibold text-slate-800 truncate">
+                                {tp.name} <span className="text-slate-400">({tp.packSize})</span>
+                              </span>
+                              <span className="font-bold text-blue-600 shrink-0 ml-2">{formatINR(tp.sellingPricePaise)}</span>
+                            </Link>
+                          ))}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             )}

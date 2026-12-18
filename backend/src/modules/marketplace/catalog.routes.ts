@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import { PincodeServiceArea, Shop, Wholesaler } from '../../models/Business.js';
 import { Category, Inventory, Product, QuantityPriceSlab } from '../../models/Catalog.js';
@@ -154,6 +155,55 @@ async function resolveEligibleSellerIds(
   return { sellerIds: eligibleIds };
 }
 
+function escapeRegex(input: string): string {
+  return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function normalizeUnitList(raw: unknown): string[] {
+  if (!raw) return [];
+  const alias: Record<string, string> = {
+    gram: 'g',
+    grams: 'g',
+    litre: 'l',
+    liter: 'l',
+    litres: 'l',
+    liters: 'l',
+    millilitre: 'ml',
+    milliliter: 'ml',
+  };
+  return String(raw)
+    .split(',')
+    .map((u) => u.trim().toLowerCase())
+    .map((u) => alias[u] || u)
+    .filter(Boolean);
+}
+
+async function buildProductSearchOrClause(search: string) {
+  const safe = escapeRegex(search);
+  const regex = { $regex: safe, $options: 'i' };
+  const matchingCats = await Category.find({
+    isActive: true,
+    $or: [{ name: regex }, { 'nameI18n.en': regex }, { 'nameI18n.hi': regex }, { slug: regex }],
+  })
+    .select('_id')
+    .lean();
+  const catIds = matchingCats.map((c) => c._id);
+  const orList: Record<string, unknown>[] = [
+    { name: regex },
+    { 'nameI18n.en': regex },
+    { 'nameI18n.hi': regex },
+    { brand: regex },
+    { subcategory: regex },
+    { description: regex },
+    { sku: regex },
+    { barcode: regex },
+  ];
+  if (catIds.length > 0) {
+    orList.push({ categoryId: { $in: catIds } });
+  }
+  return orList;
+}
+
 router.get(
   '/products/autocomplete',
   asyncHandler(async (req, res) => {
@@ -161,27 +211,183 @@ router.get(
     const rawMode = String(req.query.mode || 'b2c');
     const mode = rawMode === 'b2b' ? 'wholesaler' : rawMode === 'all' ? 'all' : 'shop';
     const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
+    const shopId = req.query.shopId ? String(req.query.shopId).trim() : undefined;
     if (!q) return ok(res, []);
 
     const filter: Record<string, unknown> = {
       isActive: true,
       moderationStatus: 'approved',
-      $or: [{ name: { $regex: q, $options: 'i' } }, { brand: { $regex: q, $options: 'i' } }],
+      $or: await buildProductSearchOrClause(q),
     };
     if (mode !== 'all') {
       filter.sellerType = mode;
     }
 
-    if (pincode) {
-      const { sellerIds } = await resolveEligibleSellerIds(mode, pincode);
-      filter.sellerId = { $in: sellerIds || [] };
+    const { sellerIds } = await resolveEligibleSellerIds(mode, pincode, shopId);
+    if (sellerIds !== null) {
+      filter.sellerId = { $in: sellerIds };
     }
 
     const items = await Product.find(filter)
-      .select('name brand packSize sellingPricePaise wholesalePricePaise images sellerType')
+      .populate('categoryId', 'name nameI18n slug')
+      .select('name nameI18n brand packSize unit mrpPaise sellingPricePaise wholesalePricePaise images sellerType sellerId isBestSeller ratingAvg')
       .limit(10)
       .lean();
-    return ok(res, items);
+
+    const invList = await Inventory.find({ productId: { $in: items.map((i) => i._id) } }).lean();
+    const invMap = new Map(invList.map((i) => [`${i.sellerId}:${i.productId}`, i.availableStock]));
+
+    return ok(
+      res,
+      items.map((p) => ({
+        ...p,
+        availableStock: invMap.get(`${p.sellerId}:${p._id}`) ?? 0,
+        discountPct: calculateDiscountPct(
+          p.mrpPaise,
+          p.sellerType === 'wholesaler' ? p.wholesalePricePaise ?? p.sellingPricePaise : p.sellingPricePaise
+        ),
+      }))
+    );
+  })
+);
+
+router.get(
+  '/products/suggestions',
+  asyncHandler(async (req, res) => {
+    const q = String(req.query.q || '').trim();
+    const rawMode = String(req.query.mode || 'b2c');
+    const mode = rawMode === 'b2b' ? 'wholesaler' : rawMode === 'all' ? 'all' : 'shop';
+    const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
+    const shopId = req.query.shopId ? String(req.query.shopId).trim() : undefined;
+
+    if (pincode && !/^\d{6}$/.test(pincode)) {
+      throw new AppError(400, 'Enter a valid 6-digit Indian pincode', 'INVALID_PINCODE');
+    }
+
+    const baseFilter: Record<string, unknown> = {
+      isActive: true,
+      moderationStatus: 'approved',
+    };
+    if (mode !== 'all') baseFilter.sellerType = mode;
+
+    const { sellerIds } = await resolveEligibleSellerIds(mode, pincode, shopId);
+    if (sellerIds !== null) {
+      baseFilter.sellerId = { $in: sellerIds };
+    }
+
+    const searchFilter = q ? { ...baseFilter, $or: await buildProductSearchOrClause(q) } : baseFilter;
+
+    const [matches, totalMatches, trendingRaw, catDocs] = await Promise.all([
+      q
+        ? Product.find(searchFilter)
+            .populate('categoryId', 'name nameI18n slug')
+            .select('name nameI18n brand packSize unit mrpPaise sellingPricePaise wholesalePricePaise images sellerType sellerId ratingAvg')
+            .sort({ isBestSeller: -1, ratingAvg: -1 })
+            .limit(8)
+            .lean()
+        : Promise.resolve([]),
+      q ? Product.countDocuments(searchFilter) : Promise.resolve(0),
+      Product.find(baseFilter)
+        .populate('categoryId', 'name nameI18n slug')
+        .select('name nameI18n brand packSize unit mrpPaise sellingPricePaise wholesalePricePaise images sellerType sellerId isBestSeller ratingAvg')
+        .sort({ isBestSeller: -1, isFeatured: -1, ratingAvg: -1 })
+        .limit(8)
+        .lean(),
+      q
+        ? Category.find({
+            isActive: true,
+            $or: [{ name: { $regex: escapeRegex(q), $options: 'i' } }, { 'nameI18n.hi': { $regex: escapeRegex(q), $options: 'i' } }],
+          })
+            .select('name nameI18n slug')
+            .limit(5)
+            .lean()
+        : Category.find({ isActive: true }).sort({ displayOrder: 1 }).select('name nameI18n slug').limit(8).lean(),
+    ]);
+
+    const allIds = [...matches, ...trendingRaw].map((p) => p._id);
+    const invList = allIds.length > 0 ? await Inventory.find({ productId: { $in: allIds } }).lean() : [];
+    const invMap = new Map(invList.map((i) => [`${i.sellerId}:${i.productId}`, i.availableStock]));
+
+    const enrichMini = (p: (typeof trendingRaw)[number]) => ({
+      ...p,
+      availableStock: invMap.get(`${p.sellerId}:${p._id}`) ?? 0,
+      discountPct: calculateDiscountPct(
+        p.mrpPaise,
+        p.sellerType === 'wholesaler' ? p.wholesalePricePaise ?? p.sellingPricePaise : p.sellingPricePaise
+      ),
+    });
+
+    const popularSet = new Set<string>();
+    for (const c of catDocs) {
+      if (c.name) popularSet.add(c.name.split('&')[0].trim());
+    }
+    for (const p of trendingRaw) {
+      if (p.brand) popularSet.add(p.brand);
+      if (popularSet.size >= 10) break;
+    }
+
+    return ok(res, {
+      items: matches.map(enrichMini),
+      totalMatches,
+      trendingProducts: trendingRaw.slice(0, 6).map(enrichMini),
+      matchingCategories: catDocs,
+      popularSearches: Array.from(popularSet).slice(0, 8),
+    });
+  })
+);
+
+router.get(
+  '/products/filters-meta',
+  asyncHandler(async (req, res) => {
+    const rawMode = String(req.query.mode || 'b2c');
+    const mode = rawMode === 'b2b' ? 'wholesaler' : rawMode === 'all' ? 'all' : 'shop';
+    const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
+    const shopId = req.query.shopId ? String(req.query.shopId).trim() : undefined;
+
+    if (pincode && !/^\d{6}$/.test(pincode)) {
+      throw new AppError(400, 'Enter a valid 6-digit Indian pincode', 'INVALID_PINCODE');
+    }
+
+    const baseFilter: Record<string, unknown> = {
+      isActive: true,
+      moderationStatus: 'approved',
+    };
+    if (mode !== 'all') baseFilter.sellerType = mode;
+    const { sellerIds } = await resolveEligibleSellerIds(mode, pincode, shopId);
+    if (sellerIds !== null) {
+      baseFilter.sellerId = { $in: sellerIds };
+    }
+
+    const priceField = mode === 'wholesaler' ? 'wholesalePricePaise' : 'sellingPricePaise';
+    const [categories, brands, subcategories, units, priceStats, totalProducts] = await Promise.all([
+      Category.find({ isActive: true }).sort({ displayOrder: 1, name: 1 }).lean(),
+      Product.distinct('brand', baseFilter),
+      Product.distinct('subcategory', { ...baseFilter, subcategory: { $nin: [null, ''] } }),
+      Product.distinct('unit', baseFilter),
+      Product.aggregate([
+        { $match: baseFilter },
+        {
+          $group: {
+            _id: null,
+            minPaise: { $min: `$${priceField}` },
+            maxPaise: { $max: `$${priceField}` },
+          },
+        },
+      ]),
+      Product.countDocuments(baseFilter),
+    ]);
+
+    return ok(res, {
+      categories,
+      brands: (brands as string[]).filter(Boolean).sort((a, b) => a.localeCompare(b)),
+      subcategories: (subcategories as string[]).filter(Boolean).sort((a, b) => a.localeCompare(b)),
+      units: (units as string[]).filter(Boolean),
+      priceBounds: {
+        minPaise: priceStats[0]?.minPaise ?? 0,
+        maxPaise: priceStats[0]?.maxPaise ?? 200000,
+      },
+      totalProducts,
+    });
   })
 );
 
@@ -192,19 +398,35 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
     rawMode === 'b2b' ? 'wholesaler' : rawMode === 'all' ? 'all' : 'shop';
   const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
   const categoryId = req.query.categoryId ? String(req.query.categoryId) : undefined;
-  const categorySlug = req.query.categorySlug ? String(req.query.categorySlug) : undefined;
+  const categorySlug = req.query.categorySlug ? String(req.query.categorySlug).trim() : undefined;
+  const categorySlugs = req.query.categorySlugs
+    ? String(req.query.categorySlugs)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
   const subcategory = req.query.subcategory ? String(req.query.subcategory).trim() : undefined;
   const sellerId = req.query.sellerId ? String(req.query.sellerId) : req.query.shopId ? String(req.query.shopId) : undefined;
-  const brand = req.query.brand ? String(req.query.brand) : undefined;
+  const brand = req.query.brand ? String(req.query.brand).trim() : undefined;
+  const brandsParam = req.query.brands
+    ? String(req.query.brands)
+        .split(',')
+        .map((b) => b.trim())
+        .filter(Boolean)
+    : [];
+  const unitsParam = normalizeUnitList(req.query.units || req.query.unit);
   const search = req.query.search
     ? String(req.query.search).trim()
     : req.query.q
     ? String(req.query.q).trim()
     : undefined;
-  const minPricePaise = req.query.minPricePaise ? Number(req.query.minPricePaise) : undefined;
-  const maxPricePaise = req.query.maxPricePaise ? Number(req.query.maxPricePaise) : undefined;
-  const minDiscountPct = req.query.minDiscountPct ? Number(req.query.minDiscountPct) : undefined;
-  const inStockOnly = req.query.inStockOnly === 'true';
+  const minPricePaise = req.query.minPricePaise !== undefined && req.query.minPricePaise !== '' ? Number(req.query.minPricePaise) : undefined;
+  const maxPricePaise = req.query.maxPricePaise !== undefined && req.query.maxPricePaise !== '' ? Number(req.query.maxPricePaise) : undefined;
+  const minDiscountPct = req.query.minDiscountPct !== undefined && req.query.minDiscountPct !== '' ? Number(req.query.minDiscountPct) : undefined;
+  const minRating = req.query.minRating !== undefined && req.query.minRating !== '' ? Number(req.query.minRating) : undefined;
+  const rawAvailability = String(req.query.availability || '');
+  const inStockOnly = req.query.inStockOnly === 'true' || rawAvailability === 'in_stock' || rawAvailability === 'deliverable';
+  const outOfStockOnly = rawAvailability === 'out_of_stock';
   const bestSeller = req.query.bestSeller === 'true';
   const featured = req.query.featured === 'true';
   const sortKey = String(req.query.sort || 'popular');
@@ -223,44 +445,127 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
 
   const { sellerIds } = await resolveEligibleSellerIds(sellerType, pincode, sellerId);
   if (sellerIds !== null) {
-    filter.sellerId = { $in: sellerIds };
-  }
-
-  if (categoryId) filter.categoryId = categoryId;
-  if (categorySlug) {
-    const cat = await Category.findOne({ slug: categorySlug });
-    if (cat) filter.categoryId = cat._id;
-  }
-  if (subcategory) filter.subcategory = { $regex: `^${subcategory}$`, $options: 'i' };
-  if (brand) filter.brand = { $regex: `^${brand}$`, $options: 'i' };
-  if (bestSeller) filter.isBestSeller = true;
-  if (featured) filter.isFeatured = true;
-  if (search) {
-    filter.$or = [
-      { name: { $regex: search, $options: 'i' } },
-      { brand: { $regex: search, $options: 'i' } },
-      { description: { $regex: search, $options: 'i' } },
-    ];
-  }
-
-  const priceField = sellerType === 'wholesaler' ? 'wholesalePricePaise' : 'sellingPricePaise';
-  if (minPricePaise !== undefined || maxPricePaise !== undefined) {
-    filter[priceField] = {
-      ...(minPricePaise !== undefined ? { $gte: minPricePaise } : {}),
-      ...(maxPricePaise !== undefined ? { $lte: maxPricePaise } : {}),
+    filter.sellerId = {
+      $in: sellerIds.map((id) =>
+        typeof id === 'string' && mongoose.Types.ObjectId.isValid(id) ? new mongoose.Types.ObjectId(id) : id
+      ),
     };
   }
 
+  if (categoryId) {
+    filter.categoryId = mongoose.Types.ObjectId.isValid(categoryId) ? new mongoose.Types.ObjectId(categoryId) : categoryId;
+  }
+  const combinedSlugs = [...(categorySlug ? [categorySlug] : []), ...categorySlugs];
+  if (combinedSlugs.length > 0) {
+    const cats = await Category.find({ slug: { $in: combinedSlugs } }).select('_id').lean();
+    if (cats.length > 0) {
+      filter.categoryId = cats.length === 1 ? cats[0]._id : { $in: cats.map((c) => c._id) };
+    } else {
+      filter.categoryId = { $in: [] };
+    }
+  }
+  if (subcategory) filter.subcategory = { $regex: `^${escapeRegex(subcategory)}$`, $options: 'i' };
+  const combinedBrands = [...(brand ? [brand] : []), ...brandsParam];
+  if (combinedBrands.length === 1) {
+    filter.brand = { $regex: `^${escapeRegex(combinedBrands[0])}$`, $options: 'i' };
+  } else if (combinedBrands.length > 1) {
+    filter.brand = { $in: combinedBrands.map((b) => new RegExp(`^${escapeRegex(b)}$`, 'i')) };
+  }
+  if (unitsParam.length > 0) {
+    filter.unit = { $in: unitsParam };
+  }
+  if (minRating !== undefined && !Number.isNaN(minRating) && minRating > 0) {
+    filter.ratingAvg = { $gte: minRating };
+  }
+  if (bestSeller) filter.isBestSeller = true;
+  if (featured) filter.isFeatured = true;
+  if (search) {
+    filter.$or = await buildProductSearchOrClause(search);
+  }
+
+  const priceField = sellerType === 'wholesaler' ? 'wholesalePricePaise' : 'sellingPricePaise';
+  if ((minPricePaise !== undefined && !Number.isNaN(minPricePaise)) || (maxPricePaise !== undefined && !Number.isNaN(maxPricePaise))) {
+    filter[priceField] = {
+      ...(minPricePaise !== undefined && !Number.isNaN(minPricePaise) ? { $gte: minPricePaise } : {}),
+      ...(maxPricePaise !== undefined && !Number.isNaN(maxPricePaise) ? { $lte: maxPricePaise } : {}),
+    };
+  }
+
+  if (minDiscountPct !== undefined && !Number.isNaN(minDiscountPct) && minDiscountPct > 0) {
+    filter.mrpPaise = { $gt: 0 };
+    filter.$expr = {
+      $gte: [
+        {
+          $divide: [
+            { $subtract: ['$mrpPaise', { $ifNull: [`$${priceField}`, '$sellingPricePaise'] }] },
+            '$mrpPaise',
+          ],
+        },
+        minDiscountPct / 100,
+      ],
+    };
+  }
+
+  if (inStockOnly || outOfStockOnly) {
+    const invScopeFilter: Record<string, unknown> = { availableStock: { $gt: 0 } };
+    if (sellerIds !== null) {
+      invScopeFilter.sellerId = { $in: sellerIds };
+    }
+    const inStockIds = await Inventory.distinct('productId', invScopeFilter);
+    filter._id = inStockOnly ? { $in: inStockIds } : { $nin: inStockIds };
+  }
+
   let sortObj: Record<string, 1 | -1> = { isBestSeller: -1, ratingAvg: -1, createdAt: -1 };
-  if (sortKey === 'price_asc') sortObj = { [priceField]: 1 };
-  if (sortKey === 'price_desc') sortObj = { [priceField]: -1 };
-  if (sortKey === 'rating') sortObj = { ratingAvg: -1 };
+  if (sortKey === 'popularity') sortObj = { ratingCount: -1, isBestSeller: -1, ratingAvg: -1 };
+  if (sortKey === 'price_asc') sortObj = { [priceField]: 1, createdAt: -1 };
+  if (sortKey === 'price_desc') sortObj = { [priceField]: -1, createdAt: -1 };
+  if (sortKey === 'rating') sortObj = { ratingAvg: -1, ratingCount: -1 };
   if (sortKey === 'newest') sortObj = { createdAt: -1 };
 
-  const [items, total] = await Promise.all([
-    Product.find(filter).populate('categoryId', 'name slug').sort(sortObj).skip(skip).limit(limit).lean(),
-    Product.countDocuments(filter),
-  ]);
+  const fetchTypedPage = () =>
+    Product.find(filter).populate('categoryId', 'name nameI18n slug').sort(sortObj).skip(skip).limit(limit).lean();
+  let items: Awaited<ReturnType<typeof fetchTypedPage>> = [];
+  let total = 0;
+
+  if (sortKey === 'discount') {
+    const [aggResult, countResult] = await Promise.all([
+      Product.aggregate([
+        { $match: filter },
+        {
+          $addFields: {
+            effectivePrice: { $ifNull: [`$${priceField}`, '$sellingPricePaise'] },
+          },
+        },
+        {
+          $addFields: {
+            computedDiscountPct: {
+              $cond: [
+                { $gt: ['$mrpPaise', 0] },
+                { $divide: [{ $subtract: ['$mrpPaise', '$effectivePrice'] }, '$mrpPaise'] },
+                0,
+              ],
+            },
+          },
+        },
+        { $sort: { computedDiscountPct: -1, isBestSeller: -1, createdAt: -1 } },
+        { $skip: skip },
+        { $limit: limit },
+        { $project: { _id: 1 } },
+      ]),
+      Product.countDocuments(filter),
+    ]);
+    const orderedIds = aggResult.map((r) => r._id);
+    const docs = orderedIds.length
+      ? await Product.find({ _id: { $in: orderedIds } }).populate('categoryId', 'name nameI18n slug').lean()
+      : [];
+    const docMap = new Map(docs.map((d) => [String(d._id), d]));
+    items = orderedIds.map((id) => docMap.get(String(id))).filter((d): d is NonNullable<typeof d> => Boolean(d));
+    total = countResult;
+  } else {
+    const [docs, countResult] = await Promise.all([fetchTypedPage(), Product.countDocuments(filter)]);
+    items = docs;
+    total = countResult;
+  }
 
   const productIds = items.map((i) => i._id);
   const shopSellerIds = items.filter((i) => i.sellerType === 'shop').map((i) => i.sellerId);
@@ -285,42 +590,51 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
   const shopMap = new Map(shops.map((s) => [String(s._id), s]));
   const wholeMap = new Map(wholesalers.map((w) => [String(w._id), w]));
 
-  let enriched = items.map((p) => {
+  const enriched = items.map((p) => {
     const inv = invMap.get(`${p.sellerId}:${p._id}`);
     const sellerInfo = p.sellerType === 'shop' ? shopMap.get(String(p.sellerId)) : wholeMap.get(String(p.sellerId));
+    const mrpPaise = Number(p.mrpPaise || 0);
+    const sellingPricePaise = Number(p.sellingPricePaise || 0);
+    const wholesalePricePaise = p.wholesalePricePaise !== undefined ? Number(p.wholesalePricePaise) : undefined;
     const displayPrice =
-      p.sellerType === 'wholesaler' ? p.wholesalePricePaise ?? p.sellingPricePaise : p.sellingPricePaise;
+      p.sellerType === 'wholesaler' ? wholesalePricePaise ?? sellingPricePaise : sellingPricePaise;
     return {
       ...p,
-      discountPct: calculateDiscountPct(p.mrpPaise, displayPrice),
+      discountPct: calculateDiscountPct(mrpPaise, displayPrice),
       availableStock: inv?.availableStock ?? 0,
       sellerInfo: sellerInfo || null,
       slabs: slabs.filter((s) => String(s.productId) === String(p._id)),
     };
   });
 
-  if (inStockOnly) {
-    enriched = enriched.filter((p) => p.availableStock > 0);
-  }
-  if (minDiscountPct !== undefined && !Number.isNaN(minDiscountPct) && minDiscountPct > 0) {
-    enriched = enriched.filter((p) => p.discountPct >= minDiscountPct);
-  }
-  if (sortKey === 'discount') {
-    enriched = [...enriched].sort((a, b) => b.discountPct - a.discountPct);
-  }
-
-  const brandFilter: Record<string, unknown> = { isActive: true };
-  if (sellerType !== 'all') brandFilter.sellerType = sellerType;
-  if (filter.sellerId) brandFilter.sellerId = filter.sellerId;
-  const [brands, subcategories] = await Promise.all([
-    Product.distinct('brand', brandFilter),
-    Product.distinct('subcategory', { ...brandFilter, subcategory: { $nin: [null, ''] } }),
+  const facetFilter: Record<string, unknown> = { isActive: true, moderationStatus: 'approved' };
+  if (sellerType !== 'all') facetFilter.sellerType = sellerType;
+  if (filter.sellerId) facetFilter.sellerId = filter.sellerId;
+  const [brands, subcategories, units, priceStats] = await Promise.all([
+    Product.distinct('brand', facetFilter),
+    Product.distinct('subcategory', { ...facetFilter, subcategory: { $nin: [null, ''] } }),
+    Product.distinct('unit', facetFilter),
+    Product.aggregate([
+      { $match: facetFilter },
+      {
+        $group: {
+          _id: null,
+          minPaise: { $min: `$${priceField}` },
+          maxPaise: { $max: `$${priceField}` },
+        },
+      },
+    ]),
   ]);
 
   return {
     items: enriched,
-    brands,
-    subcategories,
+    brands: (brands as string[]).filter(Boolean).sort((a, b) => a.localeCompare(b)),
+    subcategories: (subcategories as string[]).filter(Boolean).sort((a, b) => a.localeCompare(b)),
+    units: (units as string[]).filter(Boolean),
+    priceBounds: {
+      minPaise: priceStats[0]?.minPaise ?? 0,
+      maxPaise: priceStats[0]?.maxPaise ?? 200000,
+    },
     pincode: pincode || null,
     pagination: { page, limit, total, pages: Math.ceil(total / limit) },
   };

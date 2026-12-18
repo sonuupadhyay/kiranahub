@@ -3,6 +3,7 @@ import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Navbar } from './components/Navbar';
 import { CartDrawer } from './components/CartDrawer';
+import { GlobalSearchDrawer } from './components/GlobalSearchDrawer';
 import { Footer } from './components/Footer';
 import { HomePage } from './pages/public/HomePage';
 import { MarketplacePage } from './pages/public/MarketplacePage';
@@ -122,6 +123,7 @@ function PublicLayout({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen flex flex-col rh-ambient-page">
       <Navbar />
       <CartDrawer />
+      <GlobalSearchDrawer />
       <div className="flex-1">{children}</div>
       <Footer />
     </div>
