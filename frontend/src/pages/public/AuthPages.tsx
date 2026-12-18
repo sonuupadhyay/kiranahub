@@ -505,6 +505,10 @@ function CustomerRegisterView() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (/^\+?\d[\d\s()-]{6,16}$/.test(form.fullName.trim())) {
+      setError(isHindi ? 'कृपया फ़ोन नंबर की जगह अपना पूरा नाम दर्ज करें।' : 'Please enter your full name, not a phone number.');
+      return;
+    }
     setLoading(true);
     setError('');
     try {

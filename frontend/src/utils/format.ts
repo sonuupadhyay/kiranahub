@@ -117,3 +117,21 @@ export function getProductArt(name: string, category?: string): string {
   if (n.includes('pampers') || n.includes('baby')) return '/images/categories/baby-products.jpg';
   return getProductFallbackSvg(name, category);
 }
+
+export function isPhoneLikeName(name?: string | null, mobile?: string | null): boolean {
+  const clean = (name || '').trim();
+  if (!clean) return true;
+  if (mobile && clean === mobile.trim()) return true;
+  return /^\+?\d[\d\s()-]{6,16}$/.test(clean);
+}
+
+export function getCustomerDisplayName(
+  user?: { fullName?: string | null; mobile?: string | null } | null,
+  fallback = 'Customer'
+): string {
+  if (!user) return fallback;
+  if (!isPhoneLikeName(user.fullName, user.mobile)) {
+    return user.fullName!.trim();
+  }
+  return fallback;
+}

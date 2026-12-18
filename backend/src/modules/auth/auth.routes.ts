@@ -177,8 +177,17 @@ export async function verifyOtpOrThrow(mobile: string, purpose: string, otpCode:
   await record.save();
 }
 
+const fullNameSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(120)
+  .refine((val) => !/^\+?\d[\d\s()-]{6,16}$/.test(val), {
+    message: 'Please enter your full name rather than a phone number',
+  });
+
 const registerSchema = z.object({
-  fullName: z.string().min(2).max(120),
+  fullName: fullNameSchema,
   mobile: z.string().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit Indian mobile number'),
   email: z.string().email().optional().or(z.literal('')),
   password: z.string().min(6).max(100).optional(),
@@ -690,7 +699,7 @@ router.patch(
   authenticate,
   validate(
     z.object({
-      fullName: z.string().min(2).max(120).optional(),
+      fullName: fullNameSchema.optional(),
       email: z.string().email().optional(),
       notificationPrefs: z
         .object({

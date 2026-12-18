@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -36,7 +36,7 @@ import { api, getApiError } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { DashboardShell, NavTab } from '../../layouts/DashboardShell';
 import { Badge, Button, Card, EmptyState, StatCard, StatusPill } from '../../components/ui/Primitives';
-import { formatDateIST, formatINR, toPaiseInput } from '../../utils/format';
+import { formatDateIST, formatINR, getCustomerDisplayName, isPhoneLikeName, toPaiseInput } from '../../utils/format';
 import { RoleAnalyticsPanel } from '../../components/RoleAnalyticsPanel';
 import { useLanguage } from '../../hooks/useLanguage';
 import { translatePaymentMode, translateRole, translateStatus } from '../../i18n/helpers';
@@ -105,8 +105,33 @@ export function CustomerDashboard() {
   const [khataReqForm, setKhataReqForm] = useState({ shopId: '', requestedRupees: '2000', durationDays: '15' });
   const [loanForm, setLoanForm] = useState({ requestedRupees: '2500', tenureDays: '30', consent: false, kyc: false });
   const [repayInputs, setRepayInputs] = useState<Record<string, string>>({});
-  const [profileForm, setProfileForm] = useState({ fullName: user?.fullName || '', email: user?.email || '' });
+  const needsRealName = Boolean(user && isPhoneLikeName(user.fullName, user.mobile));
+  const customerDisplayName = getCustomerDisplayName(user, t('common:roles.customer'));
+  const customerFirstName = customerDisplayName.split(' ')[0];
+  const [quickName, setQuickName] = useState('');
+  const [savingQuickName, setSavingQuickName] = useState(false);
+  const [profileForm, setProfileForm] = useState({
+    fullName: needsRealName ? '' : user?.fullName || '',
+    email: user?.email || '',
+  });
   const [pwdForm, setPwdForm] = useState({ currentPassword: '', newPassword: '' });
+
+  useEffect(() => {
+    if (!accessToken || !user) return;
+    let active = true;
+    api
+      .get('/auth/me')
+      .then((res) => {
+        const fresh = res.data?.data?.user;
+        if (active && fresh && accessToken) {
+          setAuth({ accessToken, refreshToken: refreshToken || undefined, user: { ...user, ...fresh } });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [accessToken]);
 
   const showOk = (text: string) => {
     setErrMsg('');
@@ -315,7 +340,7 @@ export function CustomerDashboard() {
 
   return (
     <DashboardShell
-      title={t('customer:dashboard.welcome', { name: user?.fullName?.split(' ')[0] || t('common:roles.customer') })}
+      title={t('customer:dashboard.welcome', { name: customerFirstName })}
       subtitle={`${isHindi ? 'स्थान:' : 'Location:'} ${pincode} • ${areaName}`}
       roleBadge={t('customer:dashboard.title')}
       tabs={tabs}
@@ -324,6 +349,63 @@ export function CustomerDashboard() {
     >
       {msg && <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs font-bold text-blue-900">{msg}</div>}
       {errMsg && <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-800">{errMsg}</div>}
+
+      {needsRealName && (
+        <Card className="p-4 border border-amber-200/90 bg-gradient-to-r from-amber-50/80 via-white to-blue-50/70">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const clean = quickName.trim();
+              if (clean.length < 2 || isPhoneLikeName(clean, user?.mobile)) {
+                showErr(isHindi ? 'कृपया मान्य पूरा नाम दर्ज करें।' : 'Please enter your real full name.');
+                return;
+              }
+              setSavingQuickName(true);
+              try {
+                const res = await api.patch('/auth/profile', { fullName: clean });
+                if (user && accessToken) {
+                  setAuth({
+                    accessToken,
+                    refreshToken: refreshToken || undefined,
+                    user: { ...user, fullName: res.data?.data?.fullName || clean },
+                  });
+                }
+                setProfileForm((f) => ({ ...f, fullName: clean }));
+                setQuickName('');
+                showOk(isHindi ? 'आपका नाम सफलतापूर्वक सहेजा गया!' : 'Your name has been saved to your profile!');
+              } catch (err) {
+                showErr(err);
+              } finally {
+                setSavingQuickName(false);
+              }
+            }}
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div>
+              <p className="text-xs font-extrabold text-slate-900">
+                {isHindi ? 'अपने खाते में अपना नाम जोड़ें' : 'Add your name to personalize your RashanHub profile'}
+              </p>
+              <p className="text-[11px] text-slate-600">
+                {isHindi
+                  ? 'फ़ोन नंबर की जगह आपका नाम सभी जगह दिखाई देगा।'
+                  : 'Your display name will appear across your dashboard and navbar instead of a generic label.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <input
+                required
+                value={quickName}
+                onChange={(e) => setQuickName(e.target.value)}
+                placeholder={isHindi ? 'अपना पूरा नाम लिखें' : 'Enter your full name'}
+                className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold w-48"
+              />
+              <Button type="submit" size="sm" loading={savingQuickName}>
+                {isHindi ? 'नाम सहेजें' : 'Save Name'}
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
 
       {/* A. OVERVIEW */}
       {activeTab === 'overview' && (
@@ -348,7 +430,7 @@ export function CustomerDashboard() {
                   </span>
                 </div>
                 <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
-                  {t('customer:dashboard.welcome', { name: user?.fullName?.split(' ')[0] || t('common:roles.customer') })}
+                  {t('customer:dashboard.welcome', { name: customerFirstName })}
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 max-w-2xl">
                   {isHindi
@@ -1604,9 +1686,25 @@ export function CustomerDashboard() {
               onSubmit={async (e) => {
                 e.preventDefault();
                 try {
-                  const res = await api.patch('/auth/profile', profileForm);
+                  const cleanName = profileForm.fullName.trim();
+                  if (cleanName && isPhoneLikeName(cleanName, user?.mobile)) {
+                    showErr(isHindi ? 'कृपया फ़ोन नंबर की जगह अपना पूरा नाम दर्ज करें।' : 'Please enter your full name, not a phone number.');
+                    return;
+                  }
+                  const payload: { fullName?: string; email?: string } = {};
+                  if (cleanName) payload.fullName = cleanName;
+                  if (profileForm.email.trim()) payload.email = profileForm.email.trim();
+                  const res = await api.patch('/auth/profile', payload);
                   if (user && accessToken) {
-                    setAuth({ accessToken, refreshToken: refreshToken || undefined, user: { ...user, ...res.data.data } });
+                    setAuth({
+                      accessToken,
+                      refreshToken: refreshToken || undefined,
+                      user: {
+                        ...user,
+                        fullName: res.data?.data?.fullName || cleanName || user.fullName,
+                        email: res.data?.data?.email ?? user.email,
+                      },
+                    });
                   }
                   showOk(isHindi ? 'प्रोफ़ाइल अपडेट की गई' : 'Profile details updated');
                 } catch (err) {

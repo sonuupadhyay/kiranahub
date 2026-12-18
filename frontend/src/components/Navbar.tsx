@@ -16,7 +16,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { useAppStore, RoleName } from '../store/useAppStore';
 import { api } from '../services/api';
-import { formatINR } from '../utils/format';
+import { formatINR, getCustomerDisplayName } from '../utils/format';
 import { CURRENT_PORTAL, PORTAL_CONFIG } from '../utils/portal';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { useLanguage } from '../hooks/useLanguage';
@@ -444,13 +444,17 @@ export function Navbar() {
                   className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 hover:bg-surface text-sm font-semibold"
                 >
                   <UserIcon className="w-4 h-4 text-blue-600" />
-                  <span className="hidden sm:inline max-w-[110px] truncate">{user.fullName.split(' ')[0]}</span>
+                  <span className="hidden sm:inline max-w-[110px] truncate">
+                    {getCustomerDisplayName(user, translateRole(user.activeRole, t)).split(' ')[0]}
+                  </span>
                   <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                 </button>
                 {showProfileMenu && (
                   <div className="absolute right-0 mt-2 w-64 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 z-50">
                     <div className="px-3 py-2 border-b border-slate-100">
-                      <p className="text-sm font-bold text-slate-900">{user.fullName}</p>
+                      <p className="text-sm font-bold text-slate-900">
+                        {getCustomerDisplayName(user, translateRole(user.activeRole, t))}
+                      </p>
                       <p className="text-xs text-slate-500">+91 {user.mobile}</p>
                     </div>
                     <Link
