@@ -189,6 +189,8 @@ const registerSchema = z.object({
   state: z.string().default('Madhya Pradesh'),
   lat: z.number().optional(),
   lng: z.number().optional(),
+  termsAccepted: z.boolean().optional(),
+  referralCode: z.string().trim().max(24).optional(),
   requestedRole: z
     .enum(['customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler', 'delivery_partner'])
     .default('customer'),
@@ -215,6 +217,10 @@ router.post(
     const roles: RoleName[] =
       body.requestedRole === 'customer' ? ['customer'] : ['customer', body.requestedRole];
 
+    const referrer = body.referralCode
+      ? await User.findOne({ referralCode: body.referralCode.trim().toUpperCase() }).select('_id').lean()
+      : null;
+
     const user = await User.create({
       fullName: body.fullName,
       mobile: body.mobile,
@@ -222,6 +228,9 @@ router.post(
       passwordHash,
       roles,
       activeRole: 'customer',
+      termsAcceptedAt: body.termsAccepted ? new Date() : undefined,
+      referredBy: referrer?._id,
+      referralCode: `RH${body.mobile.slice(-4)}${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
       lastLoginAt: new Date(),
     });
 
@@ -271,6 +280,7 @@ router.post(
           email: user.email,
           roles: user.roles,
           activeRole: user.activeRole,
+          referralCode: user.referralCode,
         },
         ...tokens,
       },
@@ -528,6 +538,20 @@ router.get(
   })
 );
 
+router.delete(
+  '/sessions/:id',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const sess = await Session.findOneAndUpdate(
+      { _id: req.params.id, userId: req.user!._id, revokedAt: { $exists: false } },
+      { revokedAt: new Date() },
+      { new: true }
+    );
+    if (!sess) throw new AppError(404, 'Session not found or already revoked', 'NOT_FOUND');
+    return ok(res, { revoked: true, sessionId: String(sess._id) }, 'Session revoked');
+  })
+);
+
 router.post(
   '/logout-all',
   authenticate,
@@ -688,6 +712,41 @@ router.patch(
     }
     await user.save();
     return ok(res, user, 'Profile updated');
+  })
+);
+
+router.post(
+  '/change-password',
+  authenticate,
+  validate(
+    z.object({
+      currentPassword: z.string().min(4).optional(),
+      newPassword: z.string().min(6).max(100),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const user = await User.findById(req.user!._id).select('+passwordHash');
+    if (!user) throw new AppError(404, 'User not found', 'NOT_FOUND');
+    if (user.passwordHash) {
+      if (!req.body.currentPassword) {
+        throw new AppError(400, 'Current password is required', 'CURRENT_PASSWORD_REQUIRED');
+      }
+      const match = await bcrypt.compare(req.body.currentPassword, user.passwordHash);
+      if (!match) {
+        throw new AppError(401, 'Current password is incorrect', 'INVALID_PASSWORD');
+      }
+    }
+    user.passwordHash = await bcrypt.hash(req.body.newPassword, 12);
+    await user.save();
+    await recordAudit({
+      actorId: user._id,
+      actorRole: user.activeRole,
+      action: 'PASSWORD_CHANGED',
+      resourceType: 'User',
+      resourceId: String(user._id),
+      req,
+    });
+    return ok(res, { changed: true }, 'Password updated successfully');
   })
 );
 

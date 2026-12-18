@@ -15,11 +15,16 @@ export function MarketplacePage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { user, pincode } = useAppStore();
+  const { user, pincode, selectedShopId, selectedShopName, setSelectedShop } = useAppStore();
 
   const categorySlug = params.get('categorySlug') || '';
   const search = params.get('search') || '';
-  const [brand, setBrand] = useState('');
+  const urlShopId = params.get('shopId') || '';
+  const activeShopId = urlShopId || selectedShopId || '';
+  const [brand, setBrand] = useState(params.get('brand') || '');
+  const [subcategory, setSubcategory] = useState(params.get('subcategory') || '');
+  const [minDiscountPct, setMinDiscountPct] = useState('');
+  const [inStockOnly, setInStockOnly] = useState(false);
   const [sort, setSort] = useState('popular');
   const [maxRupees, setMaxRupees] = useState('');
 
@@ -28,8 +33,13 @@ export function MarketplacePage() {
     queryFn: async () => (await api.get('/categories')).data.data,
   });
 
+  const { data: shops = [] } = useQuery({
+    queryKey: ['shops', pincode],
+    queryFn: async () => (await api.get(`/shops?pincode=${pincode}`)).data.data,
+  });
+
   const { data: prodData, isLoading } = useQuery({
-    queryKey: ['marketplace-products', pincode, categorySlug, search, brand, sort, maxRupees],
+    queryKey: ['marketplace-products', pincode, activeShopId, categorySlug, subcategory, search, brand, sort, maxRupees, minDiscountPct, inStockOnly],
     queryFn: async () => {
       const qs = new URLSearchParams({
         mode: 'b2c',
@@ -37,10 +47,14 @@ export function MarketplacePage() {
         sort,
         limit: '40',
       });
+      if (activeShopId) qs.set('shopId', activeShopId);
       if (categorySlug) qs.set('categorySlug', categorySlug);
+      if (subcategory) qs.set('subcategory', subcategory);
       if (search) qs.set('search', search);
       if (brand) qs.set('brand', brand);
       if (maxRupees) qs.set('maxPricePaise', String(Number(maxRupees) * 100));
+      if (minDiscountPct) qs.set('minDiscountPct', minDiscountPct);
+      if (inStockOnly) qs.set('inStockOnly', 'true');
       return (await api.get(`/products/search?${qs.toString()}`)).data.data;
     },
   });
@@ -75,6 +89,7 @@ export function MarketplacePage() {
 
   const products: ProductItem[] = prodData?.items || [];
   const brands: string[] = prodData?.brands || [];
+  const subcategories: string[] = prodData?.subcategories || [];
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
@@ -100,6 +115,8 @@ export function MarketplacePage() {
             <option value="price_asc">{t('customer:marketplace.sortPriceLow')}</option>
             <option value="price_desc">{t('customer:marketplace.sortPriceHigh')}</option>
             <option value="rating">{t('customer:marketplace.sortRating')}</option>
+            <option value="discount">{isHindi ? 'अधिकतम छूट' : 'Highest Discount'}</option>
+            <option value="newest">{isHindi ? 'नवीनतम उत्पाद' : 'New Arrivals'}</option>
           </select>
         </div>
       </GradientSection>
@@ -117,7 +134,11 @@ export function MarketplacePage() {
                 onClick={() => {
                   setParams({});
                   setBrand('');
+                  setSubcategory('');
+                  setMinDiscountPct('');
+                  setInStockOnly(false);
                   setMaxRupees('');
+                  setSelectedShop(null, '');
                 }}
                 className="text-xs font-bold text-blue-600 hover:underline"
               >
@@ -173,6 +194,75 @@ export function MarketplacePage() {
                 ))}
               </select>
             </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                {isHindi ? 'किराना स्टोर चुनें' : 'Select Retailer'}
+              </label>
+              <select
+                value={activeShopId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  const found = (shops as Array<{ _id: string; name: string }>).find((s) => s._id === id);
+                  setSelectedShop(id || null, found?.name || '');
+                  if (id) params.set('shopId', id);
+                  else params.delete('shopId');
+                  setParams(params);
+                }}
+                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white"
+              >
+                <option value="">{isHindi ? `सभी स्टोर (${pincode})` : `All Stores (${pincode})`}</option>
+                {(shops as Array<{ _id: string; name: string }>).map((s) => (
+                  <option key={s._id} value={s._id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+              {selectedShopName && (
+                <p className="text-[10px] text-blue-700 font-semibold mt-1">{selectedShopName}</p>
+              )}
+            </div>
+
+            {subcategories.length > 0 && (
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  {isHindi ? 'उप-श्रेणी' : 'Subcategory'}
+                </label>
+                <select
+                  value={subcategory}
+                  onChange={(e) => setSubcategory(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white"
+                >
+                  <option value="">{isHindi ? 'सभी उप-श्रेणियाँ' : 'All Subcategories'}</option>
+                  {subcategories.map((sc) => (
+                    <option key={sc} value={sc}>
+                      {sc}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                {isHindi ? 'छूट (%)' : 'Discount'}
+              </label>
+              <select
+                value={minDiscountPct}
+                onChange={(e) => setMinDiscountPct(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white"
+              >
+                <option value="">{isHindi ? 'कोई भी छूट' : 'Any Discount'}</option>
+                <option value="10">10%+</option>
+                <option value="20">20%+</option>
+                <option value="30">30%+</option>
+              </select>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+              <input type="checkbox" checked={inStockOnly} onChange={(e) => setInStockOnly(e.target.checked)} />
+              {isHindi ? 'केवल स्टॉक में उपलब्ध' : 'In Stock Only'}
+            </label>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">{t('customer:marketplace.maxPrice')} (₹)</label>

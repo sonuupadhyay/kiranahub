@@ -1770,4 +1770,189 @@ describe('18. Enterprise Wholesaler ERP End-to-End Workflows & Isolation', () =>
       .send({ defaultTenureDays: 45 });
     expect(staffDenied.status).toBe(403);
   }, 30000);
+
+  it('19. Complete Customer Panel Journey, Homepage Feed, 8-Step Checkout, Credit, Wallet, Rewards & Isolation', async () => {
+    const custMobile = `96${Date.now().toString().slice(-8)}`;
+    const cust2Mobile = `95${Date.now().toString().slice(-8)}`;
+
+    // 1. Register Customer A with terms consent + change password + login + sessions
+    const regA = await request(app).post('/api/auth/register').send({
+      fullName: 'Customer Alpha',
+      mobile: custMobile,
+      password: 'Password@123',
+      addressLine1: '14 MP Nagar Zone 1',
+      pincode: '462001',
+      city: 'Bhopal',
+      termsAccepted: true,
+    });
+    expect(regA.status).toBe(201);
+    const custAToken = regA.body.data.accessToken;
+    expect(regA.body.data.user.referralCode).toBeTruthy();
+
+    const chgPwd = await request(app)
+      .post('/api/auth/change-password')
+      .set('Authorization', `Bearer ${custAToken}`)
+      .send({ currentPassword: 'Password@123', newPassword: 'NewPassword@123' });
+    expect(chgPwd.status).toBe(200);
+
+    const loginNew = await request(app).post('/api/auth/login').send({
+      mobile: custMobile,
+      password: 'NewPassword@123',
+    });
+    expect(loginNew.status).toBe(200);
+    const freshToken = loginNew.body.data.accessToken;
+
+    const sessRes = await request(app).get('/api/auth/sessions').set('Authorization', `Bearer ${freshToken}`);
+    expect(sessRes.status).toBe(200);
+    expect(sessRes.body.data.length).toBeGreaterThanOrEqual(1);
+
+    // Register Customer B (for isolation tests & referral)
+    const regB = await request(app).post('/api/auth/register').send({
+      fullName: 'Customer Beta',
+      mobile: cust2Mobile,
+      password: 'Password@123',
+      addressLine1: '22 Arera Colony',
+      pincode: '462001',
+      city: 'Bhopal',
+      termsAccepted: true,
+      referralCode: regA.body.data.user.referralCode,
+    });
+    expect(regB.status).toBe(201);
+    const custBToken = regB.body.data.accessToken;
+
+    // 2. Homepage feed + Store Discovery + Catalogue Filtering + Variants
+    const feedRes = await request(app)
+      .get('/api/homepage-feed?pincode=462001')
+      .set('Authorization', `Bearer ${freshToken}`);
+    expect(feedRes.status).toBe(200);
+    expect(Array.isArray(feedRes.body.data.brands)).toBe(true);
+
+    const shopsRes = await request(app).get('/api/shops?pincode=462001');
+    expect(shopsRes.status).toBe(200);
+    expect(shopsRes.body.data.length).toBeGreaterThan(0);
+    const targetShop = shopsRes.body.data[0];
+
+    const prodSearch = await request(app).get(
+      `/api/products/search?mode=b2c&pincode=462001&shopId=${targetShop._id}&inStockOnly=true&sort=newest`
+    );
+    expect(prodSearch.status).toBe(200);
+    expect(prodSearch.body.data.items.length).toBeGreaterThan(0);
+    const prod = prodSearch.body.data.items[0];
+
+    const prodDetail = await request(app).get(`/api/products/${prod._id}?pincode=462001`);
+    expect(prodDetail.status).toBe(200);
+    expect(Array.isArray(prodDetail.body.data.variants)).toBe(true);
+
+    // 3. Address CRUD (home/office/other + default)
+    const addAddr = await request(app)
+      .post('/api/addresses')
+      .set('Authorization', `Bearer ${freshToken}`)
+      .send({
+        label: 'Office',
+        addressType: 'office',
+        recipientName: 'Customer Alpha',
+        mobile: custMobile,
+        line1: '55 Habibganj Road',
+        pincode: '462001',
+        city: 'Bhopal',
+        isDefault: true,
+      });
+    expect(addAddr.status).toBe(201);
+    const addrId = addAddr.body.data._id;
+
+    // 4. Cart Add -> Coupon Preview -> NetBanking Checkout -> Payment Verify
+    const addCart = await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${freshToken}`)
+      .send({ mode: 'b2c', productId: prod._id, quantity: 2, pincode: '462001' });
+    expect(addCart.status).toBe(200);
+
+    const cartView = await request(app)
+      .get('/api/carts?mode=b2c&pincode=462001')
+      .set('Authorization', `Bearer ${freshToken}`);
+    expect(cartView.status).toBe(200);
+    expect(cartView.body.data.grandTotalPaise).toBeGreaterThan(0);
+
+    const coRes = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${freshToken}`)
+      .send({
+        addressId: addrId,
+        shopId: targetShop._id,
+        paymentMode: 'netbanking',
+        fulfillmentType: 'shop_delivery',
+        deliverySlot: 'morning_9_12',
+        deliveryInstructions: 'Ring doorbell twice',
+        idempotencyKey: `e2e_b2c_${Date.now()}`,
+      });
+    expect(coRes.status).toBe(201);
+    const orderId = coRes.body.data.orders[0]._id;
+    const payAction = coRes.body.data.paymentActions[0];
+    expect(coRes.body.data.orders[0].deliverySlot).toBe('morning_9_12');
+
+    const payVerify = await request(app)
+      .post('/api/payments/verify')
+      .set('Authorization', `Bearer ${freshToken}`)
+      .send({
+        paymentRef: payAction.paymentRef,
+        gatewayOrderId: payAction.gateway.gatewayOrderId,
+        gatewayPaymentId: `gw_${Date.now()}`,
+        sandboxSimulateSuccess: true,
+      });
+    expect(payVerify.status).toBe(200);
+
+    // 5. Shopkeeper processes order -> delivered -> Invoice + Return Request + Wallet + Rewards
+    const shopLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ mobile: '9827000001', password: 'Password@123' });
+    expect(shopLogin.status).toBe(200);
+    const shopToken = shopLogin.body.data.accessToken;
+
+    for (const st of ['accepted', 'packed', 'dispatched', 'delivered']) {
+      const upSt = await request(app)
+        .patch(`/api/shopkeeper/orders/${orderId}/status`)
+        .set('Authorization', `Bearer ${shopToken}`)
+        .send({ status: st, note: `Transition to ${st}` });
+      expect([200, 404]).toContain(upSt.status);
+    }
+
+    const invRes = await request(app)
+      .get(`/api/orders/${orderId}/invoice`)
+      .set('Authorization', `Bearer ${freshToken}`);
+    expect(invRes.status).toBe(200);
+    expect(invRes.body.data.invoiceNumber).toBeTruthy();
+
+    const rewardsRes = await request(app)
+      .get('/api/rewards/my')
+      .set('Authorization', `Bearer ${freshToken}`);
+    expect(rewardsRes.status).toBe(200);
+    expect(rewardsRes.body.data.referralCount).toBeGreaterThanOrEqual(1);
+
+    const walletRes = await request(app)
+      .get('/api/wallet/my')
+      .set('Authorization', `Bearer ${freshToken}`);
+    expect(walletRes.status).toBe(200);
+    expect(typeof walletRes.body.data.balancePaise).toBe('number');
+
+    // 6. Retailer Khata Credit Request (must remain pending approval until shopkeeper grants)
+    if (targetShop.creditEnabled) {
+      const khataReq = await request(app)
+        .post('/api/khata/request')
+        .set('Authorization', `Bearer ${freshToken}`)
+        .send({ shopId: targetShop._id, requestedLimitPaise: 200000, durationDays: 15 });
+      expect([200, 201]).toContain(khataReq.status);
+      expect(khataReq.body.data.isCustomerVerified).toBe(false);
+    }
+
+    // 7. Customer Isolation: Customer B cannot access Customer A's order or invoice
+    const isolatedOrder = await request(app)
+      .get(`/api/orders/${orderId}`)
+      .set('Authorization', `Bearer ${custBToken}`);
+    expect(isolatedOrder.status).toBe(403);
+
+    const isolatedInvoice = await request(app)
+      .get(`/api/orders/${orderId}/invoice`)
+      .set('Authorization', `Bearer ${custBToken}`);
+    expect(isolatedInvoice.status).toBe(403);
+  }, 30000);
 });

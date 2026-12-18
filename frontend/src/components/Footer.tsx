@@ -48,6 +48,14 @@ export function Footer() {
                   : t('common:footer.b2cShopping')}
               </Link>
             </li>
+            {isCustomerPortal && (
+              <>
+                <li><Link to="/categories" className="hover:text-blue-700 font-medium">{isHindi ? 'सभी श्रेणियाँ' : 'All Categories'}</Link></li>
+                <li><Link to="/stores" className="hover:text-blue-700 font-medium">{isHindi ? 'नज़दीकी किराना स्टोर' : 'Nearby Kirana Stores'}</Link></li>
+                <li><Link to="/cart" className="hover:text-blue-700 font-medium">{isHindi ? 'शॉपिंग कार्ट' : 'Shopping Cart'}</Link></li>
+                <li><Link to="/track-order" className="hover:text-blue-700 font-medium">{isHindi ? 'ऑर्डर ट्रैक करें' : 'Track Order'}</Link></li>
+              </>
+            )}
             {!isCustomerPortal && (
               <li>
                 <Link to="/b2b" className="hover:text-blue-700 font-medium">

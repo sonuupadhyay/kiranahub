@@ -8,6 +8,7 @@ import { Badge, Button, Card } from '../../components/ui/Primitives';
 import { formatDateIST, formatINR, getProductArt } from '../../utils/format';
 import { useLanguage } from '../../hooks/useLanguage';
 import { localizeCatalogText, localizeField, translateUnit } from '../../i18n/helpers';
+import { CURRENT_PORTAL } from '../../utils/portal';
 
 export function ProductDetailPage() {
   const { t, isHindi, language } = useLanguage();
@@ -15,6 +16,7 @@ export function ProductDetailPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { user, pincode } = useAppStore();
+  const [selectedImage, setSelectedImage] = useState(0);
   const [qty, setQty] = useState(1);
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
@@ -34,9 +36,10 @@ export function ProductDetailPage() {
       </div>
     );
 
-  const { product, slabs, seller, reviews, deliveryAvailability, relatedProducts = [] } = data;
-  const img = product.images?.[0] || getProductArt(product.name, product.categoryId?.name);
-  const mode = product.sellerType === 'wholesaler' ? 'b2b' : 'b2c';
+  const { product, variants = [], slabs, seller, reviews, deliveryAvailability, relatedProducts = [] } = data;
+  const gallery = product.images?.length ? product.images : [getProductArt(product.name, product.categoryId?.name)];
+  const img = gallery[selectedImage] || gallery[0];
+  const mode = CURRENT_PORTAL !== 'customer' && product.sellerType === 'wholesaler' ? 'b2b' : 'b2c';
   const isDeliveryAvailable = deliveryAvailability ? Boolean(deliveryAvailability.isAvailable) : true;
 
   const handleAdd = async () => {
@@ -65,8 +68,26 @@ export function ProductDetailPage() {
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-10">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-        <Card className="p-6 flex items-center justify-center rh-hero-light-fade">
-          <img src={img} alt={product.name} className="w-full max-w-sm rounded-2xl object-cover shadow-sm" />
+        <Card className="p-6 space-y-3 rh-hero-light-fade">
+          <div className="flex items-center justify-center">
+            <img src={img} alt={product.name} className="w-full max-w-sm rounded-2xl object-cover shadow-sm aspect-square" />
+          </div>
+          {gallery.length > 1 && (
+            <div className="flex gap-2 justify-center flex-wrap">
+              {gallery.map((gUrl: string, idx: number) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setSelectedImage(idx)}
+                  className={`w-14 h-14 rounded-xl overflow-hidden border-2 transition ${
+                    selectedImage === idx ? 'border-blue-600' : 'border-slate-200'
+                  }`}
+                >
+                  <img src={gUrl} alt={`${product.name} ${idx + 1}`} className="w-full h-full object-cover" />
+                </button>
+              ))}
+            </div>
+          )}
         </Card>
 
         <div className="space-y-4">
@@ -110,7 +131,33 @@ export function ProductDetailPage() {
             </span>
           </div>
 
-          {slabs && slabs.length > 0 && (
+          {variants.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-xs font-bold text-slate-600">
+                {isHindi ? 'अन्य पैक / वेरिएंट चुनें:' : 'Available Pack Variants:'}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <span className="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold">
+                  {product.packSize} • {formatINR(product.sellingPricePaise)}
+                </span>
+                {variants.map((v: { _id: string; packSize: string; sellingPricePaise: number }) => (
+                  <button
+                    key={v._id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedImage(0);
+                      navigate(`/product/${v._id}`);
+                    }}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 hover:border-blue-400 bg-white text-xs font-bold text-slate-700"
+                  >
+                    {v.packSize} • {formatINR(v.sellingPricePaise)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {mode === 'b2b' && slabs && slabs.length > 0 && (
             <Card className="p-4">
               <h3 className="text-xs font-extrabold uppercase text-slate-500 mb-2">
                 {t('customer:productDetail.bulkSlabs')}
@@ -219,7 +266,7 @@ export function ProductDetailPage() {
                 </div>
                 <div className="text-[11px] text-slate-500">{rp.packSize}</div>
                 <div className="text-sm font-black text-blue-700 mt-1">
-                  {formatINR(rp.wholesalePricePaise ?? rp.sellingPricePaise)}
+                  {formatINR(mode === 'b2b' ? (rp.wholesalePricePaise ?? rp.sellingPricePaise) : rp.sellingPricePaise)}
                 </div>
               </Card>
             ))}

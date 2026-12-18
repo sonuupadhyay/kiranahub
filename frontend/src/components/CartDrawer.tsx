@@ -175,16 +175,27 @@ export function CartDrawer() {
               <span className="text-slate-600 font-medium">{t('customer:cart.subtotal')}</span>
               <span className="text-lg font-extrabold text-slate-900">{formatINR(cart?.subtotalPaise)}</span>
             </div>
-            <Button
-              className="w-full"
-              size="lg"
-              onClick={() => {
-                setCartDrawerOpen(false);
-                navigate(shoppingMode === 'b2b' ? '/b2b' : '/checkout');
-              }}
-            >
-              {t('customer:cart.proceedCheckout')} ({formatINR(cart?.subtotalPaise)})
-            </Button>
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                variant="outline"
+                size="lg"
+                onClick={() => {
+                  setCartDrawerOpen(false);
+                  navigate('/cart');
+                }}
+              >
+                {isHindi ? 'पूरा कार्ट देखें' : 'View Full Cart'}
+              </Button>
+              <Button
+                size="lg"
+                onClick={() => {
+                  setCartDrawerOpen(false);
+                  navigate(shoppingMode === 'b2b' ? '/b2b' : '/checkout');
+                }}
+              >
+                {t('customer:cart.proceedCheckout')}
+              </Button>
+            </div>
           </div>
         )}
       </div>

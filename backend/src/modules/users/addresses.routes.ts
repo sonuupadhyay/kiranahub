@@ -4,8 +4,10 @@ import { authenticate, AuthenticatedRequest, optionalAuth } from '../../middlewa
 import { validate } from '../../middleware/security.js';
 import { PincodeServiceArea, Shop, Wholesaler } from '../../models/Business.js';
 import { Address, User } from '../../models/User.js';
-import { Notification, SupportTicket } from '../../models/Platform.js';
+import { Notification, SupportTicket, Coupon } from '../../models/Platform.js';
 import { Product } from '../../models/Catalog.js';
+import { Refund, WalletTransaction } from '../../models/Finance.js';
+import { Order } from '../../models/Orders.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { generateRef } from '../../utils/crypto.js';
 
@@ -21,7 +23,7 @@ const addressSchema = z.object({
   pincode: z.string().regex(/^\d{6}$/),
   city: z.string().default('Bhopal'),
   state: z.string().default('Madhya Pradesh'),
-  addressType: z.enum(['home', 'business', 'warehouse']).default('home'),
+  addressType: z.enum(['home', 'office', 'other', 'business', 'warehouse']).default('home'),
   lat: z.number().optional(),
   lng: z.number().optional(),
   isDefault: z.boolean().default(false),
@@ -253,6 +255,85 @@ router.post(
   })
 );
 
+router.delete(
+  '/notifications/:id',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const deleted = await Notification.findOneAndDelete({ _id: req.params.id, userId: req.user!._id });
+    if (!deleted) throw new AppError(404, 'Notification not found', 'NOT_FOUND');
+    return ok(res, { deleted: true });
+  })
+);
+
+router.get(
+  '/wallet/my',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const [walletTxns, settledRefunds] = await Promise.all([
+      WalletTransaction.find({ userId: req.user!._id }).sort({ createdAt: -1 }).limit(100).lean(),
+      Refund.find({ requesterId: req.user!._id }).sort({ createdAt: -1 }).limit(50).lean(),
+    ]);
+
+    const creditTotal = walletTxns
+      .filter((t) => ['credit', 'refund', 'cashback', 'referral'].includes(t.type))
+      .reduce((s, t) => s + t.amountPaise, 0);
+    const debitTotal = walletTxns
+      .filter((t) => t.type === 'debit')
+      .reduce((s, t) => s + t.amountPaise, 0);
+
+    const totalCashbackPaise = walletTxns
+      .filter((t) => t.type === 'cashback' || t.type === 'referral')
+      .reduce((s, t) => s + t.amountPaise, 0);
+    const totalRefundsPaise = settledRefunds
+      .filter((r) => r.status === 'processed')
+      .reduce((s, r) => s + r.amountPaise, 0);
+
+    return ok(res, {
+      balancePaise: Math.max(0, creditTotal - debitTotal),
+      totalCashbackPaise,
+      totalRefundsPaise,
+      transactions: walletTxns,
+      refunds: settledRefunds,
+    });
+  })
+);
+
+router.get(
+  '/rewards/my',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const now = new Date();
+    const user = await User.findById(req.user!._id).select('mobile referralCode').lean();
+    let referralCode = user?.referralCode;
+    if (!referralCode && user) {
+      referralCode = `RH${user.mobile.slice(-4)}${String(user._id).slice(-3).toUpperCase()}`;
+      await User.updateOne({ _id: user._id }, { $set: { referralCode } });
+    }
+    const [deliveredOrders, referralCount, activeCoupons] = await Promise.all([
+      Order.find({ buyerId: req.user!._id, status: 'delivered' }).select('totalPaise').lean(),
+      User.countDocuments({ referredBy: req.user!._id }),
+      Coupon.find({
+        isActive: true,
+        channel: { $in: ['b2c', 'both'] },
+        validFrom: { $lte: now },
+        validUntil: { $gte: now },
+      })
+        .sort({ createdAt: -1 })
+        .limit(12)
+        .lean(),
+    ]);
+    const totalDeliveredSpendPaise = deliveredOrders.reduce((s, o) => s + (o.totalPaise || 0), 0);
+    const loyaltyPoints = Math.floor(totalDeliveredSpendPaise / 10000);
+    return ok(res, {
+      referralCode: referralCode || 'RASHANVIP',
+      referralCount,
+      referralRewardPaise: referralCount * 5000,
+      loyaltyPoints,
+      activeCoupons,
+    });
+  })
+);
+
 router.get(
   '/support',
   authenticate,
@@ -271,6 +352,7 @@ router.post(
       subject: z.string().min(3).max(200),
       description: z.string().min(5).max(2000),
       orderId: z.string().optional(),
+      attachments: z.array(z.string()).max(5).optional(),
     })
   ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
@@ -280,6 +362,22 @@ router.post(
       ...req.body,
     });
     return ok(res, ticket, 'Support ticket created', 201);
+  })
+);
+
+router.post(
+  '/support/:id/reply',
+  authenticate,
+  validate(z.object({ message: z.string().min(2).max(1500) })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const ticket = await SupportTicket.findOne({ _id: req.params.id, userId: req.user!._id });
+    if (!ticket) throw new AppError(404, 'Support ticket not found', 'NOT_FOUND');
+    ticket.description = `${ticket.description}\n\n[Customer Follow-up]: ${req.body.message}`;
+    if (ticket.status === 'closed' || ticket.status === 'resolved') {
+      ticket.status = 'open';
+    }
+    await ticket.save();
+    return ok(res, ticket, 'Follow-up added to ticket');
   })
 );
 

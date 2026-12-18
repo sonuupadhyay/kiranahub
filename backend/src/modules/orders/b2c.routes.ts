@@ -12,8 +12,10 @@ import {
   FinancialLedgerEntry,
   LenderApplication,
   Payment,
+  Refund,
   ShopkeeperCreditAccount,
   ShopkeeperCreditTransaction,
+  WalletTransaction,
 } from '../../models/Finance.js';
 import { Coupon, FamilyList, MonthlyBudget, Subscription, SystemSetting } from '../../models/Platform.js';
 import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.js';
@@ -171,28 +173,61 @@ router.get(
 
     const cart = await Cart.findOne({ userId: req.user!._id, mode }).populate('items.productId').lean();
     if (!cart) {
-      return ok(res, { mode, activePincode: activePincode || null, items: [], shopGroups: [], subtotalPaise: 0, hasUnavailableItems: false });
+      return ok(res, {
+        mode,
+        activePincode: activePincode || null,
+        items: [],
+        shopGroups: [],
+        subtotalPaise: 0,
+        productDiscountPaise: 0,
+        couponDiscountPaise: 0,
+        deliveryFeePaise: 0,
+        taxPaise: 0,
+        grandTotalPaise: 0,
+        hasUnavailableItems: false,
+      });
     }
 
     const sellerIds = [...new Set(cart.items.map((i) => String(i.sellerId)))];
-    const [shops, wholesalers] = await Promise.all([
-      Shop.find({ _id: { $in: sellerIds } }).select('name slug minOrderPaise deliveryFeePaise freeDeliveryAbovePaise serviceablePincodes').lean(),
-      Wholesaler.find({ _id: { $in: sellerIds } }).select('companyName slug minOrderPaise deliveryChargePaise freeDeliveryAbovePaise serviceablePincodes').lean(),
+    const productIds = cart.items
+      .map((i) => {
+        const p = i.productId as unknown as { _id?: Types.ObjectId } | Types.ObjectId;
+        return p && typeof p === 'object' && '_id' in p ? p._id : p;
+      })
+      .filter(Boolean);
+
+    const [shops, wholesalers, inventories] = await Promise.all([
+      Shop.find({ _id: { $in: sellerIds } })
+        .select('name slug minOrderPaise deliveryFeePaise freeDeliveryAbovePaise serviceablePincodes creditEnabled estimatedDeliveryMins')
+        .lean(),
+      Wholesaler.find({ _id: { $in: sellerIds } })
+        .select('companyName slug minOrderPaise deliveryChargePaise freeDeliveryAbovePaise serviceablePincodes')
+        .lean(),
+      Inventory.find({ productId: { $in: productIds } }).lean(),
     ]);
     const shopMap = new Map(shops.map((s) => [String(s._id), s]));
     const wsMap = new Map(wholesalers.map((w) => [String(w._id), w]));
+    const invMap = new Map(inventories.map((i) => [`${i.sellerId}:${i.productId}`, i]));
 
     let subtotalPaise = 0;
+    let productDiscountPaise = 0;
+    let taxPaise = 0;
     let hasUnavailableItems = false;
     const groupsMap = new Map<
       string,
       {
         sellerId: string;
         sellerName: string;
+        minOrderPaise: number;
+        deliveryFeePaise: number;
+        freeDeliveryAbovePaise: number;
+        creditEnabled: boolean;
+        estimatedDeliveryMins?: number;
         serviceablePincodes: string[];
         isServiceableForPincode: boolean;
         items: unknown[];
         subtotalPaise: number;
+        taxPaise: number;
       }
     >();
 
@@ -213,7 +248,17 @@ router.get(
       if (!prod) continue;
       const unitPrice = mode === 'b2b' ? prod.wholesalePricePaise ?? prod.sellingPricePaise : prod.sellingPricePaise;
       const lineTotal = unitPrice * item.quantity;
+      const lineTax = calculateGstPaise(lineTotal, prod.gstBps || 0);
+      const mrpDiff = Math.max(0, (prod.mrpPaise || unitPrice) - unitPrice) * item.quantity;
       subtotalPaise += lineTotal;
+      taxPaise += lineTax;
+      productDiscountPaise += mrpDiff;
+
+      const inv = invMap.get(`${item.sellerId}:${prod._id}`);
+      const availableStock = inv?.availableStock ?? 0;
+      const inStock = availableStock >= item.quantity;
+      if (!inStock) hasUnavailableItems = true;
+
       const sid = String(item.sellerId);
       if (!groupsMap.has(sid)) {
         const s = shopMap.get(sid);
@@ -224,10 +269,16 @@ router.get(
         groupsMap.set(sid, {
           sellerId: sid,
           sellerName: s?.name || w?.companyName || 'Seller',
+          minOrderPaise: s?.minOrderPaise ?? w?.minOrderPaise ?? 0,
+          deliveryFeePaise: s?.deliveryFeePaise ?? w?.deliveryChargePaise ?? 0,
+          freeDeliveryAbovePaise: s?.freeDeliveryAbovePaise ?? w?.freeDeliveryAbovePaise ?? 0,
+          creditEnabled: Boolean(s?.creditEnabled),
+          estimatedDeliveryMins: s?.estimatedDeliveryMins,
           serviceablePincodes: pins,
           isServiceableForPincode,
           items: [],
           subtotalPaise: 0,
+          taxPaise: 0,
         });
       }
       const grp = groupsMap.get(sid)!;
@@ -239,24 +290,94 @@ router.get(
         packSize: prod.packSize,
         unit: prod.unit,
         quantity: item.quantity,
+        availableStock,
+        inStock,
         unitPricePaise: unitPrice,
         mrpPaise: prod.mrpPaise,
+        taxPaise: lineTax,
         lineTotalPaise: lineTotal,
-        isAvailableForPincode: grp.isServiceableForPincode,
+        isAvailableForPincode: grp.isServiceableForPincode && inStock,
       });
       grp.subtotalPaise += lineTotal;
+      grp.taxPaise += lineTax;
+    }
+
+    const shopGroups = Array.from(groupsMap.values()).map((grp) => {
+      const effectiveDeliveryFee = grp.subtotalPaise >= grp.freeDeliveryAbovePaise ? 0 : grp.deliveryFeePaise;
+      return { ...grp, effectiveDeliveryFeePaise: effectiveDeliveryFee };
+    });
+    const deliveryFeePaise = shopGroups.reduce((s, g) => s + g.effectiveDeliveryFeePaise, 0);
+
+    const reqCouponCode = req.query.couponCode ? String(req.query.couponCode).trim().toUpperCase() : cart.couponCode;
+    let couponDiscountPaise = 0;
+    let appliedCoupon: { code: string; title: string; discountPaise: number } | null = null;
+    if (reqCouponCode && subtotalPaise > 0) {
+      const now = new Date();
+      const coupon = await Coupon.findOne({
+        code: reqCouponCode,
+        isActive: true,
+        validFrom: { $lte: now },
+        validUntil: { $gte: now },
+      }).lean();
+      if (coupon && subtotalPaise >= coupon.minOrderPaise) {
+        couponDiscountPaise =
+          coupon.discountType === 'flat' ? coupon.discountValue : applyBps(subtotalPaise, coupon.discountValue);
+        if (coupon.maxDiscountPaise) couponDiscountPaise = Math.min(couponDiscountPaise, coupon.maxDiscountPaise);
+        couponDiscountPaise = Math.min(couponDiscountPaise, subtotalPaise);
+        appliedCoupon = { code: coupon.code, title: coupon.title, discountPaise: couponDiscountPaise };
+      }
     }
 
     return ok(res, {
       mode,
       activePincode: activePincode || null,
-      couponCode: cart.couponCode,
+      couponCode: appliedCoupon?.code || cart.couponCode,
+      appliedCoupon,
       items: cart.items,
-      shopGroups: Array.from(groupsMap.values()),
+      shopGroups,
       subtotalPaise,
+      productDiscountPaise,
+      couponDiscountPaise,
+      deliveryFeePaise,
+      taxPaise,
+      grandTotalPaise: Math.max(0, subtotalPaise - couponDiscountPaise + taxPaise + deliveryFeePaise),
       hasUnavailableItems,
       multiSellerSplitCount: groupsMap.size,
     });
+  })
+);
+
+router.post(
+  '/carts/coupon',
+  authenticate,
+  validate(z.object({ code: z.string().min(2).max(40), mode: z.enum(['b2c', 'b2b']).default('b2c') })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const code = req.body.code.trim().toUpperCase();
+    const now = new Date();
+    const coupon = await Coupon.findOne({
+      code,
+      isActive: true,
+      validFrom: { $lte: now },
+      validUntil: { $gte: now },
+    }).lean();
+    if (!coupon) throw new AppError(400, 'Invalid or expired coupon code', 'INVALID_COUPON');
+    const cart = await Cart.findOne({ userId: req.user!._id, mode: req.body.mode });
+    if (!cart || cart.items.length === 0) {
+      throw new AppError(400, 'Cart is empty', 'EMPTY_CART');
+    }
+    cart.couponCode = code;
+    await cart.save();
+    return ok(res, { couponCode: code, title: coupon.title }, `Coupon ${code} applied`);
+  })
+);
+
+router.delete(
+  '/carts/coupon',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const mode = req.query.mode === 'b2b' ? 'b2b' : 'b2c';
+    await Cart.updateOne({ userId: req.user!._id, mode }, { $unset: { couponCode: 1 } });
+    return ok(res, { couponCode: null }, 'Coupon removed');
   })
 );
 
@@ -362,9 +483,12 @@ router.delete(
 // ---------- B2C CHECKOUT (SPLITS BY SHOP AUTOMATICALLY) ----------
 const b2cCheckoutSchema = z.object({
   addressId: z.string(),
+  shopId: z.string().optional(),
   paymentMode: z.enum(['upi', 'card', 'netbanking', 'gateway', 'cash', 'shopkeeper_credit', 'lender_financing']),
   fulfillmentType: z.enum(['shop_delivery', 'platform_delivery', 'store_pickup']).default('shop_delivery'),
   substitutionPreference: z.enum(['accept_similar', 'contact_before_replace', 'cancel_item']).default('contact_before_replace'),
+  deliverySlot: z.string().max(60).optional(),
+  deliveryInstructions: z.string().max(300).optional(),
   couponCode: z.string().optional(),
   lenderApplicationId: z.string().optional(),
   idempotencyKey: z.string().min(8).max(100),
@@ -390,8 +514,14 @@ router.post(
     }
 
     // Group items by shopId (one shop per order invariant)
+    const checkoutItems = body.shopId
+      ? cart.items.filter((i) => String(i.sellerId) === String(body.shopId))
+      : cart.items;
+    if (checkoutItems.length === 0) {
+      throw new AppError(400, 'No cart items found for the selected shop', 'EMPTY_SHOP_CART');
+    }
     const itemsByShop = new Map<string, typeof cart.items>();
-    for (const item of cart.items) {
+    for (const item of checkoutItems) {
       const sid = String(item.sellerId);
       if (!itemsByShop.has(sid)) itemsByShop.set(sid, []);
       itemsByShop.get(sid)!.push(item);
@@ -597,6 +727,8 @@ router.post(
             state: address.state,
           },
           substitutionPreference: body.substitutionPreference,
+          deliverySlot: body.deliverySlot || 'express_18m',
+          deliveryInstructions: body.deliveryInstructions,
           couponCode: coupon?.code,
           subtotalPaise,
           discountPaise,
@@ -681,8 +813,12 @@ router.post(
     if (coupon) {
       await Coupon.updateOne({ _id: coupon._id }, { $inc: { usedCount: 1 } });
     }
-    cart.items = [];
-    cart.couponCode = undefined;
+    if (body.shopId) {
+      cart.items = cart.items.filter((i) => String(i.sellerId) !== String(body.shopId));
+    } else {
+      cart.items = [];
+      cart.couponCode = undefined;
+    }
     await cart.save();
 
     await recordAudit({
@@ -741,7 +877,73 @@ router.get(
     }
     const delivery = await Delivery.findOne({ orderId: order._id }).lean();
     const payments = await Payment.find({ orderId: order._id }).lean();
-    return ok(res, { order, delivery, payments });
+    const shop = order.sellerType === 'shop' ? await Shop.findById(order.sellerId).select('name address mobile pincode estimatedDeliveryMins').lean() : null;
+    return ok(res, { order, delivery, payments, shop });
+  })
+);
+
+router.get(
+  '/orders/:id/invoice',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const order = await Order.findById(req.params.id).lean();
+    if (!order) throw new AppError(404, 'Order not found', 'NOT_FOUND');
+    const isBuyer = String(order.buyerId) === String(req.user!._id);
+    const isAdmin = req.user!.roles.some((r) => ['super_admin', 'admin', 'finance_manager'].includes(r));
+    if (!isBuyer && !isAdmin) {
+      const shop = await Shop.findOne({ _id: order.sellerId, ownerId: req.user!._id }).lean();
+      if (!shop) throw new AppError(403, 'Access denied to invoice', 'FORBIDDEN');
+    }
+    const [shop, payments] = await Promise.all([
+      order.sellerType === 'shop' ? Shop.findById(order.sellerId).select('name address mobile pincode gstin').lean() : Promise.resolve(null),
+      Payment.find({ orderId: order._id }).lean(),
+    ]);
+    return ok(res, {
+      invoiceNumber: order.invoiceNumber || `INV-${order.orderNumber}`,
+      issuedAt: order.invoiceGeneratedAt || order.createdAt,
+      order,
+      seller: shop,
+      payments,
+    });
+  })
+);
+
+router.post(
+  '/orders/:id/return-request',
+  authenticate,
+  validate(z.object({ reason: z.string().min(5).max(400), amountPaise: z.number().int().positive().optional() })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const order = await Order.findOne({ _id: req.params.id, buyerId: req.user!._id });
+    if (!order) throw new AppError(404, 'Order not found', 'NOT_FOUND');
+    if (order.status !== 'delivered') {
+      throw new AppError(400, 'Returns/refunds can only be requested for delivered orders', 'INVALID_ORDER_STATE');
+    }
+    const amountPaise = Math.min(order.totalPaise, req.body.amountPaise || order.totalPaise);
+    const refund = await Refund.create({
+      refundRef: generateRef('RFD'),
+      orderId: order._id,
+      paymentId: (await Payment.findOne({ orderId: order._id }).select('_id').lean())?._id || order._id,
+      requesterId: req.user!._id,
+      amountPaise,
+      reason: req.body.reason,
+      status: 'requested',
+    });
+    order.status = 'refund_requested';
+    order.statusHistory.push({
+      status: 'refund_requested',
+      timestamp: new Date(),
+      updatedBy: req.user!._id,
+      note: req.body.reason,
+    });
+    await order.save();
+    await publishDomainEvent({
+      eventType: 'REFUND_REQUESTED',
+      aggregateType: 'Refund',
+      aggregateId: String(refund._id),
+      targetRoles: ['super_admin', 'admin', 'support_manager', 'retail_shopkeeper'],
+      payload: { orderNumber: order.orderNumber, refundRef: refund.refundRef, amountPaise },
+    });
+    return ok(res, { refund, order }, 'Return/refund request submitted', 201);
   })
 );
 
@@ -1004,6 +1206,8 @@ router.get(
   '/khata/my',
   authenticate,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const now = new Date();
+    const soonThreshold = new Date(Date.now() + 5 * 86400000);
     const accounts = await ShopkeeperCreditAccount.find({ customerId: req.user!._id })
       .populate('shopId', 'name slug mobile pincode')
       .lean();
@@ -1012,7 +1216,68 @@ router.get(
       .limit(100)
       .lean();
     const totalOutstandingPaise = accounts.reduce((sum, a) => sum + a.outstandingPaise, 0);
-    return ok(res, { accounts, transactions: txns, totalOutstandingPaise });
+    const upcomingDue = accounts.filter(
+      (a) => a.outstandingPaise > 0 && a.nextDueDate && new Date(a.nextDueDate) >= now && new Date(a.nextDueDate) <= soonThreshold
+    );
+    const overdueAccounts = accounts.filter(
+      (a) => a.outstandingPaise > 0 && a.nextDueDate && new Date(a.nextDueDate) < now
+    );
+    return ok(res, { accounts, transactions: txns, totalOutstandingPaise, upcomingDue, overdueAccounts });
+  })
+);
+
+router.post(
+  '/khata/request',
+  authenticate,
+  validate(
+    z.object({
+      shopId: z.string().min(12),
+      requestedLimitPaise: z.number().int().min(50000).max(50000000).default(200000),
+      durationDays: z.number().int().refine((d) => [7, 15, 30].includes(d), {
+        message: 'Duration must be 7, 15, or 30 days',
+      }).default(15),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await Shop.findById(req.body.shopId);
+    if (!shop || shop.approvalStatus !== 'approved') {
+      throw new AppError(404, 'Shop not found', 'SHOP_NOT_FOUND');
+    }
+    if (!shop.creditEnabled) {
+      throw new AppError(400, `${shop.name} does not offer Digital Khata`, 'CREDIT_DISABLED');
+    }
+    const existing = await ShopkeeperCreditAccount.findOne({ shopId: shop._id, customerId: req.user!._id });
+    if (existing) {
+      if (existing.status === 'active' && existing.isCustomerVerified) {
+        return ok(res, existing, 'You already have an active Khata account with this shop');
+      }
+      existing.creditLimitPaise = req.body.requestedLimitPaise;
+      existing.durationDays = req.body.durationDays as 7 | 15 | 30;
+      existing.status = 'active';
+      existing.isCustomerVerified = false;
+      await existing.save();
+      return ok(res, existing, 'Khata credit request submitted for shopkeeper approval');
+    }
+
+    const acct = await ShopkeeperCreditAccount.create({
+      shopId: shop._id,
+      customerId: req.user!._id,
+      creditLimitPaise: req.body.requestedLimitPaise,
+      outstandingPaise: 0,
+      durationDays: req.body.durationDays as 7 | 15 | 30,
+      status: 'active',
+      isCustomerVerified: false,
+    });
+
+    await notificationAdapter.notify({
+      userId: shop.ownerId,
+      event: 'KHATA_REQUEST',
+      title: 'New Digital Khata Credit Request',
+      message: `${req.user!.fullName} requested ₹${(req.body.requestedLimitPaise / 100).toFixed(0)} Khata limit (${req.body.durationDays} days).`,
+      metadata: { accountId: acct._id },
+    });
+
+    return ok(res, acct, 'Khata credit request submitted for shopkeeper approval', 201);
   })
 );
 

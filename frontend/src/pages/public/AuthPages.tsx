@@ -497,6 +497,8 @@ function CustomerRegisterView() {
     addressLine1: '',
     pincode: '462001',
     requestedRole: 'customer',
+    referralCode: '',
+    termsAccepted: true,
   });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -585,6 +587,37 @@ function CustomerRegisterView() {
               <option value="customer">{t('common:roles.customer')} (B2C)</option>
             </select>
           </div>
+          <div>
+            <input
+              placeholder={isHindi ? 'रेफ़रल कोड (वैकल्पिक)' : 'Referral Code (Optional)'}
+              value={form.referralCode}
+              onChange={(e) => setForm({ ...form, referralCode: e.target.value.toUpperCase() })}
+              className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm uppercase"
+            />
+          </div>
+          <label className="flex items-start gap-2 text-xs text-slate-600 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={form.termsAccepted}
+              onChange={(e) => setForm({ ...form, termsAccepted: e.target.checked })}
+              required
+              className="mt-0.5"
+            />
+            <span>
+              {isHindi ? (
+                <>
+                  मैं <Link to="/page/terms" className="text-blue-600 underline font-semibold">सेवा की शर्तों</Link> और{' '}
+                  <Link to="/page/privacy" className="text-blue-600 underline font-semibold">गोपनीयता नीति</Link> से सहमत हूँ।
+                </>
+              ) : (
+                <>
+                  I agree to the{' '}
+                  <Link to="/page/terms" className="text-blue-600 underline font-semibold">Terms of Service</Link> and{' '}
+                  <Link to="/page/privacy" className="text-blue-600 underline font-semibold">Privacy Policy</Link>.
+                </>
+              )}
+            </span>
+          </label>
           {error && <p className="text-xs font-bold text-rose-600">{error}</p>}
           <Button type="submit" loading={loading} className="w-full" size="lg">
             {isHindi ? 'पंजीकरण करें व आगे बढ़ें' : 'Register & Continue'}

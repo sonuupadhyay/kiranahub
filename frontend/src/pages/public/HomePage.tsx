@@ -26,7 +26,7 @@ export function HomePage() {
   const { t, isHindi, language } = useLanguage();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { user, pincode, setShoppingMode, setCartDrawerOpen } = useAppStore();
+  const { user, pincode, selectedShopId, selectedShopName, setSelectedShop, setShoppingMode, setCartDrawerOpen } = useAppStore();
 
   const { data: categories = [] } = useQuery({
     queryKey: ['categories'],
@@ -38,9 +38,16 @@ export function HomePage() {
     queryFn: async () => (await api.get(`/shops?pincode=${pincode}`)).data.data,
   });
 
+  const { data: homepageFeed } = useQuery({
+    queryKey: ['homepage-feed', pincode, selectedShopId, Boolean(user)],
+    queryFn: async () =>
+      (await api.get(`/homepage-feed?pincode=${pincode}${selectedShopId ? `&shopId=${selectedShopId}` : ''}`)).data.data,
+  });
+
   const { data: retailData } = useQuery({
-    queryKey: ['home-retail-products', pincode],
-    queryFn: async () => (await api.get(`/products?mode=b2c&pincode=${pincode}&limit=24`)).data.data,
+    queryKey: ['home-retail-products', pincode, selectedShopId],
+    queryFn: async () =>
+      (await api.get(`/products?mode=b2c&pincode=${pincode}${selectedShopId ? `&shopId=${selectedShopId}` : ''}&limit=24`)).data.data,
   });
 
   const { data: cartData } = useQuery({
@@ -371,7 +378,7 @@ export function HomePage() {
             <h2 className="text-xl font-extrabold text-slate-900">{t('customer:home.shopByCategory')}</h2>
             <p className="text-xs text-slate-500">{t('customer:home.categorySub')}</p>
           </div>
-          <Link to="/marketplace" className="text-sm font-bold text-blue-600 hover:underline flex items-center gap-1">
+          <Link to="/categories" className="text-xs font-bold text-blue-600 hover:underline flex items-center gap-1">
             {t('common:actions.viewAll')} <ArrowRight className="w-4 h-4" />
           </Link>
         </div>
@@ -403,22 +410,82 @@ export function HomePage() {
         </div>
       </section>
 
+      {/* Admin-Managed Promotional Banners & Popular Brands */}
+      {((homepageFeed?.banners?.length || 0) > 0 || (homepageFeed?.brands?.length || 0) > 0) && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 space-y-5">
+          {homepageFeed?.banners?.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {homepageFeed.banners.slice(0, 3).map((b: { id: string; title: string; subtitle: string; badge: string; targetPath: string }) => (
+                <Link
+                  key={b.id}
+                  to={b.targetPath || '/marketplace'}
+                  className="p-5 rounded-2xl bg-gradient-to-br from-blue-600 via-blue-700 to-indigo-800 text-white shadow-md hover:-translate-y-0.5 transition-all flex flex-col justify-between"
+                >
+                  <div>
+                    <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#F8CB46] text-slate-950 text-[10px] font-black uppercase">
+                      {b.badge}
+                    </span>
+                    <h3 className="text-lg font-black mt-2">{b.title}</h3>
+                    <p className="text-xs text-blue-100 mt-1">{b.subtitle}</p>
+                  </div>
+                  <span className="text-xs font-bold mt-4 inline-flex items-center gap-1 text-[#F8CB46]">
+                    {isHindi ? 'ऑफ़र देखें' : 'Shop Offer'} <ArrowRight className="w-3.5 h-3.5" />
+                  </span>
+                </Link>
+              ))}
+            </div>
+          )}
+
+          {homepageFeed?.brands?.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-extrabold text-slate-500 uppercase mr-1">
+                {isHindi ? 'लोकप्रिय ब्रांड:' : 'Popular Brands:'}
+              </span>
+              {homepageFeed.brands.slice(0, 10).map((brand: string) => (
+                <Link
+                  key={brand}
+                  to={`/marketplace?brand=${encodeURIComponent(brand)}`}
+                  className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-blue-400 hover:bg-blue-50/60 text-xs font-bold text-slate-800 transition"
+                >
+                  {brand}
+                </Link>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Nearby Kirana Stores */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div>
             <h2 className="text-xl font-extrabold text-slate-900">
               {t('customer:home.nearbyKirana')} ({pincode})
             </h2>
             <p className="text-xs text-slate-500">
-              {isHindi
-                ? 'प्रत्येक स्टोर स्वतंत्र इन्वेंटरी, मूल्य और डिजिटल खाता प्रबंधित करता है'
-                : 'Each store manages independent inventory, pricing, and Khata credit'}
+              {selectedShopName
+                ? isHindi
+                  ? `सक्रिय चयनित स्टोर: ${selectedShopName} (स्टोर बदलने या हटाने के लिए क्लिक करें)`
+                  : `Active Selected Retailer: ${selectedShopName}`
+                : isHindi
+                  ? 'किसी स्टोर के उत्पाद देखने के लिए स्टोर चुनें या स्टोरफ्रंट खोलें'
+                  : 'Select a retailer to shop its inventory or open its storefront'}
             </p>
           </div>
-          <Link to="/marketplace" className="text-sm font-bold text-blue-600 hover:underline">
-            {t('common:actions.viewAll')}
-          </Link>
+          <div className="flex items-center gap-3">
+            {selectedShopId && (
+              <button
+                type="button"
+                onClick={() => setSelectedShop(null, '')}
+                className="text-xs font-bold text-rose-600 hover:underline"
+              >
+                {isHindi ? 'सभी स्टोर दिखाएँ' : 'Show All Stores'}
+              </button>
+            )}
+            <Link to="/stores" className="text-sm font-bold text-blue-600 hover:underline">
+              {t('common:actions.viewAll')} →
+            </Link>
+          </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {shops.map(
@@ -431,10 +498,16 @@ export function HomePage() {
               minOrderPaise: number;
               ratingAvg: number;
               creditEnabled: boolean;
-            }) => (
-              <Link key={shop._id} to={`/shops/${shop.slug}`}>
-                <Card className="p-4 hover:shadow-hover hover:border-[#F8CB46] hover:-translate-y-0.5 transition-all duration-200 h-full flex flex-col justify-between">
-                  <div>
+            }) => {
+              const isSelected = selectedShopId === shop._id;
+              return (
+                <Card
+                  key={shop._id}
+                  className={`p-4 hover:shadow-hover hover:border-[#F8CB46] hover:-translate-y-0.5 transition-all duration-200 h-full flex flex-col justify-between ${
+                    isSelected ? 'ring-2 ring-blue-600 border-blue-400 bg-blue-50/30' : ''
+                  }`}
+                >
+                  <Link to={`/shops/${shop.slug}`} className="block">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2.5">
                         <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 text-blue-700 font-black text-sm flex items-center justify-center shrink-0">
@@ -449,20 +522,41 @@ export function HomePage() {
                     <p className="text-xs text-slate-500 mt-2.5 flex items-center gap-1">
                       <MapPin className="w-3.5 h-3.5 text-blue-500 shrink-0" /> {shop.address}
                     </p>
-                  </div>
-                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                    <span className="font-bold text-blue-700 inline-flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
-                      {t('customer:home.deliveryMins', { mins: shop.estimatedDeliveryMins })}
-                    </span>
-                    <span className="text-slate-500 font-medium">
-                      {t('customer:home.minOrder')} {formatINR(shop.minOrderPaise)}
-                    </span>
-                    {shop.creditEnabled && <Badge tone="green">{isHindi ? 'खाता उपलब्ध' : 'Khata Available'}</Badge>}
+                  </Link>
+                  <div className="mt-4 pt-3 border-t border-slate-100 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-blue-700 inline-flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
+                        {t('customer:home.deliveryMins', { mins: shop.estimatedDeliveryMins })}
+                      </span>
+                      <span className="text-slate-500 font-medium">
+                        {t('customer:home.minOrder')} {formatINR(shop.minOrderPaise)}
+                      </span>
+                      {shop.creditEnabled && <Badge tone="green">{isHindi ? 'खाता' : 'Khata'}</Badge>}
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedShop(isSelected ? null : shop._id, isSelected ? '' : shop.name)}
+                        className={`flex-1 py-1.5 px-2.5 rounded-xl text-[11px] font-bold transition ${
+                          isSelected
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-surface hover:bg-blue-50 text-slate-800 border border-slate-200'
+                        }`}
+                      >
+                        {isSelected ? (isHindi ? 'चयनित ✓' : 'Selected ✓') : isHindi ? 'स्टोर चुनें' : 'Select Store'}
+                      </button>
+                      <Link
+                        to={`/shops/${shop.slug}`}
+                        className="py-1.5 px-2.5 rounded-xl text-[11px] font-bold border border-slate-200 hover:bg-surface text-blue-700"
+                      >
+                        {t('customer:home.viewStore')}
+                      </Link>
+                    </div>
                   </div>
                 </Card>
-              </Link>
-            )
+              );
+            }
           )}
         </div>
       </section>
@@ -503,6 +597,95 @@ export function HomePage() {
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
             {freshAndStaples.slice(0, 5).map((p) => (
+              <ProductCard
+                key={p._id}
+                product={p}
+                cartQty={cartQtyMap.get(p._id) || 0}
+                onAdd={handleAdd}
+                onUpdateQty={handleUpdateQty}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Flash Sales & Special Offers */}
+      {(homepageFeed?.flashSales?.length || 0) > 0 && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="text-xl font-extrabold text-slate-900">
+                ⚡ {isHindi ? 'फ़्लैश सेल और विशेष छूट' : 'Flash Sales & Special Offers'}
+              </h2>
+              <p className="text-xs text-slate-500">
+                {isHindi ? 'पिनकोड में अधिकतम छूट वाले उत्पाद' : `Top discounted grocery deals in ${pincode}`}
+              </p>
+            </div>
+            <Link to="/marketplace?minDiscountPct=10" className="text-sm font-bold text-blue-600 hover:underline">
+              {t('common:actions.viewAll')} →
+            </Link>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
+            {homepageFeed.flashSales.slice(0, 5).map((p: ProductItem) => (
+              <ProductCard
+                key={p._id}
+                product={p}
+                cartQty={cartQtyMap.get(p._id) || 0}
+                onAdd={handleAdd}
+                onUpdateQty={handleUpdateQty}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Recently Purchased (When Signed In) & Recommended Products */}
+      {(homepageFeed?.recentlyPurchased?.length || 0) > 0 && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="text-xl font-extrabold text-slate-900">
+                {isHindi ? 'हाल ही में खरीदे गए उत्पाद' : 'Buy Again (Recently Purchased)'}
+              </h2>
+              <p className="text-xs text-slate-500">
+                {isHindi ? 'एक टैप में अपने पिछली खरीदारी के उत्पाद दोबारा जोड़ें' : 'Quickly re-order your household favorites'}
+              </p>
+            </div>
+            <Link to="/dashboard/customer?tab=orders" className="text-sm font-bold text-blue-600 hover:underline">
+              {t('common:actions.viewAll')} →
+            </Link>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
+            {homepageFeed.recentlyPurchased.slice(0, 5).map((p: ProductItem) => (
+              <ProductCard
+                key={p._id}
+                product={p}
+                cartQty={cartQtyMap.get(p._id) || 0}
+                onAdd={handleAdd}
+                onUpdateQty={handleUpdateQty}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {(homepageFeed?.featuredProducts?.length || 0) > 0 && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="text-xl font-extrabold text-slate-900">
+                {isHindi ? 'फीचर्ड और अनुशंसित उत्पाद' : 'Featured & Recommended Groceries'}
+              </h2>
+              <p className="text-xs text-slate-500">
+                {isHindi ? 'लोकप्रिय ग्राहक पसंद व सत्यापित गुणवत्ता' : 'Handpicked top-rated essentials in your area'}
+              </p>
+            </div>
+            <Link to="/marketplace" className="text-sm font-bold text-blue-600 hover:underline">
+              {t('common:actions.viewAll')} →
+            </Link>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
+            {homepageFeed.featuredProducts.slice(0, 5).map((p: ProductItem) => (
               <ProductCard
                 key={p._id}
                 product={p}

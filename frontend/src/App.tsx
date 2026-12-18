@@ -6,6 +6,8 @@ import { CartDrawer } from './components/CartDrawer';
 import { Footer } from './components/Footer';
 import { HomePage } from './pages/public/HomePage';
 import { MarketplacePage } from './pages/public/MarketplacePage';
+import { CategoriesPage } from './pages/public/CategoriesPage';
+import { StoresPage } from './pages/public/StoresPage';
 import { ShopDetailPage } from './pages/public/ShopDetailPage';
 import { ProductDetailPage } from './pages/public/ProductDetailPage';
 import { B2BMarketplacePage } from './pages/public/B2BMarketplacePage';
@@ -14,7 +16,9 @@ import { B2BAuthPage } from './pages/b2b/B2BAuthPage';
 import { B2BPendingApprovalPage } from './pages/b2b/B2BPendingApprovalPage';
 import { ForgotPasswordPage, LoginPage, RegisterPage } from './pages/public/AuthPages';
 import { CmsPageView, FaqPage } from './pages/public/StaticPages';
+import { CartPage } from './pages/customer/CartPage';
 import { CheckoutPage } from './pages/customer/CheckoutPage';
+import { OrderTrackingPage } from './pages/customer/OrderTrackingPage';
 import { CustomerDashboard } from './pages/customer/CustomerDashboard';
 import { ShopkeeperDashboard } from './pages/shopkeeper/ShopkeeperDashboard';
 import { BusinessBuyerDashboard } from './pages/business-buyer/BusinessBuyerDashboard';
@@ -371,7 +375,9 @@ function AppPortalRouter() {
               <PublicLayout>
                 <Routes>
                   <Route path="/" element={<HomePage />} />
+                  <Route path="/categories" element={<CategoriesPage />} />
                   <Route path="/marketplace" element={<MarketplacePage />} />
+                  <Route path="/stores" element={<StoresPage />} />
                   <Route path="/shops/:slug" element={<ShopDetailPage />} />
                   <Route path="/product/:id" element={<ProductDetailPage />} />
                   <Route path="/b2b" element={<Navigate to="/" replace />} />
@@ -380,8 +386,16 @@ function AppPortalRouter() {
                   <Route path="/register" element={<RegisterPage />} />
                   <Route path="/forgot-password" element={<ForgotPasswordPage />} />
                   <Route path="/page/:slug" element={<CmsPageView />} />
+                  <Route path="/about-us" element={<CmsPageView defaultSlug="about-us" />} />
+                  <Route path="/contact-us" element={<CmsPageView defaultSlug="contact-us" />} />
+                  <Route path="/terms" element={<CmsPageView defaultSlug="terms" />} />
+                  <Route path="/privacy" element={<CmsPageView defaultSlug="privacy" />} />
+                  <Route path="/refund-policy" element={<CmsPageView defaultSlug="refund-policy" />} />
                   <Route path="/faq" element={<FaqPage />} />
+                  <Route path="/cart" element={<CartPage />} />
                   <Route path="/checkout" element={<ProtectedRoute><CheckoutPage /></ProtectedRoute>} />
+                  <Route path="/track-order" element={<ProtectedRoute><OrderTrackingPage /></ProtectedRoute>} />
+                  <Route path="/orders/:id" element={<ProtectedRoute><OrderTrackingPage /></ProtectedRoute>} />
                   <Route path="/dashboard/customer" element={<ProtectedRoute><CustomerDashboard /></ProtectedRoute>} />
                   <Route path="/dashboard/shopkeeper" element={<ProtectedRoute><ShopkeeperDashboard /></ProtectedRoute>} />
                   <Route path="/dashboard/business" element={<ProtectedRoute><BusinessBuyerDashboard /></ProtectedRoute>} />

@@ -90,6 +90,8 @@ export interface IOrder extends Document {
     state: string;
   };
   substitutionPreference: 'accept_similar' | 'contact_before_replace' | 'cancel_item';
+  deliverySlot?: string;
+  deliveryInstructions?: string;
   couponCode?: string;
   subtotalPaise: number;
   discountPaise: number;
@@ -117,6 +119,8 @@ export interface IOrder extends Document {
     damagedNotes?: string;
     claimStatus?: 'none' | 'reported' | 'replacement_approved' | 'refund_approved' | 'resolved';
   };
+  createdAt?: Date;
+  updatedAt?: Date;
 }
 
 const orderSchema = new Schema<IOrder>(
@@ -179,6 +183,8 @@ const orderSchema = new Schema<IOrder>(
       enum: ['accept_similar', 'contact_before_replace', 'cancel_item'],
       default: 'contact_before_replace',
     },
+    deliverySlot: String,
+    deliveryInstructions: String,
     couponCode: String,
     subtotalPaise: { type: Number, required: true },
     discountPaise: { type: Number, default: 0 },

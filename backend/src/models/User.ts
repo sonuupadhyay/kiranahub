@@ -37,6 +37,9 @@ export interface IUser extends Document {
     whatsapp: boolean;
   };
   preferredLanguage?: 'en' | 'hi';
+  termsAcceptedAt?: Date;
+  referralCode?: string;
+  referredBy?: Types.ObjectId;
   deletionRequestedAt?: Date;
   lastLoginAt?: Date;
   failedLoginAttempts: number;
@@ -89,6 +92,9 @@ const userSchema = new Schema<IUser>(
       whatsapp: { type: Boolean, default: false },
     },
     preferredLanguage: { type: String, enum: ['en', 'hi'], default: 'en' },
+    termsAcceptedAt: Date,
+    referralCode: { type: String, trim: true, uppercase: true, sparse: true, unique: true },
+    referredBy: { type: Schema.Types.ObjectId, ref: 'User' },
     deletionRequestedAt: Date,
     lastLoginAt: Date,
     failedLoginAttempts: { type: Number, default: 0 },
@@ -195,7 +201,7 @@ export interface IAddress extends Document {
   pincode: string;
   city: string;
   state: string;
-  addressType: 'home' | 'business' | 'warehouse';
+  addressType: 'home' | 'office' | 'other' | 'business' | 'warehouse';
   location?: {
     type: 'Point';
     coordinates: [number, number]; // [lng, lat]
@@ -215,7 +221,7 @@ const addressSchema = new Schema<IAddress>(
     pincode: { type: String, required: true, trim: true, index: true },
     city: { type: String, required: true, default: 'Bhopal' },
     state: { type: String, required: true, default: 'Madhya Pradesh' },
-    addressType: { type: String, enum: ['home', 'business', 'warehouse'], default: 'home' },
+    addressType: { type: String, enum: ['home', 'office', 'other', 'business', 'warehouse'], default: 'home' },
     location: {
       type: { type: String, enum: ['Point'], default: 'Point' },
       coordinates: { type: [Number], default: [77.4126, 23.2599] }, // Bhopal default

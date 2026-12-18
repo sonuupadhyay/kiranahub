@@ -31,6 +31,8 @@ interface AppState {
   shoppingMode: 'b2c' | 'b2b';
   pincode: string;
   areaName: string;
+  selectedShopId: string | null;
+  selectedShopName: string;
   recentSearches: string[];
   isCartDrawerOpen: boolean;
   language: 'en' | 'hi';
@@ -39,6 +41,7 @@ interface AppState {
   logout: () => void;
   setShoppingMode: (mode: 'b2c' | 'b2b') => void;
   setLocation: (pincode: string, areaName: string) => void;
+  setSelectedShop: (shopId: string | null, shopName?: string) => void;
   addRecentSearch: (q: string) => void;
   setCartDrawerOpen: (open: boolean) => void;
   setLanguage: (lang: 'en' | 'hi') => void;
@@ -53,6 +56,8 @@ export const useAppStore = create<AppState>()(
       shoppingMode: 'b2c',
       pincode: '462001',
       areaName: 'MP Nagar & New Market, Bhopal',
+      selectedShopId: null,
+      selectedShopName: '',
       recentSearches: [],
       isCartDrawerOpen: false,
       language: (() => {
@@ -79,7 +84,8 @@ export const useAppStore = create<AppState>()(
         })),
       logout: () => set({ accessToken: null, refreshToken: null, user: null }),
       setShoppingMode: (shoppingMode) => set({ shoppingMode }),
-      setLocation: (pincode, areaName) => set({ pincode, areaName }),
+      setLocation: (pincode, areaName) => set({ pincode, areaName, selectedShopId: null, selectedShopName: '' }),
+      setSelectedShop: (selectedShopId, selectedShopName = '') => set({ selectedShopId, selectedShopName }),
       addRecentSearch: (q) =>
         set((s) => {
           const clean = q.trim();
@@ -108,6 +114,8 @@ export const useAppStore = create<AppState>()(
         shoppingMode: s.shoppingMode,
         pincode: s.pincode,
         areaName: s.areaName,
+        selectedShopId: s.selectedShopId,
+        selectedShopName: s.selectedShopName,
         recentSearches: s.recentSearches,
         language: s.language,
       }),

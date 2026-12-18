@@ -456,3 +456,35 @@ export const FinancialLedgerEntry = mongoose.model<IFinancialLedgerEntry>(
   'FinancialLedgerEntry',
   financialLedgerEntrySchema
 );
+
+export interface IWalletTransaction extends Document {
+  userId: Types.ObjectId;
+  type: 'credit' | 'debit' | 'refund' | 'cashback' | 'referral';
+  amountPaise: number;
+  balanceAfterPaise: number;
+  reference: string;
+  description: string;
+  orderId?: Types.ObjectId;
+}
+
+const walletTransactionSchema = new Schema<IWalletTransaction>(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    type: {
+      type: String,
+      enum: ['credit', 'debit', 'refund', 'cashback', 'referral'],
+      required: true,
+    },
+    amountPaise: { type: Number, required: true, min: 1 },
+    balanceAfterPaise: { type: Number, required: true, default: 0 },
+    reference: { type: String, required: true, unique: true },
+    description: { type: String, required: true },
+    orderId: { type: Schema.Types.ObjectId, ref: 'Order' },
+  },
+  { timestamps: true }
+);
+
+export const WalletTransaction = mongoose.model<IWalletTransaction>(
+  'WalletTransaction',
+  walletTransactionSchema
+);
