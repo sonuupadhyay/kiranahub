@@ -29,7 +29,7 @@ export function DashboardShell({
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
-    <div className="max-w-7xl mx-auto px-3 sm:px-6 py-6">
+    <div className="w-full px-3 sm:px-5 lg:pl-2 lg:pr-6 pt-4 pb-6 lg:pt-1">
       <div className="flex items-center justify-between gap-4 mb-5 lg:hidden">
         <div>
           <Badge tone="green">{roleBadge}</Badge>
@@ -44,18 +44,18 @@ export function DashboardShell({
         </button>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <aside className={`lg:col-span-3 ${mobileOpen ? 'block' : 'hidden lg:block'}`}>
+      <div className="flex flex-col lg:flex-row lg:items-start gap-5">
+        <aside className={`w-full lg:w-[272px] xl:w-[288px] lg:shrink-0 ${mobileOpen ? 'block' : 'hidden lg:block'}`}>
           <div
             data-rh-glow="panel"
-            className="rh-card-interactive bg-gradient-to-b from-white via-blue-50/35 to-amber-50/20 rounded-2xl border border-slate-200/80 shadow-card p-3 sticky top-20"
+            className="rh-card-interactive bg-gradient-to-b from-white via-blue-50/35 to-amber-50/20 rounded-2xl border border-slate-200/80 shadow-card p-3 sticky lg:top-[92px] top-20"
           >
             <div className="hidden lg:block px-3 py-2 mb-2 border-b border-slate-100">
               <Badge tone="green">{roleBadge}</Badge>
               <h1 className="text-lg font-extrabold text-slate-900 mt-1.5">{title}</h1>
               {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
             </div>
-            <nav className="space-y-1 max-h-[72vh] overflow-y-auto pr-1">
+            <nav className="space-y-1 max-h-[calc(100vh-12rem)] overflow-y-auto pr-1">
               {tabs.map((t) => {
                 const isActive = t.id === activeTab;
                 return (
@@ -92,7 +92,7 @@ export function DashboardShell({
           </div>
         </aside>
 
-        <main className="lg:col-span-9 space-y-5 min-w-0">{children}</main>
+        <main className="flex-1 space-y-5 min-w-0 lg:pt-4">{children}</main>
       </div>
     </div>
   );
