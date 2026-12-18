@@ -283,13 +283,15 @@
 }
 
 /* ---------- CURSOR-RESPONSIVE CARD & PANEL SPOTLIGHT ---------- */
-[data-rh-glow='card'],
-.rh-card-interactive {
-  position: relative;
-  transition:
-    border-color var(--rh-duration-smooth) cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow var(--rh-duration-smooth) cubic-bezier(0.22, 1, 0.36, 1),
-    transform var(--rh-duration-smooth) cubic-bezier(0.22, 1, 0.36, 1);
+@layer components {
+  [data-rh-glow='card'],
+  .rh-card-interactive {
+    position: relative;
+    transition:
+      border-color var(--rh-duration-smooth) cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow var(--rh-duration-smooth) cubic-bezier(0.22, 1, 0.36, 1),
+      transform var(--rh-duration-smooth) cubic-bezier(0.22, 1, 0.36, 1);
+  }
 }
 
 .rh-card-interactive::before {

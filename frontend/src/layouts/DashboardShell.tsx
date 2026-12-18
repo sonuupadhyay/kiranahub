@@ -29,7 +29,7 @@ export function DashboardShell({
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
-    <div className="w-full px-3 sm:px-5 lg:pl-2 lg:pr-6 pt-4 pb-6 lg:pt-1">
+    <div className="w-full px-3 sm:px-5 lg:pl-2 lg:pr-6 pt-4 pb-6 lg:pt-0">
       <div className="flex items-center justify-between gap-4 mb-5 lg:hidden">
         <div>
           <Badge tone="green">{roleBadge}</Badge>
@@ -45,10 +45,10 @@ export function DashboardShell({
       </div>
 
       <div className="flex flex-col lg:flex-row lg:items-start gap-5">
-        <aside className={`w-full lg:w-[272px] xl:w-[288px] lg:shrink-0 ${mobileOpen ? 'block' : 'hidden lg:block'}`}>
+        <aside className={`w-full lg:w-[272px] xl:w-[288px] lg:shrink-0 lg:sticky lg:top-[91px] ${mobileOpen ? 'block' : 'hidden lg:block'}`}>
           <div
             data-rh-glow="panel"
-            className="rh-card-interactive bg-gradient-to-b from-white via-sky-50/35 to-amber-50/25 rounded-2xl border border-blue-100/90 shadow-card p-3 sticky lg:top-[92px] top-20 overflow-hidden"
+            className="rh-card-interactive bg-gradient-to-b from-white via-sky-50/35 to-amber-50/25 rounded-2xl lg:rounded-t-none lg:border-t-0 border border-blue-100/90 shadow-card p-3 overflow-hidden"
           >
             <div className="hidden lg:block relative overflow-hidden rounded-xl bg-gradient-to-br from-blue-50/95 via-sky-50/80 to-amber-50/65 border border-blue-100/80 p-3.5 mb-3">
               <div className="absolute top-0 inset-x-0 h-[2px] rh-fade-bar-blue" />
