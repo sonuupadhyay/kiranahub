@@ -13,16 +13,68 @@ export const api = axios.create({
   withCredentials: true,
 });
 
-api.interceptors.request.use((config) => {
-  const state = useAppStore.getState();
+let refreshPromise: Promise<string | null> | null = null;
+
+function isJwtExpiringSoon(token: string, bufferMs = 30_000): boolean {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return false;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(base64)) as { exp?: number };
+    if (!payload.exp) return false;
+    return payload.exp * 1000 - Date.now() <= bufferMs;
+  } catch {
+    return false;
+  }
+}
+
+async function refreshSessionToken(): Promise<string | null> {
+  const { refreshToken } = useAppStore.getState();
+  if (!refreshToken) return null;
+  if (!refreshPromise) {
+    refreshPromise = axios
+      .post(
+        `${API_BASE_URL}/auth/refresh`,
+        { refreshToken },
+        { withCredentials: true }
+      )
+      .then((r) => {
+        const { accessToken: nextAccess, refreshToken: nextRefresh } = r.data.data;
+        const user = useAppStore.getState().user;
+        if (user) {
+          useAppStore.getState().setAuth({
+            accessToken: nextAccess,
+            refreshToken: nextRefresh,
+            user,
+          });
+        }
+        return nextAccess as string;
+      })
+      .catch(() => {
+        useAppStore.getState().logout();
+        return null;
+      })
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+  return refreshPromise;
+}
+
+api.interceptors.request.use(async (config) => {
+  let state = useAppStore.getState();
+  const url = String(config.url || '');
+  const isAuthEndpoint = url.includes('/auth/refresh') || url.includes('/auth/login');
+  if (!isAuthEndpoint && state.accessToken && state.refreshToken && isJwtExpiringSoon(state.accessToken)) {
+    await refreshSessionToken();
+    state = useAppStore.getState();
+  }
   if (state.accessToken) {
     config.headers.Authorization = `Bearer ${state.accessToken}`;
   }
   config.headers['Accept-Language'] = state.language === 'hi' ? 'hi' : 'en';
   return config;
 });
-
-let refreshPromise: Promise<string | null> | null = null;
 
 api.interceptors.response.use(
   (res) => res,
@@ -31,30 +83,7 @@ api.interceptors.response.use(
     if (error.response?.status === 401 && !original?._retry && useAppStore.getState().refreshToken) {
       original._retry = true;
       try {
-        if (!refreshPromise) {
-          refreshPromise = axios
-            .post(
-              `${API_BASE_URL}/auth/refresh`,
-              { refreshToken: useAppStore.getState().refreshToken },
-              { withCredentials: true }
-            )
-            .then((r) => {
-              const { accessToken, refreshToken } = r.data.data;
-              const user = useAppStore.getState().user;
-              if (user) {
-                useAppStore.getState().setAuth({ accessToken, refreshToken, user });
-              }
-              return accessToken as string;
-            })
-            .catch(() => {
-              useAppStore.getState().logout();
-              return null;
-            })
-            .finally(() => {
-              refreshPromise = null;
-            });
-        }
-        const newToken = await refreshPromise;
+        const newToken = await refreshSessionToken();
         if (newToken) {
           original.headers.Authorization = `Bearer ${newToken}`;
           return api(original);

@@ -83,10 +83,14 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
   const [repayInput, setRepayInput] = useState<Record<string, string>>({});
   const [loanForm, setLoanForm] = useState({ requestedRupees: '100000', tenureDays: '60', consent: true, kyc: true });
 
+  const isBusinessBuyerAccount = Boolean(
+    user && (user.roles?.includes('business_buyer') || user.activeRole === 'business_buyer')
+  );
+
   const profileQ = useQuery({
     queryKey: ['b2b-buyer-profile', user?.id],
     queryFn: async () => (await api.get('/business-buyers/profile')).data.data,
-    enabled: Boolean(user),
+    enabled: isBusinessBuyerAccount,
     retry: false,
   });
   const addressesQ = useQuery({
@@ -253,7 +257,7 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
     >
       {msg && <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-900">{msg}</div>}
       {errMsg && <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-800">{errMsg}</div>}
-      {!profileQ.isLoading && profileQ.isError && !profile && (
+      {!profileQ.isLoading && (!isBusinessBuyerAccount || profileQ.isError) && !profile && (
         <div className="mb-4 p-4 rounded-2xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div>
             <p className="font-extrabold text-amber-950">
@@ -467,17 +471,29 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
           {supplierGroups.length === 0 ? (
             <Card className="p-10 text-center space-y-3">
               <ShoppingCart className="w-10 h-10 text-slate-300 mx-auto" />
-              <p className="text-sm font-bold text-slate-700">Your B2B Bulk Cart is Empty</p>
+              <p className="text-sm font-bold text-slate-700">
+                {isHindi ? 'आपका B2B थोक कार्ट खाली है' : 'Your B2B Bulk Cart is Empty'}
+              </p>
               <Button size="sm" variant="outline" onClick={() => setActiveTab('marketplace')}>
-              {t('customer:b2b.exploreProductsBtn')}
-            </Button>
+                {t('customer:b2b.exploreProductsBtn')}
+              </Button>
             </Card>
           ) : (
             <>
               <div className="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 text-xs font-semibold text-blue-900">
-                One supplier per purchase order: Your cart contains items from{' '}
-                <strong>{supplierGroups.length} supplier(s)</strong> and will generate{' '}
-                <strong>{supplierGroups.length} independent B2B Order(s) & GST Invoice(s)</strong>.
+                {isHindi ? (
+                  <>
+                    प्रत्येक सप्लायर के लिए अलग खरीद ऑर्डर: आपके कार्ट में{' '}
+                    <strong>{supplierGroups.length} सप्लायर</strong> के आइटम हैं और{' '}
+                    <strong>{supplierGroups.length} स्वतंत्र B2B ऑर्डर और GST इनवॉइस</strong> बनेंगे।
+                  </>
+                ) : (
+                  <>
+                    One supplier per purchase order: Your cart contains items from{' '}
+                    <strong>{supplierGroups.length} supplier(s)</strong> and will generate{' '}
+                    <strong>{supplierGroups.length} independent B2B Order(s) & GST Invoice(s)</strong>.
+                  </>
+                )}
               </div>
 
               {supplierGroups.map(
