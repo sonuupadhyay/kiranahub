@@ -105,7 +105,12 @@ export interface ICommissionRule extends Document {
   fixedPaise: number;
   minFeePaise: number;
   maxFeePaise?: number;
+  sellerType?: 'all' | 'shop' | 'wholesaler';
   sellerId?: Types.ObjectId;
+  categoryId?: Types.ObjectId;
+  productId?: Types.ObjectId;
+  city?: string;
+  tierMinPaise?: number;
   effectiveFrom: Date;
   effectiveTo?: Date;
   isActive: boolean;
@@ -147,7 +152,12 @@ const commissionRuleSchema = new Schema<ICommissionRule>(
     fixedPaise: { type: Number, default: 0, min: 0 },
     minFeePaise: { type: Number, default: 0, min: 0 },
     maxFeePaise: { type: Number, min: 0 },
+    sellerType: { type: String, enum: ['all', 'shop', 'wholesaler'], default: 'all' },
     sellerId: { type: Schema.Types.ObjectId, index: true },
+    categoryId: { type: Schema.Types.ObjectId, ref: 'Category', index: true },
+    productId: { type: Schema.Types.ObjectId, ref: 'Product', index: true },
+    city: { type: String, trim: true },
+    tierMinPaise: { type: Number, default: 0 },
     effectiveFrom: { type: Date, default: Date.now },
     effectiveTo: Date,
     isActive: { type: Boolean, default: true, index: true },
@@ -175,6 +185,8 @@ export interface ICommissionCalculationLog extends Document {
   sellerPayablePaise: number;
   refundPaise: number;
   netSettlementPaise: number;
+  isReversal?: boolean;
+  reversalReason?: string;
 }
 
 const commissionCalcLogSchema = new Schema<ICommissionCalculationLog>(
@@ -194,6 +206,8 @@ const commissionCalcLogSchema = new Schema<ICommissionCalculationLog>(
     sellerPayablePaise: { type: Number, required: true },
     refundPaise: { type: Number, default: 0 },
     netSettlementPaise: { type: Number, required: true },
+    isReversal: { type: Boolean, default: false },
+    reversalReason: String,
   },
   { timestamps: true }
 );
@@ -303,8 +317,11 @@ export const AdCampaign = mongoose.model<IAdCampaign>('AdCampaign', adCampaignSc
 
 export interface INotificationTemplate extends Document {
   event: string;
+  category?: 'order' | 'payment' | 'credit' | 'promotional' | 'general';
   titleTemplate: string;
   bodyTemplate: string;
+  titleTemplateHi?: string;
+  bodyTemplateHi?: string;
   enabledChannels: ('in_app' | 'email' | 'sms' | 'whatsapp')[];
   isActive: boolean;
 }
@@ -312,8 +329,11 @@ export interface INotificationTemplate extends Document {
 const notificationTemplateSchema = new Schema<INotificationTemplate>(
   {
     event: { type: String, required: true, unique: true, uppercase: true },
+    category: { type: String, enum: ['order', 'payment', 'credit', 'promotional', 'general'], default: 'general' },
     titleTemplate: { type: String, required: true },
     bodyTemplate: { type: String, required: true },
+    titleTemplateHi: { type: String },
+    bodyTemplateHi: { type: String },
     enabledChannels: {
       type: [String],
       enum: ['in_app', 'email', 'sms', 'whatsapp'],

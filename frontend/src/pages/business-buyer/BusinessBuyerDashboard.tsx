@@ -24,6 +24,8 @@ import { api, getApiError } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { Button, Card, StatCard, StatusPill, Badge } from '../../components/ui/Primitives';
 import { formatDateIST, formatINR, getProductArt, getProductFallbackSvg, toPaiseInput } from '../../utils/format';
+import { useLanguage } from '../../hooks/useLanguage';
+import { translatePaymentMode } from '../../i18n/helpers';
 
 export type BusinessBuyerTab =
   | 'overview'
@@ -43,6 +45,7 @@ export type BusinessBuyerTab =
   | 'notifications';
 
 export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab?: BusinessBuyerTab }) {
+  const { t, isHindi } = useLanguage();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { pincode: storePincode } = useAppStore();
@@ -187,20 +190,20 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
   };
 
   const tabs = [
-    { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
-    { id: 'marketplace', label: 'Wholesale Catalog', icon: <Store className="w-4 h-4" /> },
-    { id: 'compare', label: 'Compare Suppliers', icon: <Scale className="w-4 h-4" /> },
-    { id: 'cart', label: `Bulk Cart (${cartSummary.itemCount})`, icon: <ShoppingCart className="w-4 h-4" /> },
-    { id: 'orders', label: 'B2B Orders', icon: <Truck className="w-4 h-4" /> },
-    { id: 'pos', label: 'Purchase Orders', icon: <FileText className="w-4 h-4" /> },
-    { id: 'rfqs', label: 'RFQ & Quotes', icon: <Package className="w-4 h-4" /> },
-    { id: 'invoices', label: 'GST Invoices', icon: <FileCheck2 className="w-4 h-4" /> },
-    { id: 'payments', label: 'Payments', icon: <CreditCard className="w-4 h-4" /> },
-    { id: 'supplier_credit', label: 'Supplier Credit', icon: <CreditCard className="w-4 h-4" /> },
-    { id: 'returns', label: 'Returns & Claims', icon: <RotateCcw className="w-4 h-4" /> },
-    { id: 'lender', label: 'Business Finance', icon: <Landmark className="w-4 h-4" /> },
-    { id: 'kyc', label: 'KYC & Docs', icon: <Building2 className="w-4 h-4" /> },
-    { id: 'notifications', label: 'Notifications', icon: <Bell className="w-4 h-4" /> },
+    { id: 'overview', label: t('businessBuyer:tabs.overview'), icon: <LayoutDashboard className="w-4 h-4" /> },
+    { id: 'marketplace', label: t('businessBuyer:tabs.marketplace'), icon: <Store className="w-4 h-4" /> },
+    { id: 'compare', label: t('businessBuyer:tabs.compare'), icon: <Scale className="w-4 h-4" /> },
+    { id: 'cart', label: `${t('businessBuyer:tabs.cart')} (${cartSummary.itemCount})`, icon: <ShoppingCart className="w-4 h-4" /> },
+    { id: 'orders', label: t('businessBuyer:tabs.orders'), icon: <Truck className="w-4 h-4" /> },
+    { id: 'pos', label: t('businessBuyer:tabs.purchaseOrders'), icon: <FileText className="w-4 h-4" /> },
+    { id: 'rfqs', label: t('businessBuyer:tabs.rfqs'), icon: <Package className="w-4 h-4" /> },
+    { id: 'invoices', label: t('businessBuyer:tabs.invoices'), icon: <FileCheck2 className="w-4 h-4" /> },
+    { id: 'payments', label: t('businessBuyer:tabs.payments'), icon: <CreditCard className="w-4 h-4" /> },
+    { id: 'supplier_credit', label: t('businessBuyer:tabs.credit'), icon: <CreditCard className="w-4 h-4" /> },
+    { id: 'returns', label: t('businessBuyer:tabs.returns'), icon: <RotateCcw className="w-4 h-4" /> },
+    { id: 'lender', label: t('businessBuyer:tabs.lender'), icon: <Landmark className="w-4 h-4" /> },
+    { id: 'kyc', label: t('businessBuyer:tabs.profile'), icon: <Building2 className="w-4 h-4" /> },
+    { id: 'notifications', label: t('businessBuyer:tabs.notifications'), icon: <Bell className="w-4 h-4" /> },
   ];
 
   const handleCheckoutSplit = async () => {
@@ -229,9 +232,9 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
 
   return (
     <DashboardShell
-      title={profile?.businessName || 'Business Buyer Procurement Portal'}
-      subtitle={`${profile?.businessBuyerCode || 'Verified B2B Buyer'} • ${profile?.businessType || 'B2B Marketplace'} • Pincode ${profile?.pincode || '462001'}`}
-      roleBadge="Business Buyer"
+      title={profile?.businessName || t('businessBuyer:title')}
+      subtitle={`${profile?.businessBuyerCode || t('common:roles.business_buyer')} • ${profile?.businessType || 'B2B'} • ${isHindi ? 'पिनकोड' : 'Pincode'} ${profile?.pincode || '462001'}`}
+      roleBadge={t('common:roles.business_buyer').toUpperCase()}
       tabs={tabs}
       activeTab={activeTab}
       onTabChange={setActiveTab}
@@ -243,27 +246,33 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
       {activeTab === 'overview' && (
         <div className="space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <StatCard label="Total Purchases" value={formatINR(metrics?.totalPurchasesPaise || 0)} tone="blue" />
-            <StatCard label="Pending Orders" value={metrics?.pendingOrders ?? 0} tone="amber" />
-            <StatCard label="Completed Orders" value={metrics?.completedOrders ?? 0} />
-            <StatCard label="Pending Payments" value={formatINR(metrics?.pendingPaymentsPaise || 0)} tone="slate" />
-            <StatCard label="Outstanding Credit" value={formatINR(metrics?.outstandingCreditPaise || 0)} tone="amber" />
-            <StatCard label="Available Credit Limit" value={formatINR(metrics?.availableCreditPaise || 0)} tone="blue" />
-            <StatCard label="Approved Suppliers" value={metrics?.savedSuppliersCount ?? 0} />
-            <StatCard label="Active RFQs" value={metrics?.activeRfqsCount ?? 0} tone="blue" />
+            <StatCard label={t('businessBuyer:kpis.totalSpend')} value={formatINR(metrics?.totalPurchasesPaise || 0)} tone="blue" />
+            <StatCard label={t('common:status.pending')} value={metrics?.pendingOrders ?? 0} tone="amber" />
+            <StatCard label={t('common:status.completed')} value={metrics?.completedOrders ?? 0} />
+            <StatCard label={t('businessBuyer:tabs.payments')} value={formatINR(metrics?.pendingPaymentsPaise || 0)} tone="slate" />
+            <StatCard label={t('businessBuyer:kpis.outstandingDue')} value={formatINR(metrics?.outstandingCreditPaise || 0)} tone="amber" />
+            <StatCard label={t('businessBuyer:kpis.creditAvailable')} value={formatINR(metrics?.availableCreditPaise || 0)} tone="blue" />
+            <StatCard label={t('customer:b2b.verifiedWholesalersTitle')} value={metrics?.savedSuppliersCount ?? 0} />
+            <StatCard label={t('businessBuyer:kpis.activeRfqs')} value={metrics?.activeRfqsCount ?? 0} tone="blue" />
           </div>
 
           <Card className="p-5 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="font-black text-base text-slate-900">Quick Wholesale Procurement Actions</h3>
-              <p className="text-xs text-slate-500">Order from multiple verified Bhopal suppliers with automatic per-supplier split</p>
+              <h3 className="font-black text-base text-slate-900">
+                {isHindi ? 'त्वरित थोक खरीद कार्य' : 'Quick Wholesale Procurement Actions'}
+              </h3>
+              <p className="text-xs text-slate-500">
+                {isHindi
+                  ? 'प्रत्येक सप्लायर के स्वतंत्र विभाजन के साथ सत्यापित थोक विक्रेताओं से ऑर्डर करें'
+                  : 'Order from multiple verified Bhopal suppliers with automatic per-supplier split'}
+              </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" onClick={() => setActiveTab('marketplace')}>Browse Wholesale Catalog</Button>
+              <Button size="sm" onClick={() => setActiveTab('marketplace')}>{t('businessBuyer:tabs.marketplace')}</Button>
               <Button size="sm" variant="outline" onClick={() => setActiveTab('cart')}>
-                Bulk Cart ({cartSummary.itemCount})
+                {t('businessBuyer:tabs.cart')} ({cartSummary.itemCount})
               </Button>
-              <Button size="sm" variant="outline" onClick={() => setActiveTab('rfqs')}>Post New RFQ</Button>
+              <Button size="sm" variant="outline" onClick={() => setActiveTab('rfqs')}>{t('businessBuyer:actions.createRfq')}</Button>
             </div>
           </Card>
         </div>
@@ -417,7 +426,9 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
             <Card className="p-10 text-center space-y-3">
               <ShoppingCart className="w-10 h-10 text-slate-300 mx-auto" />
               <p className="text-sm font-bold text-slate-700">Your B2B Bulk Cart is Empty</p>
-              <Button size="sm" onClick={() => setActiveTab('marketplace')}>Browse Wholesale Products</Button>
+              <Button size="sm" variant="outline" onClick={() => setActiveTab('marketplace')}>
+              {t('customer:b2b.exploreProductsBtn')}
+            </Button>
             </Card>
           ) : (
             <>
@@ -557,18 +568,20 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                       onChange={(e) => setCheckoutMode(e.target.value as 'upi' | 'bank_transfer' | 'supplier_credit')}
                       className="px-3 py-2 rounded-xl border bg-white font-semibold"
                     >
-                      <option value="upi">UPI / Instant Transfer</option>
-                      <option value="bank_transfer">NEFT / RTGS Bank Transfer</option>
-                      <option value="supplier_credit">Wholesaler Supplier Credit</option>
+                      <option value="upi">{t('common:paymentModes.upi')}</option>
+                      <option value="bank_transfer">{t('common:paymentModes.bank_transfer')}</option>
+                      <option value="supplier_credit">{t('common:paymentModes.supplier_credit')}</option>
                     </select>
                     <input
                       value={checkoutNotes}
                       onChange={(e) => setCheckoutNotes(e.target.value)}
-                      placeholder="Delivery note (optional)"
+                      placeholder={isHindi ? 'डिलीवरी नोट (वैकल्पिक)' : 'Delivery note (optional)'}
                       className="px-3 py-2 rounded-xl border"
                     />
                     <Button disabled={cartSummary.hasBlockingIssues} onClick={handleCheckoutSplit}>
-                      Place {supplierGroups.length} Independent Order(s)
+                      {isHindi
+                        ? `${supplierGroups.length} स्वतंत्र ऑर्डर दर्ज करें`
+                        : `Place ${supplierGroups.length} Independent Order(s)`}
                     </Button>
                   </div>
                 </div>
@@ -621,7 +634,7 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                   <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap justify-between items-center gap-2 text-xs">
                     <span className="font-semibold text-amber-900">
                       <AlertTriangle className="w-3.5 h-3.5 inline mr-1" />
-                      Wholesaler proposed modification: {o.pendingModification.reason}
+                      {isHindi ? 'थोक विक्रेता ने संशोधन का प्रस्ताव दिया:' : 'Wholesaler proposed modification:'} {o.pendingModification.reason}
                     </span>
                     <div className="flex gap-2">
                       <Button
@@ -629,10 +642,10 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                         onClick={async () => {
                           await api.post(`/b2b/orders/${o._id}/approve-modification`, { approve: true });
                           await qc.invalidateQueries({ queryKey: ['b2b-my-orders'] });
-                          showOk('Modification approved');
+                          showOk(isHindi ? 'संशोधन स्वीकृत' : 'Modification approved');
                         }}
                       >
-                        Approve
+                        {t('common:actions.approve')}
                       </Button>
                       <Button
                         size="sm"
@@ -640,10 +653,10 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                         onClick={async () => {
                           await api.post(`/b2b/orders/${o._id}/approve-modification`, { approve: false });
                           await qc.invalidateQueries({ queryKey: ['b2b-my-orders'] });
-                          showOk('Modification rejected');
+                          showOk(isHindi ? 'संशोधन अस्वीकृत' : 'Modification rejected');
                         }}
                       >
-                        Reject
+                        {t('common:actions.reject')}
                       </Button>
                     </div>
                   </div>
@@ -651,7 +664,7 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
 
                 <div className="flex flex-wrap gap-2 pt-2 border-t">
                   <Button size="sm" variant="outline" onClick={() => setInvoiceOrderId(o._id)}>
-                    <Printer className="w-3.5 h-3.5 mr-1" /> GST Invoice
+                    <Printer className="w-3.5 h-3.5 mr-1" /> {isHindi ? 'GST चालान' : 'GST Invoice'}
                   </Button>
                   <Button
                     size="sm"
@@ -660,14 +673,14 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                       try {
                         await api.post(`/b2b/orders/${o._id}/reorder`);
                         await qc.invalidateQueries({ queryKey: ['b2b-cart'] });
-                        showOk(`Items from ${o.orderNumber} added to Bulk Cart`);
+                        showOk(isHindi ? `${o.orderNumber} के आइटम थोक कार्ट में जोड़े गए` : `Items from ${o.orderNumber} added to Bulk Cart`);
                         setActiveTab('cart');
                       } catch (e) {
                         showErr(e);
                       }
                     }}
                   >
-                    Reorder
+                    {isHindi ? 'पुनः ऑर्डर करें' : 'Reorder'}
                   </Button>
                   {['dispatched', 'in_transit'].includes(o.status) && (
                     <Button
@@ -729,14 +742,14 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                           qc.invalidateQueries({ queryKey: ['my-pos'] }),
                           qc.invalidateQueries({ queryKey: ['b2b-my-orders'] }),
                         ]);
-                        showOk(`${p.poNumber} converted into confirmed B2B Order`);
+                        showOk(isHindi ? `${p.poNumber} पुष्ट B2B ऑर्डर में परिवर्तित हो गया` : `${p.poNumber} converted into confirmed B2B Order`);
                         setActiveTab('orders');
                       } catch (e) {
                         showErr(e);
                       }
                     }}
                   >
-                    Convert to Order
+                    {isHindi ? 'ऑर्डर में बदलें' : 'Convert to Order'}
                   </Button>
                 )}
               </div>
@@ -749,7 +762,7 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
       {activeTab === 'rfqs' && (
         <div className="space-y-4">
           <Card className="p-5">
-            <h3 className="font-extrabold text-base mb-3">Create Request for Quotation (RFQ)</h3>
+            <h3 className="font-extrabold text-base mb-3">{isHindi ? 'कोटेशन के लिए अनुरोध (RFQ) बनाएं' : 'Create Request for Quotation (RFQ)'}</h3>
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -763,7 +776,7 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                     deliveryLocation: rfqForm.deliveryLocation,
                     expectedPricePaise: toPaiseInput(Number(rfqForm.expectedPriceRupees)),
                   });
-                  showOk('RFQ published to verified Bhopal wholesalers');
+                  showOk(isHindi ? 'सत्यापित भोपाल थोक विक्रेताओं को RFQ प्रकाशित किया गया' : 'RFQ published to verified Bhopal wholesalers');
                   await qc.invalidateQueries({ queryKey: ['my-rfqs'] });
                 } catch (err) {
                   showErr(err);
@@ -771,10 +784,10 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
               }}
               className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-sm"
             >
-              <input placeholder="Product (e.g. MP Sharbati Atta 50kg)" value={rfqForm.productName} onChange={(e) => setRfqForm({ ...rfqForm, productName: e.target.value })} className="sm:col-span-2 px-3 py-2 border rounded-xl" required />
-              <input type="number" placeholder="Qty" value={rfqForm.requiredQuantity} onChange={(e) => setRfqForm({ ...rfqForm, requiredQuantity: e.target.value })} className="px-3 py-2 border rounded-xl" required />
-              <input type="number" placeholder="Target ₹/unit" value={rfqForm.expectedPriceRupees} onChange={(e) => setRfqForm({ ...rfqForm, expectedPriceRupees: e.target.value })} className="px-3 py-2 border rounded-xl" />
-              <Button type="submit" className="sm:col-span-4 sm:w-fit">Submit RFQ</Button>
+              <input placeholder={isHindi ? 'उत्पाद (जैसे MP शरबती आटा 50kg)' : 'Product (e.g. MP Sharbati Atta 50kg)'} value={rfqForm.productName} onChange={(e) => setRfqForm({ ...rfqForm, productName: e.target.value })} className="sm:col-span-2 px-3 py-2 border rounded-xl" required />
+              <input type="number" placeholder={isHindi ? 'मात्रा' : 'Qty'} value={rfqForm.requiredQuantity} onChange={(e) => setRfqForm({ ...rfqForm, requiredQuantity: e.target.value })} className="px-3 py-2 border rounded-xl" required />
+              <input type="number" placeholder={isHindi ? 'लक्ष्य ₹/इकाई' : 'Target ₹/unit'} value={rfqForm.expectedPriceRupees} onChange={(e) => setRfqForm({ ...rfqForm, expectedPriceRupees: e.target.value })} className="px-3 py-2 border rounded-xl" />
+              <Button type="submit" className="sm:col-span-4 sm:w-fit">{t('businessBuyer:rfq.submit')}</Button>
             </form>
           </Card>
           {rfqs.map((r: { _id: string; rfqNumber: string; productName: string; requiredQuantity: number; unit: string; status: string; quotations?: { _id: string; offeredPricePerUnitPaise: number; status: string; wholesalerId?: { companyName: string } }[] }) => (
@@ -786,13 +799,17 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
               {r.quotations?.map((q) => (
                 <div key={q._id} className="p-3 bg-surface rounded-xl border border-slate-200 flex flex-wrap justify-between items-center gap-2 text-xs">
                   <div>
-                    <strong>{q.wholesalerId?.companyName || 'Wholesaler'}</strong> quoted{' '}
+                    <strong>{q.wholesalerId?.companyName || (isHindi ? 'थोक विक्रेता' : 'Wholesaler')}</strong> {isHindi ? 'द्वारा उद्धृत' : 'quoted'}{' '}
                     <span className="font-extrabold text-blue-700">{formatINR(q.offeredPricePerUnitPaise)}/{r.unit}</span>
                   </div>
                   {q.status === 'pending' ? (
                     <div className="flex gap-2">
-                      <Button size="sm" onClick={async () => { await api.post(`/b2b/quotations/${q._id}/respond`, { action: 'accept' }); await qc.invalidateQueries({ queryKey: ['my-rfqs'] }); await qc.invalidateQueries({ queryKey: ['my-pos'] }); showOk('Quotation accepted & PO generated'); }}>Accept Quote → PO</Button>
-                      <Button size="sm" variant="outline" onClick={async () => { await api.post(`/b2b/quotations/${q._id}/respond`, { action: 'reject' }); await qc.invalidateQueries({ queryKey: ['my-rfqs'] }); }}>Reject</Button>
+                      <Button size="sm" onClick={async () => { await api.post(`/b2b/quotations/${q._id}/respond`, { action: 'accept' }); await qc.invalidateQueries({ queryKey: ['my-rfqs'] }); await qc.invalidateQueries({ queryKey: ['my-pos'] }); showOk(isHindi ? 'कोटेशन स्वीकृत व PO तैयार' : 'Quotation accepted & PO generated'); }}>
+                        {isHindi ? 'कोटेशन स्वीकारें → PO' : 'Accept Quote → PO'}
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={async () => { await api.post(`/b2b/quotations/${q._id}/respond`, { action: 'reject' }); await qc.invalidateQueries({ queryKey: ['my-rfqs'] }); }}>
+                        {t('common:actions.reject')}
+                      </Button>
                     </div>
                   ) : <StatusPill status={q.status} />}
                 </div>
@@ -808,12 +825,12 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
           <table className="w-full text-xs">
             <thead>
               <tr className="text-left text-slate-500 border-b">
-                <th className="py-2">Invoice / Order</th>
-                <th>Date</th>
-                <th>Mode</th>
-                <th>Payment Status</th>
-                <th>Amount</th>
-                <th>Invoice</th>
+                <th className="py-2">{t('businessBuyer:labels.gstInvoice')} / {t('common:nav.orders')}</th>
+                <th>{isHindi ? 'तिथि' : 'Date'}</th>
+                <th>{isHindi ? 'माध्यम' : 'Mode'}</th>
+                <th>{isHindi ? 'भुगतान स्थिति' : 'Payment Status'}</th>
+                <th>{isHindi ? 'राशि' : 'Amount'}</th>
+                <th>{t('businessBuyer:tabs.invoices')}</th>
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -821,11 +838,11 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                 <tr key={o._id}>
                   <td className="py-2.5 font-bold">{o.invoiceNumber || `INV-${o.orderNumber}`} <span className="text-slate-400 font-normal">({o.orderNumber})</span></td>
                   <td>{formatDateIST(o.createdAt)}</td>
-                  <td className="uppercase">{o.paymentMode}</td>
+                  <td className="uppercase">{translatePaymentMode(o.paymentMode, t)}</td>
                   <td><StatusPill status={o.paymentStatus} /></td>
                   <td className="font-black">{formatINR(o.totalPaise)}</td>
                   <td>
-                    <Button size="sm" variant="outline" onClick={() => setInvoiceOrderId(o._id)}>View / Print</Button>
+                    <Button size="sm" variant="outline" onClick={() => setInvoiceOrderId(o._id)}>{t('businessBuyer:actions.downloadInvoice')}</Button>
                   </td>
                 </tr>
               ))}
@@ -885,10 +902,10 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                     onClick={async () => {
                       await api.post(`/b2b/supplier-credit/${a._id}/repay`, { amountPaise: toPaiseInput(Number(repayInput[a._id])) });
                       await qc.invalidateQueries({ queryKey: ['my-supplier-credit'] });
-                      showOk('Supplier credit repayment recorded');
+                      showOk(isHindi ? 'आपूर्तिकर्ता क्रेडिट पुनर्भुगतान दर्ज किया गया' : 'Supplier credit repayment recorded');
                     }}
                   >
-                    Repay Supplier Credit
+                    {isHindi ? 'आपूर्तिकर्ता क्रेडिट चुकाएं' : 'Repay Supplier Credit'}
                   </Button>
                 </div>
               )}
@@ -901,7 +918,7 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
       {activeTab === 'returns' && (
         <div className="space-y-4">
           <Card className="p-5 space-y-3">
-            <h3 className="font-black text-base">Submit B2B Return / Short-Supply Claim</h3>
+            <h3 className="font-black text-base">{isHindi ? 'B2B रिटर्न / कम-आपूर्ति दावा सबमिट करें' : 'Submit B2B Return / Short-Supply Claim'}</h3>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <select value={returnOrderId || orders[0]?._id || ''} onChange={(e) => setReturnOrderId(e.target.value)} className="px-3 py-2 border rounded-xl bg-white">
                 {orders.map((o: { _id: string; orderNumber: string }) => (
@@ -909,12 +926,12 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                 ))}
               </select>
               <select value={returnType} onChange={(e) => setReturnType(e.target.value as typeof returnType)} className="px-3 py-2 border rounded-xl bg-white">
-                <option value="damaged">Damaged Goods</option>
-                <option value="short_supply">Short Supply</option>
-                <option value="quality_issue">Quality Issue</option>
-                <option value="wrong_item">Wrong Item Delivered</option>
+                <option value="damaged">{isHindi ? 'क्षतिग्रस्त माल' : 'Damaged Goods'}</option>
+                <option value="short_supply">{isHindi ? 'कम आपूर्ति' : 'Short Supply'}</option>
+                <option value="quality_issue">{isHindi ? 'गुणवत्ता समस्या' : 'Quality Issue'}</option>
+                <option value="wrong_item">{isHindi ? 'गलत आइटम डिलीवर' : 'Wrong Item Delivered'}</option>
               </select>
-              <input value={returnNotes} onChange={(e) => setReturnNotes(e.target.value)} placeholder="Describe issue clearly..." className="px-3 py-2 border rounded-xl" />
+              <input value={returnNotes} onChange={(e) => setReturnNotes(e.target.value)} placeholder={isHindi ? 'समस्या स्पष्ट रूप से लिखें...' : 'Describe issue clearly...'} className="px-3 py-2 border rounded-xl" />
             </div>
             <Button
               size="sm"
@@ -923,13 +940,13 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                   await api.post('/b2b/returns', { orderId: returnOrderId || orders[0]?._id, type: returnType, notes: returnNotes });
                   setReturnNotes('');
                   await qc.invalidateQueries({ queryKey: ['b2b-returns'] });
-                  showOk('Return / short-supply claim registered');
+                  showOk(isHindi ? 'रिटर्न / कम-आपूर्ति दावा दर्ज किया गया' : 'Return / short-supply claim registered');
                 } catch (e) {
                   showErr(e);
                 }
               }}
             >
-              Submit Claim
+              {isHindi ? 'दावा सबमिट करें' : 'Submit Claim'}
             </Button>
           </Card>
           {returns.map((r: { _id: string; returnNumber: string; orderNumber: string; type: string; notes: string; status: string }) => (
@@ -948,10 +965,10 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
       {activeTab === 'lender' && (
         <div className="space-y-4">
           <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-900">
-            TEST DATA: B2B Business Financing uses the Mock Lender Adapter in sandbox mode.
+            {isHindi ? 'सैंडबॉक्स मोड: B2B व्यापार वित्तपोषण सैंडबॉक्स में पार्टनर ऋणदाता एडाप्टर का उपयोग करता है।' : 'SANDBOX MODE: B2B Business Financing uses the Partner Lender Adapter in sandbox mode.'}
           </div>
           <Card className="p-5">
-            <h3 className="font-extrabold text-base mb-3">Apply for Business Financing</h3>
+            <h3 className="font-extrabold text-base mb-3">{isHindi ? 'व्यापार वित्तपोषण के लिए आवेदन करें' : 'Apply for Business Financing'}</h3>
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -962,20 +979,20 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                   consentAccepted: loanForm.consent,
                   kycConfirmed: loanForm.kyc,
                 });
-                showOk('B2B Mock Lender Application evaluated (TEST DATA).');
+                showOk(isHindi ? 'B2B पार्टनर ऋणदाता आवेदन सैंडबॉक्स में मूल्यांकित।' : 'B2B Partner Lender Application evaluated in sandbox.');
                 await qc.invalidateQueries({ queryKey: ['my-lender-apps'] });
               }}
               className="space-y-3 text-sm"
             >
-              <input type="number" value={loanForm.requestedRupees} onChange={(e) => setLoanForm({ ...loanForm, requestedRupees: e.target.value })} className="px-3 py-2 border rounded-xl w-full" placeholder="Requested Loan Amount (₹)" />
-              <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={loanForm.consent} onChange={(e) => setLoanForm({ ...loanForm, consent: e.target.checked })} required /> Borrower Consent (RBI Directions)</label>
-              <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={loanForm.kyc} onChange={(e) => setLoanForm({ ...loanForm, kyc: e.target.checked })} required /> Business KYC Confirmation</label>
-              <Button type="submit">Check B2B Eligibility</Button>
+              <input type="number" value={loanForm.requestedRupees} onChange={(e) => setLoanForm({ ...loanForm, requestedRupees: e.target.value })} className="px-3 py-2 border rounded-xl w-full" placeholder={isHindi ? 'अपेक्षित ऋण राशि (₹)' : 'Requested Loan Amount (₹)'} />
+              <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={loanForm.consent} onChange={(e) => setLoanForm({ ...loanForm, consent: e.target.checked })} required /> {isHindi ? 'उधारकर्ता सहमति (RBI निर्देश)' : 'Borrower Consent (RBI Directions)'}</label>
+              <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={loanForm.kyc} onChange={(e) => setLoanForm({ ...loanForm, kyc: e.target.checked })} required /> {isHindi ? 'व्यापार KYC पुष्टि' : 'Business KYC Confirmation'}</label>
+              <Button type="submit">{isHindi ? 'B2B पात्रता जांचें' : 'Check B2B Eligibility'}</Button>
             </form>
           </Card>
           {b2bLoans.map((l: { _id: string; applicationNumber: string; status: string; approvedLimitPaise: number }) => (
             <Card key={l._id} className="p-4 flex justify-between items-center text-sm">
-              <div><strong>{l.applicationNumber}</strong> <Badge tone="amber">TEST DATA</Badge> • {formatINR(l.approvedLimitPaise)}</div>
+              <div><strong>{l.applicationNumber}</strong> <Badge tone="amber">{isHindi ? 'सैंडबॉक्स' : 'SANDBOX'}</Badge> • {formatINR(l.approvedLimitPaise)}</div>
               <StatusPill status={l.status} />
             </Card>
           ))}
@@ -993,11 +1010,11 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
             <StatusPill status={profile.verificationStatus} />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <p><strong>Business Type:</strong> {profile.businessType}</p>
-            <p><strong>Mobile:</strong> +91 {profile.mobile}</p>
-            <p><strong>Email:</strong> {profile.businessEmail || '—'}</p>
-            <p><strong>GSTIN:</strong> {profile.gstin || 'Not provided (Exempt category)'}</p>
-            <p className="sm:col-span-2"><strong>Address:</strong> {profile.businessAddress}, {profile.city} ({profile.pincode})</p>
+            <p><strong>{isHindi ? 'व्यापार प्रकार:' : 'Business Type:'}</strong> {profile.businessType}</p>
+            <p><strong>{t('common:labels.mobile')}:</strong> +91 {profile.mobile}</p>
+            <p><strong>{t('common:labels.email')}:</strong> {profile.businessEmail || '—'}</p>
+            <p><strong>GSTIN:</strong> {profile.gstin || (isHindi ? 'प्रदान नहीं (छूट श्रेणी)' : 'Not provided (Exempt category)')}</p>
+            <p className="sm:col-span-2"><strong>{t('common:labels.address')}:</strong> {profile.businessAddress}, {profile.city} ({profile.pincode})</p>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
             {['panCard', 'shopPhoto', 'ownerPhoto', 'businessCertificate'].map((key) => {
@@ -1007,10 +1024,10 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                   <div className="font-bold text-slate-800 mb-1 uppercase text-[10px]">{key}</div>
                   {doc?.previewUrl ? (
                     <a href={doc.previewUrl} target="_blank" rel="noreferrer" className="text-blue-700 font-bold underline">
-                      View Secure File
+                      {isHindi ? 'सुरक्षित फ़ाइल देखें' : 'View Secure File'}
                     </a>
                   ) : (
-                    <span className="text-slate-400">Not uploaded</span>
+                    <span className="text-slate-400">{isHindi ? 'अपलोड नहीं' : 'Not uploaded'}</span>
                   )}
                 </div>
               );
@@ -1041,35 +1058,35 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
             <div className="flex justify-between items-start border-b pb-3">
               <div>
                 <div className="text-xs font-mono font-bold text-blue-700">{invoiceQ.data.invoiceNumber}</div>
-                <h3 className="text-lg font-black text-slate-900">B2B Wholesale Tax Invoice</h3>
+                <h3 className="text-lg font-black text-slate-900">{isHindi ? 'B2B थोक कर चालान (Tax Invoice)' : 'B2B Wholesale Tax Invoice'}</h3>
               </div>
               <div className="flex gap-2">
-                <Button size="sm" variant="outline" onClick={() => window.print()}>Print</Button>
-                <Button size="sm" onClick={() => setInvoiceOrderId(null)}>Close</Button>
+                <Button size="sm" variant="outline" onClick={() => window.print()}>{t('common:actions.print')}</Button>
+                <Button size="sm" onClick={() => setInvoiceOrderId(null)}>{t('common:actions.close')}</Button>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-4 text-xs">
               <div>
-                <p className="font-black text-slate-800">Supplier (Seller)</p>
+                <p className="font-black text-slate-800">{isHindi ? 'आपूर्तिकर्ता (विक्रेता)' : 'Supplier (Seller)'}</p>
                 <p>{invoiceQ.data.wholesaler?.companyName}</p>
                 <p>GSTIN: {invoiceQ.data.wholesaler?.gstin || '—'}</p>
                 <p>{invoiceQ.data.wholesaler?.address}</p>
               </div>
               <div>
-                <p className="font-black text-slate-800">Business Buyer</p>
+                <p className="font-black text-slate-800">{isHindi ? 'बिज़नेस खरीदार' : 'Business Buyer'}</p>
                 <p>{invoiceQ.data.buyer?.businessName} ({invoiceQ.data.buyer?.businessBuyerCode || 'B2B'})</p>
-                <p>GSTIN: {invoiceQ.data.buyer?.gstin || 'Unregistered / Exempt'}</p>
+                <p>GSTIN: {invoiceQ.data.buyer?.gstin || (isHindi ? 'अपंजीकृत / छूट' : 'Unregistered / Exempt')}</p>
                 <p>{invoiceQ.data.buyer?.address?.line1}, {invoiceQ.data.buyer?.address?.pincode}</p>
               </div>
             </div>
             <table className="w-full text-xs border-t">
               <thead>
                 <tr className="text-left text-slate-500 border-b">
-                  <th className="py-2">Item</th>
-                  <th>Qty</th>
-                  <th>Rate</th>
+                  <th className="py-2">{isHindi ? 'वस्तु' : 'Item'}</th>
+                  <th>{isHindi ? 'मात्रा' : 'Qty'}</th>
+                  <th>{isHindi ? 'दर' : 'Rate'}</th>
                   <th>GST</th>
-                  <th>Total</th>
+                  <th>{t('common:labels.total')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y">

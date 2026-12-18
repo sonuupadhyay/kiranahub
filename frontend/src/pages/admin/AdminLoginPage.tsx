@@ -18,6 +18,8 @@ import {
 import { api, getApiError } from '../../services/api';
 import { AuthUser, useAppStore } from '../../store/useAppStore';
 import { Button } from '../../components/ui/Primitives';
+import { LanguageSwitcher } from '../../components/LanguageSwitcher';
+import { useLanguage } from '../../hooks/useLanguage';
 
 type AuthMethod = 'password' | 'otp';
 type ViewMode = 'login' | 'forgot';
@@ -33,18 +35,6 @@ type OtpStage =
   | 'error';
 
 const SUPER_ADMIN_MOBILE = '8319955741';
-
-const STAGE_LABELS: Record<OtpStage, string> = {
-  idle: '',
-  generating: 'Generating OTP...',
-  generated: 'OTP generated successfully.',
-  fetching: 'Fetching OTP...',
-  detected: 'OTP detected.',
-  verifying: 'Verifying OTP...',
-  success: 'Authentication successful.',
-  redirecting: 'Redirecting to Admin Dashboard...',
-  error: 'Authentication failed.',
-};
 
 const ROLE_LANDING_TAB: Record<string, string> = {
   super_admin: 'overview',
@@ -67,8 +57,21 @@ function resolveLandingTab(user: AuthUser): string {
 }
 
 export function AdminLoginPage() {
+  const { t, isHindi } = useLanguage();
   const { setAuth } = useAppStore();
   const navigate = useNavigate();
+
+  const STAGE_TEXT: Record<OtpStage, string> = {
+    idle: '',
+    generating: t('admin:login.stages.generating'),
+    generated: t('admin:login.stages.generated'),
+    fetching: t('admin:login.stages.fetching'),
+    detected: t('admin:login.stages.detected'),
+    verifying: t('admin:login.stages.verifying'),
+    success: t('admin:login.stages.success'),
+    redirecting: t('admin:login.stages.redirecting'),
+    error: t('admin:login.stages.error'),
+  };
 
   const [viewMode, setViewMode] = useState<ViewMode>('login');
   const [method, setMethod] = useState<AuthMethod>('password');
@@ -140,9 +143,9 @@ export function AdminLoginPage() {
   useEffect(() => {
     if (otpSent && otpExpirySeconds === 0 && otpStage !== 'success' && otpStage !== 'redirecting' && otpStage !== 'verifying') {
       setOtpStage('error');
-      setError('OTP expired. Request a fresh OTP to sign in.');
+      setError(t('admin:login.otpExpired'));
     }
-  }, [otpSent, otpExpirySeconds, otpStage]);
+  }, [otpSent, otpExpirySeconds, otpStage, t]);
 
   const cleanMobile = mobile.replace(/\D/g, '').slice(0, 10);
   const isValidMobile = /^[6-9]\d{9}$/.test(cleanMobile);
@@ -173,14 +176,18 @@ export function AdminLoginPage() {
       (data.user.adminPermissions && data.user.adminPermissions.length > 0);
     if (!isAdminUser) {
       setOtpStage('error');
-      setError('Login failed: This portal is restricted to verified Administrators and Staff.');
+      setError(
+        isHindi
+          ? 'लॉगिन विफल: यह पोर्टल केवल सत्यापित प्रशासकों और स्टाफ के लिए सीमित है।'
+          : 'Login failed: This portal is restricted to verified Administrators and Staff.'
+      );
       verifyInFlightRef.current = false;
       return;
     }
 
     setAuth({ accessToken: data.accessToken, refreshToken: data.refreshToken, user: data.user });
     setOtpStage('success');
-    setSuccess('Authentication successful. Redirecting to Admin Dashboard...');
+    setSuccess(`${t('admin:login.stages.success')} ${t('admin:login.stages.redirecting')}`);
     const tab = resolveLandingTab(data.user);
 
     scheduleTimeout(() => {
@@ -200,11 +207,11 @@ export function AdminLoginPage() {
     const sessId = sessionOverride ?? otpSessionId;
 
     if (!/^[6-9]\d{9}$/.test(targetMobile)) {
-      setError('Please enter a valid 10-digit registered admin mobile number.');
+      setError(t('common:states.invalidMobile'));
       return;
     }
     if (code.length !== 6) {
-      setError('Please enter all 6 digits of the OTP.');
+      setError(isHindi ? 'कृपया OTP के सभी 6 अंक दर्ज करें।' : 'Please enter all 6 digits of the OTP.');
       return;
     }
 
@@ -226,11 +233,11 @@ export function AdminLoginPage() {
       const e = err as { response?: { data?: { code?: string; message?: string } } };
       const codeKey = e?.response?.data?.code;
       if (codeKey === 'OTP_EXPIRED') {
-        setError('OTP expired. Please generate a new OTP.');
+        setError(t('admin:login.otpExpired'));
       } else if (codeKey === 'INVALID_OTP') {
-        setError('Invalid OTP. Please verify the 6-digit code and try again.');
+        setError(isHindi ? 'अमान्य OTP। कृपया 6 अंकों का कोड जांचें और पुनः प्रयास करें।' : 'Invalid OTP. Please verify the 6-digit code and try again.');
       } else {
-        setError(getApiError(err, 'Login failed. Unable to verify OTP.'));
+        setError(getApiError(err, t('admin:login.stages.error')));
       }
     } finally {
       setLoading(false);
@@ -241,7 +248,7 @@ export function AdminLoginPage() {
     if (otpRequestInFlightRef.current) return;
     const targetMobile = (mobileOverride ?? cleanMobile).replace(/\D/g, '').slice(0, 10);
     if (!/^[6-9]\d{9}$/.test(targetMobile)) {
-      setError('Enter a valid 10-digit registered admin mobile number before requesting an OTP.');
+      setError(t('common:states.invalidMobile'));
       return;
     }
 
@@ -275,7 +282,7 @@ export function AdminLoginPage() {
       setResendCooldown(payload.resendCooldownSeconds ?? 60);
       setOtpExpirySeconds(payload.expiresInSeconds ?? 300);
       setOtpStage('generated');
-      setSuccess('OTP generated successfully.');
+      setSuccess(t('admin:login.stages.generated'));
 
       // DEVELOPMENT / TEST MODE ONLY: backend explicitly sends devOtp only when NODE_ENV !== 'production' && OTP_MODE === 'mock'
       if (payload.isDevTestMode && payload.devOtp && /^\d{6}$/.test(payload.devOtp)) {
@@ -301,7 +308,7 @@ export function AdminLoginPage() {
       }
     } catch (err) {
       setOtpStage('error');
-      setError(getApiError(err, 'Failed to generate OTP. Please try again.'));
+      setError(getApiError(err, isHindi ? 'OTP जनरेट करने में विफल। पुनः प्रयास करें।' : 'Failed to generate OTP. Please try again.'));
     } finally {
       otpRequestInFlightRef.current = false;
       setSendingOtp(false);
@@ -322,11 +329,11 @@ export function AdminLoginPage() {
     e.preventDefault();
     resetMessages();
     if (!isValidMobile) {
-      setError('Please enter a valid 10-digit registered admin mobile number.');
+      setError(t('common:states.invalidMobile'));
       return;
     }
     if (password.length < 6) {
-      setError('Please enter your administrator password (minimum 6 characters).');
+      setError(isHindi ? 'कृपया अपना पासवर्ड दर्ज करें (न्यूनतम 6 अक्षर)।' : 'Please enter your administrator password (minimum 6 characters).');
       return;
     }
     setLoading(true);
@@ -338,7 +345,7 @@ export function AdminLoginPage() {
       });
       completeAdminAuth(res.data.data);
     } catch (err) {
-      setError(getApiError(err, 'Login failed. Check mobile number and password.'));
+      setError(getApiError(err, isHindi ? 'लॉगिन विफल रहा। मोबाइल नंबर और पासवर्ड जांचें।' : 'Login failed. Check mobile number and password.'));
     } finally {
       setLoading(false);
     }
@@ -384,19 +391,19 @@ export function AdminLoginPage() {
     resetMessages();
     const code = otpDigits.join('');
     if (!isValidMobile) {
-      setError('Enter your registered 10-digit admin mobile number.');
+      setError(t('common:states.invalidMobile'));
       return;
     }
     if (code.length !== 6) {
-      setError('Enter the 6-digit OTP first.');
+      setError(isHindi ? 'पहले 6 अंकों का OTP दर्ज करें।' : 'Enter the 6-digit OTP first.');
       return;
     }
     if (newPassword.length < 8) {
-      setError('New password must be at least 8 characters long.');
+      setError(isHindi ? 'नया पासवर्ड कम से कम 8 अक्षरों का होना चाहिए।' : 'New password must be at least 8 characters long.');
       return;
     }
     if (newPassword !== confirmPassword) {
-      setError('New password and confirm password do not match.');
+      setError(isHindi ? 'नया पासवर्ड और पुष्टि पासवर्ड मेल नहीं खाते।' : 'New password and confirm password do not match.');
       return;
     }
     setLoading(true);
@@ -412,9 +419,9 @@ export function AdminLoginPage() {
       setPassword('');
       setViewMode('login');
       setMethod('password');
-      setSuccess('Password updated & active sessions rotated. Sign in with your new password.');
+      setSuccess(isHindi ? 'पासवर्ड अपडेट हो गया। अपने नए पासवर्ड से साइन इन करें।' : 'Password updated & active sessions rotated. Sign in with your new password.');
     } catch (err) {
-      setError(getApiError(err, 'Could not reset password. Verify your OTP and try again.'));
+      setError(getApiError(err, isHindi ? 'पासवर्ड रीसेट नहीं हो सका। अपना OTP जांचें।' : 'Could not reset password. Verify your OTP and try again.'));
     } finally {
       setLoading(false);
     }
@@ -458,6 +465,9 @@ export function AdminLoginPage() {
 
       {/* Centered Light-Theme Glassmorphism Authentication Card */}
       <div className="relative z-10 w-full max-w-md">
+        <div className="flex justify-end mb-2.5">
+          <LanguageSwitcher />
+        </div>
         <div
           data-rh-glow="card"
           className="rh-card-interactive backdrop-blur-2xl bg-gradient-to-b from-white/95 via-white/90 to-blue-50/85 border border-white rounded-3xl shadow-[0_24px_70px_rgba(30,58,138,0.12)] ring-1 ring-slate-200/70 p-6 sm:p-8 text-slate-900"
@@ -476,11 +486,11 @@ export function AdminLoginPage() {
             </div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-[11px] font-semibold tracking-wide text-blue-700">
               <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
-              <span>RBAC Protected Infrastructure</span>
+              <span>{t('admin:login.portalBadge')}</span>
             </div>
             <div>
-              <h1 className="text-2xl font-black tracking-tight text-slate-900">Enterprise Admin</h1>
-              <p className="text-xs text-slate-500 mt-0.5 font-medium">Secure Admin Portal</p>
+              <h1 className="text-2xl font-black tracking-tight text-slate-900">{t('admin:brand.title')}</h1>
+              <p className="text-xs text-slate-500 mt-0.5 font-medium">{t('admin:login.subheading')}</p>
             </div>
           </div>
 
@@ -515,7 +525,7 @@ export function AdminLoginPage() {
                   ) : (
                     <Loader2 className="w-4 h-4 text-blue-600 animate-spin shrink-0" />
                   )}
-                  <span>{STAGE_LABELS[otpStage]}</span>
+                  <span>{STAGE_TEXT[otpStage]}</span>
                 </span>
                 <span className="text-[11px] font-semibold text-blue-700">{stageProgressPct[otpStage]}%</span>
               </div>
@@ -535,9 +545,11 @@ export function AdminLoginPage() {
                 <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
                 <div>
                   <p className="text-[10px] font-extrabold uppercase tracking-wider text-amber-800">
-                    DEVELOPMENT / TEST MODE
+                    {t('admin:login.devBadge')}
                   </p>
-                  <p className="text-xs text-amber-900 font-medium">Generated Session OTP</p>
+                  <p className="text-xs text-amber-900 font-medium">
+                    {isHindi ? 'सत्र का जनरेट किया गया OTP' : 'Generated Session OTP'}
+                  </p>
                 </div>
               </div>
               <span className="px-3 py-1 rounded-xl bg-white border border-amber-300 font-mono text-sm font-black tracking-widest text-amber-950 shadow-xs">
@@ -564,7 +576,7 @@ export function AdminLoginPage() {
                   }`}
                 >
                   <KeyRound className="w-3.5 h-3.5" />
-                  Phone + Password
+                  {t('admin:login.methodPassword')}
                 </button>
                 <button
                   type="button"
@@ -576,7 +588,7 @@ export function AdminLoginPage() {
                   }`}
                 >
                   <Smartphone className="w-3.5 h-3.5" />
-                  Phone + OTP
+                  {t('admin:login.methodOtp')}
                 </button>
               </div>
 
@@ -585,7 +597,7 @@ export function AdminLoginPage() {
                 <form onSubmit={handlePasswordLogin} className="space-y-4">
                   <div>
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                      Registered Admin Mobile
+                      {t('admin:login.mobileLabel')}
                     </label>
                     <div className="relative flex items-center">
                       <span className="absolute left-3.5 text-xs font-bold text-slate-500 select-none flex items-center gap-1">
@@ -597,7 +609,7 @@ export function AdminLoginPage() {
                         maxLength={10}
                         value={mobile}
                         onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                        placeholder="10-digit mobile number"
+                        placeholder={t('customer:auth.mobilePlaceholder')}
                         autoComplete="username"
                         required
                         className="w-full pl-16 pr-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/20"
@@ -608,7 +620,7 @@ export function AdminLoginPage() {
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                        Password
+                        {t('admin:login.passwordLabel')}
                       </label>
                       <button
                         type="button"
@@ -619,7 +631,7 @@ export function AdminLoginPage() {
                         }}
                         className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 hover:underline"
                       >
-                        Forgot Password?
+                        {t('admin:login.forgotPassword')}
                       </button>
                     </div>
                     <div className="relative">
@@ -627,7 +639,7 @@ export function AdminLoginPage() {
                         type={showPassword ? 'text' : 'password'}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Enter administrator password"
+                        placeholder={t('customer:auth.passwordPlaceholder')}
                         autoComplete="current-password"
                         required
                         className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/20"
@@ -650,7 +662,7 @@ export function AdminLoginPage() {
                       onChange={(e) => setRememberDevice(e.target.checked)}
                       className="rounded border-slate-300 bg-white text-blue-600 focus:ring-blue-500"
                     />
-                    <span>Remember this trusted device (HTTP-only session cookie)</span>
+                    <span>{t('admin:login.rememberDevice')}</span>
                   </label>
 
                   <Button
@@ -659,7 +671,7 @@ export function AdminLoginPage() {
                     className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-md shadow-blue-600/20"
                   >
                     <Lock className="w-4 h-4" />
-                    Sign In Securely
+                    {t('admin:login.signInBtn')}
                   </Button>
                 </form>
               )}
@@ -669,7 +681,7 @@ export function AdminLoginPage() {
                 <div className="space-y-4">
                   <div>
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                      Registered Admin Mobile
+                      {t('admin:login.mobileLabel')}
                     </label>
                     <div className="flex gap-2">
                       <div className="relative flex-1 flex items-center">
@@ -682,7 +694,7 @@ export function AdminLoginPage() {
                           maxLength={10}
                           value={mobile}
                           onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                          placeholder="10-digit mobile"
+                          placeholder={t('customer:auth.mobilePlaceholder')}
                           className="w-full pl-16 pr-3 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/20"
                         />
                       </div>
@@ -694,7 +706,7 @@ export function AdminLoginPage() {
                         onClick={() => void handleRequestOtp('login')}
                         className="shrink-0 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white"
                       >
-                        {otpSent ? (resendCooldown > 0 ? `${resendCooldown}s` : 'Resend OTP') : 'Send OTP'}
+                        {otpSent ? (resendCooldown > 0 ? `${resendCooldown}s` : t('admin:login.resendOtpBtn')) : t('admin:login.sendOtpBtn')}
                       </Button>
                     </div>
                   </div>
@@ -702,14 +714,14 @@ export function AdminLoginPage() {
                   <div className="space-y-3 pt-1">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-bold uppercase tracking-wider text-slate-600">
-                        6-Digit Verification OTP
+                        {isHindi ? '6-अंकों का सत्यापन OTP' : '6-Digit Verification OTP'}
                       </span>
                       <span className={`font-mono font-semibold ${otpExpirySeconds > 0 && otpExpirySeconds < 60 ? 'text-rose-600' : 'text-blue-600'}`}>
                         {otpSent
                           ? otpExpirySeconds > 0
-                            ? `Expires in ${formatTimer(otpExpirySeconds)}`
-                            : 'OTP Expired'
-                          : 'Waiting for OTP'}
+                            ? `${isHindi ? 'समाप्ति:' : 'Expires in'} ${formatTimer(otpExpirySeconds)}`
+                            : t('admin:login.otpExpired')
+                          : isHindi ? 'OTP की प्रतीक्षा' : 'Waiting for OTP'}
                       </span>
                     </div>
 
@@ -741,7 +753,7 @@ export function AdminLoginPage() {
                           onChange={(e) => setRememberDevice(e.target.checked)}
                           className="rounded border-slate-300 bg-white text-blue-600"
                         />
-                        <span>Remember device</span>
+                        <span>{t('admin:login.rememberDevice')}</span>
                       </label>
                       <button
                         type="button"
@@ -750,7 +762,7 @@ export function AdminLoginPage() {
                         className="inline-flex items-center gap-1 font-semibold text-blue-600 disabled:text-slate-400 hover:underline"
                       >
                         <RefreshCw className="w-3 h-3" />
-                        {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
+                        {resendCooldown > 0 ? t('admin:login.resendOtpIn', { sec: resendCooldown }) : t('admin:login.resendOtpBtn')}
                       </button>
                     </div>
 
@@ -762,7 +774,7 @@ export function AdminLoginPage() {
                       className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-md shadow-blue-600/20"
                     >
                       <ShieldCheck className="w-4 h-4" />
-                      Verify OTP & Sign In
+                      {t('admin:login.verifyOtpBtn')}
                     </Button>
                   </div>
                 </div>
@@ -780,84 +792,92 @@ export function AdminLoginPage() {
                 }}
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 hover:text-blue-700"
               >
-                <ArrowLeft className="w-3.5 h-3.5" /> Back to Admin Sign In
+                <ArrowLeft className="w-3.5 h-3.5" /> {isHindi ? 'एडमिन लॉगिन पर वापस जाएँ' : 'Back to Admin Sign In'}
               </button>
 
               <div>
-                <h2 className="text-base font-extrabold text-slate-900">Reset Administrator Password</h2>
-                <p className="text-[11px] text-slate-500">Verify registered mobile ownership with single-use OTP.</p>
+                <h2 className="text-base font-extrabold text-slate-900">{t('customer:auth.resetTitle')}</h2>
+                <p className="text-[11px] text-slate-500">
+                  {isHindi ? 'सिंगल-यूज़ OTP से पंजीकृत मोबाइल नंबर सत्यापित करें।' : 'Verify registered mobile ownership with single-use OTP.'}
+                </p>
               </div>
 
               <div className="flex gap-2">
                 <div className="relative flex-1 flex items-center">
                   <span className="absolute left-3.5 text-xs font-bold text-slate-500 select-none">+91</span>
-                  <input
-                    type="tel"
-                    inputMode="numeric"
-                    maxLength={10}
-                    value={mobile}
-                    onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                    placeholder="Admin 10-digit mobile"
-                    className="w-full pl-12 pr-3 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
-                  />
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  loading={sendingOtp}
-                  disabled={resendCooldown > 0}
-                  onClick={() => void handleRequestOtp('forgot_password')}
-                >
-                  {otpSent ? (resendCooldown > 0 ? `${resendCooldown}s` : 'Resend') : 'Send OTP'}
-                </Button>
-              </div>
-
-              {otpSent && (
-                <>
-                  <div className="grid grid-cols-6 gap-2">
-                    {otpDigits.map((digit, idx) => (
                       <input
-                        key={idx}
-                        ref={(el) => {
-                          otpRefs.current[idx] = el;
-                        }}
-                        type="text"
+                        type="tel"
                         inputMode="numeric"
-                        maxLength={1}
-                        value={digit}
-                        onChange={(e) => handleOtpDigitChange(idx, e.target.value)}
-                        onKeyDown={(e) => handleOtpKeyDown(idx, e)}
-                        onPaste={handleOtpPaste}
-                        className="h-11 text-center text-base font-black rounded-xl bg-white border border-slate-300 text-slate-900 focus:outline-none focus:border-blue-600"
+                        maxLength={10}
+                        value={mobile}
+                        onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                        placeholder={isHindi ? 'एडमिन 10-अंकीय मोबाइल' : 'Admin 10-digit mobile'}
+                        className="w-full pl-12 pr-3 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
                       />
-                    ))}
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      loading={sendingOtp}
+                      disabled={resendCooldown > 0}
+                      onClick={() => void handleRequestOtp('forgot_password')}
+                    >
+                      {otpSent
+                        ? resendCooldown > 0
+                          ? `${resendCooldown}${isHindi ? 'से' : 's'}`
+                          : t('admin:login.resendOtpBtn')
+                        : isHindi
+                        ? 'OTP भेजें'
+                        : 'Send OTP'}
+                    </Button>
                   </div>
-                  <input
-                    type="password"
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="New password (min 8 chars)"
-                    required
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400"
-                  />
-                  <input
-                    type="password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Confirm new password"
-                    required
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400"
-                  />
-                  <Button type="submit" loading={loading} className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl">
-                    Verify OTP & Update Password
-                  </Button>
+
+                  {otpSent && (
+                    <>
+                      <div className="grid grid-cols-6 gap-2">
+                        {otpDigits.map((digit, idx) => (
+                          <input
+                            key={idx}
+                            ref={(el) => {
+                              otpRefs.current[idx] = el;
+                            }}
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={1}
+                            value={digit}
+                            onChange={(e) => handleOtpDigitChange(idx, e.target.value)}
+                            onKeyDown={(e) => handleOtpKeyDown(idx, e)}
+                            onPaste={handleOtpPaste}
+                            className="h-11 text-center text-base font-black rounded-xl bg-white border border-slate-300 text-slate-900 focus:outline-none focus:border-blue-600"
+                          />
+                        ))}
+                      </div>
+                      <input
+                        type="password"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder={isHindi ? 'नया पासवर्ड (न्यूनतम 8 अक्षर)' : 'New password (min 8 chars)'}
+                        required
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400"
+                      />
+                      <input
+                        type="password"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder={isHindi ? 'नए पासवर्ड की पुष्टि करें' : 'Confirm new password'}
+                        required
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400"
+                      />
+                      <Button type="submit" loading={loading} className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl">
+                        {isHindi ? 'OTP सत्यापित करें और पासवर्ड अपडेट करें' : 'Verify OTP & Update Password'}
+                      </Button>
                 </>
               )}
             </form>
           )}
 
           <div className="mt-6 pt-4 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500 font-medium">
-            <span>All Admin sessions are audited</span>
+            <span>{isHindi ? 'सभी एडमिन सत्र ऑडिट किए जाते हैं' : 'All Admin sessions are audited'}</span>
             <span>TLS • JWT + Rotation</span>
           </div>
         </div>

@@ -6,6 +6,10 @@ export interface IPincodeServiceArea extends Document {
   areaName: string;
   city: string;
   state: string;
+  country?: string;
+  zoneName?: string;
+  cityCode?: string;
+  stateCode?: string;
   isServiceable: boolean;
   deliveryRadiusKm: number;
   location: { type: 'Point'; coordinates: [number, number] };
@@ -17,6 +21,10 @@ const pincodeServiceAreaSchema = new Schema<IPincodeServiceArea>(
     areaName: { type: String, required: true, trim: true },
     city: { type: String, required: true, default: 'Bhopal', index: true },
     state: { type: String, required: true, default: 'Madhya Pradesh' },
+    country: { type: String, default: 'India' },
+    zoneName: { type: String, default: 'Central Zone' },
+    cityCode: { type: String, default: 'BHO' },
+    stateCode: { type: String, default: 'MP' },
     isServiceable: { type: Boolean, default: true, index: true },
     deliveryRadiusKm: { type: Number, default: 8 },
     location: {

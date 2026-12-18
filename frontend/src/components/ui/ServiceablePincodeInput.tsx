@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { MapPin, Plus, X } from 'lucide-react';
 import { Button } from './Primitives';
+import { useLanguage } from '../../hooks/useLanguage';
 
 interface ServiceablePincodeInputProps {
   pincodes: string[];
@@ -13,19 +14,21 @@ export function ServiceablePincodeInput({
   pincodes,
   onChange,
   businessPincode,
-  helperText = 'Customers located in these pincodes will be able to discover and purchase your products.',
+  helperText,
 }: ServiceablePincodeInputProps) {
+  const { t, isHindi } = useLanguage();
   const [inputPin, setInputPin] = useState('');
   const [pinError, setPinError] = useState('');
+  const resolvedHelper = helperText || t('common:pincode.serviceableHelp');
 
   const handleAdd = () => {
     const clean = inputPin.trim();
     if (!/^\d{6}$/.test(clean)) {
-      setPinError('Enter a valid 6-digit Indian pincode (e.g. 462002).');
+      setPinError(t('common:pincode.invalidPincode'));
       return;
     }
     if (pincodes.includes(clean)) {
-      setPinError(`Pincode ${clean} is already in your serviceable list.`);
+      setPinError(t('common:pincode.duplicatePincode', { code: clean }));
       return;
     }
     setPinError('');
@@ -35,7 +38,7 @@ export function ServiceablePincodeInput({
 
   const handleRemove = (pin: string) => {
     if (pincodes.length <= 1) {
-      setPinError('Keep at least one serviceable delivery pincode.');
+      setPinError(isHindi ? 'कम से कम एक सेवा योग्य डिलीवरी पिनकोड रखें।' : 'Keep at least one serviceable delivery pincode.');
       return;
     }
     setPinError('');
@@ -47,12 +50,12 @@ export function ServiceablePincodeInput({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-xs font-extrabold text-blue-950 uppercase tracking-wide flex items-center gap-1.5">
-            <MapPin className="w-4 h-4 text-blue-600" /> Serviceable Delivery Pincodes
+            <MapPin className="w-4 h-4 text-blue-600" /> {t('common:pincode.serviceableTitle')}
           </h3>
-          <p className="text-[11px] text-slate-600 mt-0.5">{helperText}</p>
+          <p className="text-[11px] text-slate-600 mt-0.5">{resolvedHelper}</p>
         </div>
         <span className="px-2.5 py-0.5 rounded-full bg-white border border-sky-200 text-[11px] font-bold text-blue-700">
-          {pincodes.length} {pincodes.length === 1 ? 'Pincode' : 'Pincodes'} Active
+          {pincodes.length} {isHindi ? 'सक्रिय पिनकोड' : pincodes.length === 1 ? 'Pincode Active' : 'Pincodes Active'}
         </span>
       </div>
 
@@ -73,11 +76,11 @@ export function ServiceablePincodeInput({
               handleAdd();
             }
           }}
-          placeholder="Enter 6-digit pincode (e.g. 462002)"
+          placeholder={t('common:pincode.enter6Digit')}
           className="flex-1 min-w-[200px] h-10 px-3 rounded-xl border border-slate-300 bg-white text-sm font-mono focus:ring-2 focus:ring-blue-500 outline-none"
         />
         <Button type="button" size="sm" onClick={handleAdd}>
-          <Plus className="w-4 h-4 mr-1" /> Add Pincode
+          <Plus className="w-4 h-4 mr-1" /> {t('common:pincode.addPincodeBtn')}
         </Button>
       </div>
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { AdminLayout, ADMIN_37_MODULES, hasAdminPermission } from '../../layouts/AdminLayout';
 import { useAppStore } from '../../store/useAppStore';
+import { useLanguage } from '../../hooks/useLanguage';
 import { Card } from '../../components/ui/Primitives';
 import { AdminOverview } from './AdminOverview';
 import { AdminEntitiesAndOrders } from './AdminEntitiesAndOrders';
@@ -77,6 +78,7 @@ const FINANCE_TABS = new Set([
 
 export function AdminDashboard() {
   const user = useAppStore((s) => s.user);
+  const { t, isHindi } = useLanguage();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -123,7 +125,7 @@ export function AdminDashboard() {
       {toast && (
         <div className="mb-4 px-4 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-semibold shadow-sm flex items-center justify-between">
           <span>{toast}</span>
-          <button onClick={() => setToast('')} className="underline ml-3">Dismiss</button>
+          <button onClick={() => setToast('')} className="underline ml-3">{t('common:actions.dismiss')}</button>
         </div>
       )}
 
@@ -135,10 +137,11 @@ export function AdminDashboard() {
         />
       ) : !isPermitted ? (
         <Card className="p-8 text-center space-y-2">
-          <h2 className="text-base font-extrabold text-rose-700">Restricted Module</h2>
+          <h2 className="text-base font-extrabold text-rose-700">{isHindi ? 'प्रतिबंधित मॉड्यूल' : 'Restricted Module'}</h2>
           <p className="text-xs text-slate-600">
-            Your assigned staff role ({user?.adminStaffRole || user?.activeRole}) does not grant permission{' '}
-            <code>{activeSpec?.permission}</code>.
+            {isHindi
+              ? `आपकी सौंपी गई स्टाफ भूमिका (${user?.adminStaffRole || user?.activeRole}) के पास अनुमति ${activeSpec?.permission} नहीं है।`
+              : <>Your assigned staff role ({user?.adminStaffRole || user?.activeRole}) does not grant permission <code>{activeSpec?.permission}</code>.</>}
           </p>
         </Card>
       ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (

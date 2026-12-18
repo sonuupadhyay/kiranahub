@@ -6,6 +6,95 @@ import { useAppStore, RoleName } from '../../store/useAppStore';
 import { Button, Card, Badge } from '../../components/ui/Primitives';
 import { CURRENT_PORTAL, PORTAL_CONFIG, PortalMode } from '../../utils/portal';
 import { WholesalerRegistrationPage } from '../wholesaler/WholesalerRegistrationPage';
+import { useLanguage } from '../../hooks/useLanguage';
+import { translateRole } from '../../i18n/helpers';
+
+const PORTAL_COVER_COPY_HI: Record<
+  PortalMode,
+  {
+    eyebrow: string;
+    headline: string;
+    accent: string;
+    description: string;
+    highlights: { title: string; desc: string }[];
+  }
+> = {
+  wholesaler: {
+    eyebrow: 'थोक विक्रेता और डिस्ट्रीब्यूटर कमांड',
+    headline: 'थोक स्टॉक सप्लाई करें',
+    accent: 'भोपाल और म.प्र. भर में।',
+    description:
+      'मात्रा आधारित स्लैब दरें सेट करें, लाइव RFQ का तुरंत कोटेशन दें, सप्लायर क्रेडिट स्वीकृत करें और बल्क PO डिस्पैच करें।',
+    highlights: [
+      { title: 'मात्रा मूल्य स्लैब', desc: 'MOQ व कार्टन वॉल्यूम के अनुसार स्वचालित दरें' },
+      { title: 'रिवर्स RFQ डेस्क', desc: 'बिज़नेस खरीदारों को रीयल-टाइम कोटेशन भेजें' },
+      { title: 'स्वतंत्र बही-खाता', desc: 'सीधा सप्लायर क्रेडिट व सेटलमेंट ट्रैकिंग' },
+      { title: 'ऑडिट-सुरक्षित नियंत्रण', desc: 'संशोधन प्रस्तावों पर खरीदार की सहमति आवश्यक' },
+    ],
+  },
+  shopkeeper: {
+    eyebrow: 'रिटेल किराना नियंत्रण केंद्र',
+    headline: 'अपने स्टोर को सशक्त बनाएँ।',
+    accent: 'ऑनलाइन व ऑफ़लाइन बेचें।',
+    description:
+      '18-मिनट की तेज़ स्थानीय डिलीवरी चलाएँ, POS काउंटर बिलिंग ट्रैक करें और डिजिटल खाता बही को रीयल-टाइम में प्रबंधित करें।',
+    highlights: [
+      { title: 'POS व इन्वेंटरी सिंक', desc: 'लाइव शेल्फ और बैच समाप्ति ट्रैकिंग' },
+      { title: 'अपरिवर्तनीय डिजिटल खाता', desc: '7, 15 व 30 दिन की भरोसेमंद क्रेडिट सीमा' },
+      { title: 'कमीशन पारदर्शिता', desc: 'स्पष्ट शुद्ध सेटलमेंट विवरण' },
+      { title: 'सीधे मिलों से खरीदें', desc: 'B2B पर सीधे थोक स्टॉक मँगाएँ' },
+    ],
+  },
+  business: {
+    eyebrow: 'B2B बिज़नेस खरीदार पोर्टल',
+    headline: 'थोक में खरीदें',
+    accent: 'अपना मुनाफ़ा बढ़ाएँ।',
+    description:
+      'सत्यापित डिस्ट्रीब्यूटर्स की तुलना करें, अनुबंध दरें लॉक करें, मल्टी-सप्लायर ऑर्डर विभाजित करें और GST टैक्स इनवॉइस डाउनलोड करें।',
+    highlights: [
+      { title: 'सत्यापित थोक दरें', desc: 'GST विवरण सहित पारदर्शी स्लैब' },
+      { title: 'मल्टी-सप्लायर विभाजन', desc: 'प्रत्येक थोक विक्रेता हेतु स्वतंत्र PO' },
+      { title: 'RFQ से PO रूपांतरण', desc: 'स्वीकृत कोटेशन को एक क्लिक में PO में बदलें' },
+      { title: 'सप्लायर क्रेडिट लाइन', desc: 'योग्य व्यवसाय नेट भुगतान शर्तें' },
+    ],
+  },
+  delivery: {
+    eyebrow: 'डिलीवरी फ़्लीट पार्टनर हब',
+    headline: 'तेज़ डिस्पैच।',
+    accent: 'तुरंत भुगतान ट्रैकिंग।',
+    description:
+      'B2C एक्सप्रेस व B2B बल्क डिलीवरी स्वीकार करें, सत्यापित पिकअप/डिलीवरी प्रमाण दर्ज करें और अपनी कमाई लाइव देखें।',
+    highlights: [
+      { title: 'लाइव रूट कतार', desc: 'भोपाल में निर्धारित पिनकोड पिकअप' },
+      { title: 'OTP व प्रमाण कैप्चर', desc: 'सुरक्षित हैंडओवर पुष्टि' },
+      { title: 'पारदर्शी कमाई', desc: 'प्रति डिलीवरी पेआउट लेज़र' },
+      { title: 'तुरंत अलर्ट', desc: 'रीयल-टाइम डिस्पैच सूचनाएँ' },
+    ],
+  },
+  customer: {
+    eyebrow: 'भोपाल B2C किराना और खाता',
+    headline: 'ताज़ा किराना।',
+    accent: '18 मिनट में डिलीवरी।',
+    description:
+      'लाइव ऑर्डर ट्रैकिंग, कूपन और डिजिटल खाता सहायता के साथ भोपाल के भरोसेमंद स्थानीय किराना स्टोर से सामान मँगाएँ।',
+    highlights: [
+      { title: '18-मिनट किराना एक्सप्रेस', desc: 'आपके पिनकोड में सेवा देने वाले स्थानीय स्टोर' },
+      { title: 'लाइव ऑर्डर ट्रैकिंग', desc: 'पैकिंग से दरवाज़े तक रीयल-टाइम स्थिति' },
+      { title: 'डिजिटल खाता सुविधा', desc: 'भरोसेमंद दुकानों पर साप्ताहिक/मासिक भुगतान' },
+      { title: 'सत्यापित स्टोर', desc: 'पारदर्शी MRP और तुरंत बचत' },
+    ],
+  },
+  admin: {
+    eyebrow: 'एंटरप्राइज़ कंट्रोल प्लेन',
+    headline: 'रशनहब',
+    accent: 'ऑपरेशंस हब।',
+    description: 'समर्पित एंटरप्राइज़ एडमिन प्रमाणीकरण गेटवे के माध्यम से साइन इन करें।',
+    highlights: [
+      { title: '37 नियंत्रण मॉड्यूल', desc: 'पूर्ण B2C + B2B शासन' },
+      { title: 'KYC व सेटलमेंट', desc: 'रीयल-टाइम ऑडिट अनुपालन' },
+    ],
+  },
+};
 
 const PORTAL_COVER_COPY: Record<
   PortalMode,
@@ -135,10 +224,11 @@ const ROLE_HOME: Record<RoleName, string> = {
 };
 
 export function LoginPage() {
+  const { t, isHindi } = useLanguage();
   const navigate = useNavigate();
   const { setAuth } = useAppStore();
   const portalMeta = PORTAL_CONFIG[CURRENT_PORTAL];
-  const cover = PORTAL_COVER_COPY[CURRENT_PORTAL] || PORTAL_COVER_COPY.customer;
+  const cover = (isHindi ? PORTAL_COVER_COPY_HI[CURRENT_PORTAL] : PORTAL_COVER_COPY[CURRENT_PORTAL]) || PORTAL_COVER_COPY.customer;
   const [authTab, setAuthTab] = useState<'password' | 'otp'>('password');
   const [mobile, setMobile] = useState('');
   const [password, setPassword] = useState('');
@@ -241,10 +331,10 @@ export function LoginPage() {
 
           <div className="flex flex-wrap items-center gap-3 text-xs font-bold text-slate-600 pt-1">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/90 border border-slate-200/80">
-              <ShieldCheck className="w-3.5 h-3.5 text-blue-600" /> RBAC &amp; JWT Refresh Rotation
+              <ShieldCheck className="w-3.5 h-3.5 text-blue-600" /> {isHindi ? 'RBAC व JWT सुरक्षा' : 'RBAC & JWT Refresh Rotation'}
             </span>
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/90 border border-slate-200/80">
-              Bhopal Live Ecosystem • Port {portalMeta.port}
+              {isHindi ? 'भोपाल लाइव इकोसिस्टम • पोर्ट' : 'Bhopal Live Ecosystem • Port'} {portalMeta.port}
             </span>
           </div>
         </div>
@@ -261,10 +351,12 @@ export function LoginPage() {
                 />
               </div>
               <div>
-                <Badge tone="blue">{portalMeta.label.toUpperCase()}</Badge>
+                <Badge tone="blue">{translateRole(CURRENT_PORTAL, t).toUpperCase()}</Badge>
               </div>
-              <h2 className="text-2xl font-black text-slate-900">Sign in to {portalMeta.label}</h2>
-              <p className="text-xs text-slate-500">Authenticated access to your RashanHub workspace</p>
+              <h2 className="text-2xl font-black text-slate-900">
+                {isHindi ? `${translateRole(CURRENT_PORTAL, t)} में साइन इन करें` : `Sign in to ${portalMeta.label}`}
+              </h2>
+              <p className="text-xs text-slate-500">{t('customer:auth.signInSubtitle')}</p>
             </div>
 
             <div className="flex bg-slate-100/90 p-1 rounded-xl border border-slate-200/80">
@@ -277,7 +369,7 @@ export function LoginPage() {
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <KeyRound className="w-3.5 h-3.5" /> Password Login
+                <KeyRound className="w-3.5 h-3.5" /> {t('customer:auth.passwordTab')}
               </button>
               <button
                 type="button"
@@ -288,13 +380,13 @@ export function LoginPage() {
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <Smartphone className="w-3.5 h-3.5" /> Mobile OTP Login
+                <Smartphone className="w-3.5 h-3.5" /> {t('customer:auth.otpTab')}
               </button>
             </div>
 
             <form onSubmit={handleLogin} autoComplete="off" className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Mobile Number</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">{t('customer:auth.mobileLabel')}</label>
                 <div className="flex items-center border border-slate-300 rounded-xl bg-white overflow-hidden focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-500/20">
                   <span className="px-3 py-2.5 text-xs font-bold text-slate-500 bg-slate-50 border-r border-slate-200">
                     +91
@@ -309,14 +401,14 @@ export function LoginPage() {
                     onChange={(e) => setMobile(e.target.value.replace(/\D/g, ''))}
                     required
                     className="w-full px-3 py-2.5 text-sm font-semibold outline-none bg-transparent"
-                    placeholder="10-digit Indian mobile"
+                    placeholder={t('customer:auth.mobilePlaceholder')}
                   />
                 </div>
               </div>
 
               {authTab === 'password' ? (
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Password</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">{t('customer:auth.passwordLabel')}</label>
                   <div className="relative">
                     <input
                       name="rashanhub_password"
@@ -325,7 +417,7 @@ export function LoginPage() {
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       required
-                      placeholder="Enter your password"
+                      placeholder={t('customer:auth.passwordPlaceholder')}
                       className="w-full px-3.5 py-2.5 pr-10 border border-slate-300 rounded-xl text-sm bg-white"
                     />
                     <button
@@ -348,11 +440,11 @@ export function LoginPage() {
                       value={otpCode}
                       onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
                       required
-                      placeholder="Enter 6-digit OTP"
+                      placeholder={isHindi ? '6 अंकों का OTP दर्ज करें' : 'Enter 6-digit OTP'}
                       className="flex-1 px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-bold bg-white"
                     />
                     <Button type="button" variant="outline" onClick={requestOtp}>
-                      Send OTP
+                      {t('customer:auth.sendOtpBtn')}
                     </Button>
                   </div>
                   {devOtpHint && (
@@ -366,16 +458,16 @@ export function LoginPage() {
               {error && <p className="text-xs font-bold text-rose-600 bg-rose-50 p-2.5 rounded-xl">{error}</p>}
 
               <Button type="submit" loading={loading} className="w-full" size="lg">
-                Sign In to {portalMeta.label}
+                {t('customer:auth.signInBtn')}
               </Button>
             </form>
 
             <div className="flex items-center justify-between text-xs text-slate-600 pt-1">
               <Link to="/register" className="font-bold text-blue-600 hover:underline">
-                New user? Create Account
+                {t('customer:auth.newUser')}
               </Link>
               <Link to="/forgot-password" className="hover:underline">
-                Forgot Password?
+                {t('customer:auth.forgotPassword')}
               </Link>
             </div>
           </Card>
@@ -393,6 +485,7 @@ export function RegisterPage() {
 }
 
 function CustomerRegisterView() {
+  const { t, isHindi } = useLanguage();
   const navigate = useNavigate();
   const { setAuth } = useAppStore();
 
@@ -429,14 +522,14 @@ function CustomerRegisterView() {
       <div className="max-w-lg mx-auto">
         <Card className="backdrop-blur-2xl bg-white/92 border border-white rounded-3xl shadow-[0_24px_65px_-14px_rgba(30,58,138,0.16)] p-6 sm:p-8 space-y-5">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Create RashanHub Account</h1>
-          <p className="text-xs text-slate-500 mt-1">Register for B2C Household Grocery Shopping</p>
+          <h1 className="text-2xl font-extrabold text-slate-900">{t('customer:auth.createAccountTitle')}</h1>
+          <p className="text-xs text-slate-500 mt-1">{t('customer:auth.createAccountSubtitle')}</p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5">
           <input
             required
-            placeholder="Full Name"
+            placeholder={t('customer:auth.fullNameLabel')}
             value={form.fullName}
             onChange={(e) => setForm({ ...form, fullName: e.target.value })}
             className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm"
@@ -444,14 +537,14 @@ function CustomerRegisterView() {
           <input
             required
             maxLength={10}
-            placeholder="10-digit Mobile Number"
+            placeholder={t('customer:auth.mobileLabel')}
             value={form.mobile}
             onChange={(e) => setForm({ ...form, mobile: e.target.value.replace(/\D/g, '') })}
             className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm"
           />
           <input
             type="email"
-            placeholder="Email (Optional)"
+            placeholder={t('customer:auth.emailLabel')}
             value={form.email}
             onChange={(e) => setForm({ ...form, email: e.target.value })}
             className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm"
@@ -460,7 +553,7 @@ function CustomerRegisterView() {
             required
             type="password"
             minLength={6}
-            placeholder="Password (min 6 chars)"
+            placeholder={isHindi ? 'पासवर्ड (न्यूनतम 6 अक्षर)' : 'Password (min 6 chars)'}
             value={form.password}
             onChange={(e) => setForm({ ...form, password: e.target.value })}
             className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm"
@@ -468,7 +561,7 @@ function CustomerRegisterView() {
           <div className="grid grid-cols-3 gap-2">
             <input
               required
-              placeholder="Address Line"
+              placeholder={t('customer:auth.addressLabel')}
               value={form.addressLine1}
               onChange={(e) => setForm({ ...form, addressLine1: e.target.value })}
               className="col-span-2 px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm"
@@ -476,31 +569,31 @@ function CustomerRegisterView() {
             <input
               required
               maxLength={6}
-              placeholder="Pincode"
+              placeholder={t('customer:auth.pincodeLabel')}
               value={form.pincode}
               onChange={(e) => setForm({ ...form, pincode: e.target.value.replace(/\D/g, '') })}
               className="px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-bold"
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-slate-600 mb-1">Account Purpose</label>
+            <label className="block text-xs font-bold text-slate-600 mb-1">{t('customer:auth.accountPurposeLabel')}</label>
             <select
               value={form.requestedRole}
               onChange={(e) => setForm({ ...form, requestedRole: e.target.value })}
               className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm bg-white"
             >
-              <option value="customer">Household Customer (B2C)</option>
+              <option value="customer">{t('common:roles.customer')} (B2C)</option>
             </select>
           </div>
           {error && <p className="text-xs font-bold text-rose-600">{error}</p>}
           <Button type="submit" loading={loading} className="w-full" size="lg">
-            Register & Continue
+            {isHindi ? 'पंजीकरण करें व आगे बढ़ें' : 'Register & Continue'}
           </Button>
         </form>
         <p className="text-xs text-center text-slate-500">
-          Already registered?{' '}
+          {t('customer:auth.haveAccount')}{' '}
           <Link to="/login" className="text-blue-600 font-bold hover:underline">
-            Sign in
+            {t('common:nav.login')}
           </Link>
         </p>
       </Card>
@@ -510,6 +603,7 @@ function CustomerRegisterView() {
 }
 
 export function ForgotPasswordPage() {
+  const { t, isHindi } = useLanguage();
   const navigate = useNavigate();
   const [mobile, setMobile] = useState('');
   const [otpCode, setOtpCode] = useState('');
@@ -541,26 +635,26 @@ export function ForgotPasswordPage() {
     <PortalCoverWrapper>
       <div className="max-w-md mx-auto">
         <Card className="backdrop-blur-2xl bg-white/92 border border-white rounded-3xl shadow-[0_24px_65px_-14px_rgba(30,58,138,0.16)] p-6 space-y-4">
-        <h1 className="text-xl font-extrabold text-slate-900">Reset Password via OTP</h1>
+        <h1 className="text-xl font-extrabold text-slate-900">{t('customer:auth.resetTitle')}</h1>
         <form onSubmit={resetPwd} className="space-y-3">
           <div className="flex gap-2">
             <input
               required
               maxLength={10}
-              placeholder="Mobile Number"
+              placeholder={t('customer:auth.mobileLabel')}
               value={mobile}
               onChange={(e) => setMobile(e.target.value.replace(/\D/g, ''))}
               className="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm"
             />
             <Button type="button" variant="outline" onClick={sendOtp}>
-              Send OTP
+              {t('customer:auth.sendOtpBtn')}
             </Button>
           </div>
           {hint && <p className="text-xs font-bold text-amber-800 bg-amber-50 p-2 rounded-lg">{hint}</p>}
           <input
             required
             maxLength={6}
-            placeholder="6-digit OTP"
+            placeholder={isHindi ? '6-अंकों का OTP' : '6-digit OTP'}
             value={otpCode}
             onChange={(e) => setOtpCode(e.target.value)}
             className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
@@ -569,14 +663,14 @@ export function ForgotPasswordPage() {
             required
             type="password"
             minLength={6}
-            placeholder="New Password"
+            placeholder={t('customer:auth.newPasswordLabel')}
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
           />
           {msg && <p className="text-xs font-semibold text-blue-700">{msg}</p>}
           <Button type="submit" className="w-full">
-            Reset Password
+            {t('customer:auth.resetPasswordBtn')}
           </Button>
         </form>
       </Card>

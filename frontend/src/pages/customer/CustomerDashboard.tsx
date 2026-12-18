@@ -31,12 +31,15 @@ import { DashboardShell, NavTab } from '../../layouts/DashboardShell';
 import { Badge, Button, Card, EmptyState, StatCard, StatusPill } from '../../components/ui/Primitives';
 import { formatDateIST, formatINR, toPaiseInput } from '../../utils/format';
 import { RoleAnalyticsPanel } from '../../components/RoleAnalyticsPanel';
+import { useLanguage } from '../../hooks/useLanguage';
+import { translatePaymentMode, translateRole, translateStatus } from '../../i18n/helpers';
 
 export function CustomerDashboard() {
+  const { t, isHindi, language, changeLanguage } = useLanguage();
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { user, pincode, setCartDrawerOpen } = useAppStore();
+  const { user, pincode, areaName, setCartDrawerOpen } = useAppStore();
   const [activeTab, setActiveTab] = useState(params.get('tab') || 'overview');
   const [msg, setMsg] = useState('');
 
@@ -44,7 +47,7 @@ export function CustomerDashboard() {
   const [budgetRupees, setBudgetRupees] = useState('10000');
   const [newListName, setNewListName] = useState('');
   const [newListItem, setNewListItem] = useState('');
-  const [addrForm, setAddrForm] = useState({ label: 'Home', recipientName: user?.fullName || '', mobile: user?.mobile || '', line1: '', pincode: '462001' });
+  const [addrForm, setAddrForm] = useState({ label: 'Home', recipientName: user?.fullName || '', mobile: user?.mobile || '', line1: '', pincode: pincode || '462001' });
   const [ticketForm, setTicketForm] = useState({ category: 'order', subject: '', description: '' });
   const [loanForm, setLoanForm] = useState({ requestedRupees: '2500', tenureDays: '30', consent: false, kyc: false });
   const [repayInputs, setRepayInputs] = useState<Record<string, string>>({});
@@ -115,27 +118,27 @@ export function CustomerDashboard() {
   const notifications = notificationsData?.items || [];
 
   const tabs: NavTab[] = [
-    { id: 'overview', label: 'Overview', icon: <Home className="w-4 h-4" /> },
-    { id: 'categories', label: 'Shop by Category', icon: <LayoutGrid className="w-4 h-4" /> },
-    { id: 'shops', label: 'Nearby Shops', icon: <Store className="w-4 h-4" />, badge: shops.length },
-    { id: 'search', label: 'Search Products', icon: <Search className="w-4 h-4" /> },
-    { id: 'cart', label: 'My Cart', icon: <ShoppingCart className="w-4 h-4" /> },
-    { id: 'orders', label: 'My Orders', icon: <Package className="w-4 h-4" />, badge: orders.length },
-    { id: 'tracking', label: 'Order Tracking', icon: <Truck className="w-4 h-4" /> },
-    { id: 'wishlist', label: 'My Wishlist', icon: <Heart className="w-4 h-4" />, badge: wishlist.length },
-    { id: 'khata', label: 'Digital Khata', icon: <BookOpenCheck className="w-4 h-4" /> },
-    { id: 'shopkeeper_credit', label: 'Shopkeeper Credit', icon: <Wallet className="w-4 h-4" /> },
-    { id: 'lender_credit', label: 'Lender Credit', icon: <CreditCard className="w-4 h-4" /> },
-    { id: 'repayments', label: 'Repayments', icon: <RefreshCw className="w-4 h-4" /> },
-    { id: 'family_list', label: 'Family Grocery List', icon: <ListChecks className="w-4 h-4" /> },
-    { id: 'planner', label: 'Monthly Planner', icon: <Calendar className="w-4 h-4" /> },
-    { id: 'subscriptions', label: 'Subscriptions', icon: <Repeat className="w-4 h-4" /> },
-    { id: 'coupons', label: 'Coupons & Offers', icon: <Tag className="w-4 h-4" /> },
-    { id: 'notifications', label: 'Notifications', icon: <Bell className="w-4 h-4" />, badge: notificationsData?.unreadCount },
-    { id: 'support', label: 'Support & Complaints', icon: <HelpCircle className="w-4 h-4" /> },
-    { id: 'profile', label: 'My Profile', icon: <UserIcon className="w-4 h-4" /> },
-    { id: 'addresses', label: 'Address Book', icon: <MapPin className="w-4 h-4" /> },
-    { id: 'settings', label: 'Settings', icon: <Settings className="w-4 h-4" /> },
+    { id: 'overview', label: t('customer:dashboard.tabs.overview'), icon: <Home className="w-4 h-4" /> },
+    { id: 'categories', label: t('customer:home.shopByCategory'), icon: <LayoutGrid className="w-4 h-4" /> },
+    { id: 'shops', label: t('customer:home.nearbyStores'), icon: <Store className="w-4 h-4" />, badge: shops.length },
+    { id: 'search', label: t('common:actions.search'), icon: <Search className="w-4 h-4" /> },
+    { id: 'cart', label: t('common:nav.myCart'), icon: <ShoppingCart className="w-4 h-4" /> },
+    { id: 'orders', label: t('customer:dashboard.tabs.orders'), icon: <Package className="w-4 h-4" />, badge: orders.length },
+    { id: 'tracking', label: t('customer:dashboard.tabs.tracking'), icon: <Truck className="w-4 h-4" /> },
+    { id: 'wishlist', label: t('customer:dashboard.tabs.wishlist'), icon: <Heart className="w-4 h-4" />, badge: wishlist.length },
+    { id: 'khata', label: t('customer:dashboard.tabs.khata'), icon: <BookOpenCheck className="w-4 h-4" /> },
+    { id: 'shopkeeper_credit', label: t('common:paymentModes.shopkeeper_credit'), icon: <Wallet className="w-4 h-4" /> },
+    { id: 'lender_credit', label: t('customer:dashboard.tabs.credit'), icon: <CreditCard className="w-4 h-4" /> },
+    { id: 'repayments', label: isHindi ? 'भुगतान / पुनर्भुगतान' : 'Repayments', icon: <RefreshCw className="w-4 h-4" /> },
+    { id: 'family_list', label: t('customer:dashboard.tabs.familyLists'), icon: <ListChecks className="w-4 h-4" /> },
+    { id: 'planner', label: isHindi ? 'मासिक प्लानर' : 'Monthly Planner', icon: <Calendar className="w-4 h-4" /> },
+    { id: 'subscriptions', label: t('customer:dashboard.tabs.subscriptions'), icon: <Repeat className="w-4 h-4" /> },
+    { id: 'coupons', label: isHindi ? 'कूपन व ऑफ़र' : 'Coupons & Offers', icon: <Tag className="w-4 h-4" /> },
+    { id: 'notifications', label: t('customer:dashboard.tabs.notifications'), icon: <Bell className="w-4 h-4" />, badge: notificationsData?.unreadCount },
+    { id: 'support', label: t('customer:dashboard.tabs.support'), icon: <HelpCircle className="w-4 h-4" /> },
+    { id: 'profile', label: t('customer:dashboard.tabs.profile'), icon: <UserIcon className="w-4 h-4" /> },
+    { id: 'addresses', label: t('customer:dashboard.tabs.addresses'), icon: <MapPin className="w-4 h-4" /> },
+    { id: 'settings', label: isHindi ? 'सेटिंग्स' : 'Settings', icon: <Settings className="w-4 h-4" /> },
   ];
 
   const handleTabChange = (id: string) => {
@@ -166,7 +169,11 @@ export function CustomerDashboard() {
         consentAccepted: loanForm.consent,
         kycConfirmed: loanForm.kyc,
       });
-      setMsg('Mock Lender Application evaluated (TEST DATA). Review KFS & accept agreement below.');
+      setMsg(
+        isHindi
+          ? 'पार्टनर ऋणदाता आवेदन सैंडबॉक्स में मूल्यांकित। नीचे KFS समीक्षा कर सहमति स्वीकार करें।'
+          : 'Partner lender application evaluated in sandbox. Review KFS & accept agreement below.'
+      );
       await qc.invalidateQueries({ queryKey: ['my-lender-apps'] });
     } catch (err) {
       setMsg(getApiError(err));
@@ -175,15 +182,19 @@ export function CustomerDashboard() {
 
   const handleAcceptLoan = async (id: string) => {
     await api.post(`/lender-applications/${id}/accept-agreement`);
-    setMsg('Mock loan agreement accepted & simulated disbursement recorded (TEST DATA).');
+    setMsg(
+      isHindi
+        ? 'ऋण समझौता स्वीकार हुआ व सैंडबॉक्स संवितरण दर्ज किया गया।'
+        : 'Loan agreement accepted & sandbox disbursement recorded.'
+    );
     await qc.invalidateQueries({ queryKey: ['my-lender-apps'] });
   };
 
   return (
     <DashboardShell
-      title={`Welcome, ${user?.fullName?.split(' ')[0] || 'Customer'}`}
-      subtitle={`Location: ${pincode}, Bhopal`}
-      roleBadge="B2C CUSTOMER DASHBOARD"
+      title={t('customer:dashboard.welcome', { name: user?.fullName?.split(' ')[0] || t('common:roles.customer') })}
+      subtitle={`${isHindi ? 'स्थान:' : 'Location:'} ${pincode} • ${areaName}`}
+      roleBadge={t('customer:dashboard.title')}
       tabs={tabs}
       activeTab={activeTab}
       onTabChange={handleTabChange}
@@ -193,16 +204,16 @@ export function CustomerDashboard() {
       {activeTab === 'overview' && (
         <div className="space-y-6">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <StatCard label="Total Orders" value={orders.length} icon={<Package className="w-5 h-5" />} />
-            <StatCard label="Khata Outstanding" value={formatINR(khataData?.totalOutstandingPaise)} tone="amber" icon={<BookOpenCheck className="w-5 h-5" />} />
-            <StatCard label="Monthly Spent" value={formatINR(plannerData?.spentPaise)} tone="blue" icon={<Calendar className="w-5 h-5" />} />
-            <StatCard label="Nearby Shops" value={shops.length} subtext={`Pincode ${pincode}`} icon={<Store className="w-5 h-5" />} />
+            <StatCard label={t('customer:dashboard.activeOrders')} value={orders.length} icon={<Package className="w-5 h-5" />} />
+            <StatCard label={t('customer:dashboard.khataBalance')} value={formatINR(khataData?.totalOutstandingPaise)} tone="amber" icon={<BookOpenCheck className="w-5 h-5" />} />
+            <StatCard label={isHindi ? 'मासिक खर्च' : 'Monthly Spent'} value={formatINR(plannerData?.spentPaise)} tone="blue" icon={<Calendar className="w-5 h-5" />} />
+            <StatCard label={t('customer:home.nearbyStores')} value={shops.length} subtext={`${isHindi ? 'पिनकोड' : 'Pincode'} ${pincode}`} icon={<Store className="w-5 h-5" />} />
           </div>
 
           <Card className="p-5">
             <div className="flex items-center justify-between mb-3">
-              <h2 className="text-base font-extrabold text-slate-900">Recent Grocery Orders</h2>
-              <Button size="sm" variant="outline" onClick={() => setActiveTab('orders')}>View All</Button>
+              <h2 className="text-base font-extrabold text-slate-900">{t('customer:dashboard.tabs.orders')}</h2>
+              <Button size="sm" variant="outline" onClick={() => setActiveTab('orders')}>{t('common:actions.viewAll')}</Button>
             </div>
             {orders.slice(0, 4).map((o: { _id: string; orderNumber: string; totalPaise: number; status: string; createdAt: string }) => (
               <div key={o._id} className="flex items-center justify-between py-2.5 border-b border-slate-100 last:border-0 text-sm">
@@ -236,16 +247,20 @@ export function CustomerDashboard() {
 
       {(activeTab === 'orders' || activeTab === 'tracking') && (
         <div className="space-y-4">
-          <h2 className="text-lg font-extrabold text-slate-900">My Orders & Live Tracking</h2>
+          <h2 className="text-lg font-extrabold text-slate-900">
+            {t('customer:dashboard.tabs.orders')} &amp; {t('customer:dashboard.tabs.tracking')}
+          </h2>
           {orders.length === 0 ? (
-            <EmptyState title="No orders yet" description="Start shopping from Bhopal Kirana stores." />
+            <EmptyState title={t('common:states.emptyTitle')} description={t('common:states.emptySubtitle')} />
           ) : (
             orders.map((o: { _id: string; orderNumber: string; totalPaise: number; status: string; paymentMode: string; paymentStatus: string; items: Array<{ name: string; quantity: number }>; statusHistory?: Array<{ status: string; timestamp: string }> }) => (
               <Card key={o._id} className="p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <span className="font-extrabold text-slate-900">{o.orderNumber}</span>
-                    <span className="text-xs text-slate-500 ml-2">({o.paymentMode.toUpperCase()} • {o.paymentStatus})</span>
+                    <span className="text-xs text-slate-500 ml-2">
+                      ({translatePaymentMode(o.paymentMode, t)} • {translateStatus(o.paymentStatus, t)})
+                    </span>
                   </div>
                   <div className="flex items-center gap-2">
                     <StatusPill status={o.status} />
@@ -363,10 +378,14 @@ export function CustomerDashboard() {
       {activeTab === 'lender_credit' && (
         <div className="space-y-5">
           <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-semibold">
-            TEST DATA / SANDBOX MODE: Partner lending flows below use the Mock Lender Adapter. Regulated underwriting & disbursements occur solely through licensed RBI-regulated NBFC partners in production.
+            {isHindi
+              ? 'सैंडबॉक्स मोड: नीचे दिए गए पार्टनर ऋण प्रवाह पार्टनर ऋणदाता एडाप्टर का उपयोग करते हैं। वास्तविक संवितरण लाइसेंस प्राप्त RBI-विनियमित NBFC भागीदारों के माध्यम से होता है।'
+              : 'SANDBOX MODE: Partner lending flows below use the Partner Lender Adapter. Production disbursements occur solely through licensed RBI-regulated NBFC partners.'}
           </div>
           <Card className="p-5">
-            <h3 className="text-base font-extrabold text-slate-900 mb-3">Apply for B2C Grocery Financing (Mock Adapter)</h3>
+            <h3 className="text-base font-extrabold text-slate-900 mb-3">
+              {isHindi ? 'B2C किराना वित्तपोषण आवेदन (पार्टनर एडाप्टर)' : 'Apply for B2C Grocery Financing (Partner Adapter)'}
+            </h3>
             <form onSubmit={handleApplyLoan} className="space-y-3 text-sm">
               <div className="grid grid-cols-2 gap-3">
                 <input
@@ -401,7 +420,9 @@ export function CustomerDashboard() {
           {lenderApps.map((l: { _id: string; applicationNumber: string; status: string; isTestData: boolean; approvedLimitPaise: number; outstandingPaise: number; aprBps: number; kfsDocument?: { totalRepayablePaise: number; coolingOffDays: number } }) => (
             <Card key={l._id} className="p-5 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="font-extrabold">{l.applicationNumber} {l.isTestData && <Badge tone="amber">TEST DATA</Badge>}</span>
+                <span className="font-extrabold">
+                  {l.applicationNumber} {l.isTestData && <Badge tone="amber">{isHindi ? 'सैंडबॉक्स' : 'SANDBOX'}</Badge>}
+                </span>
                 <StatusPill status={l.status} />
               </div>
               <p className="text-xs text-slate-600">
@@ -413,7 +434,9 @@ export function CustomerDashboard() {
                 </p>
               )}
               {l.status === 'agreement_pending' && (
-                <Button size="sm" onClick={() => handleAcceptLoan(l._id)}>Accept KFS & Disperse (Mock)</Button>
+                <Button size="sm" onClick={() => handleAcceptLoan(l._id)}>
+                  {isHindi ? 'KFS स्वीकारें और संवितरण दर्ज करें' : 'Accept KFS & Record Disbursement'}
+                </Button>
               )}
             </Card>
           ))}
@@ -638,23 +661,50 @@ export function CustomerDashboard() {
 
       {(activeTab === 'profile' || activeTab === 'settings') && (
         <Card className="p-6 space-y-4">
-          <h2 className="text-lg font-extrabold text-slate-900">Account Profile & Privacy Settings</h2>
+          <h2 className="text-lg font-extrabold text-slate-900">{t('customer:dashboard.tabs.profile')}</h2>
           <div className="text-sm space-y-1">
-            <p><strong>Name:</strong> {user?.fullName}</p>
-            <p><strong>Mobile:</strong> +91 {user?.mobile}</p>
-            <p><strong>Active Role:</strong> {user?.activeRole}</p>
+            <p><strong>{t('customer:auth.fullNameLabel')}:</strong> {user?.fullName}</p>
+            <p><strong>{t('customer:auth.mobileLabel')}:</strong> +91 {user?.mobile}</p>
+            <p><strong>{isHindi ? 'सक्रिय भूमिका:' : 'Active Role:'}</strong> {translateRole(user?.activeRole, t)}</p>
+          </div>
+          <div className="p-4 rounded-xl bg-sky-50/60 border border-sky-200 space-y-2 max-w-md">
+            <label className="block text-xs font-extrabold text-slate-800">
+              {t('customer:dashboard.preferredLangLabel')}
+            </label>
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                variant={language === 'en' ? 'primary' : 'outline'}
+                onClick={() => {
+                  void changeLanguage('en');
+                  setMsg('Language preference saved: English');
+                }}
+              >
+                English (EN)
+              </Button>
+              <Button
+                size="sm"
+                variant={language === 'hi' ? 'primary' : 'outline'}
+                onClick={() => {
+                  void changeLanguage('hi');
+                  setMsg('खाता भाषा हिंदी में सहेजी गई');
+                }}
+              >
+                हिंदी (HI)
+              </Button>
+            </div>
           </div>
           <Button
             variant="danger"
             size="sm"
             onClick={async () => {
-              if (window.confirm('Request permanent account deletion?')) {
+              if (window.confirm(isHindi ? 'क्या आप स्थायी खाता हटाने का अनुरोध करना चाहते हैं?' : 'Request permanent account deletion?')) {
                 await api.post('/auth/delete-account');
-                setMsg('Account deletion request recorded.');
+                setMsg(isHindi ? 'खाता हटाने का अनुरोध दर्ज हो गया है।' : 'Account deletion request recorded.');
               }
             }}
           >
-            Request Account Deletion
+            {isHindi ? 'खाता हटाने का अनुरोध करें' : 'Request Account Deletion'}
           </Button>
         </Card>
       )}

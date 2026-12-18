@@ -1,0 +1,45 @@
+{
+  "title": "B2B बिज़नेस खरीदार पोर्टल",
+  "tabs": {
+    "overview": "सारांश",
+    "marketplace": "थोक मार्केटप्लेस",
+    "compare": "सप्लायर तुलना",
+    "cart": "बल्क कार्ट और PO",
+    "orders": "B2B ऑर्डर",
+    "purchaseOrders": "परचेज़ ऑर्डर (PO)",
+    "rfqs": "RFQ और कोटेशन",
+    "invoices": "जीएसटी बिल (Invoices)",
+    "payments": "भुगतान",
+    "credit": "सप्लायर क्रेडिट",
+    "returns": "रिटर्न और रिफंड",
+    "lender": "ऋणदाता विकल्प",
+    "profile": "व्यापार KYC",
+    "notifications": "सूचनाएँ"
+  },
+  "kpis": {
+    "totalOrders": "दर्ज B2B ऑर्डर",
+    "activeRfqs": "सक्रिय RFQ",
+    "creditAvailable": "उपलब्ध सप्लायर क्रेडिट",
+    "outstandingDue": "बकाया क्रेडिट राशि",
+    "totalSpend": "कुल थोक खरीद"
+  },
+  "actions": {
+    "createRfq": "नया RFQ बनाएँ",
+    "submitPo": "परचेज़ ऑर्डर जारी करें",
+    "acceptQuote": "कोटेशन स्वीकार करें",
+    "requestCredit": "सप्लायर क्रेडिट माँगें",
+    "repayCredit": "क्रेडिट बकाया चुकाएँ",
+    "downloadInvoice": "GST बिल देखें"
+  },
+  "labels": {
+    "targetPrice": "लक्ष्य दर / यूनिट",
+    "quantity": "आवश्यक मात्रा",
+    "notes": "विवरण / डिलीवरी निर्देश",
+    "quotedPrice": "कोट किया गया मूल्य",
+    "wholesaler": "सप्लायर / थोक विक्रेता",
+    "gstInvoice": "टैक्स इनवॉइस"
+  },
+  "rfq": {
+    "submit": "RFQ जमा करें"
+  }
+}

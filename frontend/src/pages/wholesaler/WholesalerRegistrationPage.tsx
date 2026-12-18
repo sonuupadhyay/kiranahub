@@ -19,6 +19,8 @@ import {
 import { api, getApiError } from '../../services/api';
 import { Button, Card } from '../../components/ui/Primitives';
 import { ServiceablePincodeInput } from '../../components/ui/ServiceablePincodeInput';
+import { useLanguage } from '../../hooks/useLanguage';
+import { localizeCatalogText } from '../../i18n/helpers';
 
 interface UploadedDoc {
   url: string;
@@ -85,6 +87,7 @@ const STEP_LABELS = [
 ] as const;
 
 export function WholesalerRegistrationPage() {
+  const { t, isHindi, language } = useLanguage();
   const navigate = useNavigate();
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [err, setErr] = useState('');
@@ -439,7 +442,9 @@ export function WholesalerRegistrationPage() {
           <label className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-xl border-2 border-dashed border-sky-200 bg-sky-50/40 hover:bg-sky-50 cursor-pointer transition">
             <UploadCloud className="w-6 h-6 text-blue-600" />
             <span className="text-xs font-bold text-blue-700">
-              {isUploading ? `Uploading securely... ${uploadProgress}%` : 'Click to Upload JPG, PNG or PDF (max 5 MB)'}
+              {isUploading
+                ? `${t('common:actions.uploading')} ${uploadProgress}%`
+                : t('common:upload.allowedTypes', { max: 5 })}
             </span>
             <input
               type="file"
@@ -481,29 +486,28 @@ export function WholesalerRegistrationPage() {
               </div>
               <div>
                 <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-full">
-                  <Sparkles className="w-3 h-3 text-amber-500" /> WHOLESALE SUPPLIER ONBOARDING (B2B)
+                  <Sparkles className="w-3 h-3 text-amber-500" />{' '}
+                  {isHindi ? 'थोक विक्रेता पंजीकरण (B2B)' : 'WHOLESALE SUPPLIER ONBOARDING (B2B)'}
                 </div>
                 <h1 className="text-2xl sm:text-3xl font-black text-slate-900 mt-1">
-                  Register as a Wholesale Supplier
+                  {t('wholesaler:registration.heading')}
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-2xl">
-                  Join RasahanHub&apos;s wholesale marketplace and connect your business with verified retail stores,
-                  restaurants, hotels and bulk buyers.
+                  {t('wholesaler:registration.subtitle')}
                 </p>
               </div>
             </div>
             <div className="text-right space-y-1">
               <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 border border-blue-200 text-xs font-extrabold text-blue-800">
-                <Lock className="w-3.5 h-3.5" /> Role Locked: Wholesaler (B2B)
+                <Lock className="w-3.5 h-3.5" /> {t('wholesaler:registration.accountPurposeValue')}
               </div>
               <div className="text-[11px] text-slate-500">
-                Already registered?{' '}
                 <Link to="/login" className="font-bold text-blue-700 hover:underline">
-                  Supplier Sign In
+                  {t('common:nav.login')}
                 </Link>{' '}
                 ·{' '}
                 <Link to="/registration-status" className="font-bold text-blue-700 hover:underline">
-                  Track Status
+                  {t('common:nav.kycStatus')}
                 </Link>
               </div>
             </div>
@@ -512,21 +516,20 @@ export function WholesalerRegistrationPage() {
           {/* Locked Account Purpose Strip */}
           <div className="mt-5 grid sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
             <div>
-              <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Account Purpose</label>
+              <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                {t('wholesaler:registration.accountPurposeLabel')}
+              </label>
               <select
                 disabled
                 value="wholesaler"
                 className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-slate-100 text-xs font-extrabold text-slate-800 cursor-not-allowed"
               >
-                <option value="wholesaler">Wholesaler / Wholesale Supplier (B2B)</option>
+                <option value="wholesaler">{t('wholesaler:registration.accountPurposeValue')}</option>
               </select>
             </div>
             <div className="flex items-center gap-2 text-xs text-slate-600">
               <ShieldCheck className="w-5 h-5 text-blue-600 shrink-0" />
-              <span>
-                This dedicated portal provisions verified <strong>Wholesaler (B2B Supplier)</strong> accounts only.
-                Applications appear directly in Admin Verification for KYC &amp; FSSAI review.
-              </span>
+              <span>{t('wholesaler:registration.purposeNotice')}</span>
             </div>
           </div>
 
@@ -555,10 +558,14 @@ export function WholesalerRegistrationPage() {
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-black uppercase">Step {s.id}</span>
+                    <span className="text-[10px] font-black uppercase">
+                      {isHindi ? `चरण ${s.id}` : `Step ${s.id}`}
+                    </span>
                     {done ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Icon className="w-3.5 h-3.5" />}
                   </div>
-                  <div className="text-xs font-bold mt-1 truncate">{s.title}</div>
+                  <div className="text-xs font-bold mt-1 truncate">
+                    {t(`wholesaler:registration.steps.s${s.id}` as const)}
+                  </div>
                 </button>
               );
             })}
@@ -577,20 +584,24 @@ export function WholesalerRegistrationPage() {
             {/* STEP 1: BUSINESS DETAILS */}
             {step === 1 && (
               <div className="space-y-4">
-                <h2 className="text-lg font-extrabold text-slate-900">Step 1: Business &amp; Company Details</h2>
+                <h2 className="text-lg font-extrabold text-slate-900">{t('wholesaler:registration.steps.s1')}</h2>
                 <div className="grid sm:grid-cols-2 gap-4">
                   <div className="sm:col-span-2">
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Business / Company Name *</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      {t('wholesaler:registration.fields.companyName')} *
+                    </label>
                     <input
                       required
                       value={biz.companyName}
                       onChange={(e) => setBiz({ ...biz, companyName: e.target.value })}
-                      placeholder="e.g. Bansal Agro & Grain Mills Pvt Ltd"
+                      placeholder={isHindi ? 'जैसे बंसल एग्रो एंड ग्रेन मिल्स' : 'e.g. Bansal Agro & Grain Mills Pvt Ltd'}
                       className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Business Type *</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      {t('wholesaler:registration.fields.businessType')} *
+                    </label>
                     <select
                       value={biz.businessType}
                       onChange={(e) =>
@@ -598,15 +609,17 @@ export function WholesalerRegistrationPage() {
                       }
                       className="w-full h-11 px-3 rounded-xl border border-slate-300 text-sm bg-white"
                     >
-                      {WHOLESALER_BUSINESS_TYPES.map((t) => (
-                        <option key={t} value={t}>
-                          {t}
+                      {WHOLESALER_BUSINESS_TYPES.map((bt) => (
+                        <option key={bt} value={bt}>
+                          {localizeCatalogText(bt, language)}
                         </option>
                       ))}
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Business Registration Type *</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      {t('wholesaler:registration.fields.registrationType')} *
+                    </label>
                     <select
                       value={biz.registrationType}
                       onChange={(e) =>
@@ -617,16 +630,16 @@ export function WholesalerRegistrationPage() {
                       }
                       className="w-full h-11 px-3 rounded-xl border border-slate-300 text-sm bg-white"
                     >
-                      {WHOLESALER_REGISTRATION_TYPES.map((t) => (
-                        <option key={t} value={t}>
-                          {t}
+                      {WHOLESALER_REGISTRATION_TYPES.map((rt) => (
+                        <option key={rt} value={rt}>
+                          {localizeCatalogText(rt, language)}
                         </option>
                       ))}
                     </select>
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Business PAN Number {isCompanyType ? '*' : '(Where Applicable)'}
+                      {t('wholesaler:registration.fields.panNumber')} {isCompanyType ? '*' : ''}
                     </label>
                     <input
                       maxLength={10}
@@ -638,7 +651,7 @@ export function WholesalerRegistrationPage() {
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">
-                      GSTIN <span className="text-slate-400 font-normal">(Optional)</span>
+                      {t('wholesaler:registration.fields.gstin')}
                     </label>
                     <input
                       maxLength={15}
@@ -1170,9 +1183,9 @@ export function WholesalerRegistrationPage() {
 
             {/* Navigation Footer */}
             <div className="pt-4 border-t border-slate-200 flex items-center justify-between gap-3">
-              {step > 1 ? (
+            {step > 1 ? (
                 <Button type="button" variant="secondary" onClick={() => setStep((s) => (s - 1) as 1 | 2 | 3 | 4 | 5)}>
-                  <ArrowLeft className="w-4 h-4 mr-1.5" /> Back
+                  <ArrowLeft className="w-4 h-4 mr-1.5" /> {t('common:actions.back')}
                 </Button>
               ) : (
                 <div />
@@ -1180,11 +1193,11 @@ export function WholesalerRegistrationPage() {
 
               {step < 5 ? (
                 <Button type="button" onClick={goNext}>
-                  Save &amp; Continue <ArrowRight className="w-4 h-4 ml-1.5" />
+                  {t('common:actions.saveContinue')} <ArrowRight className="w-4 h-4 ml-1.5" />
                 </Button>
               ) : (
                 <Button type="submit" loading={submitting} size="lg">
-                  Submit Wholesale Supplier Registration
+                  {t('wholesaler:registration.submitBtn')}
                 </Button>
               )}
             </div>

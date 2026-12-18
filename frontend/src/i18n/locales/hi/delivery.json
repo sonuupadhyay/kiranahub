@@ -1,0 +1,32 @@
+{
+  "title": "डिलीवरी पार्टनर कंसोल",
+  "tabs": {
+    "overview": "सक्रिय डिलीवरी",
+    "history": "पूर्ण डिलीवरी इतिहास",
+    "earnings": "कमाई और भुगतान",
+    "profile": "KYC और वाहन प्रोफ़ाइल",
+    "notifications": "सूचनाएँ"
+  },
+  "kpis": {
+    "assigned": "सौंपे गए कार्य",
+    "inTransit": "रास्ते में",
+    "completedToday": "आज पूर्ण डिलीवरी",
+    "totalEarnings": "कुल कमाई"
+  },
+  "actions": {
+    "toggleOnline": "ड्यूटी उपलब्धता",
+    "online": "ऑनलाइन • ऑर्डर स्वीकार्य",
+    "offline": "ऑफ़लाइन",
+    "markPickedUp": "पिकअप चिह्नित करें",
+    "markOutForDelivery": "डिलीवरी के लिए निकले",
+    "markDelivered": "डिलीवर की पुष्टि करें",
+    "openNavigation": "पता नेविगेट करें"
+  },
+  "labels": {
+    "pickupLocation": "पिकअप स्टोर / गोदाम",
+    "dropLocation": "ग्राहक / खरीदार का पता",
+    "codCollect": "वसूलने योग्य नकद (COD)",
+    "vehicleInfo": "वाहन और लाइसेंस विवरण",
+    "servicePincodes": "निर्धारित डिलीवरी पिनकोड"
+  }
+}

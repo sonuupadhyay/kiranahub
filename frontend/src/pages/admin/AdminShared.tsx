@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { ChevronLeft, ChevronRight, Download, Search, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Search } from 'lucide-react';
 import { Button, Card } from '../../components/ui/Primitives';
+import { useLanguage } from '../../hooks/useLanguage';
 
 export function ToolbarBar({
   search,
   onSearchChange,
-  searchPlaceholder = 'Search records...',
+  searchPlaceholder,
   filterValue,
   onFilterChange,
   filterOptions,
@@ -21,6 +22,7 @@ export function ToolbarBar({
   onExportCsv?: () => void;
   actions?: React.ReactNode;
 }) {
+  const { t } = useLanguage();
   return (
     <Card className="p-3.5 flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[240px]">
@@ -30,7 +32,7 @@ export function ToolbarBar({
             <input
               value={search || ''}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder={searchPlaceholder}
+              placeholder={searchPlaceholder || t('common:actions.searchPlaceholder')}
               className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:border-blue-600"
             />
           </div>
@@ -52,7 +54,7 @@ export function ToolbarBar({
       <div className="flex flex-wrap items-center gap-2">
         {onExportCsv && (
           <Button variant="outline" size="sm" onClick={onExportCsv}>
-            <Download className="w-3.5 h-3.5" /> Export CSV
+            <Download className="w-3.5 h-3.5" /> {t('common:actions.exportCsv')}
           </Button>
         )}
         {actions}
@@ -72,11 +74,14 @@ export function AdminPagination({
   total: number;
   onPageChange: (p: number) => void;
 }) {
+  const { t, isHindi } = useLanguage();
   if (total === 0) return null;
   return (
     <div className="flex items-center justify-between pt-3 border-t border-slate-100 text-xs text-slate-600">
       <span>
-        Page <b>{page}</b> of <b>{Math.max(1, totalPages)}</b> • {total} total record(s)
+        {isHindi
+          ? `पृष्ठ ${page} / ${Math.max(1, totalPages)} • कुल ${total} रिकॉर्ड`
+          : <>{t('common:states.pageOf', { page, total: Math.max(1, totalPages) })} • {total} total record(s)</>}
       </span>
       <div className="flex items-center gap-1.5">
         <button
@@ -103,7 +108,7 @@ export function ConfirmDialog({
   title,
   description,
   requireReason,
-  confirmLabel = 'Confirm',
+  confirmLabel,
   tone = 'primary',
   onCancel,
   onConfirm,
@@ -117,6 +122,7 @@ export function ConfirmDialog({
   onCancel: () => void;
   onConfirm: (reason: string) => void;
 }) {
+  const { t, isHindi } = useLanguage();
   const [reason, setReason] = useState('');
   if (!open) return null;
   return (
@@ -127,18 +133,20 @@ export function ConfirmDialog({
         <p className="text-xs text-slate-600">{description}</p>
         {requireReason && (
           <div>
-            <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Audit Reason / Notes</label>
+            <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+              {isHindi ? 'ऑडिट कारण / टिप्पणियाँ' : 'Audit Reason / Notes'}
+            </label>
             <input
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="Enter mandatory audit note..."
+              placeholder={isHindi ? 'अनिवार्य ऑडिट टिप्पणी दर्ज करें...' : 'Enter mandatory audit note...'}
               className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200"
             />
           </div>
         )}
         <div className="flex items-center justify-end gap-2 pt-2">
           <Button variant="ghost" size="sm" onClick={onCancel}>
-            Cancel
+            {t('common:actions.cancel')}
           </Button>
           <Button
             variant={tone === 'danger' ? 'danger' : 'primary'}
@@ -149,7 +157,7 @@ export function ConfirmDialog({
               setReason('');
             }}
           >
-            {confirmLabel}
+            {confirmLabel || t('common:actions.confirm')}
           </Button>
         </div>
       </Card>

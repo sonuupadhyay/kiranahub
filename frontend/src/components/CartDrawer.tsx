@@ -6,8 +6,10 @@ import { useAppStore } from '../store/useAppStore';
 import { api } from '../services/api';
 import { formatINR, getProductArt } from '../utils/format';
 import { Button } from './ui/Primitives';
+import { useLanguage } from '../hooks/useLanguage';
 
 export function CartDrawer() {
+  const { t, isHindi } = useLanguage();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { user, shoppingMode, isCartDrawerOpen, setCartDrawerOpen } = useAppStore();
@@ -39,7 +41,7 @@ export function CartDrawer() {
           <div className="flex items-center gap-2">
             <ShoppingBag className="w-5 h-5 text-blue-600" />
             <h2 className="text-lg font-extrabold text-slate-900">
-              My {shoppingMode === 'b2b' ? 'Wholesale' : 'Grocery'} Cart
+              {t('customer:cart.title')}
             </h2>
           </div>
           <div className="flex items-center gap-2">
@@ -49,7 +51,7 @@ export function CartDrawer() {
                 onClick={clearCart}
                 className="text-xs font-semibold text-rose-600 hover:underline flex items-center gap-1"
               >
-                <Trash2 className="w-3.5 h-3.5" /> Clear
+                <Trash2 className="w-3.5 h-3.5" /> {t('customer:cart.clearCart')}
               </button>
             )}
             <button
@@ -65,9 +67,11 @@ export function CartDrawer() {
         <div className="flex-1 overflow-y-auto p-4 space-y-4 rh-ambient-page">
           {!user ? (
             <div className="bg-white rounded-2xl p-6 text-center border border-slate-100">
-              <p className="font-bold text-slate-800">Please log in to manage your cart</p>
+              <p className="font-bold text-slate-800">{isHindi ? 'अपना कार्ट देखने के लिए लॉगिन करें' : 'Please log in to manage your cart'}</p>
               <p className="text-xs text-slate-500 mt-1">
-                Sign in with your mobile OTP or demo credentials to shop from Bhopal Kiranas & Wholesalers.
+                {isHindi
+                  ? 'भोपाल के किराना स्टोर और थोक विक्रेताओं से खरीदारी करने के लिए साइन इन करें।'
+                  : 'Sign in with your mobile OTP or credentials to shop from Kiranas & Wholesalers.'}
               </p>
               <Button
                 className="mt-4 w-full"
@@ -76,13 +80,13 @@ export function CartDrawer() {
                   navigate('/login');
                 }}
               >
-                Login / Register
+                {t('common:nav.login')} / {t('common:nav.register')}
               </Button>
             </div>
           ) : groups.length === 0 ? (
             <div className="bg-white rounded-2xl p-8 text-center border border-slate-100">
-              <p className="font-bold text-slate-800">Your cart is empty</p>
-              <p className="text-xs text-slate-500 mt-1">Add fresh groceries or wholesale bulk items to get started.</p>
+              <p className="font-bold text-slate-800">{t('customer:cart.empty')}</p>
+              <p className="text-xs text-slate-500 mt-1">{t('customer:cart.emptyDesc')}</p>
               <Button
                 className="mt-4"
                 variant="outline"
@@ -91,7 +95,7 @@ export function CartDrawer() {
                   navigate('/marketplace');
                 }}
               >
-                Browse Products
+                {t('customer:cart.browseItems')}
               </Button>
             </div>
           ) : (
@@ -168,7 +172,7 @@ export function CartDrawer() {
         {user && groups.length > 0 && (
           <div className="p-4 border-t border-slate-200 bg-white space-y-3">
             <div className="flex items-center justify-between text-sm">
-              <span className="text-slate-600 font-medium">Items Subtotal</span>
+              <span className="text-slate-600 font-medium">{t('customer:cart.subtotal')}</span>
               <span className="text-lg font-extrabold text-slate-900">{formatINR(cart?.subtotalPaise)}</span>
             </div>
             <Button
@@ -179,7 +183,7 @@ export function CartDrawer() {
                 navigate(shoppingMode === 'b2b' ? '/b2b' : '/checkout');
               }}
             >
-              Proceed to Checkout ({formatINR(cart?.subtotalPaise)})
+              {t('customer:cart.proceedCheckout')} ({formatINR(cart?.subtotalPaise)})
             </Button>
           </div>
         )}

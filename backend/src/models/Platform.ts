@@ -10,6 +10,9 @@ export interface ICoupon extends Document {
   discountValue: number; // bps if percentage (1000=10%), paise if flat
   maxDiscountPaise?: number;
   minOrderPaise: number;
+  targetChannel?: 'b2c' | 'b2b' | 'both';
+  targetPincodes?: string[];
+  targetCategoryId?: Types.ObjectId;
   validFrom: Date;
   validUntil: Date;
   usageLimit: number;
@@ -28,6 +31,9 @@ const couponSchema = new Schema<ICoupon>(
     discountValue: { type: Number, required: true, min: 1 },
     maxDiscountPaise: Number,
     minOrderPaise: { type: Number, default: 0 },
+    targetChannel: { type: String, enum: ['b2c', 'b2b', 'both'], default: 'b2c' },
+    targetPincodes: { type: [String], default: [] },
+    targetCategoryId: { type: Schema.Types.ObjectId, ref: 'Category' },
     validFrom: { type: Date, default: Date.now },
     validUntil: { type: Date, required: true },
     usageLimit: { type: Number, default: 1000 },
@@ -170,24 +176,38 @@ export const Notification = mongoose.model<INotification>('Notification', notifi
 export interface ISupportTicket extends Document {
   ticketNumber: string;
   userId: Types.ObjectId;
+  ticketType?: 'customer' | 'retailer' | 'wholesaler' | 'payment' | 'credit' | 'order' | 'refund';
+  priority?: 'low' | 'medium' | 'high' | 'urgent';
+  assignedTo?: Types.ObjectId;
   category: 'order' | 'payment' | 'credit' | 'lending' | 'seller' | 'other';
   subject: string;
   description: string;
   orderId?: Types.ObjectId;
   status: 'open' | 'in_progress' | 'resolved' | 'closed';
   resolutionNotes?: string;
+  internalNotes?: string;
+  attachments?: string[];
 }
 
 const supportTicketSchema = new Schema<ISupportTicket>(
   {
     ticketNumber: { type: String, required: true, unique: true },
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    ticketType: {
+      type: String,
+      enum: ['customer', 'retailer', 'wholesaler', 'payment', 'credit', 'order', 'refund'],
+      default: 'customer',
+    },
+    priority: { type: String, enum: ['low', 'medium', 'high', 'urgent'], default: 'medium' },
+    assignedTo: { type: Schema.Types.ObjectId, ref: 'User' },
     category: { type: String, enum: ['order', 'payment', 'credit', 'lending', 'seller', 'other'], default: 'other' },
     subject: { type: String, required: true },
     description: { type: String, required: true },
     orderId: { type: Schema.Types.ObjectId, ref: 'Order' },
     status: { type: String, enum: ['open', 'in_progress', 'resolved', 'closed'], default: 'open' },
     resolutionNotes: String,
+    internalNotes: String,
+    attachments: { type: [String], default: [] },
   },
   { timestamps: true }
 );
@@ -222,8 +242,21 @@ export const AuditLog = mongoose.model<IAuditLog>('AuditLog', auditLogSchema);
 export interface ICMSPage extends Document {
   slug: string;
   title: string;
+  titleI18n?: { en?: string; hi?: string };
   content: string;
+  contentI18n?: { en?: string; hi?: string };
   sectionType: 'legal' | 'info';
+  status?: 'draft' | 'published';
+  version?: number;
+  history?: {
+    version: number;
+    title: string;
+    titleHi?: string;
+    content: string;
+    contentHi?: string;
+    savedAt: Date;
+    savedBy?: Types.ObjectId;
+  }[];
   isPublished: boolean;
   updatedBy?: Types.ObjectId;
 }
@@ -232,8 +265,23 @@ const cmsPageSchema = new Schema<ICMSPage>(
   {
     slug: { type: String, required: true, unique: true, lowercase: true },
     title: { type: String, required: true },
+    titleI18n: { en: String, hi: String },
     content: { type: String, required: true },
+    contentI18n: { en: String, hi: String },
     sectionType: { type: String, enum: ['legal', 'info'], default: 'info' },
+    status: { type: String, enum: ['draft', 'published'], default: 'published' },
+    version: { type: Number, default: 1 },
+    history: [
+      {
+        version: Number,
+        title: String,
+        titleHi: String,
+        content: String,
+        contentHi: String,
+        savedAt: { type: Date, default: Date.now },
+        savedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      },
+    ],
     isPublished: { type: Boolean, default: true },
     updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },
@@ -244,7 +292,9 @@ export const CMSPage = mongoose.model<ICMSPage>('CMSPage', cmsPageSchema);
 
 export interface IFAQ extends Document {
   question: string;
+  questionI18n?: { en?: string; hi?: string };
   answer: string;
+  answerI18n?: { en?: string; hi?: string };
   category: string;
   displayOrder: number;
   isPublished: boolean;
@@ -253,7 +303,9 @@ export interface IFAQ extends Document {
 const faqSchema = new Schema<IFAQ>(
   {
     question: { type: String, required: true },
+    questionI18n: { en: String, hi: String },
     answer: { type: String, required: true },
+    answerI18n: { en: String, hi: String },
     category: { type: String, default: 'General' },
     displayOrder: { type: Number, default: 0 },
     isPublished: { type: Boolean, default: true },

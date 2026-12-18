@@ -1,0 +1,32 @@
+{
+  "title": "Delivery Partner Console",
+  "tabs": {
+    "overview": "Active Deliveries",
+    "history": "Completed Trips",
+    "earnings": "Earnings & Payouts",
+    "profile": "KYC & Vehicle Profile",
+    "notifications": "Notifications"
+  },
+  "kpis": {
+    "assigned": "Assigned Tasks",
+    "inTransit": "In Transit",
+    "completedToday": "Delivered Today",
+    "totalEarnings": "Total Payouts"
+  },
+  "actions": {
+    "toggleOnline": "Duty Availability",
+    "online": "Online • Accepting Orders",
+    "offline": "Offline",
+    "markPickedUp": "Mark Picked Up",
+    "markOutForDelivery": "Out for Delivery",
+    "markDelivered": "Confirm Delivered",
+    "openNavigation": "Navigate Address"
+  },
+  "labels": {
+    "pickupLocation": "Pickup Store / Warehouse",
+    "dropLocation": "Customer / Buyer Address",
+    "codCollect": "Cash to Collect",
+    "vehicleInfo": "Vehicle & License Details",
+    "servicePincodes": "Assigned Delivery Pincodes"
+  }
+}

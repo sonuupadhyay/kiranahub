@@ -436,6 +436,18 @@ router.get(
 );
 
 router.get(
+  '/reviews/featured',
+  asyncHandler(async (_req, res) => {
+    const reviews = await Review.find({ comment: { $exists: true, $ne: '' } })
+      .populate('authorId', 'fullName')
+      .sort({ rating: -1, createdAt: -1 })
+      .limit(6)
+      .lean();
+    return ok(res, reviews);
+  })
+);
+
+router.get(
   '/cms/:slug',
   asyncHandler(async (req, res) => {
     const page = await CMSPage.findOne({ slug: String(req.params.slug).toLowerCase(), isPublished: true });

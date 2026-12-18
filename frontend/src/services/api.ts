@@ -14,10 +14,11 @@ export const api = axios.create({
 });
 
 api.interceptors.request.use((config) => {
-  const token = useAppStore.getState().accessToken;
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+  const state = useAppStore.getState();
+  if (state.accessToken) {
+    config.headers.Authorization = `Bearer ${state.accessToken}`;
   }
+  config.headers['Accept-Language'] = state.language === 'hi' ? 'hi' : 'en';
   return config;
 });
 
@@ -69,4 +70,13 @@ api.interceptors.response.use(
 export function getApiError(err: unknown, fallback = 'Something went wrong'): string {
   const e = err as { response?: { data?: { message?: string } }; message?: string };
   return e?.response?.data?.message || e?.message || fallback;
+}
+
+export async function syncLanguagePreference(language: 'en' | 'hi'): Promise<void> {
+  if (!useAppStore.getState().accessToken) return;
+  try {
+    await api.patch('/users/language', { language });
+  } catch {
+    // Non-blocking account sync
+  }
 }

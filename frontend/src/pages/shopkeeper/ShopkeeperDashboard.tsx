@@ -20,8 +20,10 @@ import { Badge, Button, Card, StatCard, StatusPill } from '../../components/ui/P
 import { ImageUploadInput } from '../../components/ui/ImageUploadInput';
 import { formatDateIST, formatINR, toPaiseInput } from '../../utils/format';
 import { RoleAnalyticsPanel } from '../../components/RoleAnalyticsPanel';
+import { useLanguage } from '../../hooks/useLanguage';
 
 export function ShopkeeperDashboard() {
+  const { t, isHindi } = useLanguage();
   const qc = useQueryClient();
   const [activeTab, setActiveTab] = useState('overview');
   const [msg, setMsg] = useState('');
@@ -91,13 +93,13 @@ export function ShopkeeperDashboard() {
   });
 
   const tabs: NavTab[] = [
-    { id: 'overview', label: 'Dashboard & Reports', icon: <Home className="w-4 h-4" /> },
-    { id: 'pos', label: 'POS Billing', icon: <Receipt className="w-4 h-4" /> },
-    { id: 'khata', label: 'Digital Khata & Credit', icon: <BookOpenCheck className="w-4 h-4" /> },
-    { id: 'orders', label: 'B2C Orders', icon: <Package className="w-4 h-4" />, badge: orders.filter((o: { status: string }) => o.status === 'pending').length },
-    { id: 'products', label: 'Products & Pricing', icon: <Tag className="w-4 h-4" /> },
-    { id: 'inventory', label: 'Inventory & Batches', icon: <Boxes className="w-4 h-4" />, badge: alerts?.lowStock?.length },
-    { id: 'settings', label: 'Shop Settings', icon: <Settings className="w-4 h-4" /> },
+    { id: 'overview', label: t('shopkeeper:tabs.overview'), icon: <Home className="w-4 h-4" /> },
+    { id: 'pos', label: t('shopkeeper:tabs.pos'), icon: <Receipt className="w-4 h-4" /> },
+    { id: 'khata', label: t('shopkeeper:tabs.khata'), icon: <BookOpenCheck className="w-4 h-4" /> },
+    { id: 'orders', label: t('shopkeeper:tabs.orders'), icon: <Package className="w-4 h-4" />, badge: orders.filter((o: { status: string }) => o.status === 'pending').length },
+    { id: 'products', label: t('shopkeeper:tabs.products'), icon: <Tag className="w-4 h-4" /> },
+    { id: 'inventory', label: t('shopkeeper:tabs.inventory'), icon: <Boxes className="w-4 h-4" />, badge: alerts?.lowStock?.length },
+    { id: 'settings', label: t('shopkeeper:tabs.profile'), icon: <Settings className="w-4 h-4" /> },
   ];
 
   const filteredPosProducts = products.filter(
@@ -146,9 +148,9 @@ export function ShopkeeperDashboard() {
 
   return (
     <DashboardShell
-      title={shop?.name || 'Retail Shopkeeper'}
-      subtitle={`Pincodes: ${shop?.serviceablePincodes?.join(', ') || '462001'}`}
-      roleBadge="RETAIL SHOPKEEPER"
+      title={shop?.name || t('shopkeeper:title')}
+      subtitle={`${isHindi ? 'पिनकोड:' : 'Pincodes:'} ${shop?.serviceablePincodes?.join(', ') || '462001'}`}
+      roleBadge={t('common:roles.retail_shopkeeper').toUpperCase()}
       tabs={tabs}
       activeTab={activeTab}
       onTabChange={setActiveTab}
@@ -158,19 +160,19 @@ export function ShopkeeperDashboard() {
       {activeTab === 'overview' && (
         <div className="space-y-5">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <StatCard label="Online Sales" value={formatINR(reports?.onlineSalesPaise)} subtext={`${reports?.onlineOrdersCount || 0} orders`} icon={<Package className="w-5 h-5" />} />
-            <StatCard label="POS Counter Sales" value={formatINR(reports?.posSalesPaise)} subtext={`${reports?.posBillsCount || 0} bills`} tone="blue" icon={<Receipt className="w-5 h-5" />} />
-            <StatCard label="Khata Outstanding" value={formatINR(reports?.khataOutstandingPaise)} subtext={`${reports?.creditCustomersCount || 0} credit buyers`} tone="amber" icon={<BookOpenCheck className="w-5 h-5" />} />
-            <StatCard label="Low Stock Alerts" value={alerts?.lowStock?.length || 0} tone="slate" icon={<AlertTriangle className="w-5 h-5" />} />
+            <StatCard label={t('shopkeeper:kpis.todaySales')} value={formatINR(reports?.onlineSalesPaise)} subtext={`${reports?.onlineOrdersCount || 0} ${isHindi ? 'ऑर्डर' : 'orders'}`} icon={<Package className="w-5 h-5" />} />
+            <StatCard label={t('shopkeeper:kpis.posBills')} value={formatINR(reports?.posSalesPaise)} subtext={`${reports?.posBillsCount || 0} ${isHindi ? 'बिल' : 'bills'}`} tone="blue" icon={<Receipt className="w-5 h-5" />} />
+            <StatCard label={t('shopkeeper:kpis.khataReceivable')} value={formatINR(reports?.khataOutstandingPaise)} subtext={`${reports?.creditCustomersCount || 0} ${isHindi ? 'क्रेडिट ग्राहक' : 'credit buyers'}`} tone="amber" icon={<BookOpenCheck className="w-5 h-5" />} />
+            <StatCard label={t('shopkeeper:kpis.lowStockItems')} value={alerts?.lowStock?.length || 0} tone="slate" icon={<AlertTriangle className="w-5 h-5" />} />
           </div>
           <Card className="p-5">
             <h2 className="text-base font-extrabold text-slate-900 mb-3 flex items-center gap-2">
-              <BarChart3 className="w-4 h-4 text-blue-600" /> Quick Actions
+              <BarChart3 className="w-4 h-4 text-blue-600" /> {isHindi ? 'त्वरित कार्य' : 'Quick Actions'}
             </h2>
             <div className="flex flex-wrap gap-3">
-              <Button onClick={() => setActiveTab('pos')}>Open POS Counter</Button>
-              <Button variant="outline" onClick={() => setActiveTab('khata')}>Manage Digital Khata</Button>
-              <Button variant="secondary" onClick={() => setActiveTab('orders')}>Process Online Orders</Button>
+              <Button onClick={() => setActiveTab('pos')}>{t('shopkeeper:tabs.pos')}</Button>
+              <Button variant="outline" onClick={() => setActiveTab('khata')}>{t('shopkeeper:tabs.khata')}</Button>
+              <Button variant="secondary" onClick={() => setActiveTab('orders')}>{t('shopkeeper:tabs.orders')}</Button>
             </div>
           </Card>
           <RoleAnalyticsPanel role="shopkeeper" />
@@ -181,11 +183,11 @@ export function ShopkeeperDashboard() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <Card className="lg:col-span-7 p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="font-extrabold text-base">POS Product & Barcode Scanner</h2>
-              <Badge tone="green">LIVE SERVER SYNC</Badge>
+              <h2 className="font-extrabold text-base">{t('shopkeeper:pos.title')}</h2>
+              <Badge tone="green">{isHindi ? 'लाइव सर्वर सिंक' : 'LIVE SERVER SYNC'}</Badge>
             </div>
             <input
-              placeholder="Scan barcode or search product name / SKU..."
+              placeholder={t('shopkeeper:pos.scanOrSearch')}
               value={posSearch}
               onChange={(e) => setPosSearch(e.target.value)}
               className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm"
@@ -199,7 +201,7 @@ export function ShopkeeperDashboard() {
                   className="text-left p-3 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/40"
                 >
                   <div className="text-xs font-bold text-slate-900 line-clamp-2">{p.name}</div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">{p.packSize} • Stock: {p.inventory?.availableStock ?? 0}</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">{p.packSize} • {isHindi ? 'स्टॉक:' : 'Stock:'} {p.inventory?.availableStock ?? 0}</div>
                   <div className="text-sm font-black text-blue-700 mt-1">{formatINR(p.sellingPricePaise)}</div>
                 </button>
               ))}
@@ -207,7 +209,7 @@ export function ShopkeeperDashboard() {
           </Card>
 
           <Card className="lg:col-span-5 p-4 space-y-3">
-            <h3 className="font-extrabold text-base">Current POS Bill</h3>
+            <h3 className="font-extrabold text-base">{isHindi ? 'वर्तमान POS बिल' : 'Current POS Bill'}</h3>
             <div className="space-y-2 max-h-48 overflow-y-auto">
               {posCart.map((item) => (
                 <div key={item.productId} className="flex items-center justify-between text-xs bg-surface p-2 rounded-lg">
@@ -217,7 +219,7 @@ export function ShopkeeperDashboard() {
               ))}
             </div>
             <input
-              placeholder="Customer Mobile (Required for Khata)"
+              placeholder={t('shopkeeper:pos.customerMobile')}
               maxLength={10}
               value={posCustomerMobile}
               onChange={(e) => setPosCustomerMobile(e.target.value.replace(/\D/g, ''))}
@@ -229,21 +231,21 @@ export function ShopkeeperDashboard() {
                 onChange={(e) => setPosPaymentMode(e.target.value as typeof posPaymentMode)}
                 className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold bg-white"
               >
-                <option value="cash">Cash</option>
-                <option value="upi">UPI</option>
-                <option value="online">Online Card</option>
-                <option value="shopkeeper_credit">Shopkeeper Khata Credit</option>
+                <option value="cash">{t('common:paymentModes.cash')}</option>
+                <option value="upi">{t('common:paymentModes.upi')}</option>
+                <option value="online">{t('common:paymentModes.card')}</option>
+                <option value="shopkeeper_credit">{t('common:paymentModes.shopkeeper_credit')}</option>
               </select>
               <input
                 type="number"
-                placeholder="Discount (₹)"
+                placeholder={isHindi ? 'छूट (₹)' : 'Discount (₹)'}
                 value={posDiscountRupees}
                 onChange={(e) => setPosDiscountRupees(e.target.value)}
                 className="px-3 py-2 border border-slate-200 rounded-xl text-xs"
               />
             </div>
             <div className="flex justify-between font-black text-base pt-2 border-t">
-              <span>Bill Total</span>
+              <span>{t('shopkeeper:pos.billTotal')}</span>
               <span>
                 {formatINR(
                   Math.max(
@@ -255,7 +257,7 @@ export function ShopkeeperDashboard() {
             </div>
             <div className="flex gap-2">
               <Button className="flex-1" onClick={submitPosBill} disabled={posCart.length === 0}>
-                Generate & Sync Bill
+                {t('shopkeeper:pos.generateBill')}
               </Button>
               <Button variant="outline" onClick={() => window.print()}>
                 <Printer className="w-4 h-4" />
@@ -263,11 +265,11 @@ export function ShopkeeperDashboard() {
             </div>
             {lastBill && (
               <div className="p-2.5 rounded-xl bg-blue-50 text-xs font-bold text-blue-800">
-                Synced Bill #{lastBill.billNumber} • {formatINR(lastBill.totalPaise)} ({lastBill.syncStatus})
+                #{lastBill.billNumber} • {formatINR(lastBill.totalPaise)} ({lastBill.syncStatus})
               </div>
             )}
             <div className="pt-2 border-t">
-              <p className="text-[11px] font-bold text-slate-400 uppercase mb-1">Recent POS Bills</p>
+              <p className="text-[11px] font-bold text-slate-400 uppercase mb-1">{t('shopkeeper:pos.recentBills')}</p>
               {posBills.slice(0, 4).map((b: { _id: string; billNumber: string; totalPaise: number; paymentMode: string }) => (
                 <div key={b._id} className="flex justify-between text-xs py-1">
                   <span>{b.billNumber} ({b.paymentMode})</span>
@@ -283,7 +285,7 @@ export function ShopkeeperDashboard() {
         <div className="space-y-5">
           <Card className="p-5">
             <h2 className="text-base font-extrabold text-slate-900 mb-3 flex items-center gap-2">
-              <Users className="w-4 h-4 text-blue-600" /> Approve Customer Digital Khata Limit
+              <Users className="w-4 h-4 text-blue-600" /> {t('shopkeeper:khata.title')}
             </h2>
             <form
               onSubmit={async (e) => {
@@ -305,7 +307,7 @@ export function ShopkeeperDashboard() {
               <input
                 required
                 maxLength={10}
-                placeholder="Customer Mobile (e.g. 9826000001)"
+                placeholder={isHindi ? 'ग्राहक मोबाइल (जैसे 9826000001)' : 'Customer Mobile (e.g. 9826000001)'}
                 value={khataForm.customerMobile}
                 onChange={(e) => setKhataForm({ ...khataForm, customerMobile: e.target.value })}
                 className="px-3 py-2 border rounded-xl text-sm"
@@ -313,7 +315,7 @@ export function ShopkeeperDashboard() {
               <input
                 required
                 type="number"
-                placeholder="Limit (₹)"
+                placeholder={isHindi ? 'सीमा (₹)' : 'Limit (₹)'}
                 value={khataForm.creditLimitRupees}
                 onChange={(e) => setKhataForm({ ...khataForm, creditLimitRupees: e.target.value })}
                 className="px-3 py-2 border rounded-xl text-sm"
@@ -323,11 +325,11 @@ export function ShopkeeperDashboard() {
                 onChange={(e) => setKhataForm({ ...khataForm, durationDays: e.target.value })}
                 className="px-3 py-2 border rounded-xl text-sm bg-white"
               >
-                <option value="7">7 Days</option>
-                <option value="15">15 Days</option>
-                <option value="30">30 Days</option>
+                <option value="7">{isHindi ? '7 दिन' : '7 Days'}</option>
+                <option value="15">{isHindi ? '15 दिन' : '15 Days'}</option>
+                <option value="30">{isHindi ? '30 दिन' : '30 Days'}</option>
               </select>
-              <Button type="submit">Approve Credit</Button>
+              <Button type="submit">{t('shopkeeper:khata.approveCredit')}</Button>
             </form>
           </Card>
 
@@ -337,19 +339,19 @@ export function ShopkeeperDashboard() {
                 <div className="flex justify-between items-start">
                   <div>
                     <h4 className="font-extrabold text-slate-900">{a.customerId?.fullName}</h4>
-                    <p className="text-xs text-slate-500">+91 {a.customerId?.mobile} • {a.durationDays} days</p>
+                    <p className="text-xs text-slate-500">+91 {a.customerId?.mobile} • {a.durationDays} {isHindi ? 'दिन' : 'days'}</p>
                   </div>
                   <StatusPill status={a.status} />
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-xs bg-surface p-2.5 rounded-xl">
-                  <div>Limit: <strong>{formatINR(a.creditLimitPaise)}</strong></div>
-                  <div>Due: <strong className="text-rose-600">{formatINR(a.outstandingPaise)}</strong></div>
-                  <div>Left: <strong className="text-blue-700">{formatINR(a.creditLimitPaise - a.outstandingPaise)}</strong></div>
+                  <div>{t('shopkeeper:khata.limit')}: <strong>{formatINR(a.creditLimitPaise)}</strong></div>
+                  <div>{t('shopkeeper:khata.outstanding')}: <strong className="text-rose-600">{formatINR(a.outstandingPaise)}</strong></div>
+                  <div>{t('shopkeeper:khata.available')}: <strong className="text-blue-700">{formatINR(a.creditLimitPaise - a.outstandingPaise)}</strong></div>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <input
                     type="number"
-                    placeholder="₹ Amount"
+                    placeholder={isHindi ? '₹ राशि' : '₹ Amount'}
                     value={khataAmountRupees}
                     onChange={(e) => setKhataAmountRupees(e.target.value)}
                     className="w-28 px-2.5 py-1.5 border rounded-lg text-xs"
@@ -363,7 +365,7 @@ export function ShopkeeperDashboard() {
                       } catch (err) { setMsg(getApiError(err)); }
                     }}
                   >
-                    + Credit Sale
+                    + {t('shopkeeper:khata.creditSale')}
                   </Button>
                   <Button
                     size="sm"
@@ -375,9 +377,9 @@ export function ShopkeeperDashboard() {
                       } catch (err) { setMsg(getApiError(err)); }
                     }}
                   >
-                    Record Repay
+                    {t('shopkeeper:khata.repayment')}
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setSelectedKhataId(a._id)}>Ledger</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setSelectedKhataId(a._id)}>{t('shopkeeper:khata.ledger')}</Button>
                   <Button
                     size="sm"
                     variant="ghost"
@@ -386,10 +388,10 @@ export function ShopkeeperDashboard() {
                       await qc.invalidateQueries({ queryKey: ['shopkeeper-khata'] });
                     }}
                   >
-                    {a.status === 'active' ? 'Block' : 'Unblock'}
+                    {a.status === 'active' ? t('shopkeeper:khata.block') : t('shopkeeper:khata.unblock')}
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={async () => { await api.post(`/shopkeeper/khata/accounts/${a._id}/remind`); setMsg('Payment reminder sent!'); }}>
-                    Remind
+                  <Button size="sm" variant="ghost" onClick={async () => { await api.post(`/shopkeeper/khata/accounts/${a._id}/remind`); setMsg(isHindi ? 'भुगतान रिमाइंडर भेजा गया!' : 'Payment reminder sent!'); }}>
+                    {t('shopkeeper:khata.remind')}
                   </Button>
                 </div>
               </Card>
@@ -398,7 +400,7 @@ export function ShopkeeperDashboard() {
 
           {selectedLedger && (
             <Card className="p-5 space-y-2">
-              <h3 className="font-extrabold text-sm">Ledger Statement — {selectedLedger.account?.customerId?.fullName}</h3>
+              <h3 className="font-extrabold text-sm">{t('shopkeeper:khata.ledger')} — {selectedLedger.account?.customerId?.fullName}</h3>
               {selectedLedger.entries.map((e: { _id: string; transactionRef: string; type: string; amountPaise: number; balanceAfterPaise: number; notes?: string; createdAt: string }) => (
                 <div key={e._id} className="flex items-center justify-between text-xs py-2 border-b">
                   <div>
@@ -406,7 +408,7 @@ export function ShopkeeperDashboard() {
                     <div className="text-slate-400">{formatDateIST(e.createdAt)}</div>
                   </div>
                   <div className="flex items-center gap-3">
-                    <span className="font-bold">{formatINR(e.amountPaise)} → Bal {formatINR(e.balanceAfterPaise)}</span>
+                    <span className="font-bold">{formatINR(e.amountPaise)} → {isHindi ? 'शेष' : 'Bal'} {formatINR(e.balanceAfterPaise)}</span>
                     {e.type !== 'reversal' && (
                       <Button
                         size="sm"
@@ -419,7 +421,7 @@ export function ShopkeeperDashboard() {
                           } catch (err) { setMsg(getApiError(err)); }
                         }}
                       >
-                        Reverse
+                        {isHindi ? 'वापस करें' : 'Reverse'}
                       </Button>
                     )}
                   </div>
@@ -432,7 +434,7 @@ export function ShopkeeperDashboard() {
 
       {activeTab === 'orders' && (
         <div className="space-y-3">
-          <h2 className="text-lg font-extrabold text-slate-900">Incoming B2C Orders</h2>
+          <h2 className="text-lg font-extrabold text-slate-900">{t('shopkeeper:tabs.orders')}</h2>
           {orders.map((o: { _id: string; orderNumber: string; totalPaise: number; status: string; paymentMode: string; buyerId?: { fullName: string; mobile: string } }) => (
             <Card key={o._id} className="p-4 flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -443,15 +445,15 @@ export function ShopkeeperDashboard() {
                 <StatusPill status={o.status} />
                 {o.status === 'pending' && (
                   <>
-                    <Button size="sm" onClick={async () => { await api.patch(`/shopkeeper/orders/${o._id}/status`, { status: 'accepted' }); qc.invalidateQueries({ queryKey: ['shopkeeper-orders'] }); }}>Accept</Button>
-                    <Button size="sm" variant="danger" onClick={async () => { await api.patch(`/shopkeeper/orders/${o._id}/status`, { status: 'rejected' }); qc.invalidateQueries({ queryKey: ['shopkeeper-orders'] }); }}>Reject</Button>
+                    <Button size="sm" onClick={async () => { await api.patch(`/shopkeeper/orders/${o._id}/status`, { status: 'accepted' }); qc.invalidateQueries({ queryKey: ['shopkeeper-orders'] }); }}>{t('common:actions.approve')}</Button>
+                    <Button size="sm" variant="danger" onClick={async () => { await api.patch(`/shopkeeper/orders/${o._id}/status`, { status: 'rejected' }); qc.invalidateQueries({ queryKey: ['shopkeeper-orders'] }); }}>{t('common:actions.reject')}</Button>
                   </>
                 )}
                 {['accepted', 'confirmed', 'processing'].includes(o.status) && (
-                  <Button size="sm" variant="outline" onClick={async () => { await api.patch(`/shopkeeper/orders/${o._id}/status`, { status: 'packed' }); qc.invalidateQueries({ queryKey: ['shopkeeper-orders'] }); }}>Mark Packed</Button>
+                  <Button size="sm" variant="outline" onClick={async () => { await api.patch(`/shopkeeper/orders/${o._id}/status`, { status: 'packed' }); qc.invalidateQueries({ queryKey: ['shopkeeper-orders'] }); }}>{t('common:status.packed')}</Button>
                 )}
                 {o.status === 'packed' && (
-                  <Button size="sm" onClick={async () => { await api.patch(`/shopkeeper/orders/${o._id}/status`, { status: 'delivered' }); qc.invalidateQueries({ queryKey: ['shopkeeper-orders'] }); }}>Mark Delivered</Button>
+                  <Button size="sm" onClick={async () => { await api.patch(`/shopkeeper/orders/${o._id}/status`, { status: 'delivered' }); qc.invalidateQueries({ queryKey: ['shopkeeper-orders'] }); }}>{t('common:status.delivered')}</Button>
                 )}
               </div>
             </Card>
@@ -462,7 +464,7 @@ export function ShopkeeperDashboard() {
       {activeTab === 'products' && (
         <div className="space-y-5">
           <Card className="p-5">
-            <h3 className="font-extrabold text-base mb-3 flex items-center gap-2"><Plus className="w-4 h-4" /> Add Retail Product</h3>
+            <h3 className="font-extrabold text-base mb-3 flex items-center gap-2"><Plus className="w-4 h-4" /> {isHindi ? 'खुदरा उत्पाद जोड़ें' : 'Add Retail Product'}</h3>
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -475,29 +477,29 @@ export function ShopkeeperDashboard() {
                     sellingPricePaise: toPaiseInput(Number(prodForm.sellingRupees)),
                     initialStock: Number(prodForm.initialStock),
                   });
-                  setMsg('Retail product added!');
+                  setMsg(isHindi ? 'खुदरा उत्पाद जोड़ा गया!' : 'Retail product added!');
                   await qc.invalidateQueries({ queryKey: ['shopkeeper-products'] });
                 } catch (err) { setMsg(getApiError(err)); }
               }}
               className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm"
             >
-              <input required placeholder="Product Name" value={prodForm.name} onChange={(e) => setProdForm({ ...prodForm, name: e.target.value })} className="px-3 py-2 border rounded-xl" />
-              <input required placeholder="Brand" value={prodForm.brand} onChange={(e) => setProdForm({ ...prodForm, brand: e.target.value })} className="px-3 py-2 border rounded-xl" />
-              <input required placeholder="SKU (unique)" value={prodForm.sku} onChange={(e) => setProdForm({ ...prodForm, sku: e.target.value })} className="px-3 py-2 border rounded-xl" />
+              <input required placeholder={isHindi ? 'उत्पाद का नाम' : 'Product Name'} value={prodForm.name} onChange={(e) => setProdForm({ ...prodForm, name: e.target.value })} className="px-3 py-2 border rounded-xl" />
+              <input required placeholder={isHindi ? 'ब्रांड' : 'Brand'} value={prodForm.brand} onChange={(e) => setProdForm({ ...prodForm, brand: e.target.value })} className="px-3 py-2 border rounded-xl" />
+              <input required placeholder={isHindi ? 'SKU (अद्वितीय)' : 'SKU (unique)'} value={prodForm.sku} onChange={(e) => setProdForm({ ...prodForm, sku: e.target.value })} className="px-3 py-2 border rounded-xl" />
               <select value={prodForm.categoryId} onChange={(e) => setProdForm({ ...prodForm, categoryId: e.target.value })} className="px-3 py-2 border rounded-xl bg-white">
                 {categories.map((c: { _id: string; name: string }) => <option key={c._id} value={c._id}>{c.name}</option>)}
               </select>
               <input required type="number" placeholder="MRP (₹)" value={prodForm.mrpRupees} onChange={(e) => setProdForm({ ...prodForm, mrpRupees: e.target.value })} className="px-3 py-2 border rounded-xl" />
-              <input required type="number" placeholder="Selling Price (₹)" value={prodForm.sellingRupees} onChange={(e) => setProdForm({ ...prodForm, sellingRupees: e.target.value })} className="px-3 py-2 border rounded-xl" />
+              <input required type="number" placeholder={isHindi ? 'बिक्री मूल्य (₹)' : 'Selling Price (₹)'} value={prodForm.sellingRupees} onChange={(e) => setProdForm({ ...prodForm, sellingRupees: e.target.value })} className="px-3 py-2 border rounded-xl" />
               <div className="sm:col-span-3">
                 <ImageUploadInput
                   folder="kiranasetu/products"
                   value={prodForm.imageUrl}
                   onUploaded={(url) => setProdForm({ ...prodForm, imageUrl: url })}
-                  label="Upload Product Image (Cloudinary)"
+                  label={isHindi ? 'उत्पाद चित्र अपलोड करें (Cloudinary)' : 'Upload Product Image (Cloudinary)'}
                 />
               </div>
-              <Button type="submit" className="sm:col-span-3">Add Product & Stock</Button>
+              <Button type="submit" className="sm:col-span-3">{isHindi ? 'उत्पाद व स्टॉक जोड़ें' : 'Add Product & Stock'}</Button>
             </form>
           </Card>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -505,7 +507,7 @@ export function ShopkeeperDashboard() {
               <Card key={p._id} className="p-4 flex justify-between items-center text-sm">
                 <div>
                   <div className="font-bold">{p.name}</div>
-                  <div className="text-xs text-slate-500">{p.sku} • Avail: {p.inventory?.availableStock ?? 0}</div>
+                  <div className="text-xs text-slate-500">{p.sku} • {isHindi ? 'उपलब्ध' : 'Avail'}: {p.inventory?.availableStock ?? 0}</div>
                 </div>
                 <strong className="text-blue-700">{formatINR(p.sellingPricePaise)}</strong>
               </Card>
@@ -516,21 +518,21 @@ export function ShopkeeperDashboard() {
 
       {activeTab === 'inventory' && (
         <div className="space-y-4">
-          <h2 className="text-lg font-extrabold">Inventory, Batches & Low-Stock Alerts</h2>
+          <h2 className="text-lg font-extrabold">{isHindi ? 'इन्वेंट्री, बैच व कम-स्टॉक अलर्ट' : 'Inventory, Batches & Low-Stock Alerts'}</h2>
           {products.map((p: { _id: string; name: string; inventory?: { availableStock: number; reservedStock: number; totalStock: number; lowStockThreshold: number } }) => (
             <Card key={p._id} className="p-4 flex flex-wrap items-center justify-between gap-3 text-sm">
               <div>
                 <div className="font-bold">{p.name}</div>
                 <div className="text-xs text-slate-500">
-                  Total: {p.inventory?.totalStock ?? 0} | Reserved: {p.inventory?.reservedStock ?? 0} | Available: <strong>{p.inventory?.availableStock ?? 0}</strong>
+                  {isHindi ? 'कुल' : 'Total'}: {p.inventory?.totalStock ?? 0} | {isHindi ? 'आरक्षित' : 'Reserved'}: {p.inventory?.reservedStock ?? 0} | {isHindi ? 'उपलब्ध' : 'Available'}: <strong>{p.inventory?.availableStock ?? 0}</strong>
                 </div>
               </div>
               <div className="flex gap-2">
                 <Button size="sm" onClick={async () => { await api.post('/shopkeeper/inventory/adjust', { productId: p._id, type: 'stock_in', qty: 10 }); qc.invalidateQueries({ queryKey: ['shopkeeper-products'] }); }}>
-                  +10 Stock In
+                  {isHindi ? '+10 स्टॉक जोड़ें' : '+10 Stock In'}
                 </Button>
                 <Button size="sm" variant="outline" onClick={async () => { await api.post('/shopkeeper/inventory/adjust', { productId: p._id, type: 'damaged', qty: 1 }); qc.invalidateQueries({ queryKey: ['shopkeeper-products'] }); }}>
-                  -1 Damaged
+                  {isHindi ? '-1 क्षतिग्रस्त' : '-1 Damaged'}
                 </Button>
               </div>
             </Card>
@@ -540,8 +542,8 @@ export function ShopkeeperDashboard() {
 
       {activeTab === 'settings' && shop && (
         <Card className="p-6 space-y-4">
-          <h2 className="text-lg font-extrabold">Store Settings — {shop.name}</h2>
-          <p className="text-xs text-slate-600">Serviceable Pincodes: {shop.serviceablePincodes?.join(', ')}</p>
+          <h2 className="text-lg font-extrabold">{t('shopkeeper:tabs.profile')} — {shop.name}</h2>
+          <p className="text-xs text-slate-600">{t('common:pincode.serviceableTitle')}: {shop.serviceablePincodes?.join(', ')}</p>
           <div className="flex gap-3">
             <Button
               onClick={async () => {
@@ -549,7 +551,9 @@ export function ShopkeeperDashboard() {
                 qc.invalidateQueries({ queryKey: ['shopkeeper-shop'] });
               }}
             >
-              Toggle Store Status (Currently {shop.isOpen ? 'OPEN' : 'CLOSED'})
+              {isHindi
+                ? `स्टोर स्थिति बदलें (वर्तमान: ${shop.isOpen ? 'खुला' : 'बंद'})`
+                : `Toggle Store Status (Currently ${shop.isOpen ? 'OPEN' : 'CLOSED'})`}
             </Button>
           </div>
         </Card>

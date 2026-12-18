@@ -1,5 +1,7 @@
 import React from 'react';
 import { Loader2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { translateStatus } from '../../i18n/helpers';
 
 export function Button({
   children,
@@ -142,6 +144,7 @@ export function EmptyState({
 }
 
 export function StatusPill({ status }: { status: string }) {
+  const { t } = useTranslation();
   const s = (status || '').toLowerCase();
   const tone =
     ['approved', 'active', 'delivered', 'paid', 'verified', 'disbursed', 'settled', 'accepted', 'closed'].includes(s)
@@ -151,5 +154,5 @@ export function StatusPill({ status }: { status: string }) {
       : ['rejected', 'cancelled', 'failed', 'suspended', 'blocked'].includes(s)
       ? 'red'
       : 'blue';
-  return <Badge tone={tone}>{status.replace(/_/g, ' ').toUpperCase()}</Badge>;
+  return <Badge tone={tone}>{translateStatus(status, t)}</Badge>;
 }

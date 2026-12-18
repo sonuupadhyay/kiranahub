@@ -47,11 +47,15 @@
     scroll-behavior: smooth;
   }
   body {
-    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+    font-family: 'Plus Jakarta Sans', 'Inter', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
     background-color: var(--rh-bg-page);
     color: #0f172a;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+  html[lang='hi'] body {
+    line-height: 1.58;
+    word-break: break-word;
   }
   input,
   select,
@@ -227,7 +231,6 @@
 }
 
 .rh-sidebar-blue-fade {
-  position: relative;
   background:
     radial-gradient(
       380px circle at var(--mouse-x, 45%) var(--mouse-y, 28%),

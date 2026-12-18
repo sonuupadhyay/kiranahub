@@ -21,6 +21,7 @@ export interface AuthUser {
   roleApprovals?: { role: RoleName; approvalStatus: string }[];
   adminStaffRole?: string | null;
   adminPermissions?: string[];
+  preferredLanguage?: 'en' | 'hi';
 }
 
 interface AppState {
@@ -32,6 +33,7 @@ interface AppState {
   areaName: string;
   recentSearches: string[];
   isCartDrawerOpen: boolean;
+  language: 'en' | 'hi';
   setAuth: (payload: { accessToken: string; refreshToken?: string; user: AuthUser }) => void;
   setActiveRole: (role: RoleName, accessToken?: string) => void;
   logout: () => void;
@@ -39,6 +41,7 @@ interface AppState {
   setLocation: (pincode: string, areaName: string) => void;
   addRecentSearch: (q: string) => void;
   setCartDrawerOpen: (open: boolean) => void;
+  setLanguage: (lang: 'en' | 'hi') => void;
 }
 
 export const useAppStore = create<AppState>()(
@@ -50,13 +53,24 @@ export const useAppStore = create<AppState>()(
       shoppingMode: 'b2c',
       pincode: '462001',
       areaName: 'MP Nagar & New Market, Bhopal',
-      recentSearches: ['Atta', 'Basmati Rice', 'Amul Milk', 'Toor Dal'],
+      recentSearches: [],
       isCartDrawerOpen: false,
+      language: (() => {
+        if (typeof window !== 'undefined') {
+          const saved = window.localStorage.getItem('rashanhub_lang');
+          if (saved === 'en' || saved === 'hi') return saved;
+        }
+        return 'en' as const;
+      })(),
       setAuth: ({ accessToken, refreshToken, user }) =>
         set((s) => ({
           accessToken,
           refreshToken: refreshToken ?? s.refreshToken,
           user,
+          language:
+            user.preferredLanguage === 'hi' || user.preferredLanguage === 'en'
+              ? user.preferredLanguage
+              : s.language,
         })),
       setActiveRole: (role, accessToken) =>
         set((s) => ({
@@ -74,6 +88,16 @@ export const useAppStore = create<AppState>()(
           return { recentSearches: next };
         }),
       setCartDrawerOpen: (isCartDrawerOpen) => set({ isCartDrawerOpen }),
+      setLanguage: (language) =>
+        set((s) => {
+          if (typeof window !== 'undefined') {
+            window.localStorage.setItem('rashanhub_lang', language);
+          }
+          return {
+            language,
+            user: s.user ? { ...s.user, preferredLanguage: language } : null,
+          };
+        }),
     }),
     {
       name: 'rashanhub-store',
@@ -85,6 +109,7 @@ export const useAppStore = create<AppState>()(
         pincode: s.pincode,
         areaName: s.areaName,
         recentSearches: s.recentSearches,
+        language: s.language,
       }),
     }
   )

@@ -2,10 +2,13 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, Clock, Heart, Minus, Plus } from 'lucide-react';
 import { formatINR, getProductArt, getProductFallbackSvg } from '../utils/format';
+import { useLanguage } from '../hooks/useLanguage';
+import { localizeField } from '../i18n/helpers';
 
 export interface ProductItem {
   _id: string;
   name: string;
+  nameI18n?: { en?: string; hi?: string };
   brand: string;
   packSize: string;
   unit: string;
@@ -16,6 +19,8 @@ export interface ProductItem {
   discountPct?: number;
   availableStock?: number;
   moq?: number;
+  ratingAvg?: number;
+  ratingCount?: number;
   images?: string[];
   categoryId?: { _id?: string; name?: string; slug?: string } | string;
   sellerId: string;
@@ -40,6 +45,7 @@ export function ProductCard({
   onToggleWishlist?: (productId: string) => void;
   mode?: 'b2c' | 'b2b';
 }) {
+  const { t, language, isHindi } = useLanguage();
   const [busy, setBusy] = useState(false);
   const [justAdded, setJustAdded] = useState(false);
 
@@ -82,7 +88,7 @@ export function ProductCard({
     >
       {discount > 0 && (
         <span className="absolute top-2.5 left-2.5 z-10 bg-gradient-to-r from-[#F8CB46] via-yellow-300 to-[#F8CB46] text-slate-950 text-[10px] font-black px-2 py-0.5 rounded-md shadow-sm border border-yellow-500/35">
-          {discount}% OFF
+          {t('customer:marketplace.off', { pct: discount })}
         </span>
       )}
       {onToggleWishlist && (
@@ -113,15 +119,17 @@ export function ProductCard({
           <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-800 bg-yellow-50 border border-yellow-300/80 px-1.5 py-0.5 rounded-md">
             <Clock className="w-2.5 h-2.5 text-blue-600" />
             {mode === 'b2b'
-              ? `${product.sellerInfo?.dispatchTimeHours ?? 24}h dispatch`
-              : `${product.sellerInfo?.estimatedDeliveryMins ?? 20} mins`}
+              ? isHindi
+                ? `${product.sellerInfo?.dispatchTimeHours ?? 24} घंटे में डिस्पैच`
+                : `${product.sellerInfo?.dispatchTimeHours ?? 24}h dispatch`
+              : t('customer:home.deliveryMins', { mins: product.sellerInfo?.estimatedDeliveryMins ?? 20 })}
           </span>
           <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide truncate max-w-[90px]">{product.brand}</span>
         </div>
 
         <Link to={`/product/${product._id}`} className="block">
           <h3 className="text-sm font-bold text-slate-900 line-clamp-2 leading-snug min-h-[2.4rem] group-hover:text-blue-700 transition-colors">
-            {product.name}
+            {localizeField(product.name, product.nameI18n, language)}
           </h3>
         </Link>
         <p className="text-xs text-slate-500 font-medium mt-0.5">
@@ -142,14 +150,14 @@ export function ProductCard({
             <div className="flex items-center gap-1.5">
               <span className="text-[11px] text-slate-400 line-through">{formatINR(product.mrpPaise)}</span>
               <span className="text-[10px] font-bold text-blue-700">
-                Save {formatINR(product.mrpPaise - displayPrice)}
+                {isHindi ? 'बचत' : 'Save'} {formatINR(product.mrpPaise - displayPrice)}
               </span>
             </div>
           )}
         </div>
 
         {outOfStock ? (
-          <span className="text-[11px] font-bold text-rose-600 bg-rose-50 px-2.5 py-1.5 rounded-lg">Out of Stock</span>
+          <span className="text-[11px] font-bold text-rose-600 bg-rose-50 px-2.5 py-1.5 rounded-lg">{t('common:status.out_of_stock')}</span>
         ) : cartQty > 0 ? (
           <div className="flex items-center bg-blue-600 text-white rounded-xl overflow-hidden shadow-sm">
             <button
@@ -185,10 +193,10 @@ export function ProductCard({
           >
             {justAdded ? (
               <>
-                <Check className="w-3.5 h-3.5" /> ADDED
+                <Check className="w-3.5 h-3.5" /> {t('common:actions.added')}
               </>
             ) : (
-              'ADD'
+              t('common:actions.add')
             )}
           </button>
         )}

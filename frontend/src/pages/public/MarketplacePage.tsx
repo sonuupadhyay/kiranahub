@@ -7,8 +7,11 @@ import { useAppStore } from '../../store/useAppStore';
 import { ProductCard, ProductItem } from '../../components/ProductCard';
 import { EmptyState } from '../../components/ui/Primitives';
 import { GradientSection } from '../../components/gradient/MouseGradientSystem';
+import { useLanguage } from '../../hooks/useLanguage';
+import { localizeField } from '../../i18n/helpers';
 
 export function MarketplacePage() {
+  const { t, language, isHindi } = useLanguage();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -77,26 +80,26 @@ export function MarketplacePage() {
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
       <GradientSection variant="soft-blue" className="p-5 border border-blue-100/75 flex flex-wrap items-center justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">B2C Kirana Grocery Marketplace</h1>
+          <h1 className="text-2xl font-extrabold text-slate-900">{t('customer:marketplace.titleRetail')}</h1>
           <p className="text-xs text-slate-500">
-            Showing verified Bhopal products deliverable to pincode <strong>{pincode}</strong>
-            {search ? ` matching "${search}"` : ''}
+            {t('customer:marketplace.subtitleCount', { count: products.length, pincode })}
+            {search ? ` • "${search}"` : ''}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600">
-            <SlidersHorizontal className="w-4 h-4" /> Sort:
+            <SlidersHorizontal className="w-4 h-4" /> {t('customer:marketplace.sortBy')}:
           </div>
           <select
             value={sort}
             onChange={(e) => setSort(e.target.value)}
             className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold bg-white"
           >
-            <option value="popular">Popularity</option>
-            <option value="price_asc">Price: Low to High</option>
-            <option value="price_desc">Price: High to Low</option>
-            <option value="rating">Customer Rating</option>
+            <option value="popular">{t('customer:marketplace.sortRelevance')}</option>
+            <option value="price_asc">{t('customer:marketplace.sortPriceLow')}</option>
+            <option value="price_desc">{t('customer:marketplace.sortPriceHigh')}</option>
+            <option value="rating">{t('customer:marketplace.sortRating')}</option>
           </select>
         </div>
       </GradientSection>
@@ -107,7 +110,7 @@ export function MarketplacePage() {
           <div className="bg-surface rounded-2xl p-4 border border-slate-200/70 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
-                <Filter className="w-4 h-4 text-blue-600" /> Filters
+                <Filter className="w-4 h-4 text-blue-600" /> {t('customer:marketplace.filters')}
               </h3>
               <button
                 type="button"
@@ -118,12 +121,12 @@ export function MarketplacePage() {
                 }}
                 className="text-xs font-bold text-blue-600 hover:underline"
               >
-                Reset
+                {t('common:actions.reset')}
               </button>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">Category</label>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">{t('customer:marketplace.category')}</label>
               <div className="space-y-1 max-h-56 overflow-y-auto pr-1">
                 <button
                   type="button"
@@ -135,9 +138,9 @@ export function MarketplacePage() {
                     !categorySlug ? 'bg-blue-600 text-white' : 'hover:bg-white text-slate-700'
                   }`}
                 >
-                  All Categories
+                  {t('common:nav.allCategories')}
                 </button>
-                {categories.map((c: { _id: string; name: string; slug: string }) => (
+                {categories.map((c: { _id: string; name: string; nameI18n?: { en?: string; hi?: string }; slug: string }) => (
                   <button
                     key={c._id}
                     type="button"
@@ -149,20 +152,20 @@ export function MarketplacePage() {
                       categorySlug === c.slug ? 'bg-blue-600 text-white' : 'hover:bg-white text-slate-700'
                     }`}
                   >
-                    {c.name}
+                    {localizeField(c.name, c.nameI18n, language)}
                   </button>
                 ))}
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">Brand</label>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">{t('customer:marketplace.brand')}</label>
               <select
                 value={brand}
                 onChange={(e) => setBrand(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white"
               >
-                <option value="">All Brands</option>
+                <option value="">{t('customer:marketplace.allBrands')}</option>
                 {brands.map((b) => (
                   <option key={b} value={b}>
                     {b}
@@ -172,12 +175,12 @@ export function MarketplacePage() {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">Max Price (₹)</label>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">{t('customer:marketplace.maxPrice')} (₹)</label>
               <input
                 type="number"
                 value={maxRupees}
                 onChange={(e) => setMaxRupees(e.target.value)}
-                placeholder="e.g. 500"
+                placeholder={isHindi ? 'जैसे 500' : 'e.g. 500'}
                 className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white"
               />
             </div>
@@ -194,8 +197,8 @@ export function MarketplacePage() {
             </div>
           ) : products.length === 0 ? (
             <EmptyState
-              title={`No products deliverable to pincode ${pincode}`}
-              description="Try changing your delivery pincode in the header, or adjust category/search filters."
+              title={t('customer:marketplace.emptyTitle', { pincode })}
+              description={t('customer:marketplace.emptySubtitle')}
             />
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">

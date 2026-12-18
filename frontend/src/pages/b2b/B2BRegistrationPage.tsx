@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { api, getApiError } from '../../services/api';
 import { Button, Card } from '../../components/ui/Primitives';
+import { useLanguage } from '../../hooks/useLanguage';
 
 interface UploadedDoc {
   url: string;
@@ -47,6 +48,7 @@ const FALLBACK_TYPES = [
 ];
 
 export function B2BRegistrationPage() {
+  const { t, isHindi } = useLanguage();
   const navigate = useNavigate();
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [err, setErr] = useState('');
@@ -248,18 +250,57 @@ export function B2BRegistrationPage() {
   };
 
   const STEPS = [
-    { num: 1, title: 'Business Info', icon: Building2 },
-    { num: 2, title: 'Owner Info', icon: UserCheck },
-    { num: 3, title: 'KYC Documents', icon: UploadCloud },
-    { num: 4, title: 'Review & Submit', icon: ShieldCheck },
+    { num: 1, title: t('customer:b2b.regStep1'), icon: Building2 },
+    { num: 2, title: t('customer:b2b.regStep2'), icon: UserCheck },
+    { num: 3, title: t('customer:b2b.regStep3'), icon: UploadCloud },
+    { num: 4, title: t('customer:b2b.regStep4'), icon: ShieldCheck },
   ] as const;
 
   const DOC_SLOTS: { key: DocSlotKey; title: string; subtitle: string; required: boolean }[] = [
-    { key: 'panCard', title: 'PAN Card', subtitle: 'Required • Business or Proprietor PAN (JPG, PNG, PDF)', required: true },
-    { key: 'shopPhoto', title: 'Shop / Business Photograph', subtitle: 'Required • Front signage & store entrance photo', required: true },
-    { key: 'ownerPhoto', title: 'Owner Photograph', subtitle: 'Required • Clear passport-style portrait photo', required: true },
-    { key: 'businessCertificate', title: 'Business Registration / Udyam / Gumasta', subtitle: 'Optional or as applicable for your business type', required: false },
-    { key: 'gstCertificate', title: 'GST Certificate', subtitle: isGstinRequired ? 'Recommended for Hotels & Supermarkets' : 'Optional if exempt from GST', required: false },
+    {
+      key: 'panCard',
+      title: isHindi ? 'PAN कार्ड' : 'PAN Card',
+      subtitle: isHindi
+        ? 'अनिवार्य • व्यवसाय या स्वामी का PAN (JPG, PNG, PDF)'
+        : 'Required • Business or Proprietor PAN (JPG, PNG, PDF)',
+      required: true,
+    },
+    {
+      key: 'shopPhoto',
+      title: isHindi ? 'दुकान / व्यवसाय की फ़ोटो' : 'Shop / Business Photograph',
+      subtitle: isHindi
+        ? 'अनिवार्य • साइनबोर्ड सहित दुकान का बाहरी फ़ोटो'
+        : 'Required • Front signage & store entrance photo',
+      required: true,
+    },
+    {
+      key: 'ownerPhoto',
+      title: isHindi ? 'स्वामी की फ़ोटो' : 'Owner Photograph',
+      subtitle: isHindi
+        ? 'अनिवार्य • स्पष्ट पासपोर्ट साइज फ़ोटो'
+        : 'Required • Clear passport-style portrait photo',
+      required: true,
+    },
+    {
+      key: 'businessCertificate',
+      title: isHindi ? 'व्यवसाय पंजीकरण / उद्यम / गुमास्ता' : 'Business Registration / Udyam / Gumasta',
+      subtitle: isHindi
+        ? 'वैकल्पिक या व्यवसाय प्रकार के अनुसार लागू'
+        : 'Optional or as applicable for your business type',
+      required: false,
+    },
+    {
+      key: 'gstCertificate',
+      title: isHindi ? 'GST प्रमाणपत्र' : 'GST Certificate',
+      subtitle: isGstinRequired
+        ? isHindi
+          ? 'होटल व सुपरमार्केट हेतु अनुशंसित'
+          : 'Recommended for Hotels & Supermarkets'
+        : isHindi
+          ? 'यदि GST लागू न हो तो वैकल्पिक'
+          : 'Optional if exempt from GST',
+      required: false,
+    },
   ];
 
   return (
@@ -268,20 +309,20 @@ export function B2BRegistrationPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <Link to="/b2b" className="text-xs font-bold text-blue-700 hover:underline inline-flex items-center gap-1">
-              <ArrowLeft className="w-3.5 h-3.5" /> Back to B2B Wholesale Marketplace
+              <ArrowLeft className="w-3.5 h-3.5" /> {isHindi ? 'B2B थोक मार्केटप्लेस पर वापस जाएँ' : 'Back to B2B Wholesale Marketplace'}
             </Link>
             <h1 className="text-2xl sm:text-3xl font-black text-slate-900 mt-1">
-              Register as a B2B Business Buyer
+              {t('customer:b2b.registerBusinessBtn')}
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-              Unlock direct mill & distributor wholesale slab pricing, supplier credit, and GST invoicing.
+              {t('customer:b2b.heroDesc')}
             </p>
           </div>
           <Link
             to="/b2b/login"
             className="text-xs font-bold px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800"
           >
-            Already approved? Business Login →
+            {t('customer:b2b.buyerLoginBtn')} →
           </Link>
         </div>
 
@@ -329,19 +370,23 @@ export function B2BRegistrationPage() {
         {/* STEP 1: BUSINESS INFORMATION */}
         {step === 1 && (
           <Card className="p-6 space-y-4">
-            <h2 className="text-lg font-black text-slate-900">Step 1: Business Information</h2>
+            <h2 className="text-lg font-black text-slate-900">{t('customer:b2b.regStep1')}</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Business / Firm Name *</label>
+                <label className="font-bold text-slate-700 block mb-1">
+                  {isHindi ? 'व्यवसाय / फर्म का नाम *' : 'Business / Firm Name *'}
+                </label>
                 <input
                   value={biz.businessName}
                   onChange={(e) => setBiz({ ...biz, businessName: e.target.value })}
-                  placeholder="e.g. Sharma Kirana & General Store"
+                  placeholder={isHindi ? 'उदा. शर्मा किराना एंड जनरल स्टोर' : 'e.g. Sharma Kirana & General Store'}
                   className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none"
                 />
               </div>
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Business Type *</label>
+                <label className="font-bold text-slate-700 block mb-1">
+                  {isHindi ? 'व्यवसाय का प्रकार *' : 'Business Type *'}
+                </label>
                 <select
                   value={biz.businessType}
                   onChange={(e) => setBiz({ ...biz, businessType: e.target.value })}
@@ -355,16 +400,20 @@ export function B2BRegistrationPage() {
                 </select>
               </div>
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Business Mobile Number *</label>
+                <label className="font-bold text-slate-700 block mb-1">
+                  {isHindi ? 'व्यवसाय मोबाइल नंबर *' : 'Business Mobile Number *'}
+                </label>
                 <input
                   value={biz.businessMobile}
                   onChange={(e) => setBiz({ ...biz, businessMobile: e.target.value.replace(/\D/g, '').slice(0, 10) })}
-                  placeholder="10-digit mobile (used for OTP & login)"
+                  placeholder={t('customer:auth.mobilePlaceholder')}
                   className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none"
                 />
               </div>
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Business Email Address *</label>
+                <label className="font-bold text-slate-700 block mb-1">
+                  {isHindi ? 'व्यवसाय ईमेल पता *' : 'Business Email Address *'}
+                </label>
                 <input
                   type="email"
                   value={biz.businessEmail}
@@ -374,7 +423,9 @@ export function B2BRegistrationPage() {
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="font-bold text-slate-700 block mb-1">Complete Business Address *</label>
+                <label className="font-bold text-slate-700 block mb-1">
+                  {isHindi ? 'पूरा व्यवसाय पता *' : 'Complete Business Address *'}
+                </label>
                 <input
                   value={biz.businessAddress}
                   onChange={(e) => setBiz({ ...biz, businessAddress: e.target.value })}
@@ -458,7 +509,7 @@ export function B2BRegistrationPage() {
             </div>
             <div className="flex justify-end pt-2">
               <Button onClick={() => validateStep1() && setStep(2)}>
-                Continue to Owner Info <ArrowRight className="w-4 h-4 ml-1" />
+                {t('common:actions.next')} <ArrowRight className="w-4 h-4 ml-1" />
               </Button>
             </div>
           </Card>
@@ -468,14 +519,14 @@ export function B2BRegistrationPage() {
         {step === 2 && (
           <Card className="p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-black text-slate-900">Step 2: Owner Information</h2>
+              <h2 className="text-lg font-black text-slate-900">{t('customer:b2b.regStep2')}</h2>
               <label className="flex items-center gap-2 text-xs font-bold text-blue-700 bg-blue-50 px-3 py-1.5 rounded-xl cursor-pointer">
                 <input
                   type="checkbox"
                   checked={owner.sameAsBusiness}
                   onChange={(e) => setOwner({ ...owner, sameAsBusiness: e.target.checked })}
                 />
-                Copy Business Mobile, Email & Address
+                {isHindi ? 'व्यवसाय मोबाइल, ईमेल व पता कॉपी करें' : 'Copy Business Mobile, Email & Address'}
               </label>
             </div>
 
@@ -554,10 +605,10 @@ export function B2BRegistrationPage() {
 
             <div className="flex justify-between pt-2">
               <Button variant="outline" onClick={() => setStep(1)}>
-                <ArrowLeft className="w-4 h-4 mr-1" /> Back
+                <ArrowLeft className="w-4 h-4 mr-1" /> {t('common:actions.back')}
               </Button>
               <Button onClick={() => validateStep2() && setStep(3)}>
-                Continue to KYC Uploads <ArrowRight className="w-4 h-4 ml-1" />
+                {t('common:actions.next')} <ArrowRight className="w-4 h-4 ml-1" />
               </Button>
             </div>
           </Card>
@@ -568,13 +619,15 @@ export function B2BRegistrationPage() {
           <Card className="p-6 space-y-4">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h2 className="text-lg font-black text-slate-900">Step 3: KYC & Business Documents</h2>
+                <h2 className="text-lg font-black text-slate-900">{t('customer:b2b.regStep3')}</h2>
                 <p className="text-xs text-slate-600">
-                  Files are stored privately on secure server storage and accessible only to you and verified RashanHub compliance admins.
+                  {isHindi
+                    ? 'फ़ाइलें सुरक्षित सर्वर स्टोरेज पर निजी रूप से सहेजी जाती हैं और केवल आप व सत्यापित एडमिन उन्हें देख सकते हैं।'
+                    : 'Files are stored privately on secure server storage and accessible only to you and verified RashanHub compliance admins.'}
                 </p>
               </div>
               <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700">
-                <Lock className="w-3.5 h-3.5" /> Private KYC Vault
+                <Lock className="w-3.5 h-3.5" /> {isHindi ? 'सुरक्षित KYC वॉल्ट' : 'Private KYC Vault'}
               </span>
             </div>
 
@@ -671,10 +724,10 @@ export function B2BRegistrationPage() {
 
             <div className="flex justify-between pt-2">
               <Button variant="outline" onClick={() => setStep(2)}>
-                <ArrowLeft className="w-4 h-4 mr-1" /> Back
+                <ArrowLeft className="w-4 h-4 mr-1" /> {t('common:actions.back')}
               </Button>
               <Button onClick={() => validateStep3() && setStep(4)}>
-                Review Application <ArrowRight className="w-4 h-4 ml-1" />
+                {t('customer:b2b.regStep4')} <ArrowRight className="w-4 h-4 ml-1" />
               </Button>
             </div>
           </Card>
@@ -683,7 +736,7 @@ export function B2BRegistrationPage() {
         {/* STEP 4: REVIEW & SUBMIT */}
         {step === 4 && (
           <Card className="p-6 space-y-5">
-            <h2 className="text-lg font-black text-slate-900">Step 4: Review & Submit Application</h2>
+            <h2 className="text-lg font-black text-slate-900">{t('customer:b2b.regStep4')}</h2>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
@@ -764,10 +817,10 @@ export function B2BRegistrationPage() {
 
             <div className="flex justify-between pt-2">
               <Button variant="outline" onClick={() => setStep(3)}>
-                <ArrowLeft className="w-4 h-4 mr-1" /> Back
+                <ArrowLeft className="w-4 h-4 mr-1" /> {t('common:actions.back')}
               </Button>
               <Button disabled={submitting} onClick={handleSubmit}>
-                {submitting ? 'Submitting Registration...' : 'Submit Business Registration'}
+                {submitting ? t('common:actions.submitting') : t('customer:b2b.submitRegistration')}
               </Button>
             </div>
           </Card>

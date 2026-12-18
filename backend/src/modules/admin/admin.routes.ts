@@ -21,6 +21,7 @@ import {
 import { attachSignedDocumentUrls } from '../b2b/businessBuyers.routes.js';
 import { attachWholesalerSignedDocUrls } from '../b2b/wholesalers.routes.js';
 import adminDetailRoutes from './adminDetail.routes.js';
+import adminEnterpriseRoutes from './adminEnterprise.routes.js';
 import { Category, Product } from '../../models/Catalog.js';
 import { Order, PurchaseOrder, RFQ } from '../../models/Orders.js';
 import {
@@ -57,6 +58,7 @@ const router = Router();
 
 router.use(authenticate, requireAdminAccess);
 router.use('/records', adminDetailRoutes);
+router.use(adminEnterpriseRoutes);
 
 // 1. DASHBOARD KPIs (Date filtered, real DB records)
 router.get(
@@ -67,12 +69,17 @@ router.get(
     const from = req.query.from ? new Date(String(req.query.from)) : new Date(0);
     const dateFilter = req.query.from || req.query.to ? { createdAt: { $gte: from, $lte: to } } : {};
 
+    const customerMatch = { $or: [{ activeRole: 'customer' }, { roles: ['customer'] }] };
     const [
       customersCount,
+      activeCustomersCount,
       businessBuyersCount,
       shopsCount,
+      activeShopsCount,
       wholesalersCount,
+      activeWholesalersCount,
       deliveryPartnersCount,
+      productsCount,
       b2cOrders,
       b2bOrders,
       pendingVerifications,
@@ -81,20 +88,28 @@ router.get(
       lenderApps,
       failedPaymentsCount,
       pendingRefundsCount,
+      processedRefunds,
+      settlementsAll,
     ] = await Promise.all([
-      User.countDocuments({ roles: 'customer' }),
+      User.countDocuments(customerMatch),
+      User.countDocuments({ ...customerMatch, status: 'active' }),
       BusinessProfile.countDocuments(),
       Shop.countDocuments(),
+      Shop.countDocuments({ approvalStatus: 'approved', isOpen: true }),
       Wholesaler.countDocuments(),
+      Wholesaler.countDocuments({ approvalStatus: 'approved' }),
       DeliveryPartner.countDocuments(),
+      Product.countDocuments(),
       Order.find({ orderType: 'b2c', ...dateFilter }).select('totalPaise platformFeePaise status').lean(),
       Order.find({ orderType: 'b2b', ...dateFilter }).select('totalPaise platformFeePaise status').lean(),
       UserRole.countDocuments({ approvalStatus: 'pending' }),
-      ShopkeeperCreditAccount.find().select('outstandingPaise creditLimitPaise').lean(),
-      SupplierCreditAccount.find().select('outstandingPaise creditLimitPaise').lean(),
+      ShopkeeperCreditAccount.find().select('outstandingPaise creditLimitPaise status').lean(),
+      SupplierCreditAccount.find().select('outstandingPaise creditLimitPaise status').lean(),
       LenderApplication.find().select('status requestedAmountPaise approvedLimitPaise isTestData').lean(),
       Payment.countDocuments({ status: 'failed', ...dateFilter }),
       Refund.countDocuments({ status: 'requested', ...dateFilter }),
+      Refund.find({ status: 'processed', ...dateFilter }).select('amountPaise').lean(),
+      Settlement.find().select('netPayablePaise status').lean(),
     ]);
 
     const b2cGmvPaise = b2cOrders
@@ -106,14 +121,24 @@ router.get(
     const platformRevenuePaise = [...b2cOrders, ...b2bOrders]
       .filter((o) => !['cancelled', 'rejected', 'refunded'].includes(o.status))
       .reduce((s, o) => s + o.platformFeePaise, 0);
+    const totalCreditIssuedPaise =
+      shopCreditAccounts.reduce((s, a) => s + a.creditLimitPaise, 0) +
+      supplierCreditAccounts.reduce((s, a) => s + a.creditLimitPaise, 0);
+    const activeCreditAccountsCount =
+      shopCreditAccounts.filter((a) => a.status === 'active').length +
+      supplierCreditAccounts.filter((a) => a.status === 'active').length;
 
     return ok(res, {
       counts: {
         customers: customersCount,
+        activeCustomers: activeCustomersCount,
         businessBuyers: businessBuyersCount,
         retailShops: shopsCount,
+        activeRetailShops: activeShopsCount,
         wholesalers: wholesalersCount,
+        activeWholesalers: activeWholesalersCount,
         deliveryPartners: deliveryPartnersCount,
+        products: productsCount,
         totalOrders: b2cOrders.length + b2bOrders.length,
         b2cOrders: b2cOrders.length,
         b2bOrders: b2bOrders.length,
@@ -121,12 +146,17 @@ router.get(
         pendingVerifications,
         failedPayments: failedPaymentsCount,
         refundRequests: pendingRefundsCount,
+        activeCreditAccounts: activeCreditAccountsCount,
       },
       financials: {
         b2cGmvPaise,
         b2bGmvPaise,
         totalGmvPaise: b2cGmvPaise + b2bGmvPaise,
         platformRevenuePaise,
+        totalRefundsPaise: processedRefunds.reduce((s, r) => s + r.amountPaise, 0),
+        settledPayoutsPaise: settlementsAll.filter((s) => s.status === 'settled').reduce((a, b) => a + b.netPayablePaise, 0),
+        pendingSettlementsPaise: settlementsAll.filter((s) => s.status !== 'settled').reduce((a, b) => a + b.netPayablePaise, 0),
+        totalCreditIssuedPaise,
         outstandingShopkeeperCreditPaise: shopCreditAccounts.reduce((s, a) => s + a.outstandingPaise, 0),
         outstandingSupplierCreditPaise: supplierCreditAccounts.reduce((s, a) => s + a.outstandingPaise, 0),
       },
@@ -151,17 +181,30 @@ router.get(
     const search = req.query.search ? String(req.query.search).trim() : '';
     const role = req.query.role ? String(req.query.role) : '';
     const status = req.query.status ? String(req.query.status) : '';
+    const verificationStatus = req.query.verificationStatus ? String(req.query.verificationStatus) : '';
 
     const filter: Record<string, unknown> = {};
-    if (role) filter.roles = role;
-    if (status) filter.status = status;
-    if (search) {
-      filter.$or = [
-        { fullName: { $regex: search, $options: 'i' } },
-        { mobile: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } },
-      ];
+    const andClauses: Record<string, unknown>[] = [];
+    if (role === 'customer') {
+      andClauses.push({ $or: [{ activeRole: 'customer' }, { roles: ['customer'] }] });
+    } else if (role) {
+      filter.roles = role;
     }
+    if (status === 'blocked') filter.status = 'suspended';
+    else if (status === 'inactive') filter.status = { $in: ['suspended', 'deletion_requested', 'deleted'] };
+    else if (status) filter.status = status;
+    if (verificationStatus) filter.verificationStatus = verificationStatus;
+    if (search) {
+      andClauses.push({
+        $or: [
+          { fullName: { $regex: search, $options: 'i' } },
+          { mobile: { $regex: search, $options: 'i' } },
+          { email: { $regex: search, $options: 'i' } },
+        ],
+      });
+    }
+    if (andClauses.length === 1) Object.assign(filter, andClauses[0]);
+    else if (andClauses.length > 1) filter.$and = andClauses;
 
     const [items, total] = await Promise.all([
       User.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
@@ -1162,6 +1205,7 @@ router.post(
   validate(z.object({ pincode: z.string().regex(/^\d{6}$/), areaName: z.string().min(2), city: z.string().default('Bhopal'), state: z.string().default('Madhya Pradesh'), deliveryRadiusKm: z.number().default(8), isServiceable: z.boolean().default(true) })),
   asyncHandler(async (req, res) => {
     const area = await PincodeServiceArea.findOneAndUpdate({ pincode: req.body.pincode }, req.body, { upsert: true, new: true });
+    await publishDomainEvent({ eventType: 'STOCK_UPDATED', aggregateType: 'PincodeServiceArea', aggregateId: String(area._id), payload: { kind: 'PINCODE_SAVED', pincode: area.pincode }, targetRoles: ['super_admin', 'customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler', 'delivery_partner'] });
     return ok(res, area, 'Serviceable pincode saved', 201);
   })
 );
@@ -1172,29 +1216,46 @@ router.patch(
   asyncHandler(async (req, res) => {
     const area = await PincodeServiceArea.findByIdAndUpdate(req.params.id, req.body, { new: true });
     if (!area) throw new AppError(404, 'Service area not found');
+    await publishDomainEvent({ eventType: 'STOCK_UPDATED', aggregateType: 'PincodeServiceArea', aggregateId: String(area._id), payload: { kind: 'PINCODE_UPDATED', pincode: area.pincode }, targetRoles: ['super_admin', 'customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler', 'delivery_partner'] });
     return ok(res, area, 'Service area updated');
   })
 );
 
 // 10–11. CATEGORIES & PRODUCT MODERATION
-router.get('/categories', requirePermission('categories.manage'), asyncHandler(async (_req, res) => ok(res, await Category.find().sort({ displayOrder: 1 }))));
+router.get('/categories', requirePermission('categories.manage'), asyncHandler(async (_req, res) => ok(res, await Category.find().populate('parentCategoryId', 'name slug').sort({ displayOrder: 1 }))));
 router.post(
   '/categories',
   requirePermission('categories.manage'),
-  validate(z.object({ name: z.string().min(2), description: z.string().optional(), displayOrder: z.number().int().default(0), imageUrl: z.string().optional() })),
+  validate(z.object({ name: z.string().min(2), nameHi: z.string().optional(), description: z.string().optional(), descriptionHi: z.string().optional(), parentCategoryId: z.string().optional(), displayOrder: z.number().int().default(0), imageUrl: z.string().optional() })),
   asyncHandler(async (req, res) => {
-    const slug = req.body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    const cat = await Category.create({ ...req.body, slug });
+    const slug = `${req.body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36).slice(-3)}`;
+    const cat = await Category.create({
+      ...req.body,
+      slug,
+      nameI18n: { en: req.body.name, hi: req.body.nameHi || '' },
+      descriptionI18n: { en: req.body.description || '', hi: req.body.descriptionHi || '' },
+      parentCategoryId: req.body.parentCategoryId || undefined,
+    });
+    await publishDomainEvent({ eventType: 'STOCK_UPDATED', aggregateType: 'Category', aggregateId: String(cat._id), payload: { kind: 'CATEGORY_CREATED', name: cat.name }, targetRoles: ['super_admin', 'customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler'] });
     return ok(res, cat, 'Category created', 201);
   })
 );
 router.patch(
   '/categories/:id',
   requirePermission('categories.manage'),
-  validate(z.object({ name: z.string().optional(), isActive: z.boolean().optional(), displayOrder: z.number().int().optional() })),
+  validate(z.object({ name: z.string().optional(), nameHi: z.string().optional(), isActive: z.boolean().optional(), displayOrder: z.number().int().optional(), parentCategoryId: z.string().nullable().optional() })),
   asyncHandler(async (req, res) => {
-    const cat = await Category.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    const cat = await Category.findById(req.params.id);
     if (!cat) throw new AppError(404, 'Category not found');
+    if (req.body.name !== undefined) cat.name = req.body.name;
+    if (req.body.isActive !== undefined) cat.isActive = req.body.isActive;
+    if (req.body.displayOrder !== undefined) cat.displayOrder = req.body.displayOrder;
+    if (req.body.parentCategoryId !== undefined) cat.parentCategoryId = req.body.parentCategoryId || undefined;
+    if (req.body.name || req.body.nameHi !== undefined) {
+      cat.nameI18n = { en: cat.name, hi: req.body.nameHi ?? cat.nameI18n?.hi ?? '' };
+    }
+    await cat.save();
+    await publishDomainEvent({ eventType: 'STOCK_UPDATED', aggregateType: 'Category', aggregateId: String(cat._id), payload: { kind: 'CATEGORY_UPDATED', name: cat.name }, targetRoles: ['super_admin', 'customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler'] });
     return ok(res, cat, 'Category updated');
   })
 );
@@ -1288,6 +1349,7 @@ router.patch(
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const p = await Product.findByIdAndUpdate(req.params.id, req.body, { new: true });
     if (!p) throw new AppError(404, 'Product not found');
+    await publishDomainEvent({ eventType: 'STOCK_UPDATED', aggregateType: 'Product', aggregateId: String(p._id), payload: { kind: 'PRODUCT_MODERATED', moderationStatus: p.moderationStatus }, targetRoles: ['super_admin', 'customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler'] });
     await recordAudit({ actorId: req.user!._id, actorRole: req.adminStaffRoleCode, action: 'PRODUCT_MODERATED', resourceType: 'Product', resourceId: String(p._id), details: req.body, req });
     return ok(res, p, 'Product moderation updated');
   })
@@ -1346,41 +1408,62 @@ router.get('/settlements', requirePermission('settlements.manage'), asyncHandler
 router.post(
   '/settlements/generate',
   requirePermission('settlements.manage'),
-  validate(z.object({ sellerType: z.enum(['shop', 'wholesaler']), sellerId: z.string() })),
+  validate(z.object({ sellerType: z.enum(['shop', 'wholesaler']).optional(), sellerId: z.string().optional() })),
   asyncHandler(async (req, res) => {
-    const orders = await Order.find({
-      sellerType: req.body.sellerType,
-      sellerId: req.body.sellerId,
-      status: 'delivered',
-      paymentStatus: 'paid',
-    });
-    if (orders.length === 0) throw new AppError(400, 'No eligible delivered & paid orders to settle');
-    const grossPaise = orders.reduce((s, o) => s + o.totalPaise, 0);
-    const platformFeePaise = orders.reduce((s, o) => s + o.platformFeePaise, 0);
-    const netPayablePaise = grossPaise - platformFeePaise;
-    const settlement = await Settlement.create({
-      settlementRef: generateRef('STL'),
-      sellerType: req.body.sellerType,
-      sellerId: req.body.sellerId,
-      orderIds: orders.map((o) => o._id),
-      grossPaise,
-      platformFeePaise,
-      refundDeductionPaise: 0,
-      netPayablePaise,
-      status: 'pending',
-    });
-    return ok(res, settlement, 'Settlement batch generated', 201);
+    const existingSettledOrderIds = new Set(
+      (await Settlement.find().select('orderIds').lean()).flatMap((s) => (s.orderIds || []).map((id) => String(id)))
+    );
+    const filter: Record<string, unknown> = { status: 'delivered', paymentStatus: 'paid' };
+    if (req.body.sellerType) filter.sellerType = req.body.sellerType;
+    if (req.body.sellerId) filter.sellerId = req.body.sellerId;
+
+    const candidateOrders = (await Order.find(filter).lean()).filter((o) => !existingSettledOrderIds.has(String(o._id)));
+    if (candidateOrders.length === 0) {
+      if (req.body.sellerId) throw new AppError(400, 'No eligible delivered & paid orders to settle');
+      return ok(res, { createdCount: 0, batches: [] }, 'No unsettled delivered & paid orders remaining');
+    }
+
+    const grouped = new Map<string, typeof candidateOrders>();
+    for (const o of candidateOrders) {
+      const k = `${o.sellerType}:${String(o.sellerId)}`;
+      const list = grouped.get(k) || [];
+      list.push(o);
+      grouped.set(k, list);
+    }
+
+    const created: unknown[] = [];
+    for (const [k, orders] of grouped.entries()) {
+      const [sType, sId] = k.split(':') as ['shop' | 'wholesaler', string];
+      const grossPaise = orders.reduce((s, o) => s + o.totalPaise, 0);
+      const platformFeePaise = orders.reduce((s, o) => s + o.platformFeePaise, 0);
+      const netPayablePaise = grossPaise - platformFeePaise;
+      const stl = await Settlement.create({
+        settlementRef: generateRef('STL'),
+        sellerType: sType,
+        sellerId: sId,
+        orderIds: orders.map((o) => o._id),
+        grossPaise,
+        platformFeePaise,
+        refundDeductionPaise: 0,
+        netPayablePaise,
+        status: 'pending',
+      });
+      created.push(stl);
+    }
+    return ok(res, req.body.sellerId ? created[0] : { createdCount: created.length, batches: created }, `${created.length} settlement batch(es) generated`, 201);
   })
 );
 
 router.patch(
   '/settlements/:id/settle',
   requirePermission('settlements.manage'),
-  validate(z.object({ utrNumber: z.string().min(4) })),
+  validate(z.object({ utrNumber: z.string().min(4).optional(), payoutReference: z.string().min(4).optional() })),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const utr = req.body.utrNumber || req.body.payoutReference;
+    if (!utr || utr.trim().length < 4) throw new AppError(400, 'UTR / payout reference is required');
     const stl = await Settlement.findByIdAndUpdate(
       req.params.id,
-      { status: 'settled', utrNumber: req.body.utrNumber, settledAt: new Date() },
+      { status: 'settled', utrNumber: utr.trim(), settledAt: new Date() },
       { new: true }
     );
     if (!stl) throw new AppError(404, 'Settlement not found');
@@ -1392,10 +1475,10 @@ router.patch(
       creditPaise: 0,
       referenceType: 'Settlement',
       referenceId: stl.settlementRef,
-      description: `Seller settlement ${stl.settlementRef} UTR ${req.body.utrNumber}`,
+      description: `Seller settlement ${stl.settlementRef} UTR ${utr.trim()}`,
     });
     await publishDomainEvent({ eventType: 'SETTLEMENT_COMPLETED', aggregateType: 'Settlement', aggregateId: String(stl._id), payload: { settlementRef: stl.settlementRef, netPayablePaise: stl.netPayablePaise } });
-    await recordAudit({ actorId: req.user!._id, actorRole: req.adminStaffRoleCode, action: 'SETTLEMENT_SETTLED', resourceType: 'Settlement', resourceId: stl.settlementRef, details: { utrNumber: req.body.utrNumber }, req });
+    await recordAudit({ actorId: req.user!._id, actorRole: req.adminStaffRoleCode, action: 'SETTLEMENT_SETTLED', resourceType: 'Settlement', resourceId: stl.settlementRef, details: { utrNumber: utr.trim() }, req });
     return ok(res, stl, 'Settlement marked settled');
   })
 );
@@ -1434,6 +1517,7 @@ router.post(
   validate(z.object({ code: z.string().min(3), title: z.string(), discountType: z.enum(['percentage', 'flat']), discountValue: z.number().int().positive(), minOrderPaise: z.number().int().default(0), validDays: z.number().int().default(30) })),
   asyncHandler(async (req, res) => {
     const c = await Coupon.create({ ...req.body, code: req.body.code.toUpperCase(), validFrom: new Date(), validUntil: new Date(Date.now() + req.body.validDays * 86400000) });
+    await publishDomainEvent({ eventType: 'COMMISSION_UPDATED', aggregateType: 'Coupon', aggregateId: String(c._id), payload: { kind: 'COUPON_CREATED', code: c.code }, targetRoles: ['super_admin', 'customer', 'business_buyer'] });
     return ok(res, c, 'Platform coupon created', 201);
   })
 );
@@ -1441,7 +1525,13 @@ router.patch(
   '/coupons/:id',
   requirePermission('promotions.manage'),
   validate(z.object({ isActive: z.boolean() })),
-  asyncHandler(async (req, res) => ok(res, await Coupon.findByIdAndUpdate(req.params.id, { isActive: req.body.isActive }, { new: true }), 'Coupon updated'))
+  asyncHandler(async (req, res) => {
+    const c = await Coupon.findByIdAndUpdate(req.params.id, { isActive: req.body.isActive }, { new: true });
+    if (c) {
+      await publishDomainEvent({ eventType: 'COMMISSION_UPDATED', aggregateType: 'Coupon', aggregateId: String(c._id), payload: { kind: 'COUPON_UPDATED', code: c.code }, targetRoles: ['super_admin', 'customer', 'business_buyer'] });
+    }
+    return ok(res, c, 'Coupon updated');
+  })
 );
 
 // 25 & 27. MEMBERSHIP PLANS & SUBSCRIPTIONS
@@ -1484,7 +1574,12 @@ router.post(
       fixedPaise: z.number().int().min(0).default(0),
       minFeePaise: z.number().int().min(0).default(0),
       maxFeePaise: z.number().int().optional(),
+      sellerType: z.enum(['all', 'shop', 'wholesaler']).optional(),
       sellerId: z.string().optional(),
+      categoryId: z.string().optional(),
+      productId: z.string().optional(),
+      city: z.string().optional(),
+      tierMinPaise: z.number().int().min(0).optional(),
       effectiveFrom: z.string().optional(),
       effectiveTo: z.string().optional(),
     })
@@ -1536,7 +1631,15 @@ router.get('/support', requirePermission('reviews.manage'), asyncHandler(async (
 router.patch(
   '/support/:id',
   requirePermission('reviews.manage'),
-  validate(z.object({ status: z.enum(['open', 'in_progress', 'resolved', 'closed']), resolutionNotes: z.string().optional() })),
+  validate(
+    z.object({
+      status: z.enum(['open', 'in_progress', 'resolved', 'closed']).optional(),
+      priority: z.enum(['low', 'medium', 'high', 'urgent']).optional(),
+      ticketType: z.enum(['customer', 'retailer', 'wholesaler', 'payment', 'credit', 'order', 'refund']).optional(),
+      internalNotes: z.string().optional(),
+      resolutionNotes: z.string().optional(),
+    })
+  ),
   asyncHandler(async (req, res) => ok(res, await SupportTicket.findByIdAndUpdate(req.params.id, req.body, { new: true }), 'Ticket updated'))
 );
 
@@ -1545,9 +1648,51 @@ router.get('/cms', requirePermission('cms.manage'), asyncHandler(async (_req, re
 router.put(
   '/cms/:slug',
   requirePermission('cms.manage'),
-  validate(z.object({ title: z.string().min(2), content: z.string().min(10), sectionType: z.enum(['legal', 'info']).default('legal'), isPublished: z.boolean().default(true) })),
+  validate(
+    z.object({
+      title: z.string().min(2),
+      titleHi: z.string().optional(),
+      content: z.string().min(5),
+      contentHi: z.string().optional(),
+      sectionType: z.enum(['legal', 'info']).default('legal'),
+      status: z.enum(['draft', 'published']).default('published'),
+      isPublished: z.boolean().optional(),
+    })
+  ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    const page = await CMSPage.findOneAndUpdate({ slug: String(req.params.slug).toLowerCase() }, { ...req.body, updatedBy: req.user!._id }, { upsert: true, new: true });
+    const slug = String(req.params.slug).toLowerCase();
+    const existing = await CMSPage.findOne({ slug });
+    const nextVersion = existing ? (existing.version || 1) + 1 : 1;
+    const isPub = req.body.isPublished !== undefined ? req.body.isPublished : req.body.status === 'published';
+    const snapshot = existing
+      ? {
+          version: existing.version || 1,
+          title: existing.title,
+          titleHi: existing.titleI18n?.hi || '',
+          content: existing.content,
+          contentHi: existing.contentI18n?.hi || '',
+          savedAt: new Date(),
+          savedBy: req.user!._id,
+        }
+      : null;
+
+    const updatePayload: Record<string, unknown> = {
+      title: req.body.title,
+      titleI18n: { en: req.body.title, hi: req.body.titleHi || existing?.titleI18n?.hi || '' },
+      content: req.body.content,
+      contentI18n: { en: req.body.content, hi: req.body.contentHi || existing?.contentI18n?.hi || '' },
+      sectionType: req.body.sectionType,
+      status: req.body.status,
+      isPublished: isPub,
+      version: nextVersion,
+      updatedBy: req.user!._id,
+    };
+    const updateOp = snapshot
+      ? { $set: updatePayload, $push: { history: { $each: [snapshot], $slice: -10 } } }
+      : { $set: updatePayload };
+
+    const page = await CMSPage.findOneAndUpdate({ slug }, updateOp, { upsert: true, new: true });
+    await recordAudit({ actorId: req.user!._id, actorRole: req.adminStaffRoleCode, action: 'CMS_PAGE_SAVED', resourceType: 'CMSPage', resourceId: `${slug}@v${nextVersion}`, req });
     return ok(res, page, 'CMS page saved');
   })
 );
@@ -1555,8 +1700,28 @@ router.get('/faqs', requirePermission('cms.manage'), asyncHandler(async (_req, r
 router.post(
   '/faqs',
   requirePermission('cms.manage'),
-  validate(z.object({ question: z.string().min(5), answer: z.string().min(5), category: z.string().default('General'), displayOrder: z.number().int().default(0) })),
-  asyncHandler(async (req, res) => ok(res, await FAQ.create(req.body), 'FAQ created', 201))
+  validate(
+    z.object({
+      question: z.string().min(3),
+      questionHi: z.string().optional(),
+      answer: z.string().min(3),
+      answerHi: z.string().optional(),
+      category: z.string().default('General'),
+      displayOrder: z.number().int().default(0),
+    })
+  ),
+  asyncHandler(async (req, res) =>
+    ok(
+      res,
+      await FAQ.create({
+        ...req.body,
+        questionI18n: { en: req.body.question, hi: req.body.questionHi || '' },
+        answerI18n: { en: req.body.answer, hi: req.body.answerHi || '' },
+      }),
+      'FAQ created',
+      201
+    )
+  )
 );
 
 // 34. CENTRALIZED NOTIFICATION MANAGEMENT
@@ -1564,7 +1729,18 @@ router.get('/notifications/templates', requirePermission('notifications.manage')
 router.put(
   '/notifications/templates',
   requirePermission('notifications.manage'),
-  validate(z.object({ event: z.string().min(2), titleTemplate: z.string().min(2), bodyTemplate: z.string().min(2), enabledChannels: z.array(z.enum(['in_app', 'email', 'sms', 'whatsapp'])), isActive: z.boolean().default(true) })),
+  validate(
+    z.object({
+      event: z.string().min(2),
+      category: z.enum(['order', 'payment', 'credit', 'promotional', 'general']).default('general'),
+      titleTemplate: z.string().min(2),
+      bodyTemplate: z.string().min(2),
+      titleTemplateHi: z.string().optional(),
+      bodyTemplateHi: z.string().optional(),
+      enabledChannels: z.array(z.enum(['in_app', 'email', 'sms', 'whatsapp'])),
+      isActive: z.boolean().default(true),
+    })
+  ),
   asyncHandler(async (req, res) => ok(res, await NotificationTemplate.findOneAndUpdate({ event: req.body.event.toUpperCase() }, req.body, { upsert: true, new: true }), 'Notification template saved'))
 );
 router.get('/notifications/logs', requirePermission('notifications.manage'), asyncHandler(async (_req, res) => ok(res, await NotificationLog.find().populate('userId', 'fullName mobile').sort({ createdAt: -1 }).limit(150))));
@@ -1576,11 +1752,26 @@ router.post('/notifications/logs/:id/retry', requirePermission('notifications.ma
 router.post(
   '/notifications/broadcast',
   requirePermission('notifications.manage'),
-  validate(z.object({ targetRole: z.string().default('customer'), title: z.string().min(2), message: z.string().min(3) })),
+  validate(
+    z.object({
+      targetRole: z.string().default('customer'),
+      title: z.string().min(2),
+      message: z.string().min(3),
+      titleHi: z.string().optional(),
+      messageHi: z.string().optional(),
+    })
+  ),
   asyncHandler(async (req, res) => {
     const recipients = await User.find({ roles: req.body.targetRole, status: 'active' }).select('_id').limit(100).lean();
     for (const u of recipients) {
-      await notificationService.dispatch({ userId: u._id, event: 'ADMIN_BROADCAST', title: req.body.title, message: req.body.message });
+      await notificationService.dispatch({
+        userId: u._id,
+        event: 'ADMIN_BROADCAST',
+        title: req.body.title,
+        message: req.body.message,
+        titleHi: req.body.titleHi,
+        messageHi: req.body.messageHi,
+      });
     }
     return ok(res, { sentCount: recipients.length }, 'Broadcast dispatched');
   })

@@ -19,6 +19,9 @@ export interface IUser extends Document {
   roles: RoleName[];
   activeRole: RoleName;
   status: 'active' | 'suspended' | 'deletion_requested' | 'deleted';
+  verificationStatus?: ApprovalStatus;
+  blockedReason?: string;
+  twoFactorEnabled?: boolean;
   wishlistProductIds: Types.ObjectId[];
   deliveryLocation?: {
     pincode: string;
@@ -33,6 +36,7 @@ export interface IUser extends Document {
     sms: boolean;
     whatsapp: boolean;
   };
+  preferredLanguage?: 'en' | 'hi';
   deletionRequestedAt?: Date;
   lastLoginAt?: Date;
   failedLoginAttempts: number;
@@ -63,6 +67,13 @@ const userSchema = new Schema<IUser>(
       default: 'active',
       index: true,
     },
+    verificationStatus: {
+      type: String,
+      enum: ['pending', 'under_review', 'approved', 'rejected', 'additional_docs_required', 'suspended'],
+      default: 'approved',
+    },
+    blockedReason: String,
+    twoFactorEnabled: { type: Boolean, default: false },
     wishlistProductIds: [{ type: Schema.Types.ObjectId, ref: 'Product' }],
     deliveryLocation: {
       pincode: { type: String, trim: true },
@@ -77,6 +88,7 @@ const userSchema = new Schema<IUser>(
       sms: { type: Boolean, default: true },
       whatsapp: { type: Boolean, default: false },
     },
+    preferredLanguage: { type: String, enum: ['en', 'hi'], default: 'en' },
     deletionRequestedAt: Date,
     lastLoginAt: Date,
     failedLoginAttempts: { type: Number, default: 0 },

@@ -18,19 +18,23 @@ import { useAppStore, RoleName } from '../store/useAppStore';
 import { api } from '../services/api';
 import { formatINR } from '../utils/format';
 import { CURRENT_PORTAL, PORTAL_CONFIG } from '../utils/portal';
+import { LanguageSwitcher } from './LanguageSwitcher';
+import { useLanguage } from '../hooks/useLanguage';
+import { translateRole } from '../i18n/helpers';
 
-const ROLE_DASHBOARD_MAP: Record<RoleName, { label: string; path: string }> = {
-  customer: { label: 'Customer Dashboard', path: '/dashboard/customer' },
-  business_buyer: { label: 'Business Buyer Dashboard', path: '/b2b/dashboard' },
-  retail_shopkeeper: { label: 'Shopkeeper + POS + Khata', path: '/dashboard/shopkeeper' },
-  wholesaler: { label: 'Wholesaler Dashboard', path: '/dashboard/wholesaler' },
-  delivery_partner: { label: 'Delivery Partner Portal', path: '/dashboard/delivery' },
-  admin: { label: 'Admin Staff Portal', path: '/admin' },
-  super_admin: { label: 'Super Admin Control', path: '/admin' },
+const ROLE_DASHBOARD_MAP: Record<RoleName, { path: string }> = {
+  customer: { path: '/dashboard/customer' },
+  business_buyer: { path: '/b2b/dashboard' },
+  retail_shopkeeper: { path: '/dashboard/shopkeeper' },
+  wholesaler: { path: '/dashboard/wholesaler' },
+  delivery_partner: { path: '/dashboard/delivery' },
+  admin: { path: '/admin' },
+  super_admin: { path: '/admin' },
 };
 
 export function Navbar() {
   const navigate = useNavigate();
+  const { t, isHindi } = useLanguage();
   const {
     user,
     shoppingMode,
@@ -76,6 +80,22 @@ export function Navbar() {
     queryKey: ['pincodes'],
     queryFn: async () => (await api.get('/pincodes')).data.data,
   });
+
+  const { data: publicCoupons = [] } = useQuery({
+    queryKey: ['public-coupons'],
+    queryFn: async () => (await api.get('/coupons/public')).data.data,
+  });
+
+  const { data: nearbyShops = [] } = useQuery({
+    queryKey: ['shops', pincode],
+    queryFn: async () => (await api.get(`/shops?pincode=${pincode}`)).data.data,
+  });
+
+  const minEtaMins = (nearbyShops as Array<{ estimatedDeliveryMins?: number }>)
+    .map((s) => Number(s.estimatedDeliveryMins || 0))
+    .filter((m) => m > 0)
+    .reduce((min, m) => (min === 0 || m < min ? m : min), 0);
+  const topCoupon = (publicCoupons as Array<{ code: string; title: string; minOrderPaise?: number }>)[0];
 
   const { data: cartData } = useQuery({
     queryKey: ['cart', shoppingMode, Boolean(user), pincode],
@@ -141,18 +161,46 @@ export function Navbar() {
   };
 
   const handleUseGPS = () => {
-    if (!navigator.geolocation) {
-      setLocation('462001', 'MP Nagar & New Market, Bhopal');
-      setShowLocationModal(false);
+    const list = (pincodesData || []) as Array<{
+      pincode: string;
+      areaName: string;
+      city?: string;
+      location?: { coordinates?: [number, number] };
+    }>;
+    if (!navigator.geolocation || list.length === 0) {
+      setLocationMsg(
+        isHindi ? 'GPS उपलब्ध नहीं है — नीचे से अपना पिनकोड चुनें।' : 'GPS unavailable — please select your delivery pincode below.'
+      );
       return;
     }
     navigator.geolocation.getCurrentPosition(
-      () => {
-        setLocation('462001', 'MP Nagar (GPS Detected), Bhopal');
+      (pos) => {
+        const { latitude, longitude } = pos.coords;
+        let nearest = list[0];
+        let bestDist = Infinity;
+        for (const p of list) {
+          const coords = p.location?.coordinates;
+          if (coords && coords.length === 2) {
+            const [lng, lat] = coords;
+            const dist = Math.hypot(lat - latitude, lng - longitude);
+            if (dist < bestDist) {
+              bestDist = dist;
+              nearest = p;
+            }
+          }
+        }
+        setLocation(
+          nearest.pincode,
+          `${nearest.areaName}${nearest.city ? `, ${nearest.city}` : ''}`
+        );
         setShowLocationModal(false);
       },
       () => {
-        setLocationMsg('GPS permission denied — select a Bhopal pincode below.');
+        setLocationMsg(
+          isHindi
+            ? 'GPS अनुमति अस्वीकृत — नीचे से पिनकोड चुनें।'
+            : 'GPS permission denied — select a serviceable pincode below.'
+        );
       }
     );
   };
@@ -175,17 +223,44 @@ export function Navbar() {
       <div className="rh-announcement-fade text-slate-950 text-xs py-1.5 px-4 text-center font-semibold border-b border-yellow-500/20">
         <span className="inline-flex flex-wrap items-center justify-center gap-2">
           <span className="bg-blue-800 text-white font-extrabold px-2.5 py-0.5 rounded-full text-[10px] tracking-wide uppercase">
-            {CURRENT_PORTAL === 'wholesaler' ? 'Wholesaler • B2B Supplier Portal' : 'Retail • Wholesale • Credit'}
+            {CURRENT_PORTAL === 'wholesaler'
+              ? isHindi
+                ? 'थोक विक्रेता • B2B सप्लायर पोर्टल'
+                : 'Wholesaler • B2B Supplier Portal'
+              : t('common:brand.tagline')}
           </span>
           <span>
             {CURRENT_PORTAL === 'wholesaler' ? (
+              isHindi ? (
+                <>
+                  <strong>रशनहब थोक नेटवर्क</strong> • बल्क स्लैब, लाइव RFQ और स्वचालित सेटलमेंट लेज़र
+                </>
+              ) : (
+                <>
+                  <strong>RasahanHub Wholesale Network</strong> • Bulk Slabs, Live RFQs &amp; Automated Settlement Ledger
+                </>
+              )
+            ) : topCoupon ? (
+              isHindi ? (
+                <>
+                  पिनकोड <strong>{pincode}</strong> • {topCoupon.title}{' '}
+                  {topCoupon.minOrderPaise ? `(${formatINR(topCoupon.minOrderPaise)}+ ऑर्डर पर)` : ''} • कोड{' '}
+                  <strong>{topCoupon.code}</strong>
+                </>
+              ) : (
+                <>
+                  Delivering to <strong>{pincode}</strong> • {topCoupon.title}{' '}
+                  {topCoupon.minOrderPaise ? `(orders ${formatINR(topCoupon.minOrderPaise)}+)` : ''} • Code{' '}
+                  <strong>{topCoupon.code}</strong>
+                </>
+              )
+            ) : isHindi ? (
               <>
-                <strong>RasahanHub Wholesale Network</strong> • Bulk Slabs, Live RFQs &amp; Automated Settlement Ledger
+                पिनकोड <strong>{pincode}</strong> ({areaName}) में सक्रिय • {nearbyShops.length} स्थानीय किराना स्टोर उपलब्ध
               </>
             ) : (
               <>
-                Live in <strong>Bhopal, MP</strong> • Free delivery on local store orders ₹499+ • Code{' '}
-                <strong className="underline decoration-blue-700">BHOPAL50</strong>
+                Live in <strong>{pincode}</strong> ({areaName}) • {nearbyShops.length} verified stores serving your area
               </>
             )}
           </span>
@@ -214,7 +289,12 @@ export function Navbar() {
               <MapPin className="w-4 h-4 text-blue-600 shrink-0" />
               <div>
                 <div className="text-[11px] font-extrabold text-slate-900 flex items-center gap-1">
-                  Deliver to <ChevronDown className="w-3 h-3 text-slate-500" />
+                  {minEtaMins > 0
+                    ? isHindi
+                      ? `${minEtaMins} मिनट में डिलीवरी`
+                      : `Delivery in ${minEtaMins} mins`
+                    : t('common:pincode.deliveringTo')}{' '}
+                  <ChevronDown className="w-3 h-3 text-slate-500" />
                 </div>
                 <div className="text-[11px] font-medium text-slate-600 truncate max-w-[185px]">
                   {pincode} • {areaName}
@@ -235,8 +315,8 @@ export function Navbar() {
                 onChange={(e) => setSearchText(e.target.value)}
                 placeholder={
                   shoppingMode === 'b2b'
-                    ? 'Search bulk atta, 15L oil, dal...'
-                    : 'Search atta, rice, milk, dal...'
+                    ? t('common:nav.searchWholesalePlaceholder')
+                    : t('common:nav.searchPlaceholder')
                 }
                 className="w-full pl-10 pr-9 py-2.5 bg-surface border border-slate-200/90 rounded-xl text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition-all shadow-inner"
               />
@@ -255,7 +335,7 @@ export function Navbar() {
               <div className="absolute left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-xl z-50 p-3">
                 {suggestions && suggestions.length > 0 ? (
                   <div>
-                    <p className="text-[11px] font-bold text-slate-400 uppercase px-2 mb-1.5">Suggestions</p>
+                    <p className="text-[11px] font-bold text-slate-400 uppercase px-2 mb-1.5">{t('common:nav.trendingTags')}</p>
                     {suggestions.map((s: { _id: string; name: string; brand: string; packSize: string; sellingPricePaise: number }) => (
                       <Link
                         key={s._id}
@@ -272,7 +352,7 @@ export function Navbar() {
                   </div>
                 ) : (
                   <div>
-                    <p className="text-[11px] font-bold text-slate-400 uppercase px-2 mb-1.5">Recent Searches</p>
+                    <p className="text-[11px] font-bold text-slate-400 uppercase px-2 mb-1.5">{t('common:nav.recentSearches')}</p>
                     <div className="flex flex-wrap gap-1.5 px-1">
                       {recentSearches.map((r) => (
                         <button
@@ -294,24 +374,25 @@ export function Navbar() {
             )}
           </div>
 
-          {/* Mode Toggle + Auth + Cart */}
-          <div className="flex items-center gap-2.5 order-2 lg:order-3">
+          {/* Mode Toggle + Language + Auth + Cart */}
+          <div className="flex items-center gap-2 order-2 lg:order-3">
+            <LanguageSwitcher />
             {CURRENT_PORTAL === 'wholesaler' ? (
               <div className="hidden md:flex items-center gap-1 bg-surface p-1 rounded-xl border border-slate-200 text-xs font-bold">
                 <Link to="/dashboard" className="px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-blue-50 hover:text-blue-700">
-                  Dashboard
+                  {t('common:nav.dashboard')}
                 </Link>
                 <Link to="/products" className="px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-blue-50 hover:text-blue-700">
-                  Products
+                  {t('common:nav.products')}
                 </Link>
                 <Link to="/inventory" className="px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-blue-50 hover:text-blue-700">
-                  Inventory
+                  {t('common:nav.inventory')}
                 </Link>
                 <Link to="/orders" className="px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-blue-50 hover:text-blue-700">
-                  Orders
+                  {t('common:nav.orders')}
                 </Link>
                 <Link to="/registration-status" className="px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-blue-50 hover:text-blue-700">
-                  KYC Status
+                  {t('common:nav.kycStatus')}
                 </Link>
               </div>
             ) : (
@@ -326,7 +407,7 @@ export function Navbar() {
                     shoppingMode === 'b2c' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <Store className="w-3.5 h-3.5" /> Home (B2C)
+                  <Store className="w-3.5 h-3.5" /> {t('common:nav.homeB2C')}
                 </button>
                 <button
                   type="button"
@@ -338,7 +419,7 @@ export function Navbar() {
                     shoppingMode === 'b2b' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <Building2 className="w-3.5 h-3.5" /> Business (B2B)
+                  <Building2 className="w-3.5 h-3.5" /> {t('common:nav.businessB2B')}
                 </button>
               </div>
             )}
@@ -370,14 +451,16 @@ export function Navbar() {
                       className="flex items-center gap-2 px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 rounded-xl mt-1"
                     >
                       <LayoutDashboard className="w-4 h-4" />
-                      Open{' '}
+                      {t('common:nav.dashboard')}:{' '}
                       {CURRENT_PORTAL === 'customer'
-                        ? ROLE_DASHBOARD_MAP[user.activeRole]?.label
-                        : PORTAL_CONFIG[CURRENT_PORTAL].label}
+                        ? translateRole(user.activeRole, t)
+                        : translateRole(CURRENT_PORTAL, t)}
                     </Link>
                     {CURRENT_PORTAL === 'customer' && user.roles.length > 1 && (
                       <div className="mt-1 pt-1 border-t border-slate-100">
-                        <p className="px-3 py-1 text-[10px] font-bold uppercase text-slate-400">Switch Role</p>
+                        <p className="px-3 py-1 text-[10px] font-bold uppercase text-slate-400">
+                          {isHindi ? 'भूमिका बदलें' : 'Switch Role'}
+                        </p>
                         {user.roles.map((r) => (
                           <button
                             key={r}
@@ -387,8 +470,8 @@ export function Navbar() {
                               user.activeRole === r ? 'bg-blue-50 text-blue-700 font-bold' : 'text-slate-700 hover:bg-surface'
                             }`}
                           >
-                            <span>{ROLE_DASHBOARD_MAP[r]?.label || r}</span>
-                            {user.activeRole === r && <span className="text-[10px]">ACTIVE</span>}
+                            <span>{translateRole(r, t)}</span>
+                            {user.activeRole === r && <span className="text-[10px]">{t('common:status.active')}</span>}
                           </button>
                         ))}
                       </div>
@@ -402,7 +485,7 @@ export function Navbar() {
                       }}
                       className="w-full flex items-center gap-2 px-3 py-2 text-sm font-semibold text-rose-600 hover:bg-rose-50 rounded-xl mt-1"
                     >
-                      <LogOut className="w-4 h-4" /> Logout
+                      <LogOut className="w-4 h-4" /> {t('common:nav.logout')}
                     </button>
                   </div>
                 )}
@@ -412,7 +495,7 @@ export function Navbar() {
                 to="/login"
                 className="px-4 py-2 rounded-xl text-sm font-bold text-slate-800 hover:bg-surface border border-slate-200"
               >
-                Login
+                {t('common:nav.login')}
               </Link>
             )}
 
@@ -421,7 +504,7 @@ export function Navbar() {
                 to="/register"
                 className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-sm transition-colors"
               >
-                Register Supplier
+                {t('common:nav.registerSupplier')}
               </Link>
             ) : (
               <button
@@ -432,11 +515,11 @@ export function Navbar() {
                 <ShoppingCart className="w-4 h-4" />
                 {cartCount > 0 ? (
                   <div className="text-left leading-tight">
-                    <div className="text-[11px] font-extrabold">{cartCount} items</div>
+                    <div className="text-[11px] font-extrabold">{t('customer:cart.itemsCount', { count: cartCount })}</div>
                     <div className="text-[10px] opacity-90">{formatINR(cartTotalPaise)}</div>
                   </div>
                 ) : (
-                  <span className="hidden sm:inline">My Cart</span>
+                  <span className="hidden sm:inline">{t('common:nav.myCart')}</span>
                 )}
               </button>
             )}
@@ -449,13 +532,13 @@ export function Navbar() {
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-lg font-extrabold text-slate-900">Select Delivery Location</h3>
+              <h3 className="text-lg font-extrabold text-slate-900">{t('common:pincode.title')}</h3>
               <button type="button" onClick={() => setShowLocationModal(false)} className="p-1 text-slate-400 hover:text-slate-700">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <p className="text-xs text-slate-500 mb-3">
-              Enter your 6-digit Bhopal pincode to discover nearby kirana stores and wholesalers.
+              {t('common:pincode.subtitle')}
             </p>
             <div className="flex gap-2 mb-3">
               <input
@@ -463,7 +546,7 @@ export function Navbar() {
                 maxLength={6}
                 value={pincodeInput}
                 onChange={(e) => setPincodeInput(e.target.value.replace(/\D/g, ''))}
-                placeholder="Enter Pincode (e.g. 462001)"
+                placeholder={t('common:pincode.enter6Digit')}
                 className="flex-1 px-3 py-2 border border-slate-300 rounded-xl text-sm font-semibold"
               />
               <button
@@ -471,7 +554,7 @@ export function Navbar() {
                 onClick={handleCheckPincode}
                 className="px-4 py-2 bg-blue-600 text-white text-sm font-bold rounded-xl hover:bg-blue-700"
               >
-                Check
+                {t('common:actions.apply')}
               </button>
             </div>
             <button
@@ -479,10 +562,10 @@ export function Navbar() {
               onClick={handleUseGPS}
               className="w-full flex items-center justify-center gap-2 py-2 px-3 mb-3 rounded-xl border border-blue-600 text-blue-700 text-xs font-bold hover:bg-blue-50"
             >
-              <Navigation className="w-3.5 h-3.5" /> Detect Current GPS Location
+              <Navigation className="w-3.5 h-3.5" /> {t('common:pincode.detectGps')}
             </button>
             {locationMsg && <p className="text-xs text-rose-600 mb-2">{locationMsg}</p>}
-            <p className="text-[11px] font-bold uppercase text-slate-400 mb-1.5">Bhopal Serviceable Areas</p>
+            <p className="text-[11px] font-bold uppercase text-slate-400 mb-1.5">{t('common:pincode.quickPincodes')}</p>
             <div className="space-y-1.5 max-h-48 overflow-y-auto">
               {(pincodesData || []).map((a: { pincode: string; areaName: string; city: string }) => (
                 <button

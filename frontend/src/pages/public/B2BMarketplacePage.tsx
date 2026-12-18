@@ -23,6 +23,8 @@ import { useAppStore } from '../../store/useAppStore';
 import { Button, Card } from '../../components/ui/Primitives';
 import { DynamicGradientBackground } from '../../components/gradient/MouseGradientSystem';
 import { formatINR, getCategoryImage, getProductArt, getProductFallbackSvg } from '../../utils/format';
+import { useLanguage } from '../../hooks/useLanguage';
+import { localizeCatalogText, localizeField, translateUnit } from '../../i18n/helpers';
 
 interface WholesaleSlab {
   minQty: number;
@@ -70,6 +72,7 @@ interface WholesaleProductItem {
 }
 
 export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' | 'products' }) {
+  const { t, isHindi, language } = useLanguage();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [searchParams] = useSearchParams();
@@ -116,7 +119,7 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
     queryFn: async () =>
       (
         await api.get('/b2b/compare', {
-          params: { pincode, q: search || 'Atta', qty: compareQty },
+          params: { pincode, ...(search.trim() ? { q: search.trim() } : {}), qty: compareQty },
         })
       ).data.data,
   });
@@ -210,19 +213,15 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
           <div className="max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center relative z-10">
             <div className="lg:col-span-7 space-y-5">
               <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/95 border border-sky-200/80 text-blue-800 text-[11px] font-black uppercase tracking-wider shadow-xs">
-                <Building2 className="w-3.5 h-3.5 text-[#eab308]" /> RashanHub Enterprise B2B Wholesale
+                <Building2 className="w-3.5 h-3.5 text-[#eab308]" /> {t('customer:b2b.heroBadge')}
               </div>
 
               <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-slate-950 leading-[1.08]">
-                Buy Wholesale.
-                <span className="block bg-gradient-to-r from-sky-500 via-blue-600 to-blue-700 bg-clip-text text-transparent">
-                  Grow Your Business.
-                </span>
+                {t('customer:b2b.heroTitle')}
               </h1>
 
               <p className="text-sm sm:text-base text-slate-600 max-w-2xl leading-relaxed font-medium">
-                Discover verified wholesalers, compare bulk pricing, request quotations and purchase grocery inventory
-                from trusted suppliers.
+                {t('customer:b2b.heroDesc')}
               </p>
 
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -230,44 +229,50 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
                   href="#wholesale-catalog"
                   className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-indigo-700 text-white text-xs sm:text-sm font-extrabold shadow-md shadow-blue-600/20 hover:-translate-y-0.5 transition-all"
                 >
-                  Explore Wholesale Products <ArrowRight className="w-4 h-4" />
+                  {t('customer:b2b.exploreProductsBtn')} <ArrowRight className="w-4 h-4" />
                 </a>
                 <Button
                   size="md"
                   variant="accent"
                   onClick={() => navigate('/b2b/register')}
                 >
-                  Register Your Business
+                  {t('customer:b2b.registerBusinessBtn')}
                 </Button>
                 <Button
                   size="md"
                   variant="outline"
                   onClick={() => navigate(user?.roles.includes('business_buyer') ? '/b2b/dashboard' : '/b2b/login')}
                 >
-                  {user?.roles.includes('business_buyer') ? 'Open B2B Dashboard' : 'Business Buyer Login'}
+                  {user?.roles.includes('business_buyer')
+                    ? isHindi
+                      ? 'B2B डैशबोर्ड खोलें'
+                      : 'Open B2B Dashboard'
+                    : t('customer:b2b.buyerLoginBtn')}
                 </Button>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-2 text-xs">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">Quick Tools:</span>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+                  {isHindi ? 'त्वरित टूल्स:' : 'Quick Tools:'}
+                </span>
                 <a
                   href="#verified-wholesalers"
                   className="px-3.5 py-1.5 rounded-full bg-white/90 hover:bg-sky-50 border border-sky-200/80 text-slate-700 font-bold transition-colors"
                 >
-                  Browse Verified Wholesalers
+                  {t('customer:b2b.browseWholesalersBtn')}
                 </a>
                 <a
                   href="#supplier-comparison"
                   className="px-3.5 py-1.5 rounded-full bg-white/90 hover:bg-sky-50 border border-sky-200/80 text-slate-700 font-bold transition-colors"
                 >
-                  Compare Bulk Prices
+                  {isHindi ? 'थोक मूल्य तुलना' : 'Compare Bulk Prices'}
                 </a>
                 <button
                   type="button"
                   onClick={() => navigate(user ? '/b2b/rfq' : '/b2b/login')}
                   className="px-3.5 py-1.5 rounded-full bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 font-bold transition-colors"
                 >
-                  Create RFQ / Purchase Order
+                  {t('customer:b2b.createRfqBtn')}
                 </button>
               </div>
             </div>
@@ -275,26 +280,47 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
             {/* Right Floating White B2B Showcase Card */}
             <div className="lg:col-span-5 relative">
               <div className="absolute -top-3 right-3 z-20 px-3 py-1 rounded-full bg-[#F8CB46] text-slate-950 text-[11px] font-black shadow-md rotate-2">
-                Save up to 18% • Bulk Slabs
+                {(() => {
+                  const maxDiscount = products.reduce((max, p) => {
+                    const effectivePrice = p.pricing?.unitPricePaise || p.wholesalePricePaise || p.bulkPricePaise || 0;
+                    if (!p.mrpPaise || !effectivePrice || p.mrpPaise <= effectivePrice) return max;
+                    const pct = Math.round(((p.mrpPaise - effectivePrice) / p.mrpPaise) * 100);
+                    return pct > max ? pct : max;
+                  }, 0);
+                  if (maxDiscount > 0) {
+                    return isHindi ? `${maxDiscount}% तक बचत • बल्क स्लैब` : `Save up to ${maxDiscount}% • Bulk Slabs`;
+                  }
+                  return isHindi ? 'थोक मात्रा स्लैब दरें' : 'Bulk Quantity Slab Rates';
+                })()}
               </div>
               <div
                 data-rh-glow="card"
                 className="rh-card-interactive bg-white/95 rounded-3xl border border-sky-100 shadow-[0_24px_60px_-14px_rgba(14,116,144,0.18)] p-5 space-y-4"
               >
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-black text-blue-700 uppercase tracking-wider">B2B Trade Advantage</span>
+                  <span className="font-black text-blue-700 uppercase tracking-wider">
+                    {isHindi ? 'B2B व्यापार लाभ' : 'B2B Trade Advantage'}
+                  </span>
                   <span className="px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 font-bold">
-                    {wholesalers.length || 5}+ Verified Mills
+                    {wholesalers.length} {isHindi ? 'सत्यापित मिलें' : 'Verified Mills'}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
-                  {[
-                    { icon: ShieldCheck, title: `${wholesalers.length || 5}+ Wholesalers`, sub: 'Verified KYC' },
-                    { icon: Layers, title: 'Quantity Slabs', sub: 'Lower unit rates' },
-                    { icon: ClipboardList, title: 'Auto PO Split', sub: '1 supplier/order' },
-                    { icon: Truck, title: '12–24h Dispatch', sub: 'Tracked bulk delivery' },
-                  ].map((b) => {
+                  {(isHindi
+                    ? [
+                        { icon: ShieldCheck, title: `${wholesalers.length} थोक विक्रेता`, sub: 'सत्यापित KYC' },
+                        { icon: Layers, title: 'मात्रा स्लैब', sub: 'कम प्रति-यूनिट दर' },
+                        { icon: ClipboardList, title: 'स्वतः PO विभाजन', sub: 'प्रति सप्लायर ऑर्डर' },
+                        { icon: Truck, title: 'ट्रैक्ड डिस्पैच', sub: 'लाइव बल्क डिलीवरी' },
+                      ]
+                    : [
+                        { icon: ShieldCheck, title: `${wholesalers.length} Wholesalers`, sub: 'Verified KYC' },
+                        { icon: Layers, title: 'Quantity Slabs', sub: 'Lower unit rates' },
+                        { icon: ClipboardList, title: 'Auto PO Split', sub: '1 supplier/order' },
+                        { icon: Truck, title: 'Tracked Dispatch', sub: 'Live bulk delivery' },
+                      ]
+                  ).map((b) => {
                     const Icon = b.icon;
                     return (
                       <div
@@ -313,14 +339,16 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
 
                 <div className="p-3 rounded-2xl rh-promo-yellow-fade border border-yellow-300/70 flex items-center justify-between gap-2">
                   <p className="text-[11px] font-bold text-slate-900">
-                    Kirana stores can register cleanly with PAN + Shop photo — GSTIN optional!
+                    {isHindi
+                      ? 'किराना स्टोर PAN + दुकान फ़ोटो से आसानी से पंजीकरण कर सकते हैं — GSTIN वैकल्पिक है!'
+                      : 'Kirana stores can register cleanly with PAN + Shop photo — GSTIN optional!'}
                   </p>
                   <button
                     type="button"
                     onClick={() => navigate(user ? '/b2b/cart' : '/b2b/register')}
                     className="shrink-0 text-[11px] font-black bg-blue-700 hover:bg-blue-800 text-white px-3 py-1.5 rounded-xl"
                   >
-                    {user ? 'Bulk Cart →' : 'Apply KYC →'}
+                    {user ? (isHindi ? 'बल्क कार्ट →' : 'Bulk Cart →') : isHindi ? 'KYC आवेदन →' : 'Apply KYC →'}
                   </button>
                 </div>
               </div>
@@ -351,15 +379,21 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-xl font-black text-slate-900">Wholesale Categories</h2>
-              <p className="text-xs text-slate-500">Filter inventory across Grocery Mills, FMCG Distributors &amp; Categories</p>
+              <h2 className="text-xl font-black text-slate-900">
+                {isHindi ? 'थोक श्रेणियाँ' : 'Wholesale Categories'}
+              </h2>
+              <p className="text-xs text-slate-500">
+                {isHindi
+                  ? 'अनाज मिल, FMCG डिस्ट्रीब्यूटर और श्रेणियों के अनुसार इन्वेंटरी फ़िल्टर करें'
+                  : 'Filter inventory across Grocery Mills, FMCG Distributors & Categories'}
+              </p>
             </div>
             {user && (
               <Link
                 to="/b2b/cart"
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 shadow-sm"
               >
-                <ShoppingCart className="w-4 h-4" /> Open Bulk Cart
+                <ShoppingCart className="w-4 h-4" /> {isHindi ? 'बल्क कार्ट खोलें' : 'Open Bulk Cart'}
               </Link>
             )}
           </div>
@@ -374,8 +408,8 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
                   : 'bg-white text-slate-800 border-slate-200 hover:border-blue-300'
               }`}
             >
-              <span className="text-[10px] font-bold uppercase opacity-80">Catalog</span>
-              <span className="text-xs font-black">All Grocery</span>
+              <span className="text-[10px] font-bold uppercase opacity-80">{isHindi ? 'कैटलॉग' : 'Catalog'}</span>
+              <span className="text-xs font-black">{t('common:nav.allCategories')}</span>
             </button>
             {productCategories.slice(0, 13).map((c) => {
               const active = selectedCategory === c._id;
@@ -392,10 +426,12 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
                 >
                   <img
                     src={getCategoryImage(c.name)}
-                    alt={c.name}
+                    alt={localizeCatalogText(c.name, language)}
                     className="w-10 h-10 rounded-xl object-cover bg-slate-50 border border-slate-100"
                   />
-                  <span className="text-[11px] font-bold leading-tight line-clamp-1">{c.name}</span>
+                  <span className="text-[11px] font-bold leading-tight line-clamp-1">
+                    {localizeCatalogText(c.name, language)}
+                  </span>
                 </button>
               );
             })}
@@ -403,13 +439,15 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
 
           {wholesalerCategories.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              <span className="text-[11px] font-bold text-slate-400 mr-1">Supplier Verticals:</span>
+              <span className="text-[11px] font-bold text-slate-400 mr-1">
+                {isHindi ? 'सप्लायर श्रेणियाँ:' : 'Supplier Verticals:'}
+              </span>
               {wholesalerCategories.map((wc) => (
                 <span
                   key={wc._id}
                   className="px-3 py-1 rounded-full bg-[#F8CB46]/25 border border-yellow-400/60 text-slate-900 text-[11px] font-bold"
                 >
-                  {wc.name}
+                  {localizeCatalogText(wc.name, language)}
                 </span>
               ))}
             </div>
@@ -420,9 +458,11 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
         <section id="wholesale-catalog" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-xl font-black text-slate-900">Wholesale Bulk Marketplace</h2>
+              <h2 className="text-xl font-black text-slate-900">{t('customer:marketplace.titleWholesale')}</h2>
               <p className="text-xs text-slate-500">
-                Real-time slab pricing from verified distributors • Adjust quantity to see next slab savings
+                {isHindi
+                  ? 'सत्यापित डिस्ट्रीब्यूटर्स से रीयल-टाइम स्लैब दरें • अगली स्लैब बचत देखने के लिए मात्रा बदलें'
+                  : 'Real-time slab pricing from verified distributors • Adjust quantity to see next slab savings'}
               </p>
             </div>
             <div className="flex flex-wrap gap-2 w-full sm:w-auto">
@@ -431,7 +471,7 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search bulk SKU, Atta, Oil, Dal..."
+                  placeholder={t('common:nav.searchWholesalePlaceholder')}
                   className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 bg-white focus:ring-2 focus:ring-blue-500 outline-none"
                 />
               </div>
@@ -440,7 +480,7 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
                 onChange={(e) => setSelectedWholesaler(e.target.value)}
                 className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white font-semibold"
               >
-                <option value="">All Suppliers</option>
+                <option value="">{isHindi ? 'सभी सप्लायर' : 'All Suppliers'}</option>
                 {wholesalers.map((w) => (
                   <option key={w._id} value={w._id}>
                     {w.companyName}
@@ -453,7 +493,7 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
                   onChange={(e) => setSelectedBrand(e.target.value)}
                   className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white font-semibold"
                 >
-                  <option value="">All Brands</option>
+                  <option value="">{t('customer:marketplace.allBrands')}</option>
                   {distinctBrands.map((b) => (
                     <option key={b} value={b}>
                       {b}
@@ -465,12 +505,10 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
           </div>
 
           {productsQ.isLoading ? (
-            <Card className="p-10 text-center text-xs font-semibold text-slate-500">
-              Loading verified wholesale catalog & quantity slabs...
-            </Card>
+            <Card className="p-10 text-center text-xs font-semibold text-slate-500">{t('common:states.loading')}</Card>
           ) : products.length === 0 ? (
             <Card className="p-10 text-center text-xs text-slate-500">
-              No wholesale products found matching your filter. Try clearing search or selecting All Suppliers.
+              {t('customer:marketplace.emptyTitle', { pincode })}
             </Card>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -586,7 +624,13 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
                           disabled={addingId === p._id || p.availableStock < moq}
                           onClick={() => handleAddToBulkCart(p)}
                         >
-                          {addingId === p._id ? 'Adding...' : 'Add Bulk'}
+                          {addingId === p._id
+                            ? isHindi
+                              ? 'जुड़ रहा है...'
+                              : 'Adding...'
+                            : isHindi
+                              ? 'थोक जोड़ें'
+                              : 'Add Bulk'}
                         </Button>
                       </div>
                     </div>
@@ -601,11 +645,17 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
         <section id="supplier-comparison" className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-xl font-black text-slate-900">Compare Wholesale Suppliers Side-by-Side</h2>
-              <p className="text-xs text-slate-500">Compare effective slab price, MOQ, dispatch SLA, delivery charges & ratings</p>
+              <h2 className="text-xl font-black text-slate-900">
+                {isHindi ? 'थोक विक्रेताओं की तुलना करें' : 'Compare Wholesale Suppliers Side-by-Side'}
+              </h2>
+              <p className="text-xs text-slate-500">
+                {isHindi
+                  ? 'स्लैब दर, MOQ, डिस्पैच समय, डिलीवरी शुल्क और रेटिंग की तुलना करें'
+                  : 'Compare effective slab price, MOQ, dispatch SLA, delivery charges & ratings'}
+              </p>
             </div>
             <div className="flex items-center gap-2 text-xs">
-              <span className="font-bold text-slate-600">Test Quantity:</span>
+              <span className="font-bold text-slate-600">{isHindi ? 'जांच मात्रा:' : 'Test Quantity:'}</span>
               <input
                 type="number"
                 min={1}
@@ -620,13 +670,15 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-left text-slate-500 border-b">
-                  <th className="py-2 pr-3">Product</th>
-                  <th className="pr-3">Wholesaler</th>
-                  <th className="pr-3">Unit Rate (Qty {compareQty})</th>
+                  <th className="py-2 pr-3">{isHindi ? 'उत्पाद' : 'Product'}</th>
+                  <th className="pr-3">{isHindi ? 'थोक विक्रेता' : 'Wholesaler'}</th>
+                  <th className="pr-3">
+                    {isHindi ? `प्रति यूनिट दर (मात्रा ${compareQty})` : `Unit Rate (Qty ${compareQty})`}
+                  </th>
                   <th className="pr-3">MOQ</th>
-                  <th className="pr-3">Delivery Charge</th>
-                  <th className="pr-3">Dispatch SLA</th>
-                  <th>Rating</th>
+                  <th className="pr-3">{isHindi ? 'डिलीवरी शुल्क' : 'Delivery Charge'}</th>
+                  <th className="pr-3">{isHindi ? 'डिस्पैच SLA' : 'Dispatch SLA'}</th>
+                  <th>{isHindi ? 'रेटिंग' : 'Rating'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
@@ -642,14 +694,15 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
                     ratingAvg: number;
                   }) => (
                     <tr key={`${row.productId}-${row.wholesalerName}`}>
-                      <td className="py-2.5 pr-3 font-bold text-slate-900">{row.name}</td>
+                      <td className="py-2.5 pr-3 font-bold text-slate-900">{localizeField(row.name, null, language)}</td>
                       <td className="pr-3 text-blue-700 font-semibold">{row.wholesalerName}</td>
                       <td className="pr-3 font-black text-blue-700">{formatINR(row.effectiveUnitPricePaise)}</td>
-                      <td className="pr-3">{row.moq} units</td>
+                      <td className="pr-3">{row.moq} {translateUnit('pack', t)}</td>
                       <td className="pr-3">{formatINR(row.deliveryChargePaise)}</td>
-                      <td className="pr-3">{row.dispatchTimeHours} hrs</td>
+                      <td className="pr-3">{row.dispatchTimeHours} {isHindi ? 'घंटे' : 'hrs'}</td>
                       <td className="flex items-center gap-1 py-2.5 font-bold text-amber-600">
-                        <Star className="w-3.5 h-3.5 fill-amber-400" /> {Number(row.ratingAvg || 4.5).toFixed(1)}
+                        <Star className="w-3.5 h-3.5 fill-amber-400" />{' '}
+                        {Number(row.ratingAvg || 0) > 0 ? Number(row.ratingAvg).toFixed(1) : isHindi ? 'नया' : 'New'}
                       </td>
                     </tr>
                   )
@@ -662,8 +715,12 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
         {/* SECTION 4: VERIFIED WHOLESALERS DIRECTORY */}
         <section id="verified-wholesalers" className="space-y-3">
           <div>
-            <h2 className="text-xl font-black text-slate-900">Verified Bhopal & MP Wholesalers</h2>
-            <p className="text-xs text-slate-500">All suppliers complete GST/KYC checks prior to marketplace onboarding</p>
+            <h2 className="text-xl font-black text-slate-900">{t('customer:b2b.verifiedWholesalersTitle')}</h2>
+            <p className="text-xs text-slate-500">
+              {isHindi
+                ? 'सभी सप्लायर मार्केटप्लेस ऑनबोर्डिंग से पहले GST/KYC सत्यापन पूर्ण करते हैं'
+                : 'All suppliers complete GST/KYC checks prior to marketplace onboarding'}
+            </p>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {wholesalers.map((w) => (
@@ -671,17 +728,21 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <h3 className="font-black text-sm text-slate-900">{w.companyName}</h3>
-                    <span className="text-[11px] font-bold text-blue-700">{w.category}</span>
+                    <span className="text-[11px] font-bold text-blue-700">{localizeCatalogText(w.category, language)}</span>
                   </div>
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-xs font-bold">
-                    <Star className="w-3 h-3 fill-amber-400" /> {Number(w.ratingAvg || 4.6).toFixed(1)}
+                    <Star className="w-3 h-3 fill-amber-400" />{' '}
+                    {Number(w.ratingAvg || 0) > 0 ? Number(w.ratingAvg).toFixed(1) : isHindi ? 'नया' : 'New'}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-[11px] bg-slate-50 p-2.5 rounded-xl">
-                  <div>Min Order: <strong>{formatINR(w.minOrderPaise || 200000)}</strong></div>
-                  <div>Dispatch: <strong>{w.dispatchTimeHours || 24} hrs</strong></div>
-                  <div>Delivery: <strong>{formatINR(w.deliveryChargePaise || 15000)}</strong></div>
-                  <div>Credit: <strong>{w.supplierCreditEnabled ? 'Supported' : 'Advance'}</strong></div>
+                  <div>{t('customer:home.minOrder')}: <strong>{formatINR(w.minOrderPaise || 200000)}</strong></div>
+                  <div>{isHindi ? 'डिस्पैच:' : 'Dispatch:'} <strong>{w.dispatchTimeHours || 24} {isHindi ? 'घंटे' : 'hrs'}</strong></div>
+                  <div>{isHindi ? 'डिलीवरी:' : 'Delivery:'} <strong>{formatINR(w.deliveryChargePaise || 15000)}</strong></div>
+                  <div>
+                    {isHindi ? 'क्रेडिट:' : 'Credit:'}{' '}
+                    <strong>{w.supplierCreditEnabled ? (isHindi ? 'उपलब्ध' : 'Supported') : isHindi ? 'अग्रिम' : 'Advance'}</strong>
+                  </div>
                 </div>
                 <Button
                   size="sm"
@@ -692,7 +753,7 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
                     document.getElementById('wholesale-catalog')?.scrollIntoView({ behavior: 'smooth' });
                   }}
                 >
-                  Browse {w.companyName} Catalog →
+                  {isHindi ? `${w.companyName} कैटलॉग देखें →` : `Browse ${w.companyName} Catalog →`}
                 </Button>
               </Card>
             ))}
@@ -703,23 +764,33 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
         <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <Card className="p-5 space-y-2">
             <Scale className="w-6 h-6 text-blue-600" />
-            <h3 className="font-black text-sm text-slate-900">Minimum Order Quantities & Units</h3>
+            <h3 className="font-black text-sm text-slate-900">
+              {isHindi ? 'न्यूनतम ऑर्डर मात्रा और इकाइयाँ' : 'Minimum Order Quantities & Units'}
+            </h3>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Every SKU enforces supplier-verified MOQ & maximum order limits across Piece, KG, Gram, Litre, ML, Pack, Box, and Carton packaging.
+              {isHindi
+                ? 'हर SKU सप्लायर-सत्यापित MOQ व पैक/बोरी/कार्टन सीमाओं का पालन करता है।'
+                : 'Every SKU enforces supplier-verified MOQ & maximum order limits across Piece, KG, Gram, Litre, ML, Pack, Box, and Carton packaging.'}
             </p>
           </Card>
           <Card className="p-5 space-y-2">
             <Clock className="w-6 h-6 text-blue-600" />
-            <h3 className="font-black text-sm text-slate-900">Delivery & Dispatch SLAs</h3>
+            <h3 className="font-black text-sm text-slate-900">
+              {isHindi ? 'डिलीवरी व डिस्पैच SLA' : 'Delivery & Dispatch SLAs'}
+            </h3>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Multi-supplier carts automatically split into independent supplier orders with transparent freight charges and free-delivery thresholds.
+              {isHindi
+                ? 'मल्टी-सप्लायर कार्ट स्वतः स्वतंत्र सप्लायर ऑर्डर व पारदर्शी भाड़े में विभाजित होते हैं।'
+                : 'Multi-supplier carts automatically split into independent supplier orders with transparent freight charges and free-delivery thresholds.'}
             </p>
           </Card>
           <Card className="p-5 space-y-2">
             <Package className="w-6 h-6 text-blue-600" />
-            <h3 className="font-black text-sm text-slate-900">Business Buyer Benefits</h3>
+            <h3 className="font-black text-sm text-slate-900">{t('customer:b2b.benefitsTitle')}</h3>
             <p className="text-xs text-slate-600 leading-relaxed">
-              GST-compliant tax invoices, private contract rates, RFQ reverse quotes to POs, buyer approval on supplier edits, and supplier credit ledgers.
+              {isHindi
+                ? 'GST टैक्स इनवॉइस, अनुबंध दरें, RFQ से PO रूपांतरण व सप्लायर क्रेडिट लेज़र।'
+                : 'GST-compliant tax invoices, private contract rates, RFQ reverse quotes to POs, buyer approval on supplier edits, and supplier credit ledgers.'}
             </p>
           </Card>
         </section>
@@ -727,31 +798,23 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
         {/* SECTION 6: FAQs */}
         <section className="space-y-3">
           <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
-            <HelpCircle className="w-5 h-5 text-blue-600" /> B2B Wholesale Frequently Asked Questions
+            <HelpCircle className="w-5 h-5 text-blue-600" /> {t('customer:b2b.faqsTitle')}
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {[
-              {
-                q: 'Is GSTIN mandatory to register as a Business Buyer?',
-                a: 'No! Kirana stores, cafes, small sweet shops, and smaller food businesses can register with PAN Card + Shop & Owner photos without GSTIN.',
-              },
-              {
-                q: 'How are orders handled when I buy from 2 or more wholesalers?',
-                a: 'RashanHub automatically splits your bulk cart by supplier so every wholesaler receives an independent purchase order, GST invoice, delivery tracking, and payment record.',
-              },
-              {
-                q: 'Can a wholesaler change prices or quantities after I place an order?',
-                a: 'No silent edits are permitted. Wholesalers must propose a modification which you explicitly approve or reject from your Business Buyer Dashboard.',
-              },
-              ...(faqsQ.data || []).slice(0, 1).map((f: { question: string; answer: string }) => ({ q: f.question, a: f.answer })),
-            ].map((item, idx) => (
-              <Card key={idx} className="p-4 space-y-1">
-                <div className="text-xs font-black text-slate-900 flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" /> {item.q}
-                </div>
-                <p className="text-xs text-slate-600 leading-relaxed pl-5">{item.a}</p>
+            {(faqsQ.data || []).length === 0 ? (
+              <Card className="p-4 text-xs text-slate-500">
+                {isHindi ? 'कोई FAQ अभी उपलब्ध नहीं है।' : 'No FAQs published yet.'}
               </Card>
-            ))}
+            ) : (
+              (faqsQ.data || []).map((f: { _id?: string; question: string; questionI18n?: { en?: string; hi?: string }; answer: string; answerI18n?: { en?: string; hi?: string } }, idx: number) => (
+                <Card key={f._id || idx} className="p-4 space-y-1">
+                  <div className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" /> {localizeField(f.question, f.questionI18n, language)}
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed pl-5">{localizeField(f.answer, f.answerI18n, language)}</p>
+                </Card>
+              ))
+            )}
           </div>
         </section>
       </div>

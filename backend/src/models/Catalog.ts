@@ -2,8 +2,10 @@ import mongoose, { Document, Schema, Types } from 'mongoose';
 
 export interface ICategory extends Document {
   name: string;
+  nameI18n?: { en?: string; hi?: string };
   slug: string;
   description?: string;
+  descriptionI18n?: { en?: string; hi?: string };
   imageUrl?: string;
   parentCategoryId?: Types.ObjectId;
   displayOrder: number;
@@ -13,8 +15,10 @@ export interface ICategory extends Document {
 const categorySchema = new Schema<ICategory>(
   {
     name: { type: String, required: true, trim: true },
+    nameI18n: { en: String, hi: String },
     slug: { type: String, required: true, unique: true, lowercase: true },
     description: String,
+    descriptionI18n: { en: String, hi: String },
     imageUrl: String,
     parentCategoryId: { type: Schema.Types.ObjectId, ref: 'Category' },
     displayOrder: { type: Number, default: 0 },
@@ -32,14 +36,20 @@ export interface IProduct extends Document {
   sellerId: Types.ObjectId;
   categoryId: Types.ObjectId;
   name: string;
+  nameI18n?: { en?: string; hi?: string };
   slug: string;
   description: string;
+  descriptionI18n?: { en?: string; hi?: string };
   brand: string;
   sku: string;
   barcode?: string;
   images: string[];
   unit: ProductUnit;
   packSize: string;
+  packagingType?: string;
+  hsnCode?: string;
+  taxClass?: string;
+  attributes?: Record<string, string>;
   cartonQuantity?: number;
   mrpPaise: number;
   sellingPricePaise: number;
@@ -65,8 +75,10 @@ const productSchema = new Schema<IProduct>(
     sellerId: { type: Schema.Types.ObjectId, required: true, index: true },
     categoryId: { type: Schema.Types.ObjectId, ref: 'Category', required: true, index: true },
     name: { type: String, required: true, trim: true },
+    nameI18n: { en: String, hi: String },
     slug: { type: String, required: true, index: true },
     description: { type: String, default: '' },
+    descriptionI18n: { en: String, hi: String },
     brand: { type: String, required: true, trim: true, index: true },
     sku: { type: String, required: true, trim: true },
     barcode: { type: String, trim: true, index: true },
@@ -77,6 +89,10 @@ const productSchema = new Schema<IProduct>(
       default: 'pack',
     },
     packSize: { type: String, required: true, default: '1 Unit' },
+    packagingType: { type: String, default: 'Standard Pack' },
+    hsnCode: { type: String, trim: true },
+    taxClass: { type: String, default: 'GST 5%' },
+    attributes: { type: Schema.Types.Mixed, default: {} },
     cartonQuantity: Number,
     mrpPaise: { type: Number, required: true, min: 0 },
     sellingPricePaise: { type: Number, required: true, min: 0 },

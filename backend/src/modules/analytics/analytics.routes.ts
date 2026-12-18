@@ -249,6 +249,14 @@ router.get(
     const statusMap = new Map<string, number>();
     const shopSalesMap = new Map<string, number>();
     const wsSalesMap = new Map<string, number>();
+    const citySalesMap = new Map<string, number>();
+    const pincodeSalesMap = new Map<string, number>();
+    const categorySalesMap = new Map<string, number>();
+    const paymentDistMap = new Map<string, { count: number; amountPaise: number }>();
+
+    const allOrderProdIds = orders.flatMap((o) => o.items.map((i) => i.productId));
+    const ordProds = await Product.find({ _id: { $in: allOrderProdIds } }).populate('categoryId', 'name').lean();
+    const catNameByProd = new Map(ordProds.map((p) => [String(p._id), (p.categoryId as unknown as { name?: string })?.name || 'Grocery']));
 
     for (const o of orders) {
       statusMap.set(o.status, (statusMap.get(o.status) || 0) + 1);
@@ -265,6 +273,22 @@ router.get(
       cur.platformRevenuePaise += o.platformFeePaise;
       cur.orders += 1;
       dailyRevMap.set(day, cur);
+
+      const cityKey = o.deliveryAddress?.city || 'Bhopal';
+      const pinKey = o.deliveryAddress?.pincode || '462001';
+      citySalesMap.set(cityKey, (citySalesMap.get(cityKey) || 0) + o.totalPaise);
+      pincodeSalesMap.set(pinKey, (pincodeSalesMap.get(pinKey) || 0) + o.totalPaise);
+
+      const pmKey = String(o.paymentMode || 'upi');
+      const pmCur = paymentDistMap.get(pmKey) || { count: 0, amountPaise: 0 };
+      pmCur.count += 1;
+      pmCur.amountPaise += o.totalPaise;
+      paymentDistMap.set(pmKey, pmCur);
+
+      for (const item of o.items) {
+        const cName = catNameByProd.get(String(item.productId)) || 'Grocery';
+        categorySalesMap.set(cName, (categorySalesMap.get(cName) || 0) + item.lineTotalPaise);
+      }
     }
 
     const shopNameMap = new Map(shops.map((s) => [String(s._id), s.name]));
@@ -331,7 +355,130 @@ router.get(
         settledPaise: settlements.filter((s) => s.status === 'settled' || s.status === 'reconciled').reduce((acc, s) => acc + s.netPayablePaise, 0),
         pendingPaise: settlements.filter((s) => s.status === 'pending' || s.status === 'processing').reduce((acc, s) => acc + s.netPayablePaise, 0),
       },
+      citySales: Array.from(citySalesMap.entries()).map(([city, gmvPaise]) => ({ city, gmvPaise })).sort((a, b) => b.gmvPaise - a.gmvPaise),
+      pincodeSales: Array.from(pincodeSalesMap.entries()).map(([pincode, gmvPaise]) => ({ pincode, gmvPaise })).sort((a, b) => b.gmvPaise - a.gmvPaise).slice(0, 10),
+      categorySales: Array.from(categorySalesMap.entries()).map(([category, gmvPaise]) => ({ category, gmvPaise })).sort((a, b) => b.gmvPaise - a.gmvPaise).slice(0, 8),
+      paymentDistribution: Array.from(paymentDistMap.entries()).map(([mode, v]) => ({ mode, ...v })),
     });
+  })
+);
+
+// 4B. MULTI-DIMENSION ENTERPRISE REPORTS (Customer, Retailer, Wholesaler, Financial)
+router.get(
+  '/reports',
+  authenticate,
+  requireAdminAccess,
+  requirePermission('reports.view'),
+  asyncHandler(async (req, res) => {
+    const { from, to } = parseDateRange(req.query as Record<string, unknown>);
+    const reportType = String(req.query.reportType || 'financial');
+    const city = req.query.city ? String(req.query.city).trim() : '';
+    const pincode = req.query.pincode ? String(req.query.pincode).trim() : '';
+    const orderStatus = req.query.status ? String(req.query.status) : '';
+    const paymentStatus = req.query.paymentStatus ? String(req.query.paymentStatus) : '';
+
+    const ordFilter: Record<string, unknown> = { createdAt: { $gte: from, $lte: to } };
+    if (city) ordFilter['deliveryAddress.city'] = { $regex: city, $options: 'i' };
+    if (pincode) ordFilter['deliveryAddress.pincode'] = pincode;
+    if (orderStatus) ordFilter.status = orderStatus;
+    if (paymentStatus) ordFilter.paymentStatus = paymentStatus;
+
+    if (reportType === 'customers') {
+      const [users, orders, khata] = await Promise.all([
+        User.find({ roles: 'customer' }).select('fullName mobile status createdAt deliveryLocation').sort({ createdAt: -1 }).lean(),
+        Order.find({ orderType: 'b2c', ...ordFilter }).lean(),
+        ShopkeeperCreditAccount.find().lean(),
+      ]);
+      const rows = users.map((u) => {
+        const uOrds = orders.filter((o) => String(o.buyerId) === String(u._id));
+        const uCred = khata.filter((k) => String(k.customerId) === String(u._id));
+        return {
+          customerId: String(u._id),
+          name: u.fullName,
+          mobile: u.mobile,
+          status: u.status,
+          city: u.deliveryLocation?.city || 'Bhopal',
+          pincode: u.deliveryLocation?.pincode || '462001',
+          ordersCount: uOrds.length,
+          totalSpendPaise: uOrds.reduce((s, o) => s + o.totalPaise, 0),
+          creditOutstandingPaise: uCred.reduce((s, k) => s + k.outstandingPaise, 0),
+          registeredAt: u.createdAt,
+        };
+      });
+      return ok(res, { reportType, rows });
+    }
+
+    if (reportType === 'retailers') {
+      const [shops, orders, settlements, khata] = await Promise.all([
+        Shop.find(city ? { city: { $regex: city, $options: 'i' } } : {}).lean(),
+        Order.find({ sellerType: 'shop', ...ordFilter }).lean(),
+        Settlement.find({ sellerType: 'shop' }).lean(),
+        ShopkeeperCreditAccount.find().lean(),
+      ]);
+      const rows = shops.map((s) => {
+        const sOrds = orders.filter((o) => String(o.sellerId) === String(s._id));
+        const sStl = settlements.filter((st) => String(st.sellerId) === String(s._id));
+        const sKhata = khata.filter((k) => String(k.shopId) === String(s._id));
+        return {
+          shopId: String(s._id),
+          name: s.name,
+          city: s.city,
+          pincode: s.pincode,
+          approvalStatus: s.approvalStatus,
+          ordersCount: sOrds.length,
+          gmvPaise: sOrds.reduce((a, o) => a + o.totalPaise, 0),
+          commissionPaise: sOrds.reduce((a, o) => a + o.platformFeePaise, 0),
+          settledPaise: sStl.filter((st) => st.status === 'settled').reduce((a, st) => a + st.netPayablePaise, 0),
+          creditIssuedPaise: sKhata.reduce((a, k) => a + k.creditLimitPaise, 0),
+        };
+      });
+      return ok(res, { reportType, rows });
+    }
+
+    if (reportType === 'wholesalers') {
+      const [wsList, orders, settlements, supCred] = await Promise.all([
+        Wholesaler.find(city ? { city: { $regex: city, $options: 'i' } } : {}).lean(),
+        Order.find({ sellerType: 'wholesaler', ...ordFilter }).lean(),
+        Settlement.find({ sellerType: 'wholesaler' }).lean(),
+        SupplierCreditAccount.find().lean(),
+      ]);
+      const rows = wsList.map((w) => {
+        const wOrds = orders.filter((o) => String(o.sellerId) === String(w._id));
+        const wStl = settlements.filter((st) => String(st.sellerId) === String(w._id));
+        const wCred = supCred.filter((k) => String(k.wholesalerId) === String(w._id));
+        return {
+          wholesalerId: String(w._id),
+          name: w.companyName,
+          city: w.city || 'Bhopal',
+          pincode: w.pincode,
+          approvalStatus: w.approvalStatus,
+          ordersCount: wOrds.length,
+          revenuePaise: wOrds.reduce((a, o) => a + o.totalPaise, 0),
+          commissionPaise: wOrds.reduce((a, o) => a + o.platformFeePaise, 0),
+          settledPaise: wStl.filter((st) => st.status === 'settled').reduce((a, st) => a + st.netPayablePaise, 0),
+          creditIssuedPaise: wCred.reduce((a, k) => a + k.creditLimitPaise, 0),
+        };
+      });
+      return ok(res, { reportType, rows });
+    }
+
+    // Default: Financial report row-by-row order economics
+    const orders = await Order.find(ordFilter).sort({ createdAt: -1 }).limit(300).lean();
+    const rows = orders.map((o) => ({
+      orderNumber: o.orderNumber,
+      orderType: o.orderType,
+      status: o.status,
+      paymentMode: o.paymentMode,
+      paymentStatus: o.paymentStatus,
+      city: o.deliveryAddress?.city || 'Bhopal',
+      pincode: o.deliveryAddress?.pincode || '',
+      grossPaise: o.totalPaise,
+      taxPaise: o.taxPaise,
+      commissionPaise: o.platformFeePaise,
+      sellerPayablePaise: o.sellerPayablePaise,
+      createdAt: (o as unknown as { createdAt: Date }).createdAt,
+    }));
+    return ok(res, { reportType: 'financial', rows });
   })
 );
 

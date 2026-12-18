@@ -47,7 +47,8 @@ function DedicatedPortalRootRedirect() {
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 20_000,
+      staleTime: 10_000,
+      refetchOnWindowFocus: true,
       retry: 1,
     },
   },

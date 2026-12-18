@@ -52,6 +52,9 @@ import { useAppStore } from '../store/useAppStore';
 import { api } from '../services/api';
 import { useRealtimeEvents } from '../hooks/useRealtimeEvents';
 import { formatDateIST } from '../utils/format';
+import { LanguageSwitcher } from '../components/LanguageSwitcher';
+import { useLanguage } from '../hooks/useLanguage';
+import { translateRole } from '../i18n/helpers';
 
 export interface AdminNavItem {
   id: string;
@@ -131,6 +134,7 @@ export function AdminLayout({
   children: React.ReactNode;
 }) {
   const { user, logout } = useAppStore();
+  const { t, isHindi } = useLanguage();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { status: wsStatus, recentEvents } = useRealtimeEvents();
@@ -140,17 +144,26 @@ export function AdminLayout({
   const [notifOpen, setNotifOpen] = useState(false);
 
   const permittedModules = useMemo(() => {
-    const allowed = ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission));
+    const allowed = ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
+      ...m,
+      translatedLabel: t(`admin:modules.${m.id}`, { defaultValue: m.label }),
+      translatedSection: t(`admin:sections.${m.section}`, { defaultValue: m.section }),
+    }));
     if (!navSearch.trim()) return allowed;
     const q = navSearch.trim().toLowerCase();
-    return allowed.filter((m) => m.label.toLowerCase().includes(q) || m.section.toLowerCase().includes(q));
-  }, [user, navSearch]);
+    return allowed.filter(
+      (m) =>
+        m.translatedLabel.toLowerCase().includes(q) ||
+        m.label.toLowerCase().includes(q) ||
+        m.translatedSection.toLowerCase().includes(q)
+    );
+  }, [user, navSearch, t]);
 
   const sections = useMemo(() => {
-    const groups: Record<string, AdminNavItem[]> = {};
+    const groups: Record<string, typeof permittedModules> = {};
     for (const item of permittedModules) {
-      if (!groups[item.section]) groups[item.section] = [];
-      groups[item.section].push(item);
+      if (!groups[item.translatedSection]) groups[item.translatedSection] = [];
+      groups[item.translatedSection].push(item);
     }
     return Object.entries(groups);
   }, [permittedModules]);
@@ -170,7 +183,7 @@ export function AdminLayout({
     queryClient.invalidateQueries({ queryKey: ['notifications-inbox'] });
   };
 
-  const activeModule = ADMIN_37_MODULES.find((m) => m.id === activeTab) || permittedModules[0];
+  const activeModule = permittedModules.find((m) => m.id === activeTab) || permittedModules[0];
 
   const handleLogout = async () => {
     try {
@@ -184,14 +197,14 @@ export function AdminLayout({
 
   return (
     <div className="min-h-screen rh-admin-canvas-bg flex text-slate-900">
-      {/* Desktop Collapsible Royal-Blue Enterprise Sidebar */}
+      {/* Desktop Collapsible Royal-Blue Enterprise Sidebar — sticky full-viewport height so scrolling main content never scrolls the sidebar off-screen */}
       <aside
         data-rh-glow="sidebar"
-        className={`hidden lg:flex flex-col rh-sidebar-blue-fade text-white border-r border-blue-900/30 shrink-0 transition-all duration-200 shadow-xl shadow-blue-950/15 ${
+        className={`hidden lg:flex flex-col lg:sticky lg:top-0 lg:h-screen lg:max-h-screen lg:self-start overflow-hidden rh-sidebar-blue-fade text-white border-r border-blue-900/30 shrink-0 transition-all duration-200 shadow-xl shadow-blue-950/15 ${
           sidebarCollapsed ? 'w-20' : 'w-72'
         }`}
       >
-        <div className="h-16 px-3.5 border-b border-white/15 flex items-center justify-between gap-2">
+        <div className="h-16 px-3.5 border-b border-white/15 flex items-center justify-between gap-2 shrink-0">
           {!sidebarCollapsed && (
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="bg-white rounded-xl px-2.5 py-1 shadow-sm shrink-0 flex items-center">
@@ -202,35 +215,39 @@ export function AdminLayout({
                 />
               </div>
               <div className="min-w-0 leading-tight">
-                <p className="font-extrabold text-xs text-white tracking-tight truncate">Enterprise Admin</p>
-                <p className="text-[10px] uppercase tracking-wider text-blue-200 font-semibold truncate">Control Plane</p>
+                <p className="font-extrabold text-xs text-white tracking-tight truncate">{t('admin:brand.title')}</p>
+                <p className="text-[10px] uppercase tracking-wider text-blue-200 font-semibold truncate">{t('admin:brand.subtitle')}</p>
               </div>
             </div>
           )}
           <button
             onClick={() => setSidebarCollapsed((c) => !c)}
             className="p-2 rounded-lg text-blue-100 hover:bg-white/15 hover:text-white shrink-0"
-            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={
+              sidebarCollapsed
+                ? (isHindi ? 'साइडबार बड़ा करें' : 'Expand sidebar')
+                : (isHindi ? 'साइडबार संक्षिप्त करें' : 'Collapse sidebar')
+            }
           >
             {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
           </button>
         </div>
 
         {!sidebarCollapsed && (
-          <div className="p-3 border-b border-white/15">
+          <div className="p-3 border-b border-white/15 shrink-0">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-blue-200 absolute left-3 top-2.5" />
               <input
                 value={navSearch}
                 onChange={(e) => setNavSearch(e.target.value)}
-                placeholder="Jump to module (37)..."
+                placeholder={t('admin:brand.searchPlaceholder')}
                 className="w-full bg-white/10 border border-white/20 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-blue-200 focus:outline-none focus:border-white/50 focus:bg-white/20"
               />
             </div>
           </div>
         )}
 
-        <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5 admin-sidebar-scroll">
+        <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 py-3 space-y-5 admin-sidebar-scroll">
           {sections.map(([section, items]) => (
             <div key={section}>
               {!sidebarCollapsed && (
@@ -245,7 +262,7 @@ export function AdminLayout({
                     <button
                       key={item.id}
                       onClick={() => onTabChange(item.id)}
-                      title={item.label}
+                      title={item.translatedLabel}
                       className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs transition-all duration-200 text-left ${
                         active
                           ? 'bg-gradient-to-r from-white via-white to-blue-50 text-blue-700 shadow-md shadow-blue-950/20 font-bold border-l-2 border-[#F8CB46]'
@@ -253,7 +270,7 @@ export function AdminLayout({
                       }`}
                     >
                       <span className="shrink-0">{item.icon}</span>
-                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                      {!sidebarCollapsed && <span className="truncate">{item.translatedLabel}</span>}
                     </button>
                   );
                 })}
@@ -262,12 +279,12 @@ export function AdminLayout({
           ))}
         </nav>
 
-        <div className="p-3 border-t border-white/15 text-xs space-y-2 bg-blue-950/25">
+        <div className="p-3 border-t border-white/15 text-xs space-y-2 bg-blue-950/25 shrink-0">
           {!sidebarCollapsed && (
             <div className="px-2.5 py-2 rounded-xl bg-white/10 border border-white/15">
               <p className="font-bold text-white truncate">{user?.fullName}</p>
               <p className="text-[11px] text-amber-300 uppercase font-bold">
-                {(user?.adminStaffRole || user?.activeRole || 'admin').replace('_', ' ')}
+                {translateRole(user?.adminStaffRole || user?.activeRole || 'admin', t)}
               </p>
             </div>
           )}
@@ -277,7 +294,7 @@ export function AdminLayout({
                 to="/marketplace"
                 className="flex-1 text-center py-1.5 px-2 rounded-xl bg-white/15 border border-white/20 hover:bg-white/25 text-white font-semibold text-[11px]"
               >
-                Marketplace ↗
+                {isHindi ? 'स्टोरफ्रंट ↗' : 'Marketplace ↗'}
               </Link>
             )}
             <button
@@ -285,7 +302,7 @@ export function AdminLayout({
               className="flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl bg-rose-500/25 border border-rose-300/30 hover:bg-rose-500/40 text-white font-semibold text-[11px] w-full"
             >
               <LogOut className="w-3.5 h-3.5" />
-              {!sidebarCollapsed && 'Sign Out'}
+              {!sidebarCollapsed && t('common:nav.logout')}
             </button>
           </div>
         </div>
@@ -297,7 +314,7 @@ export function AdminLayout({
           <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs" onClick={() => setMobileOpen(false)} />
           <div className="relative w-72 max-w-[85vw] rh-sidebar-blue-fade text-white h-full flex flex-col z-10 shadow-2xl">
             <div className="h-14 px-4 border-b border-white/15 flex items-center justify-between">
-              <span className="font-bold text-sm text-white">RashanHub Admin (37 Modules)</span>
+              <span className="font-bold text-sm text-white">{t('admin:brand.title')}</span>
               <button onClick={() => setMobileOpen(false)} className="p-1.5 text-blue-100 hover:text-white">
                 <X className="w-5 h-5" />
               </button>
@@ -320,7 +337,7 @@ export function AdminLayout({
                       }`}
                     >
                       {item.icon}
-                      <span>{item.label}</span>
+                      <span>{item.translatedLabel}</span>
                     </button>
                   ))}
                 </div>
@@ -340,19 +357,20 @@ export function AdminLayout({
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h1 className="text-base sm:text-lg font-extrabold text-slate-900 truncate">
-                  {activeModule?.label || 'Super Admin Control Plane'}
+                  {activeModule?.translatedLabel || t('admin:brand.title')}
                 </h1>
                 <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-100">
-                  {activeModule?.section}
+                  {activeModule?.translatedSection}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 hidden sm:block">
-                Bhopal B2C + B2B Grocery Commerce & Credit Platform • {permittedModules.length}/37 Permitted Modules
+                {t('admin:brand.headerSubtitle')} • {t('admin:brand.permittedCount', { count: permittedModules.length })}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5 relative">
+            <LanguageSwitcher />
             <div
               className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${
                 wsStatus === 'connected'
@@ -363,7 +381,7 @@ export function AdminLayout({
             >
               {wsStatus === 'connected' && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />}
               {wsStatus === 'connected' ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-              <span>{wsStatus === 'connected' ? 'Live Events' : 'Connecting'}</span>
+              <span>{wsStatus === 'connected' ? (isHindi ? 'लाइव इवेंट्स' : 'Live Events') : (isHindi ? 'कनेक्ट हो रहा है' : 'Connecting')}</span>
             </div>
 
             <div className="hidden md:flex items-center gap-2 pl-2 pr-3 py-1 rounded-full bg-slate-50 border border-slate-200">
@@ -371,14 +389,14 @@ export function AdminLayout({
                 {(user?.fullName || 'A').slice(0, 1).toUpperCase()}
               </span>
               <span className="text-xs font-bold text-slate-800 whitespace-nowrap">
-                {user?.fullName || 'Admin'}
+                {user?.fullName || t('common:roles.admin')}
               </span>
             </div>
 
             <button
               onClick={() => setNotifOpen((o) => !o)}
               className="relative p-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700"
-              aria-label="Notification center"
+              aria-label={isHindi ? 'सूचना केंद्र' : 'Notification center'}
             >
               <Bell className="w-4 h-4" />
               {unreadCount > 0 && (
@@ -391,10 +409,12 @@ export function AdminLayout({
             {notifOpen && (
               <div className="absolute right-0 top-12 w-80 sm:w-96 bg-white rounded-2xl border border-slate-200 shadow-xl p-3 z-50">
                 <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-700">Notification Center</span>
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    {isHindi ? 'सूचना केंद्र' : 'Notification Center'}
+                  </span>
                   <div className="flex items-center gap-2">
                     <button onClick={markAllRead} className="text-[11px] font-semibold text-blue-600 hover:underline">
-                      Mark all read
+                      {t('common:actions.markAllRead')}
                     </button>
                     <button onClick={() => setNotifOpen(false)} className="text-slate-400 hover:text-slate-600">
                       <X className="w-4 h-4" />
@@ -409,7 +429,9 @@ export function AdminLayout({
                     </div>
                   ))}
                   {notifs.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-slate-500">No notifications yet.</p>
+                    <p className="py-6 text-center text-xs text-slate-500">
+                      {isHindi ? 'अभी कोई सूचना नहीं है।' : 'No notifications yet.'}
+                    </p>
                   ) : (
                     notifs.map((n) => (
                       <div key={n._id} className={`py-2.5 px-1 ${!n.isRead ? 'bg-slate-50' : ''}`}>

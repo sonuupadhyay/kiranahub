@@ -1,0 +1,52 @@
+{
+  "title": "Kirana Store & POS Console",
+  "tabs": {
+    "overview": "Overview",
+    "pos": "POS Billing",
+    "products": "Store Catalog",
+    "inventory": "Stock & Low Alerts",
+    "orders": "Customer Orders",
+    "khata": "Digital Khata",
+    "credit": "Shopkeeper Credit",
+    "wholesale": "Wholesale Buying",
+    "lender": "NBFC / Lender Credit",
+    "coupons": "Store Coupons",
+    "profile": "Store Profile & Pincodes",
+    "notifications": "Notifications"
+  },
+  "kpis": {
+    "todaySales": "Today's Store Revenue",
+    "posBills": "POS Bills Issued",
+    "pendingOrders": "Pending Retail Orders",
+    "khataReceivable": "Customer Khata Receivable",
+    "lowStockItems": "Low Stock Alerts"
+  },
+  "pos": {
+    "title": "Fast Counter POS Billing",
+    "scanOrSearch": "Search product by name, SKU, or barcode",
+    "customerName": "Walk-in Customer Name",
+    "customerMobile": "Customer Mobile (for Khata / Bill)",
+    "paymentMode": "Payment Mode",
+    "generateBill": "Generate POS Bill",
+    "recentBills": "Recent POS Invoices",
+    "addToBill": "+ Add to Bill",
+    "billTotal": "Net Bill Amount"
+  },
+  "khata": {
+    "title": "Digital Khata Ledger",
+    "recordCredit": "Record Credit Sale (Udhaar)",
+    "recordPayment": "Record Customer Repayment",
+    "customerLedger": "Customer Balance",
+    "overdueCount": "Overdue Accounts",
+    "approveCredit": "Approve Khata Credit",
+    "limit": "Limit",
+    "outstanding": "Outstanding",
+    "available": "Available",
+    "creditSale": "Credit Sale",
+    "repayment": "Repayment",
+    "ledger": "Ledger",
+    "block": "Block",
+    "unblock": "Unblock",
+    "remind": "Send Reminder"
+  }
+}

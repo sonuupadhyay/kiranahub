@@ -13,6 +13,8 @@ import {
 import { api, getApiError } from '../../services/api';
 import { Button, Card } from '../../components/ui/Primitives';
 import { formatDateIST } from '../../utils/format';
+import { useLanguage } from '../../hooks/useLanguage';
+import { translateStatus } from '../../i18n/helpers';
 
 interface WholesalerStatusRecord {
   wholesalerId: string;
@@ -76,6 +78,7 @@ const STATUS_META: Record<string, { title: string; color: string; description: s
 };
 
 export function WholesalerStatusPage() {
+  const { t, isHindi } = useLanguage();
   const [record, setRecord] = useState<WholesalerStatusRecord | null>(() => {
     try {
       const raw = sessionStorage.getItem('rashanhub_ws_pending');
@@ -181,17 +184,18 @@ export function WholesalerStatusPage() {
       <div className="min-h-[70vh] flex items-center justify-center p-6 bg-slate-50">
         <Card className="max-w-lg w-full p-8 text-center space-y-4">
           <ShieldCheck className="w-12 h-12 text-blue-600 mx-auto" />
-          <h1 className="text-xl font-extrabold text-slate-900">Track Wholesale Supplier Registration</h1>
+          <h1 className="text-xl font-extrabold text-slate-900">{t('wholesaler:statusPage.title')}</h1>
           <p className="text-xs text-slate-600">
-            Sign in with your registered Wholesale Supplier mobile number and password (or OTP) to check your live
-            verification status or resubmit requested KYC documents.
+            {isHindi
+              ? 'अपने पंजीकृत थोक विक्रेता मोबाइल नंबर व पासवर्ड (या OTP) से लॉगिन करके सत्यापन स्थिति देखें या KYC दस्तावेज़ अपडेट करें।'
+              : 'Sign in with your registered Wholesale Supplier mobile number and password (or OTP) to check your live verification status or resubmit requested KYC documents.'}
           </p>
           <div className="flex justify-center gap-3">
             <Link to="/login">
-              <Button>Supplier Login</Button>
+              <Button>{t('common:nav.login')}</Button>
             </Link>
             <Link to="/register">
-              <Button variant="secondary">Register New Supplier</Button>
+              <Button variant="secondary">{t('common:nav.registerSupplier')}</Button>
             </Link>
           </div>
         </Card>
@@ -199,7 +203,37 @@ export function WholesalerStatusPage() {
     );
   }
 
+  const STATUS_META_HI: Record<string, { title: string; description: string }> = {
+    pending: {
+      title: 'पंजीकरण एडमिन सत्यापन के लिए लंबित है',
+      description: 'आपका थोक विक्रेता आवेदन और KYC दस्तावेज़ रशनहब एडमिन टीम के पास सत्यापन हेतु कतार में हैं।',
+    },
+    under_review: {
+      title: 'KYC एवं FSSAI सत्यापन प्रक्रिया जारी है',
+      description: 'सत्यापन अधिकारी आपकी कंपनी, PAN, GSTIN और FSSAI दस्तावेज़ों की जाँच कर रहे हैं।',
+    },
+    additional_docs_required: {
+      title: 'अतिरिक्त KYC दस्तावेज़ मांगे गए हैं',
+      description: 'कृपया सत्यापन पूरा करने के लिए नीचे मांगे गए KYC या खाद्य लाइसेंस दस्तावेज़ अपलोड करें।',
+    },
+    rejected: {
+      title: 'आवेदन अस्वीकृत — पुनः सबमिशन खुला है',
+      description: 'नीचे अस्वीकृति का कारण देखें, दस्तावेज़ अपडेट करें और पुनः अनुमोदन के लिए भेजें।',
+    },
+    suspended: {
+      title: 'थोक विक्रेता खाता निलंबित',
+      description: 'थोक सप्लायर पहुंच वर्तमान में निलंबित है। कृपया रशनहब सहायता टीम से संपर्क करें।',
+    },
+    approved: {
+      title: 'थोक विक्रेता खाता स्वीकृत और सक्रिय है',
+      description: 'आपका सप्लायर खाता सत्यापित हो गया है! डैशबोर्ड खोलने के लिए साइन इन करें।',
+    },
+  };
+
   const meta = STATUS_META[record.approvalStatus] || STATUS_META.pending;
+  const localizedMeta = isHindi
+    ? { ...meta, ...(STATUS_META_HI[record.approvalStatus] || STATUS_META_HI.pending) }
+    : meta;
   const canResubmit = ['additional_docs_required', 'rejected'].includes(record.approvalStatus);
 
   return (
@@ -209,13 +243,13 @@ export function WholesalerStatusPage() {
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-1">
               <div className="text-xs font-mono font-bold uppercase tracking-wider">
-                Wholesaler ID: {record.wholesalerCode || record.wholesalerId}
+                {t('wholesaler:statusPage.code')}: {record.wholesalerCode || record.wholesalerId}
               </div>
-              <h1 className="text-xl font-black">{meta.title}</h1>
-              <p className="text-xs opacity-90">{meta.description}</p>
+              <h1 className="text-xl font-black">{localizedMeta.title}</h1>
+              <p className="text-xs opacity-90">{localizedMeta.description}</p>
             </div>
             <Button variant="secondary" size="sm" onClick={fetchLatestStatus} disabled={loading}>
-              <RefreshCw className={`w-3.5 h-3.5 mr-1 ${loading ? 'animate-spin' : ''}`} /> Refresh Status
+              <RefreshCw className={`w-3.5 h-3.5 mr-1 ${loading ? 'animate-spin' : ''}`} /> {t('common:actions.refresh')}
             </Button>
           </div>
         </Card>
@@ -238,19 +272,11 @@ export function WholesalerStatusPage() {
             </div>
             {record.approvalStatus === 'approved' ? (
               <Link to="/login">
-                <Button>Proceed to Wholesaler Login</Button>
+                <Button>{t('common:nav.login')}</Button>
               </Link>
-            ) : record.approvalStatus === 'pending' || record.approvalStatus === 'under_review' ? (
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-700">
-                <Clock className="w-4 h-4" /> Awaiting Admin Review
-              </span>
-            ) : record.approvalStatus === 'rejected' ? (
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-700">
-                <XCircle className="w-4 h-4" /> Action Required
-              </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-orange-700">
-                <ShieldAlert className="w-4 h-4" /> Update Documents
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-700">
+                <Clock className="w-4 h-4" /> {translateStatus(record.approvalStatus, t)}
               </span>
             )}
           </div>
@@ -344,7 +370,7 @@ export function WholesalerStatusPage() {
                 ))}
               </div>
               <Button disabled={!pendingDocs.length || loading} onClick={handleResubmitDocs}>
-                Resubmit Documents for Admin Verification
+                {t('wholesaler:statusPage.updateResubmit')}
               </Button>
             </div>
           )}

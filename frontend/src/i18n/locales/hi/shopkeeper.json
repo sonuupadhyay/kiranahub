@@ -1,0 +1,52 @@
+{
+  "title": "किराना स्टोर एवं POS कंसोल",
+  "tabs": {
+    "overview": "सारांश",
+    "pos": "POS बिलिंग",
+    "products": "स्टोर कैटलॉग",
+    "inventory": "स्टॉक और कम स्टॉक अलर्ट",
+    "orders": "ग्राहक ऑर्डर",
+    "khata": "डिजिटल खाता",
+    "credit": "दुकानदार क्रेडिट",
+    "wholesale": "थोक खरीद (B2B)",
+    "lender": "NBFC / ऋणदाता क्रेडिट",
+    "coupons": "स्टोर कूपन",
+    "profile": "स्टोर प्रोफ़ाइल और पिनकोड",
+    "notifications": "सूचनाएँ"
+  },
+  "kpis": {
+    "todaySales": "आज की स्टोर बिक्री",
+    "posBills": "जारी POS बिल",
+    "pendingOrders": "लंबित रिटेल ऑर्डर",
+    "khataReceivable": "ग्राहकों से बकाया (खाता)",
+    "lowStockItems": "कम स्टॉक अलर्ट"
+  },
+  "pos": {
+    "title": "तेज़ काउंटर POS बिलिंग",
+    "scanOrSearch": "नाम, SKU या बारकोड से उत्पाद खोजें",
+    "customerName": "ग्राहक का नाम",
+    "customerMobile": "ग्राहक मोबाइल नंबर (खाता / बिल हेतु)",
+    "paymentMode": "भुगतान का माध्यम",
+    "generateBill": "POS बिल बनाएँ",
+    "recentBills": "हालिया POS रसीदें",
+    "addToBill": "+ बिल में जोड़ें",
+    "billTotal": "कुल देय बिल राशि"
+  },
+  "khata": {
+    "title": "डिजिटल खाता बही",
+    "recordCredit": "उधार बिक्री दर्ज करें",
+    "recordPayment": "ग्राहक भुगतान जमा दर्ज करें",
+    "customerLedger": "ग्राहक शेष राशि",
+    "overdueCount": "अतिदेय खाते",
+    "approveCredit": "खाता क्रेडिट स्वीकृत करें",
+    "limit": "सीमा",
+    "outstanding": "बकाया",
+    "available": "उपलब्ध",
+    "creditSale": "उधार बिक्री",
+    "repayment": "भुगतान जमा",
+    "ledger": "खाता बही",
+    "block": "ब्लॉक करें",
+    "unblock": "अनब्लॉक करें",
+    "remind": "रिमाइंडर भेजें"
+  }
+}

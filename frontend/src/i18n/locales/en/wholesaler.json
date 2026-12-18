@@ -1,0 +1,87 @@
+{
+  "registration": {
+    "heading": "Register as a Wholesale Supplier",
+    "subtitle": "Join RashanHub's wholesale marketplace and connect your business with verified retail stores, restaurants, hotels and bulk buyers.",
+    "accountPurposeLabel": "Account Purpose",
+    "accountPurposeValue": "Wholesaler / Wholesale Supplier (B2B)",
+    "purposeNotice": "This dedicated portal provisions verified Wholesaler (B2B Supplier) accounts only. Applications appear directly in Admin Verification for KYC & FSSAI review.",
+    "steps": {
+      "s1": "Step 1 • Business Details",
+      "s2": "Step 2 • Address & Warehouse",
+      "s3": "Step 3 • Owner Details",
+      "s4": "Step 4 • KYC & FSSAI Docs",
+      "s5": "Step 5 • Wholesale Profile & Submit"
+    },
+    "fields": {
+      "companyName": "Business / Company Name",
+      "businessType": "Business Type",
+      "registrationType": "Business Registration Type",
+      "panNumber": "Business PAN Number",
+      "gstin": "GSTIN (Optional / Where Applicable)",
+      "businessEmail": "Business Email Address",
+      "businessMobile": "Business Mobile Number",
+      "password": "Create Portal Password",
+      "businessAddress": "Complete Business Address",
+      "pincode": "Business Pincode",
+      "district": "District",
+      "city": "City",
+      "state": "State",
+      "country": "Country",
+      "sameWarehouse": "Dispatch Warehouse / Godown is at the same business address above",
+      "warehouseAddress": "Warehouse / Godown Address",
+      "ownerName": "Owner / Authorized Representative Name",
+      "ownerMobile": "Owner Mobile Number",
+      "ownerEmail": "Owner Email",
+      "ownerPan": "Owner PAN Number (Optional)",
+      "ownerAddress": "Residential / Contact Address",
+      "fssaiNumber": "FSSAI License / Registration Number",
+      "fssaiExpiry": "FSSAI Expiry Date",
+      "moq": "Minimum Order Value (₹)",
+      "dispatchSla": "Dispatch SLA (Hours)",
+      "bankAccount": "Bank Account Number (Optional for Settlement)",
+      "ifsc": "IFSC Code",
+      "acceptTerms": "I confirm all KYC, FSSAI & serviceable pincode declarations are accurate and agree to the Seller Terms."
+    },
+    "docs": {
+      "businessPan": "Business PAN Card",
+      "businessCertificate": "Business Registration Certificate",
+      "gstCertificate": "GST Certificate (Optional)",
+      "shopPhoto": "Company / Warehouse Photograph",
+      "ownerPhoto": "Owner / Representative Photograph",
+      "fssaiCertificate": "FSSAI License Certificate (If food trade)"
+    },
+    "submitBtn": "Submit Wholesale Registration"
+  },
+  "statusPage": {
+    "title": "Wholesaler Application Status",
+    "code": "Wholesaler Code",
+    "goToDashboard": "Open Wholesaler Dashboard",
+    "updateResubmit": "Update Documents & Pincodes"
+  },
+  "dashboard": {
+    "title": "Wholesaler Control Hub",
+    "tabs": {
+      "overview": "Overview",
+      "products": "Wholesale Products",
+      "slabs": "Bulk Quantity Slabs",
+      "inventory": "Warehouse Inventory",
+      "orders": "B2B Orders",
+      "purchaseOrders": "Purchase Orders",
+      "rfqs": "Buyer RFQs",
+      "dispatch": "Dispatch & Logistics",
+      "payments": "Payments & Settlements",
+      "advertising": "Sponsored Listings",
+      "pincodes": "Serviceable Pincodes",
+      "profile": "KYC & Company Profile",
+      "notifications": "Notifications"
+    },
+    "addProduct": "+ Add Wholesale Product",
+    "addSlab": "+ Add Quantity Slab",
+    "quoteRfq": "Submit Quotation",
+    "markDispatched": "Mark Dispatched",
+    "totalRevenue": "Wholesale Sales",
+    "pendingPos": "Pending POs",
+    "openRfqs": "Open Buyer RFQs",
+    "settledEarnings": "Settled Payouts"
+  }
+}

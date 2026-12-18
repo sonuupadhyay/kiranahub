@@ -1,0 +1,45 @@
+{
+  "title": "B2B Business Buyer Portal",
+  "tabs": {
+    "overview": "Overview",
+    "marketplace": "Wholesale Marketplace",
+    "compare": "Compare Suppliers",
+    "cart": "Bulk Cart & PO",
+    "orders": "B2B Orders",
+    "purchaseOrders": "Purchase Orders",
+    "rfqs": "RFQs & Quotations",
+    "invoices": "Invoices",
+    "payments": "Payments",
+    "credit": "Supplier Credit",
+    "returns": "Returns & Refunds",
+    "lender": "Lender Options",
+    "profile": "Business KYC",
+    "notifications": "Notifications"
+  },
+  "kpis": {
+    "totalOrders": "B2B Orders Placed",
+    "activeRfqs": "Active RFQs",
+    "creditAvailable": "Supplier Credit Available",
+    "outstandingDue": "Outstanding Credit Due",
+    "totalSpend": "Total Wholesale Spend"
+  },
+  "actions": {
+    "createRfq": "Create New RFQ",
+    "submitPo": "Raise Purchase Order",
+    "acceptQuote": "Accept Quotation",
+    "requestCredit": "Request Supplier Credit",
+    "repayCredit": "Pay Credit Due",
+    "downloadInvoice": "View GST Invoice"
+  },
+  "labels": {
+    "targetPrice": "Target Price / Unit",
+    "quantity": "Required Quantity",
+    "notes": "Specifications / Delivery Notes",
+    "quotedPrice": "Quoted Price",
+    "wholesaler": "Supplier / Wholesaler",
+    "gstInvoice": "Tax Invoice"
+  },
+  "rfq": {
+    "submit": "Submit RFQ"
+  }
+}

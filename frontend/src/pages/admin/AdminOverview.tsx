@@ -40,13 +40,16 @@ import { api } from '../../services/api';
 import { Button, Card } from '../../components/ui/Primitives';
 import { formatINR } from '../../utils/format';
 import { Bar3DChart, DonutPie3DChart, RibbonSurface3DChart } from '../../components/charts3d/Chart3D';
+import { AdminReportsPanel } from './AdminReportsPanel';
+import { useLanguage } from '../../hooks/useLanguage';
+import { localizeCatalogText, translatePaymentMode, translateStatus } from '../../i18n/helpers';
 
 const COLORS = ['#2563eb', '#16a34a', '#f59e0b', '#dc2626', '#7c3aed', '#0891b2'];
 
-function formatCompactINR(rupees: number): string {
-  if (rupees >= 100000) return `₹${(rupees / 100000).toFixed(1)}L`;
-  if (rupees >= 1000) return `₹${(rupees / 1000).toFixed(0)}K`;
-  return `₹${rupees}`;
+function formatCompactINR(rupees: number, isHindi = false): string {
+  if (rupees >= 100000) return `₹${(rupees / 100000).toFixed(1)}${isHindi ? ' लाख' : 'L'}`;
+  if (rupees >= 1000) return `₹${(rupees / 1000).toFixed(0)}${isHindi ? ' हज़ार' : 'K'}`;
+  return `₹${rupees.toLocaleString(isHindi ? 'hi-IN' : 'en-IN')}`;
 }
 
 export function AdminOverview({
@@ -56,6 +59,7 @@ export function AdminOverview({
   mode?: 'overview' | 'reports';
   onNavigateTab?: (tabId: string) => void;
 }) {
+  const { t, isHindi, language } = useLanguage();
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [activePreset, setActivePreset] = useState<number | null>(null);
@@ -115,20 +119,35 @@ export function AdminOverview({
   );
 
   const revenueSharePie = [
-    { channel: 'B2C Retail GMV', rupees: Math.round((fin.b2cGmvPaise || 0) / 100) },
-    { channel: 'B2B Wholesale GMV', rupees: Math.round((fin.b2bGmvPaise || 0) / 100) },
-    { channel: 'Platform Fee', rupees: Math.round((fin.platformRevenuePaise || 0) / 100) },
+    { channel: t('admin:overview.kpis.b2cSales'), rupees: Math.round((fin.b2cGmvPaise || 0) / 100) },
+    { channel: t('admin:overview.kpis.b2bSales'), rupees: Math.round((fin.b2bGmvPaise || 0) / 100) },
+    { channel: isHindi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee', rupees: Math.round((fin.platformRevenuePaise || 0) / 100) },
   ].filter((x) => x.rupees > 0);
 
   const singleDayRevenue = revenueChartData.length <= 1;
 
   const creditChartData = (analytics.creditPortfolio || []).map(
     (c: { portfolio: string; limitPaise: number; outstandingPaise: number }) => ({
-      portfolio: c.portfolio,
+      portfolio: localizeCatalogText(c.portfolio, language),
       limitRupees: Math.round((c.limitPaise || 0) / 100),
       outstandingRupees: Math.round((c.outstandingPaise || 0) / 100),
     })
   );
+
+  const pincodeSalesData = (analytics.pincodeSales || []).map((p: { pincode: string; gmvPaise: number }) => ({
+    pincode: p.pincode,
+    gmvRupees: Math.round((p.gmvPaise || 0) / 100),
+  }));
+
+  const categorySalesData = (analytics.categorySales || []).map((c: { category: string; gmvPaise: number }) => ({
+    category: localizeCatalogText(c.category, language),
+    rupees: Math.round((c.gmvPaise || 0) / 100),
+  }));
+
+  const orderStatusData = (analytics.orderStatusDistribution || []).map((o: { status: string; count: number }) => ({
+    status: translateStatus(o.status, t),
+    count: o.count,
+  }));
 
   const topShopMax = Math.max(1, ...((analytics.topShops || []).map((s: { gmvPaise: number }) => s.gmvPaise) || [1]));
   const topWsMax = Math.max(1, ...((analytics.topWholesalers || []).map((w: { gmvPaise: number }) => w.gmvPaise) || [1]));
@@ -152,6 +171,7 @@ export function AdminOverview({
 
   return (
     <div className="space-y-5">
+      {mode === 'reports' && <AdminReportsPanel fromDate={fromDate} toDate={toDate} />}
       {/* Executive Command Filter & 3D/2D Mode Switcher */}
       <Card className="px-4 py-3 border border-slate-200/80 shadow-xs flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
@@ -160,10 +180,10 @@ export function AdminOverview({
           </div>
           <div className="min-w-0">
             <h2 className="font-extrabold text-sm text-slate-900 truncate">
-              {mode === 'reports' ? 'Enterprise 3D Reports & Financial Reconciliation' : 'Executive Commerce & 3D Telemetry Command'}
+              {mode === 'reports' ? t('admin:modules.reports-analytics') : t('admin:modules.overview')}
             </h2>
             <p className="text-[11px] text-slate-500 truncate">
-              Live WebGL 3D Analytics (default) • Exact integer paise metrics
+              {t('admin:overview.charts.dragToRotate')}
             </p>
           </div>
         </div>
@@ -178,7 +198,7 @@ export function AdminOverview({
                 chartDim === '3d' ? 'bg-blue-600 text-white shadow-xs' : 'text-blue-700 hover:bg-white/70'
               }`}
             >
-              <Box className="w-3.5 h-3.5" /> 3D View
+              <Box className="w-3.5 h-3.5" /> {t('admin:overview.viewMode3D')}
             </button>
             <button
               type="button"
@@ -187,16 +207,16 @@ export function AdminOverview({
                 chartDim === '2d' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:bg-white/70'
               }`}
             >
-              <Layers className="w-3.5 h-3.5" /> 2D Classic
+              <Layers className="w-3.5 h-3.5" /> {t('admin:overview.viewMode2D')}
             </button>
           </div>
 
           <div className="flex items-center gap-0.5 bg-slate-100 p-1 rounded-xl text-xs border border-slate-200/70">
             {[
-              { label: '7D', val: 7 },
-              { label: '30D', val: 30 },
-              { label: '90D', val: 90 },
-              { label: 'All', val: null },
+              { label: isHindi ? '7 दिन' : '7D', val: 7 },
+              { label: isHindi ? '30 दिन' : '30D', val: 30 },
+              { label: isHindi ? '90 दिन' : '90D', val: 90 },
+              { label: t('common:states.all'), val: null },
             ].map((p) => {
               const isAct = activePreset === p.val;
               return (
@@ -225,7 +245,7 @@ export function AdminOverview({
             className="w-[126px] px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-white font-medium text-slate-700"
           />
           <Button variant="primary" size="sm" className="whitespace-nowrap" onClick={handleExportAnalytics}>
-            <Download className="w-3.5 h-3.5" /> Export CSV
+            <Download className="w-3.5 h-3.5" /> {t('common:actions.export')}
           </Button>
         </div>
       </Card>
@@ -240,7 +260,7 @@ export function AdminOverview({
           <div className="absolute top-0 inset-x-0 h-[2px] rh-fade-bar-blue" />
           <div className="flex items-start justify-between pt-0.5">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-wider text-blue-700">Total Transaction Value</p>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-blue-700">{t('admin:overview.kpis.totalGtv')}</p>
               <p className="mt-2 text-2xl sm:text-3xl font-black tracking-tight text-slate-950">{formatINR(fin.totalGmvPaise)}</p>
             </div>
             <div className="p-2.5 rounded-xl bg-blue-600/10 text-blue-700 border border-blue-200/60">
@@ -248,7 +268,7 @@ export function AdminOverview({
             </div>
           </div>
           <div className="mt-3 pt-3 border-t border-sky-200/60 flex items-center justify-between text-xs">
-            <span className="text-slate-600 font-medium">Platform Revenue</span>
+            <span className="text-slate-600 font-medium">{isHindi ? 'प्लेटफ़ॉर्म राजस्व' : 'Platform Revenue'}</span>
             <span className="font-extrabold px-2.5 py-0.5 rounded-full bg-blue-600 text-white shadow-2xs">
               {formatINR(fin.platformRevenuePaise)}
             </span>
@@ -262,7 +282,7 @@ export function AdminOverview({
           <div className="absolute top-0 inset-x-0 h-[2px] rh-fade-bar-green" />
           <div className="flex items-start justify-between pt-0.5">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">B2C Retail GMV</p>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{t('admin:overview.kpis.b2cSales')}</p>
               <p className="mt-2 text-2xl font-black text-slate-900">{formatINR(fin.b2cGmvPaise)}</p>
             </div>
             <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-600">
@@ -270,9 +290,9 @@ export function AdminOverview({
             </div>
           </div>
           <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
-            <span>{counts.b2cOrders ?? 0} Kirana Orders</span>
+            <span>{counts.b2cOrders ?? 0} {t('admin:modules.b2c-orders')}</span>
             <span className="inline-flex items-center gap-0.5 font-bold text-emerald-600">
-              Live B2C <ArrowUpRight className="w-3.5 h-3.5" />
+              B2C <ArrowUpRight className="w-3.5 h-3.5" />
             </span>
           </div>
         </Card>
@@ -284,7 +304,7 @@ export function AdminOverview({
           <div className="absolute top-0 inset-x-0 h-[2px] rh-fade-bar-blue" />
           <div className="flex items-start justify-between pt-0.5">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">B2B Wholesale GMV</p>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{t('admin:overview.kpis.b2bSales')}</p>
               <p className="mt-2 text-2xl font-black text-slate-900">{formatINR(fin.b2bGmvPaise)}</p>
             </div>
             <div className="p-2.5 rounded-xl bg-blue-50 text-blue-600">
@@ -292,9 +312,9 @@ export function AdminOverview({
             </div>
           </div>
           <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
-            <span>{counts.b2bOrders ?? 0} Bulk Orders</span>
+            <span>{counts.b2bOrders ?? 0} {t('admin:modules.b2b-orders')}</span>
             <span className="inline-flex items-center gap-0.5 font-bold text-blue-600">
-              Live B2B <ArrowUpRight className="w-3.5 h-3.5" />
+              B2B <ArrowUpRight className="w-3.5 h-3.5" />
             </span>
           </div>
         </Card>
@@ -306,7 +326,7 @@ export function AdminOverview({
           <div className="absolute top-0 inset-x-0 h-[2px] rh-fade-bar-amber" />
           <div className="flex items-start justify-between pt-0.5">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total Platform Orders</p>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{t('admin:overview.kpis.totalOrders')}</p>
               <p className="mt-2 text-2xl font-black text-slate-900">{counts.totalOrders ?? 0}</p>
             </div>
             <div className="p-2.5 rounded-xl bg-amber-50 text-amber-600">
@@ -314,9 +334,9 @@ export function AdminOverview({
             </div>
           </div>
           <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-            <span className="text-slate-500">Pending Queue</span>
+            <span className="text-slate-500">{t('admin:overview.kpis.pendingOrders')}</span>
             <span className={`px-2.5 py-0.5 rounded-full font-bold ${(counts.pendingOrders ?? 0) > 0 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>
-              {counts.pendingOrders ?? 0} awaiting action
+              {counts.pendingOrders ?? 0} {t('common:status.pending')}
             </span>
           </div>
         </Card>
@@ -327,8 +347,10 @@ export function AdminOverview({
         <Card className="p-5 border border-slate-200/80 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">Ecosystem Participants & KYC</h3>
-              <p className="text-[11px] text-slate-500">Click any metric to inspect or verify accounts</p>
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">{t('admin:sections.Participants & KYC')}</h3>
+              <p className="text-[11px] text-slate-500">
+                {isHindi ? 'खातों की जांच या सत्यापन के लिए किसी भी कार्ड पर क्लिक करें' : 'Click any metric to inspect or verify accounts'}
+              </p>
             </div>
             <button
               onClick={() => jump('seller-verification')}
@@ -338,17 +360,17 @@ export function AdminOverview({
                   : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
               }`}
             >
-              {counts.pendingVerifications ?? 0} Pending Verifications
+              {counts.pendingVerifications ?? 0} {t('admin:overview.kpis.pendingVerifications')}
             </button>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             {[
-              { label: 'Customers', val: counts.customers ?? 0, tab: 'customers', icon: <Users className="w-4 h-4 text-blue-600" />, bg: 'bg-blue-50' },
-              { label: 'Business Buyers', val: counts.businessBuyers ?? 0, tab: 'business-buyers', icon: <Building2 className="w-4 h-4 text-indigo-600" />, bg: 'bg-indigo-50' },
-              { label: 'Retail Shops', val: counts.retailShops ?? 0, tab: 'shops', icon: <Store className="w-4 h-4 text-emerald-600" />, bg: 'bg-emerald-50' },
-              { label: 'Wholesalers', val: counts.wholesalers ?? 0, tab: 'wholesalers', icon: <Warehouse className="w-4 h-4 text-cyan-600" />, bg: 'bg-cyan-50' },
-              { label: 'Delivery Fleet', val: counts.deliveryPartners ?? 0, tab: 'delivery-partners', icon: <Truck className="w-4 h-4 text-slate-700" />, bg: 'bg-slate-100' },
-              { label: 'KYC Queue', val: counts.pendingVerifications ?? 0, tab: 'seller-verification', icon: <ShieldCheck className="w-4 h-4 text-amber-600" />, bg: 'bg-amber-50' },
+              { label: t('admin:overview.kpis.totalCustomers'), val: `${counts.customers ?? 0} (${counts.activeCustomers ?? 0} ${isHindi ? 'सक्रिय' : 'act'})`, tab: 'customers', icon: <Users className="w-4 h-4 text-blue-600" />, bg: 'bg-blue-50' },
+              { label: t('admin:overview.kpis.totalBusinessBuyers'), val: counts.businessBuyers ?? 0, tab: 'business-buyers', icon: <Building2 className="w-4 h-4 text-indigo-600" />, bg: 'bg-indigo-50' },
+              { label: t('admin:overview.kpis.totalShops'), val: `${counts.retailShops ?? 0} (${counts.activeRetailShops ?? 0} ${isHindi ? 'सक्रिय' : 'act'})`, tab: 'shops', icon: <Store className="w-4 h-4 text-emerald-600" />, bg: 'bg-emerald-50' },
+              { label: t('admin:overview.kpis.totalWholesalers'), val: `${counts.wholesalers ?? 0} (${counts.activeWholesalers ?? 0} ${isHindi ? 'सक्रिय' : 'act'})`, tab: 'wholesalers', icon: <Warehouse className="w-4 h-4 text-cyan-600" />, bg: 'bg-cyan-50' },
+              { label: t('admin:overview.kpis.totalDelivery'), val: counts.deliveryPartners ?? 0, tab: 'delivery-partners', icon: <Truck className="w-4 h-4 text-slate-700" />, bg: 'bg-slate-100' },
+              { label: isHindi ? 'कुल उत्पाद' : 'Total Products', val: counts.products ?? 0, tab: 'product-moderation', icon: <Box className="w-4 h-4 text-amber-600" />, bg: 'bg-amber-50' },
             ].map((item) => (
               <button
                 key={item.label}
@@ -369,24 +391,26 @@ export function AdminOverview({
         <Card className="p-5 border border-slate-200/80 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">Credit Books, Lending & Risk Watch</h3>
-              <p className="text-[11px] text-slate-500">Isolated retail Khata, Supplier Credit & RBI partner loans</p>
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">{t('admin:sections.Finance & Credit')}</h3>
+              <p className="text-[11px] text-slate-500">
+                {isHindi ? 'पृथक रिटेल खाता, सप्लायर क्रेडिट और ऋणदाता लेज़र' : 'Isolated retail Khata, Supplier Credit & RBI partner loans'}
+              </p>
             </div>
             <button
               onClick={() => jump('credit-analytics')}
               className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100"
             >
-              Isolated Ledgers
+              {t('admin:modules.credit-analytics')}
             </button>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             {[
-              { label: 'Khata Due', val: formatINR(fin.outstandingShopkeeperCreditPaise), tab: 'shopkeeper-credit', icon: <CreditCard className="w-4 h-4 text-blue-600" />, bg: 'bg-blue-50' },
-              { label: 'Supplier Credit', val: formatINR(fin.outstandingSupplierCreditPaise), tab: 'supplier-credit', icon: <CreditCard className="w-4 h-4 text-emerald-600" />, bg: 'bg-emerald-50' },
-              { label: 'Lender (Test)', val: `${lenderStats.totalApplications ?? 0} (${lenderStats.approvedOrDisbursed ?? 0} ok)`, tab: 'lender-transactions', icon: <Landmark className="w-4 h-4 text-indigo-600" />, bg: 'bg-indigo-50' },
-              { label: 'Pending Orders', val: counts.pendingOrders ?? 0, tab: 'b2c-orders', icon: <ShoppingBag className="w-4 h-4 text-amber-600" />, bg: 'bg-amber-50' },
-              { label: 'Failed Txns', val: counts.failedPayments ?? 0, tab: 'payments', icon: <AlertTriangle className="w-4 h-4 text-rose-600" />, bg: 'bg-rose-50' },
-              { label: 'Refunds Due', val: counts.refundRequests ?? 0, tab: 'refunds', icon: <RefreshCcw className="w-4 h-4 text-amber-600" />, bg: 'bg-amber-50' },
+              { label: t('admin:overview.kpis.shopkeeperCredit'), val: formatINR(fin.outstandingShopkeeperCreditPaise), tab: 'shopkeeper-credit', icon: <CreditCard className="w-4 h-4 text-blue-600" />, bg: 'bg-blue-50' },
+              { label: t('admin:overview.kpis.supplierCredit'), val: formatINR(fin.outstandingSupplierCreditPaise), tab: 'supplier-credit', icon: <CreditCard className="w-4 h-4 text-emerald-600" />, bg: 'bg-emerald-50' },
+              { label: isHindi ? 'जारी क्रेडिट / सक्रिय खाते' : 'Credit Issued / Active', val: `${formatINR(fin.totalCreditIssuedPaise)} (${counts.activeCreditAccounts ?? 0})`, tab: 'credit-analytics', icon: <Landmark className="w-4 h-4 text-indigo-600" />, bg: 'bg-indigo-50' },
+              { label: isHindi ? 'लंबित / पूर्ण निपटान' : 'Pending / Paid Payouts', val: `${formatINR(fin.pendingSettlementsPaise)} / ${formatINR(fin.settledPayoutsPaise)}`, tab: 'settlements', icon: <ShieldCheck className="w-4 h-4 text-amber-600" />, bg: 'bg-amber-50' },
+              { label: t('admin:overview.kpis.failedTx'), val: counts.failedPayments ?? 0, tab: 'payments', icon: <AlertTriangle className="w-4 h-4 text-rose-600" />, bg: 'bg-rose-50' },
+              { label: t('admin:overview.kpis.refundRequests'), val: `${counts.refundRequests ?? 0} (${formatINR(fin.totalRefundsPaise)})`, tab: 'refunds', icon: <RefreshCcw className="w-4 h-4 text-amber-600" />, bg: 'bg-amber-50' },
             ].map((item) => (
               <button
                 key={item.label}
@@ -412,10 +436,10 @@ export function AdminOverview({
           <div className="flex items-center justify-between mb-3">
             <div>
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
-                1. B2C vs B2B GMV & Platform Revenue ({chartDim.toUpperCase()})
+                1. {t('admin:overview.charts.b2cVsB2b')} ({chartDim.toUpperCase()})
               </h3>
               <p className="text-[11px] text-slate-500">
-                {chartDim === '3d' ? 'Interactive 3D extruded revenue comparison' : 'Channel & daily revenue comparison'}
+                {t('admin:overview.charts.revenueTrend')}
               </p>
             </div>
           </div>
@@ -425,11 +449,11 @@ export function AdminOverview({
               data={revenueChartData}
               xKey="date"
               series={[
-                { key: 'b2cGmvRupees', label: 'B2C GMV (₹)', color: '#16a34a' },
-                { key: 'b2bGmvRupees', label: 'B2B GMV (₹)', color: '#2563eb' },
-                { key: 'platformFeeRupees', label: 'Platform Fee (₹)', color: '#f59e0b' },
+                { key: 'b2cGmvRupees', label: t('admin:overview.kpis.b2cSales'), color: '#16a34a' },
+                { key: 'b2bGmvRupees', label: t('admin:overview.kpis.b2bSales'), color: '#2563eb' },
+                { key: 'platformFeeRupees', label: isHindi ? 'प्लेटफ़ॉर्म शुल्क (₹)' : 'Platform Fee (₹)', color: '#f59e0b' },
               ]}
-              valueFormatter={(v) => `₹${v.toLocaleString('en-IN')}`}
+              valueFormatter={(v) => `₹${v.toLocaleString(isHindi ? 'hi-IN' : 'en-IN')}`}
             />
           ) : (
             <div className="h-64">
@@ -438,23 +462,23 @@ export function AdminOverview({
                   <BarChart data={revenueChartData} maxBarSize={48}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                     <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                    <YAxis tickFormatter={formatCompactINR} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                    <Tooltip formatter={(val: number) => `₹${val.toLocaleString('en-IN')}`} contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '12px' }} />
+                    <YAxis tickFormatter={(v) => formatCompactINR(Number(v), isHindi)} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                    <Tooltip formatter={(val: number) => `₹${val.toLocaleString(isHindi ? 'hi-IN' : 'en-IN')}`} contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '12px' }} />
                     <Legend wrapperStyle={{ fontSize: 11 }} />
-                    <Bar dataKey="b2cGmvRupees" name="B2C GMV (₹)" fill="#16a34a" radius={[6, 6, 0, 0]} />
-                    <Bar dataKey="b2bGmvRupees" name="B2B GMV (₹)" fill="#2563eb" radius={[6, 6, 0, 0]} />
-                    <Bar dataKey="platformFeeRupees" name="Platform Revenue (₹)" fill="#f59e0b" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="b2cGmvRupees" name={t('admin:overview.kpis.b2cSales')} fill="#16a34a" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="b2bGmvRupees" name={t('admin:overview.kpis.b2bSales')} fill="#2563eb" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="platformFeeRupees" name={isHindi ? 'प्लेटफ़ॉर्म राजस्व (₹)' : 'Platform Revenue (₹)'} fill="#f59e0b" radius={[6, 6, 0, 0]} />
                   </BarChart>
                 ) : (
                   <AreaChart data={revenueChartData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                     <XAxis dataKey="date" tick={{ fontSize: 10, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                    <YAxis tickFormatter={formatCompactINR} tick={{ fontSize: 10, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                    <Tooltip formatter={(val: number) => `₹${val.toLocaleString('en-IN')}`} contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '12px' }} />
+                    <YAxis tickFormatter={(v) => formatCompactINR(Number(v), isHindi)} tick={{ fontSize: 10, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                    <Tooltip formatter={(val: number) => `₹${val.toLocaleString(isHindi ? 'hi-IN' : 'en-IN')}`} contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '12px' }} />
                     <Legend wrapperStyle={{ fontSize: 11 }} />
-                    <Area type="monotone" dataKey="b2cGmvRupees" name="B2C GMV (₹)" stroke="#16a34a" fill="#dcfce7" />
-                    <Area type="monotone" dataKey="b2bGmvRupees" name="B2B GMV (₹)" stroke="#2563eb" fill="#dbeafe" />
-                    <Area type="monotone" dataKey="platformFeeRupees" name="Platform Revenue (₹)" stroke="#f59e0b" fill="#fef3c7" />
+                    <Area type="monotone" dataKey="b2cGmvRupees" name={t('admin:overview.kpis.b2cSales')} stroke="#16a34a" fill="#dcfce7" />
+                    <Area type="monotone" dataKey="b2bGmvRupees" name={t('admin:overview.kpis.b2bSales')} stroke="#2563eb" fill="#dbeafe" />
+                    <Area type="monotone" dataKey="platformFeeRupees" name={isHindi ? 'प्लेटफ़ॉर्म राजस्व (₹)' : 'Platform Revenue (₹)'} stroke="#f59e0b" fill="#fef3c7" />
                   </AreaChart>
                 )}
               </ResponsiveContainer>
@@ -466,16 +490,18 @@ export function AdminOverview({
         <Card className="p-5 border border-slate-200/80">
           <div className="mb-3">
             <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
-              2. Sales Order Growth ({chartDim.toUpperCase()})
+              2. {t('admin:overview.kpis.totalOrders')} ({chartDim.toUpperCase()})
             </h3>
-            <p className="text-[11px] text-slate-500">Confirmed order volume across the selected window</p>
+            <p className="text-[11px] text-slate-500">
+              {isHindi ? 'चयनित अवधि में ऑर्डर वृद्धि रुझान' : 'Confirmed order volume across the selected window'}
+            </p>
           </div>
           {chartDim === '3d' ? (
             <Bar3DChart
               data={revenueChartData}
               xKey="date"
-              series={[{ key: 'orders', label: 'Orders Placed', color: '#2563eb' }]}
-              valueFormatter={(v) => `${v} orders`}
+              series={[{ key: 'orders', label: t('admin:overview.kpis.totalOrders'), color: '#2563eb' }]}
+              valueFormatter={(v) => `${v} ${isHindi ? 'ऑर्डर' : 'orders'}`}
             />
           ) : (
             <div className="h-64">
@@ -484,9 +510,9 @@ export function AdminOverview({
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                   <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
                   <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                  <Tooltip contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '12px' }} />
+                  <Tooltip formatter={(val: number) => `${val} ${isHindi ? 'ऑर्डर' : 'orders'}`} contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '12px' }} />
                   <Legend wrapperStyle={{ fontSize: 11 }} />
-                  <Bar dataKey="orders" name="Orders Placed" fill="#2563eb" radius={[8, 8, 0, 0]} />
+                  <Bar dataKey="orders" name={t('admin:overview.kpis.totalOrders')} fill="#2563eb" radius={[8, 8, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -497,19 +523,21 @@ export function AdminOverview({
         <Card className="p-5 border border-slate-200/80">
           <div className="mb-3">
             <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
-              3. Customer vs Business Buyer Registration ({chartDim.toUpperCase()})
+              3. {t('admin:overview.charts.participantGrowth')} ({chartDim.toUpperCase()})
             </h3>
-            <p className="text-[11px] text-slate-500">B2C Household vs B2B Buyer onboarding growth</p>
+            <p className="text-[11px] text-slate-500">
+              {isHindi ? 'B2C परिवार बनाम B2B खरीदार पंजीकरण वृद्धि' : 'B2C Household vs B2B Buyer onboarding growth'}
+            </p>
           </div>
           {chartDim === '3d' ? (
             <Bar3DChart
               data={analytics.growthSeries || []}
               xKey="date"
               series={[
-                { key: 'customers', label: 'Household Customers', color: '#2563eb' },
-                { key: 'businessBuyers', label: 'Business Buyers', color: '#16a34a' },
+                { key: 'customers', label: t('admin:overview.kpis.totalCustomers'), color: '#2563eb' },
+                { key: 'businessBuyers', label: t('admin:overview.kpis.totalBusinessBuyers'), color: '#16a34a' },
               ]}
-              valueFormatter={(v) => `${v} accounts`}
+              valueFormatter={(v) => `${v}`}
             />
           ) : (
             <div className="h-64">
@@ -521,8 +549,8 @@ export function AdminOverview({
                     <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
                     <Tooltip contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '12px' }} />
                     <Legend wrapperStyle={{ fontSize: 11 }} />
-                    <Bar dataKey="customers" name="Household Customers" fill="#2563eb" radius={[6, 6, 0, 0]} />
-                    <Bar dataKey="businessBuyers" name="Business Buyers" fill="#16a34a" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="customers" name={t('admin:overview.kpis.totalCustomers')} fill="#2563eb" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="businessBuyers" name={t('admin:overview.kpis.totalBusinessBuyers')} fill="#16a34a" radius={[6, 6, 0, 0]} />
                   </BarChart>
                 ) : (
                   <LineChart data={analytics.growthSeries || []}>
@@ -531,8 +559,8 @@ export function AdminOverview({
                     <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: '#64748b' }} axisLine={false} tickLine={false} />
                     <Tooltip contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '12px' }} />
                     <Legend wrapperStyle={{ fontSize: 11 }} />
-                    <Line type="monotone" dataKey="customers" name="Household Customers" stroke="#2563eb" strokeWidth={2.5} dot={{ r: 4 }} />
-                    <Line type="monotone" dataKey="businessBuyers" name="Business Buyers" stroke="#16a34a" strokeWidth={2.5} dot={{ r: 4 }} />
+                    <Line type="monotone" dataKey="customers" name={t('admin:overview.kpis.totalCustomers')} stroke="#2563eb" strokeWidth={2.5} dot={{ r: 4 }} />
+                    <Line type="monotone" dataKey="businessBuyers" name={t('admin:overview.kpis.totalBusinessBuyers')} stroke="#16a34a" strokeWidth={2.5} dot={{ r: 4 }} />
                   </LineChart>
                 )}
               </ResponsiveContainer>
@@ -544,25 +572,25 @@ export function AdminOverview({
         <Card className="p-5 border border-slate-200/80">
           <div className="mb-3">
             <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
-              4. Order Status Distribution ({chartDim === '3d' ? '3D DONUT' : '2D DONUT'})
+              4. {t('admin:overview.charts.orderStatus')} ({chartDim.toUpperCase()})
             </h3>
-            <p className="text-[11px] text-slate-500">Hover any 3D wedge to pop out exact count & share</p>
+            <p className="text-[11px] text-slate-500">{t('admin:overview.charts.dragToRotate')}</p>
           </div>
           {chartDim === '3d' ? (
             <DonutPie3DChart
-              data={analytics.orderStatusDistribution || []}
+              data={orderStatusData}
               nameKey="status"
               valueKey="count"
               innerRadius={1.05}
               outerRadius={2.3}
-              valueFormatter={(v) => `${v} orders`}
+              valueFormatter={(v) => `${v} ${isHindi ? 'ऑर्डर' : 'orders'}`}
             />
           ) : (
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
-                  <Pie data={analytics.orderStatusDistribution || []} dataKey="count" nameKey="status" cx="50%" cy="50%" innerRadius={48} outerRadius={84} paddingAngle={3} label>
-                    {(analytics.orderStatusDistribution || []).map((_: unknown, idx: number) => (
+                  <Pie data={orderStatusData} dataKey="count" nameKey="status" cx="50%" cy="50%" innerRadius={48} outerRadius={84} paddingAngle={3} label>
+                    {orderStatusData.map((_: unknown, idx: number) => (
                       <Cell key={idx} fill={COLORS[idx % COLORS.length]} />
                     ))}
                   </Pie>
@@ -578,9 +606,11 @@ export function AdminOverview({
         <Card className="p-5 border border-slate-200/80 space-y-4">
           <div>
             <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
-              5. Financial Channel Mix ({chartDim === '3d' ? '3D PIE' : 'LEADERBOARD'}) & Top Sellers
+              5. {t('admin:overview.charts.topShops')} &amp; {t('admin:overview.charts.topWholesalers')} ({chartDim.toUpperCase()})
             </h3>
-            <p className="text-[11px] text-slate-500">GMV & Platform Fee mix + ranked retail Kiranas and wholesalers</p>
+            <p className="text-[11px] text-slate-500">
+              {isHindi ? 'GMV व प्लेटफ़ॉर्म शुल्क मिश्रण + शीर्ष किराना व थोक विक्रेता' : 'GMV & Platform Fee mix + ranked retail Kiranas and wholesalers'}
+            </p>
           </div>
 
           {chartDim === '3d' && (
@@ -592,13 +622,15 @@ export function AdminOverview({
               innerRadius={0}
               outerRadius={2.15}
               height={220}
-              valueFormatter={(v) => `₹${v.toLocaleString('en-IN')}`}
+              valueFormatter={(v) => `₹${v.toLocaleString(isHindi ? 'hi-IN' : 'en-IN')}`}
             />
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
             <div className="space-y-2">
-              <p className="font-bold text-slate-700">Retail Kiranas ({analytics.sellerCounts?.retailShops ?? 0})</p>
+              <p className="font-bold text-slate-700">
+                {t('admin:overview.kpis.totalShops')} ({analytics.sellerCounts?.retailShops ?? 0})
+              </p>
               {(analytics.topShops || []).map((s: { id: string; name: string; gmvPaise: number }, i: number) => (
                 <div key={s.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/60 space-y-1.5">
                   <div className="flex justify-between items-center gap-2">
@@ -614,7 +646,9 @@ export function AdminOverview({
               ))}
             </div>
             <div className="space-y-2">
-              <p className="font-bold text-slate-700">Wholesalers ({analytics.sellerCounts?.wholesalers ?? 0})</p>
+              <p className="font-bold text-slate-700">
+                {t('admin:overview.kpis.totalWholesalers')} ({analytics.sellerCounts?.wholesalers ?? 0})
+              </p>
               {(analytics.topWholesalers || []).map((w: { id: string; name: string; gmvPaise: number }, i: number) => (
                 <div key={w.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/60 space-y-1.5">
                   <div className="flex justify-between items-center gap-2">
@@ -636,17 +670,21 @@ export function AdminOverview({
         <Card className="p-5 border border-slate-200/80 space-y-4">
           <div>
             <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
-              6. Financial Credit Books & Settlements ({chartDim.toUpperCase()})
+              6. {t('admin:overview.charts.creditPortfolio')} ({chartDim.toUpperCase()})
             </h3>
-            <p className="text-[11px] text-slate-500">Sanctioned credit limit vs utilized balance across all 3 books</p>
+            <p className="text-[11px] text-slate-500">
+              {isHindi ? 'स्वीकृत क्रेडिट सीमा बनाम बकाया राशि' : 'Sanctioned credit limit vs utilized balance across all 3 books'}
+            </p>
           </div>
           <div className="grid grid-cols-2 gap-3 text-xs">
             <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/70">
-              <p className="text-slate-600 font-semibold">Refunds Processed ({analytics.refundStats?.totalCount ?? 0})</p>
+              <p className="text-slate-600 font-semibold">
+                {t('admin:overview.kpis.refundRequests')} ({analytics.refundStats?.totalCount ?? 0})
+              </p>
               <p className="text-base font-black text-amber-900 mt-0.5">{formatINR(analytics.refundStats?.totalPaise)}</p>
             </div>
             <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/70">
-              <p className="text-slate-600 font-semibold">Settled Seller Payables</p>
+              <p className="text-slate-600 font-semibold">{t('admin:modules.settlements')}</p>
               <p className="text-base font-black text-emerald-900 mt-0.5">{formatINR(analytics.settlementReconciliation?.settledPaise)}</p>
             </div>
           </div>
@@ -656,10 +694,10 @@ export function AdminOverview({
               data={creditChartData}
               xKey="portfolio"
               series={[
-                { key: 'limitRupees', label: 'Sanctioned Limit (₹)', color: '#94a3b8' },
-                { key: 'outstandingRupees', label: 'Outstanding (₹)', color: '#2563eb' },
+                { key: 'limitRupees', label: isHindi ? 'स्वीकृत सीमा (₹)' : 'Sanctioned Limit (₹)', color: '#94a3b8' },
+                { key: 'outstandingRupees', label: isHindi ? 'बकाया राशि (₹)' : 'Outstanding (₹)', color: '#2563eb' },
               ]}
-              valueFormatter={(v) => `₹${v.toLocaleString('en-IN')}`}
+              valueFormatter={(v) => `₹${v.toLocaleString(isHindi ? 'hi-IN' : 'en-IN')}`}
               height={220}
             />
           ) : (
@@ -668,15 +706,68 @@ export function AdminOverview({
                 <BarChart data={creditChartData} maxBarSize={42}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                   <XAxis dataKey="portfolio" tick={{ fontSize: 10, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                  <YAxis tickFormatter={formatCompactINR} tick={{ fontSize: 10, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                  <Tooltip formatter={(val: number) => `₹${val.toLocaleString('en-IN')}`} contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '12px' }} />
+                  <YAxis tickFormatter={(v) => formatCompactINR(Number(v), isHindi)} tick={{ fontSize: 10, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                  <Tooltip formatter={(val: number) => `₹${val.toLocaleString(isHindi ? 'hi-IN' : 'en-IN')}`} contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '12px' }} />
                   <Legend wrapperStyle={{ fontSize: 11 }} />
-                  <Bar dataKey="limitRupees" name="Sanctioned Limit (₹)" fill="#cbd5e1" radius={[6, 6, 0, 0]} />
-                  <Bar dataKey="outstandingRupees" name="Outstanding (₹)" fill="#2563eb" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="limitRupees" name={isHindi ? 'स्वीकृत सीमा (₹)' : 'Sanctioned Limit (₹)'} fill="#cbd5e1" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="outstandingRupees" name={isHindi ? 'बकाया राशि (₹)' : 'Outstanding (₹)'} fill="#2563eb" radius={[6, 6, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
           )}
+        </Card>
+
+        {/* Chart 7: Pincode & City Sales Breakdown */}
+        <Card className="p-5 border border-slate-200/80 space-y-3">
+          <div>
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+              7. {isHindi ? 'पिनकोड व शहर-वार बिक्री प्रदर्शन' : 'Pincode & City-Wise Sales'} ({chartDim.toUpperCase()})
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              {isHindi ? 'शीर्ष डिलीवरी पिनकोड और शहर GMV वितरण' : 'Top delivery pincodes and city-level GMV performance'}
+            </p>
+          </div>
+          <Bar3DChart
+            data={pincodeSalesData}
+            xKey="pincode"
+            series={[{ key: 'gmvRupees', label: isHindi ? 'पिनकोड GMV (₹)' : 'Pincode GMV (₹)', color: '#0891b2' }]}
+            valueFormatter={(v) => `₹${v.toLocaleString(isHindi ? 'hi-IN' : 'en-IN')}`}
+            height={220}
+          />
+          <div className="flex flex-wrap gap-2 text-[11px]">
+            {(analytics.citySales || []).map((c: { city: string; gmvPaise: number }) => (
+              <span key={c.city} className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-bold">
+                {localizeCatalogText(c.city, language)}: {formatINR(c.gmvPaise)}
+              </span>
+            ))}
+          </div>
+        </Card>
+
+        {/* Chart 8: Category Sales & Payment Method Distribution */}
+        <Card className="p-5 border border-slate-200/80 space-y-3">
+          <div>
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+              8. {isHindi ? 'श्रेणी बिक्री व भुगतान विधि वितरण' : 'Category Sales & Payment Mix'} ({chartDim.toUpperCase()})
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              {isHindi ? 'श्रेणी राजस्व व UPI/कार्ड/नकद/क्रेडिट अनुपात' : 'Revenue by grocery category and payment mode mix'}
+            </p>
+          </div>
+          <DonutPie3DChart
+            data={categorySalesData}
+            nameKey="category"
+            valueKey="rupees"
+            colors={['#2563eb', '#16a34a', '#f59e0b', '#7c3aed', '#0891b2', '#ec4899']}
+            valueFormatter={(v) => `₹${v.toLocaleString(isHindi ? 'hi-IN' : 'en-IN')}`}
+            height={220}
+          />
+          <div className="flex flex-wrap gap-2 text-[11px]">
+            {(analytics.paymentDistribution || []).map((pm: { mode: string; count: number; amountPaise: number }) => (
+              <span key={pm.mode} className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-800 border border-blue-100 font-bold">
+                {translatePaymentMode(pm.mode, t)}: {pm.count} ({formatINR(pm.amountPaise)})
+              </span>
+            ))}
+          </div>
         </Card>
       </div>
     </div>

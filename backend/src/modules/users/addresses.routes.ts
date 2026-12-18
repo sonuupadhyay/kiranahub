@@ -283,4 +283,24 @@ router.post(
   })
 );
 
+router.get(
+  '/language',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const user = await User.findById(req.user!._id).select('preferredLanguage').lean();
+    return ok(res, { language: user?.preferredLanguage === 'hi' ? 'hi' : 'en' });
+  })
+);
+
+router.patch(
+  '/language',
+  authenticate,
+  validate(z.object({ language: z.enum(['en', 'hi']) })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const lang = req.body.language as 'en' | 'hi';
+    await User.updateOne({ _id: req.user!._id }, { $set: { preferredLanguage: lang } });
+    return ok(res, { language: lang }, lang === 'hi' ? 'भाषा वरीयता सहेजी गई' : 'Language preference updated');
+  })
+);
+
 export default router;

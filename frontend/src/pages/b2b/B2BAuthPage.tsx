@@ -4,8 +4,10 @@ import { ArrowLeft, Building2, Eye, EyeOff, KeyRound, ShieldCheck, Smartphone } 
 import { api, getApiError } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { Button, Card } from '../../components/ui/Primitives';
+import { useLanguage } from '../../hooks/useLanguage';
 
 export function B2BAuthPage() {
+  const { t, isHindi } = useLanguage();
   const navigate = useNavigate();
   const { setAuth, setShoppingMode } = useAppStore();
 
@@ -141,7 +143,7 @@ export function B2BAuthPage() {
       />
       <div className="w-full max-w-md space-y-4 relative z-10">
         <Link to="/b2b" className="text-xs font-bold text-blue-700 hover:underline inline-flex items-center gap-1">
-          <ArrowLeft className="w-3.5 h-3.5" /> Back to B2B Wholesale Home
+          <ArrowLeft className="w-3.5 h-3.5" /> {isHindi ? 'B2B थोक होम पर वापस जाएँ' : 'Back to B2B Wholesale Home'}
         </Link>
 
         <Card className="p-6 sm:p-7 space-y-5 shadow-xl border-slate-200/80">
@@ -149,9 +151,11 @@ export function B2BAuthPage() {
             <div className="w-12 h-12 rounded-2xl bg-blue-600 text-white flex items-center justify-center mx-auto shadow-md shadow-blue-600/20">
               <Building2 className="w-6 h-6" />
             </div>
-            <h1 className="text-xl font-black text-slate-900">Business Buyer Sign In</h1>
+            <h1 className="text-xl font-black text-slate-900">{t('customer:b2b.buyerLoginBtn')}</h1>
             <p className="text-xs text-slate-500">
-              Access wholesale slab pricing, bulk cart checkout, RFQs & GST purchase orders
+              {isHindi
+                ? 'थोक स्लैब दरें, बल्क कार्ट चेकआउट, RFQ और GST परचेज़ ऑर्डर एक्सेस करें'
+                : 'Access wholesale slab pricing, bulk cart checkout, RFQs & GST purchase orders'}
             </p>
           </div>
 
@@ -166,7 +170,7 @@ export function B2BAuthPage() {
                 mode === 'password' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600'
               }`}
             >
-              <KeyRound className="w-3.5 h-3.5" /> Phone + Password
+              <KeyRound className="w-3.5 h-3.5" /> {t('customer:auth.passwordTab')}
             </button>
             <button
               type="button"
@@ -178,7 +182,7 @@ export function B2BAuthPage() {
                 mode === 'otp' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600'
               }`}
             >
-              <Smartphone className="w-3.5 h-3.5" /> Phone + OTP
+              <Smartphone className="w-3.5 h-3.5" /> {t('customer:auth.otpTab')}
             </button>
           </div>
 
@@ -188,27 +192,29 @@ export function B2BAuthPage() {
           {mode === 'password' ? (
             <form onSubmit={handlePasswordLogin} className="space-y-3.5 text-xs">
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Registered Business Mobile</label>
+                <label className="font-bold text-slate-700 block mb-1">
+                  {isHindi ? 'पंजीकृत व्यवसाय मोबाइल नंबर' : 'Registered Business Mobile'}
+                </label>
                 <input
                   value={mobile}
                   onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                  placeholder="e.g. 9828000001"
+                  placeholder={t('customer:auth.mobilePlaceholder')}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none"
                   required
                 />
               </div>
               <div>
                 <div className="flex justify-between mb-1">
-                  <label className="font-bold text-slate-700">Password</label>
+                  <label className="font-bold text-slate-700">{t('customer:auth.passwordLabel')}</label>
                   <button
                     type="button"
                     onClick={() => {
                       setMode('otp');
-                      setInfo('Use Phone + OTP below to sign in securely or reset access.');
+                      setInfo(isHindi ? 'सुरक्षित लॉगिन के लिए नीचे फ़ोन + OTP का उपयोग करें।' : 'Use Phone + OTP below to sign in securely or reset access.');
                     }}
                     className="text-blue-700 font-bold hover:underline"
                   >
-                    Forgot Password? Use OTP
+                    {t('customer:auth.forgotPassword')}
                   </button>
                 </div>
                 <div className="relative">
@@ -216,7 +222,7 @@ export function B2BAuthPage() {
                     type={showPwd ? 'text' : 'password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Enter business account password"
+                    placeholder={t('customer:auth.passwordPlaceholder')}
                     className="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none"
                     required
                   />
@@ -230,18 +236,20 @@ export function B2BAuthPage() {
                 </div>
               </div>
               <Button type="submit" disabled={loading} className="w-full py-2.5">
-                {loading ? 'Signing in...' : 'Sign In to B2B Dashboard'}
+                {loading ? t('common:states.loading') : t('customer:auth.signInBtn')}
               </Button>
             </form>
           ) : (
             <form onSubmit={handleVerifyOtp} className="space-y-4 text-xs">
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Registered Business Mobile</label>
+                <label className="font-bold text-slate-700 block mb-1">
+                  {isHindi ? 'पंजीकृत व्यवसाय मोबाइल नंबर' : 'Registered Business Mobile'}
+                </label>
                 <div className="flex gap-2">
                   <input
                     value={mobile}
                     onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                    placeholder="10-digit mobile number"
+                    placeholder={t('customer:auth.mobilePlaceholder')}
                     className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:ring-2 focus:ring-blue-500 outline-none"
                     required
                   />
@@ -251,19 +259,21 @@ export function B2BAuthPage() {
                     disabled={loading || countdown > 0}
                     onClick={handleSendOtp}
                   >
-                    {countdown > 0 ? `${countdown}s` : otpSessionId ? 'Resend' : 'Send OTP'}
+                    {countdown > 0 ? `${countdown}s` : otpSessionId ? t('customer:auth.resendOtpBtn') : t('customer:auth.sendOtpBtn')}
                   </Button>
                 </div>
               </div>
 
               {devOtpHint && (
                 <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-bold text-center">
-                  {devOtpHint} (Auto-filled in Development Mode)
+                  {devOtpHint}
                 </div>
               )}
 
               <div>
-                <label className="font-bold text-slate-700 block mb-1.5">Enter 6-Digit OTP</label>
+                <label className="font-bold text-slate-700 block mb-1.5">
+                  {isHindi ? '6 अंकों का OTP दर्ज करें' : 'Enter 6-Digit OTP'}
+                </label>
                 <div className="grid grid-cols-6 gap-2">
                   {otpDigits.map((digit, idx) => (
                     <input
@@ -293,20 +303,21 @@ export function B2BAuthPage() {
               </div>
 
               <Button type="submit" disabled={loading} className="w-full py-2.5">
-                {loading ? 'Verifying OTP...' : 'Verify OTP & Sign In'}
+                {loading ? t('common:states.loading') : t('customer:auth.verifyOtpBtn')}
               </Button>
             </form>
           )}
 
           <div className="pt-3 border-t border-slate-100 flex flex-col gap-2 text-center text-xs">
             <p className="text-slate-600">
-              New wholesale buyer?{' '}
+              {t('customer:auth.newUser')}{' '}
               <Link to="/b2b/register" className="text-blue-700 font-extrabold hover:underline">
-                Register Business Buyer →
+                {t('customer:b2b.registerBusinessBtn')} →
               </Link>
             </p>
             <p className="text-[11px] text-slate-400 inline-flex items-center justify-center gap-1">
-              <ShieldCheck className="w-3.5 h-3.5 text-blue-600" /> Admin KYC approval verified before bulk ordering
+              <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />{' '}
+              {isHindi ? 'थोक ऑर्डर से पहले एडमिन KYC अनुमोदन आवश्यक' : 'Admin KYC approval verified before bulk ordering'}
             </p>
           </div>
         </Card>

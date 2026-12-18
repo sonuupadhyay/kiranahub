@@ -1,15 +1,25 @@
+import i18n from '../i18n';
+
+function activeLocale(): string {
+  return i18n.language === 'hi' ? 'hi-IN' : 'en-IN';
+}
+
 export function formatINR(paise: number | undefined | null): string {
   const val = (paise ?? 0) / 100;
-  return new Intl.NumberFormat('en-IN', {
+  return new Intl.NumberFormat(activeLocale(), {
     style: 'currency',
     currency: 'INR',
     maximumFractionDigits: val % 1 === 0 ? 0 : 2,
   }).format(val);
 }
 
+export function formatNumber(val: number | undefined | null): string {
+  return new Intl.NumberFormat(activeLocale()).format(val ?? 0);
+}
+
 export function formatDateIST(dateStr: string | Date | undefined): string {
   if (!dateStr) return '—';
-  return new Date(dateStr).toLocaleString('en-IN', {
+  return new Date(dateStr).toLocaleString(activeLocale(), {
     timeZone: 'Asia/Kolkata',
     day: '2-digit',
     month: 'short',

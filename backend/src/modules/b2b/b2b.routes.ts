@@ -134,13 +134,14 @@ router.get(
     const q = String(req.query.q || '').trim();
     const qty = Math.max(1, Number(req.query.qty) || 10);
     const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
-    if (!q) return ok(res, []);
 
-    const products = await Product.find({
+    const prodFilter: Record<string, unknown> = {
       sellerType: 'wholesaler',
       isActive: true,
-      name: { $regex: q, $options: 'i' },
-    }).lean();
+    };
+    if (q) prodFilter.name = { $regex: q, $options: 'i' };
+
+    const products = await Product.find(prodFilter).sort({ createdAt: -1 }).limit(q ? 40 : 16).lean();
 
     const wholesalerIds = [...new Set(products.map((p) => String(p.sellerId)))];
     const wsQuery: Record<string, unknown> = { _id: { $in: wholesalerIds }, approvalStatus: 'approved' };

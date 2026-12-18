@@ -26,8 +26,10 @@ import { ImageUploadInput } from '../../components/ui/ImageUploadInput';
 import { ServiceablePincodeInput } from '../../components/ui/ServiceablePincodeInput';
 import { formatDateIST, formatINR, toPaiseInput } from '../../utils/format';
 import { RoleAnalyticsPanel } from '../../components/RoleAnalyticsPanel';
+import { useLanguage } from '../../hooks/useLanguage';
 
 export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: string }) {
+  const { t, isHindi } = useLanguage();
   const qc = useQueryClient();
   const [activeTab, setActiveTab] = useState(defaultTab);
   const [msg, setMsg] = useState('');
@@ -49,9 +51,9 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
     imageUrl: '',
   });
   const [contractForm, setContractForm] = useState({
-    buyerMobile: '9828000001',
+    buyerMobile: '',
     productId: '',
-    contractRupees: '1600',
+    contractRupees: '',
   });
   const [quotePrices, setQuotePrices] = useState<Record<string, string>>({});
   const [stockDelta, setStockDelta] = useState<Record<string, string>>({});
@@ -158,26 +160,26 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
   const unreadCount = kpis.unreadNotifications ?? notifications.filter((n: { isRead: boolean }) => !n.isRead).length;
 
   const tabs: NavTab[] = [
-    { id: 'overview', label: 'Overview', icon: <Home className="w-4 h-4" /> },
-    { id: 'orders', label: 'Orders & POs', icon: <Package className="w-4 h-4" />, badge: orders.length },
-    { id: 'products', label: 'Products & Slabs', icon: <Tag className="w-4 h-4" />, badge: products.length },
-    { id: 'inventory', label: 'Inventory Management', icon: <Boxes className="w-4 h-4" />, badge: kpis.lowStockSkus || undefined },
-    { id: 'contracts', label: 'Contract Pricing', icon: <Shield className="w-4 h-4" /> },
-    { id: 'rfqs', label: 'RFQs & Quotations', icon: <FileSpreadsheet className="w-4 h-4" />, badge: rfqs.length },
-    { id: 'deliveries', label: 'Dispatch & Delivery', icon: <Truck className="w-4 h-4" /> },
+    { id: 'overview', label: t('wholesaler:dashboard.tabs.overview'), icon: <Home className="w-4 h-4" /> },
+    { id: 'orders', label: t('wholesaler:dashboard.tabs.orders'), icon: <Package className="w-4 h-4" />, badge: orders.length },
+    { id: 'products', label: t('wholesaler:dashboard.tabs.products'), icon: <Tag className="w-4 h-4" />, badge: products.length },
+    { id: 'inventory', label: t('wholesaler:dashboard.tabs.inventory'), icon: <Boxes className="w-4 h-4" />, badge: kpis.lowStockSkus || undefined },
+    { id: 'contracts', label: isHindi ? 'अनुबंध मूल्य (Contract)' : 'Contract Pricing', icon: <Shield className="w-4 h-4" /> },
+    { id: 'rfqs', label: t('wholesaler:dashboard.tabs.rfqs'), icon: <FileSpreadsheet className="w-4 h-4" />, badge: rfqs.length },
+    { id: 'deliveries', label: t('wholesaler:dashboard.tabs.dispatch'), icon: <Truck className="w-4 h-4" /> },
     {
       id: 'service_areas',
-      label: 'Delivery Service Areas',
+      label: t('wholesaler:dashboard.tabs.pincodes'),
       icon: <MapPin className="w-4 h-4" />,
       badge: servicePins.length || undefined,
     },
-    { id: 'payments', label: 'Payments Received', icon: <CreditCard className="w-4 h-4" /> },
-    { id: 'settlements', label: 'Settlements', icon: <Wallet className="w-4 h-4" /> },
-    { id: 'supplier_credit', label: 'Supplier Credit', icon: <Landmark className="w-4 h-4" /> },
-    { id: 'returns', label: 'Returns & Complaints', icon: <AlertTriangle className="w-4 h-4" />, badge: kpis.openReturnsCount || undefined },
-    { id: 'notifications', label: 'Notifications', icon: <Bell className="w-4 h-4" />, badge: unreadCount || undefined },
-    { id: 'documents', label: 'Documents & KYC', icon: <FileCheck2 className="w-4 h-4" /> },
-    { id: 'profile', label: 'Business Profile', icon: <Building2 className="w-4 h-4" /> },
+    { id: 'payments', label: t('wholesaler:dashboard.tabs.payments'), icon: <CreditCard className="w-4 h-4" /> },
+    { id: 'settlements', label: isHindi ? 'सेटलमेंट व पेआउट' : 'Settlements', icon: <Wallet className="w-4 h-4" /> },
+    { id: 'supplier_credit', label: t('common:paymentModes.supplier_credit'), icon: <Landmark className="w-4 h-4" /> },
+    { id: 'returns', label: isHindi ? 'रिटर्न व शिकायतें' : 'Returns & Complaints', icon: <AlertTriangle className="w-4 h-4" />, badge: kpis.openReturnsCount || undefined },
+    { id: 'notifications', label: t('wholesaler:dashboard.tabs.notifications'), icon: <Bell className="w-4 h-4" />, badge: unreadCount || undefined },
+    { id: 'documents', label: isHindi ? 'दस्तावेज़ और KYC' : 'Documents & KYC', icon: <FileCheck2 className="w-4 h-4" /> },
+    { id: 'profile', label: t('wholesaler:dashboard.tabs.profile'), icon: <Building2 className="w-4 h-4" /> },
   ];
 
   const notifyMsg = (text: string) => {
@@ -187,11 +189,11 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
 
   return (
     <DashboardShell
-      title={profile?.companyName || 'Wholesaler'}
+      title={profile?.companyName || t('wholesaler:dashboard.title')}
       subtitle={`${profile?.wholesalerCode ? `${profile.wholesalerCode} · ` : ''}${
-        profile?.businessType || profile?.category || 'Wholesale Supplier'
-      } • Dispatch ${profile?.dispatchTimeHours || 24}h`}
-      roleBadge="WHOLESALER / SUPPLIER"
+        profile?.businessType || profile?.category || t('common:roles.wholesaler')
+      } • ${isHindi ? 'डिस्पैच' : 'Dispatch'} ${profile?.dispatchTimeHours || 24}h`}
+      roleBadge={t('common:roles.wholesaler').toUpperCase()}
       tabs={tabs}
       activeTab={activeTab}
       onTabChange={setActiveTab}
@@ -206,20 +208,20 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
       {activeTab === 'overview' && (
         <div className="space-y-5">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <StatCard label="B2B Orders" value={kpis.totalOrders ?? orders.length} icon={<Package className="w-5 h-5" />} />
+            <StatCard label={t('wholesaler:dashboard.tabs.orders')} value={kpis.totalOrders ?? orders.length} icon={<Package className="w-5 h-5" />} />
             <StatCard
-              label="Total Revenue"
+              label={t('wholesaler:dashboard.totalRevenue')}
               value={formatINR(kpis.totalRevenuePaise || 0)}
               tone="blue"
               icon={<Wallet className="w-5 h-5" />}
             />
             <StatCard
-              label="Wholesale SKUs"
+              label={t('wholesaler:dashboard.tabs.products')}
               value={kpis.productsCount ?? products.length}
               tone="amber"
               icon={<Tag className="w-5 h-5" />}
             />
-            <StatCard label="Open RFQs" value={kpis.openRfqsCount ?? rfqs.length} icon={<FileSpreadsheet className="w-5 h-5" />} />
+            <StatCard label={t('wholesaler:dashboard.openRfqs')} value={kpis.openRfqsCount ?? rfqs.length} icon={<FileSpreadsheet className="w-5 h-5" />} />
           </div>
           <RoleAnalyticsPanel role="wholesaler" />
         </div>
@@ -228,14 +230,17 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
       {/* ORDERS & POs */}
       {activeTab === 'orders' && (
         <div className="space-y-4">
-          <h2 className="text-lg font-extrabold">Incoming B2B Bulk Orders ({orders.length}) &amp; POs ({pos.length})</h2>
+          <h2 className="text-lg font-extrabold">
+            {t('wholesaler:dashboard.tabs.orders')} ({orders.length}) &amp; PO ({pos.length})
+          </h2>
           {orders.length === 0 ? (
-            <Card className="p-8 text-center text-xs text-slate-500">No B2B orders received yet.</Card>
+            <Card className="p-8 text-center text-xs text-slate-500">{isHindi ? 'अभी तक कोई B2B ऑर्डर प्राप्त नहीं हुआ है।' : 'No B2B orders received yet.'}</Card>
           ) : (
             orders.map(
               (o: {
                 _id: string;
                 orderNumber: string;
+                invoiceNumber?: string;
                 totalPaise: number;
                 status: string;
                 createdAt?: string;
@@ -260,10 +265,10 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                           onClick={async () => {
                             await api.patch(`/b2b/wholesaler/orders/${o._id}/status`, { status: 'accepted' });
                             qc.invalidateQueries({ queryKey: ['ws-orders'] });
-                            notifyMsg(`Order ${o.orderNumber} accepted`);
+                            notifyMsg(isHindi ? `ऑर्डर ${o.orderNumber} स्वीकृत` : `Order ${o.orderNumber} accepted`);
                           }}
                         >
-                          Accept
+                          {t('common:actions.accept')}
                         </Button>
                         <Button
                           size="sm"
@@ -271,10 +276,10 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                           onClick={async () => {
                             await api.patch(`/b2b/wholesaler/orders/${o._id}/status`, { status: 'rejected' });
                             qc.invalidateQueries({ queryKey: ['ws-orders'] });
-                            notifyMsg(`Order ${o.orderNumber} rejected`);
+                            notifyMsg(isHindi ? `ऑर्डर ${o.orderNumber} अस्वीकृत` : `Order ${o.orderNumber} rejected`);
                           }}
                         >
-                          Reject
+                          {t('common:actions.reject')}
                         </Button>
                       </>
                     )}
@@ -285,10 +290,10 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                         onClick={async () => {
                           await api.patch(`/b2b/wholesaler/orders/${o._id}/status`, { status: 'dispatched' });
                           qc.invalidateQueries({ queryKey: ['ws-orders'] });
-                          notifyMsg(`Order ${o.orderNumber} dispatched`);
+                          notifyMsg(isHindi ? `ऑर्डर ${o.orderNumber} डिस्पैच किया गया` : `Order ${o.orderNumber} dispatched`);
                         }}
                       >
-                        Dispatch Order
+                        {isHindi ? 'ऑर्डर डिस्पैच करें' : 'Dispatch Order'}
                       </Button>
                     )}
                     {o.status === 'dispatched' && (
@@ -297,10 +302,10 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                         onClick={async () => {
                           await api.patch(`/b2b/wholesaler/orders/${o._id}/status`, { status: 'delivered' });
                           qc.invalidateQueries({ queryKey: ['ws-orders'] });
-                          notifyMsg(`Order ${o.orderNumber} delivered`);
+                          notifyMsg(isHindi ? `ऑर्डर ${o.orderNumber} डिलीवर किया गया` : `Order ${o.orderNumber} delivered`);
                         }}
                       >
-                        Mark Delivered
+                        {isHindi ? 'डिलीवर चिह्नित करें' : 'Mark Delivered'}
                       </Button>
                     )}
                   </div>
@@ -498,7 +503,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
       {/* INVENTORY MANAGEMENT */}
       {activeTab === 'inventory' && (
         <div className="space-y-3">
-          <h2 className="text-lg font-extrabold">Warehouse Inventory &amp; Batch Stock</h2>
+          <h2 className="text-lg font-extrabold">{isHindi ? 'गोदाम इन्वेंट्री व बैच स्टॉक' : 'Warehouse Inventory & Batch Stock'}</h2>
           {products.map(
             (p: {
               _id: string;
@@ -515,19 +520,19 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                       {p.name}
                       {isLow && (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
-                          Low Stock
+                          {isHindi ? 'कम स्टॉक' : 'Low Stock'}
                         </span>
                       )}
                     </div>
                     <div className="text-xs text-slate-500">
-                      Total: {inv?.totalStock ?? 0} • Reserved: {inv?.reservedStock ?? 0} • Available:{' '}
+                      {isHindi ? 'कुल' : 'Total'}: {inv?.totalStock ?? 0} • {isHindi ? 'आरक्षित' : 'Reserved'}: {inv?.reservedStock ?? 0} • {isHindi ? 'उपलब्ध' : 'Available'}:{' '}
                       <strong>{inv?.availableStock ?? 0}</strong>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <input
                       type="number"
-                      placeholder="+Add Qty"
+                      placeholder={isHindi ? '+मात्रा जोड़ें' : '+Add Qty'}
                       value={stockDelta[p._id] || ''}
                       onChange={(e) => setStockDelta({ ...stockDelta, [p._id]: e.target.value })}
                       className="w-28 px-3 py-1.5 border rounded-xl text-xs"
@@ -541,13 +546,13 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                           await api.patch(`/wholesalers/inventory/${p._id}`, { deltaStock: delta });
                           setStockDelta({ ...stockDelta, [p._id]: '' });
                           await qc.invalidateQueries({ queryKey: ['ws-products'] });
-                          notifyMsg(`Added ${delta} units to ${p.name}`);
+                          notifyMsg(isHindi ? `${p.name} में ${delta} इकाइयाँ जोड़ी गईं` : `Added ${delta} units to ${p.name}`);
                         } catch (err) {
                           notifyMsg(getApiError(err));
                         }
                       }}
                     >
-                      Restock Batch
+                      {isHindi ? 'बैच रीस्टॉक करें' : 'Restock Batch'}
                     </Button>
                   </div>
                 </Card>
@@ -560,8 +565,10 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
       {/* CONTRACT PRICING */}
       {activeTab === 'contracts' && (
         <Card className="p-5 space-y-4">
-          <h2 className="text-base font-extrabold">Assign Buyer-Specific Contract Pricing</h2>
-          <p className="text-xs text-slate-500">Only the authorized business buyer will see this private contract rate.</p>
+          <h2 className="text-base font-extrabold">{isHindi ? 'खरीदार-विशिष्ट अनुबंध मूल्य निर्धारण' : 'Assign Buyer-Specific Contract Pricing'}</h2>
+          <p className="text-xs text-slate-500">
+            {isHindi ? 'केवल अधिकृत बिज़नेस खरीदार ही यह निजी अनुबंध दर देख पाएगा।' : 'Only the authorized business buyer will see this private contract rate.'}
+          </p>
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -571,7 +578,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                   productId: contractForm.productId || products[0]?._id,
                   contractPricePaise: toPaiseInput(Number(contractForm.contractRupees)),
                 });
-                notifyMsg('Contract price saved for authorized business buyer!');
+                notifyMsg(isHindi ? 'अधिकृत बिज़नेस खरीदार के लिए अनुबंध मूल्य सहेजा गया!' : 'Contract price saved for authorized business buyer!');
               } catch (err) {
                 notifyMsg(getApiError(err));
               }
@@ -580,7 +587,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
           >
             <input
               required
-              placeholder="Buyer Mobile"
+              placeholder={isHindi ? 'खरीदार मोबाइल' : 'Buyer Mobile'}
               value={contractForm.buyerMobile}
               onChange={(e) => setContractForm({ ...contractForm, buyerMobile: e.target.value })}
               className="px-3 py-2 border rounded-xl"
@@ -599,12 +606,12 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
             <input
               required
               type="number"
-              placeholder="Contract Price (₹)"
+              placeholder={isHindi ? 'अनुबंध मूल्य (₹)' : 'Contract Price (₹)'}
               value={contractForm.contractRupees}
               onChange={(e) => setContractForm({ ...contractForm, contractRupees: e.target.value })}
               className="px-3 py-2 border rounded-xl"
             />
-            <Button type="submit">Save Contract</Button>
+            <Button type="submit">{isHindi ? 'अनुबंध सहेजें' : 'Save Contract'}</Button>
           </form>
         </Card>
       )}
@@ -612,7 +619,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
       {/* RFQs & QUOTATIONS */}
       {activeTab === 'rfqs' && (
         <div className="space-y-4">
-          <h2 className="text-lg font-extrabold">Marketplace RFQs &amp; Quotations</h2>
+          <h2 className="text-lg font-extrabold">{isHindi ? 'बाज़ार RFQ और कोटेशन' : 'Marketplace RFQs & Quotations'}</h2>
           {rfqs.map(
             (r: { _id: string; rfqNumber: string; productName: string; requiredQuantity: number; expectedPricePaise: number }) => (
               <Card key={r._id} className="p-4 flex flex-wrap justify-between items-center gap-3">
@@ -621,13 +628,13 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                     {r.rfqNumber} — {r.productName}
                   </div>
                   <div className="text-xs text-slate-500">
-                    Qty: {r.requiredQuantity} • Target: {formatINR(r.expectedPricePaise)}
+                    {isHindi ? 'मात्रा' : 'Qty'}: {r.requiredQuantity} • {isHindi ? 'लक्ष्य' : 'Target'}: {formatINR(r.expectedPricePaise)}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <input
                     type="number"
-                    placeholder="Quote/unit (₹)"
+                    placeholder={isHindi ? 'भाव/इकाई (₹)' : 'Quote/unit (₹)'}
                     value={quotePrices[r._id] || ''}
                     onChange={(e) => setQuotePrices({ ...quotePrices, [r._id]: e.target.value })}
                     className="w-32 px-3 py-1.5 border rounded-xl text-xs"
@@ -638,11 +645,11 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                       await api.post(`/b2b/wholesaler/rfqs/${r._id}/quote`, {
                         offeredPricePerUnitPaise: toPaiseInput(Number(quotePrices[r._id] || 370)),
                       });
-                      notifyMsg('Quotation submitted to buyer!');
+                      notifyMsg(isHindi ? 'खरीदार को कोटेशन भेजा गया!' : 'Quotation submitted to buyer!');
                       await qc.invalidateQueries({ queryKey: ['ws-rfqs'] });
                     }}
                   >
-                    Submit Quote
+                    {isHindi ? 'कोटेशन भेजें' : 'Submit Quote'}
                   </Button>
                 </div>
               </Card>
@@ -654,9 +661,9 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
       {/* DISPATCH & DELIVERY TRACKING */}
       {activeTab === 'deliveries' && (
         <div className="space-y-3">
-          <h2 className="text-lg font-extrabold">Dispatch &amp; Fleet Delivery Tracking</h2>
+          <h2 className="text-lg font-extrabold">{isHindi ? 'डिस्पैच व फ्लीट डिलीवरी ट्रैकिंग' : 'Dispatch & Fleet Delivery Tracking'}</h2>
           {deliveries.length === 0 ? (
-            <Card className="p-8 text-center text-xs text-slate-500">No wholesale dispatches scheduled yet.</Card>
+            <Card className="p-8 text-center text-xs text-slate-500">{isHindi ? 'अभी तक कोई थोक डिस्पैच निर्धारित नहीं है।' : 'No wholesale dispatches scheduled yet.'}</Card>
           ) : (
             deliveries.map(
               (row: {
@@ -667,7 +674,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                   <div>
                     <div className="font-extrabold text-sm">{row.order.orderNumber}</div>
                     <div className="text-slate-500">
-                      Destination: {row.order.deliveryAddress?.city || 'Bhopal'} ({row.order.deliveryAddress?.pincode || '462001'}) · Mode:{' '}
+                      {isHindi ? 'गंतव्य' : 'Destination'}: {row.order.deliveryAddress?.city || 'Bhopal'} ({row.order.deliveryAddress?.pincode || '462001'}) · {isHindi ? 'मोड' : 'Mode'}:{' '}
                       {row.order.fulfillmentType || 'wholesaler_delivery'}
                     </div>
                   </div>
@@ -687,14 +694,13 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
           <Card className="p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-lg font-extrabold text-slate-900">Delivery Service Areas</h2>
+                <h2 className="text-lg font-extrabold text-slate-900">{t('wholesaler:dashboard.tabs.pincodes')}</h2>
                 <p className="text-xs text-slate-500">
-                  Manage every 6-digit pincode where your warehouse delivers. Customers outside these pincodes will not
-                  see or checkout your catalog.
+                  {t('common:pincode.serviceableHelp')}
                 </p>
               </div>
               <div className="px-3.5 py-2 rounded-2xl bg-blue-50 border border-blue-200 text-xs font-extrabold text-blue-800">
-                {servicePins.length} Serviceable {servicePins.length === 1 ? 'Location' : 'Locations'}
+                {servicePins.length} {isHindi ? 'सेवा योग्य पिनकोड' : 'Serviceable Locations'}
               </div>
             </div>
 
@@ -744,7 +750,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                   }
                 }}
               >
-                {savingPins ? 'Saving...' : 'Save Delivery Service Pincodes'}
+                {savingPins ? t('common:actions.saving') : t('common:actions.save')}
               </Button>
             </div>
           </Card>
@@ -754,9 +760,9 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
       {/* PAYMENTS */}
       {activeTab === 'payments' && (
         <div className="space-y-3">
-          <h2 className="text-lg font-extrabold">Payments &amp; Buyer Receipts</h2>
+          <h2 className="text-lg font-extrabold">{isHindi ? 'भुगतान व खरीदार रसीदें' : 'Payments & Buyer Receipts'}</h2>
           {(paymentData?.payments || []).length === 0 ? (
-            <Card className="p-8 text-center text-xs text-slate-500">No wholesale payment records yet.</Card>
+            <Card className="p-8 text-center text-xs text-slate-500">{isHindi ? 'अभी तक कोई थोक भुगतान रिकॉर्ड नहीं।' : 'No wholesale payment records yet.'}</Card>
           ) : (
             paymentData.payments.map(
               (pay: {
@@ -772,7 +778,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                   <div>
                     <div className="font-mono font-bold text-blue-700">{pay.paymentRef}</div>
                     <div className="text-slate-600">
-                      Order {pay.orderId?.orderNumber || '—'} · Mode: {pay.mode.toUpperCase()} · {formatDateIST(pay.createdAt)}
+                      {isHindi ? 'ऑर्डर' : 'Order'} {pay.orderId?.orderNumber || '—'} · {isHindi ? 'मोड' : 'Mode'}: {pay.mode.toUpperCase()} · {formatDateIST(pay.createdAt)}
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
@@ -789,9 +795,9 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
       {/* SETTLEMENTS */}
       {activeTab === 'settlements' && (
         <div className="space-y-3">
-          <h2 className="text-lg font-extrabold">Bank Settlements &amp; Commission Deductions</h2>
+          <h2 className="text-lg font-extrabold">{isHindi ? 'बैंक निपटान व कमीशन कटौती' : 'Bank Settlements & Commission Deductions'}</h2>
           {settlements.length === 0 ? (
-            <Card className="p-8 text-center text-xs text-slate-500">No settlements processed yet.</Card>
+            <Card className="p-8 text-center text-xs text-slate-500">{isHindi ? 'अभी तक कोई निपटान संसाधित नहीं हुआ।' : 'No settlements processed yet.'}</Card>
           ) : (
             settlements.map(
               (s: {
@@ -807,7 +813,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                   <div>
                     <div className="font-mono font-bold">{s.settlementRef}</div>
                     <div className="text-slate-500">
-                      Gross: {formatINR(s.grossPaise)} · Fee: {formatINR(s.platformFeePaise)} {s.utrNumber ? `· UTR ${s.utrNumber}` : ''}
+                      {isHindi ? 'सकल' : 'Gross'}: {formatINR(s.grossPaise)} · {isHindi ? 'शुल्क' : 'Fee'}: {formatINR(s.platformFeePaise)} {s.utrNumber ? `· UTR ${s.utrNumber}` : ''}
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
@@ -824,7 +830,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
       {/* SUPPLIER CREDIT */}
       {activeTab === 'supplier_credit' && (
         <div className="space-y-4">
-          <h2 className="text-lg font-extrabold">Supplier Credit Approvals &amp; Business Ledger</h2>
+          <h2 className="text-lg font-extrabold">{isHindi ? 'आपूर्तिकर्ता क्रेडिट अनुमोदन व व्यापार खाता' : 'Supplier Credit Approvals & Business Ledger'}</h2>
           {supAccounts.map(
             (a: {
               _id: string;
@@ -839,7 +845,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                     {a.buyerId?.fullName} (+91 {a.buyerId?.mobile})
                   </div>
                   <div className="text-xs text-slate-500">
-                    Limit: {formatINR(a.creditLimitPaise)} • Outstanding: {formatINR(a.outstandingPaise)}
+                    {isHindi ? 'सीमा' : 'Limit'}: {formatINR(a.creditLimitPaise)} • {isHindi ? 'बकाया' : 'Outstanding'}: {formatINR(a.outstandingPaise)}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -852,7 +858,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                         qc.invalidateQueries({ queryKey: ['ws-supplier-credit'] });
                       }}
                     >
-                      Approve Limit
+                      {isHindi ? 'सीमा स्वीकृत करें' : 'Approve Limit'}
                     </Button>
                   )}
                   {a.status === 'active' && (
@@ -864,7 +870,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                         qc.invalidateQueries({ queryKey: ['ws-supplier-credit'] });
                       }}
                     >
-                      Block
+                      {isHindi ? 'ब्लॉक करें' : 'Block'}
                     </Button>
                   )}
                 </div>
@@ -877,16 +883,16 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
       {/* RETURNS & COMPLAINTS */}
       {activeTab === 'returns' && (
         <div className="space-y-3">
-          <h2 className="text-lg font-extrabold">Returns, Short Qty &amp; Quality Claims</h2>
+          <h2 className="text-lg font-extrabold">{isHindi ? 'रिटर्न, कम मात्रा व गुणवत्ता दावे' : 'Returns, Short Qty & Quality Claims'}</h2>
           {returns.length === 0 ? (
-            <Card className="p-8 text-center text-xs text-slate-500">No active return requests or buyer complaints.</Card>
+            <Card className="p-8 text-center text-xs text-slate-500">{isHindi ? 'कोई सक्रिय रिटर्न अनुरोध या खरीदार शिकायत नहीं।' : 'No active return requests or buyer complaints.'}</Card>
           ) : (
             returns.map(
               (r: { _id: string; returnNumber: string; orderNumber: string; type: string; notes: string; status: string }) => (
                 <Card key={r._id} className="p-4 flex flex-wrap justify-between items-center gap-3 text-xs">
                   <div>
                     <div className="font-bold">
-                      {r.returnNumber} · Order {r.orderNumber} ({r.type})
+                      {r.returnNumber} · {isHindi ? 'ऑर्डर' : 'Order'} {r.orderNumber} ({r.type})
                     </div>
                     <div className="text-slate-600">{r.notes}</div>
                   </div>
@@ -902,10 +908,10 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                               resolutionNotes: 'Approved by wholesaler for credit/replacement',
                             });
                             qc.invalidateQueries({ queryKey: ['ws-returns'] });
-                            notifyMsg(`Return ${r.returnNumber} approved`);
+                            notifyMsg(isHindi ? `रिटर्न ${r.returnNumber} स्वीकृत` : `Return ${r.returnNumber} approved`);
                           }}
                         >
-                          Approve
+                          {t('common:actions.approve')}
                         </Button>
                         <Button
                           size="sm"
@@ -918,7 +924,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                             qc.invalidateQueries({ queryKey: ['ws-returns'] });
                           }}
                         >
-                          Reject
+                          {t('common:actions.reject')}
                         </Button>
                       </>
                     )}
@@ -933,9 +939,9 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
       {/* NOTIFICATIONS */}
       {activeTab === 'notifications' && (
         <div className="space-y-3">
-          <h2 className="text-lg font-extrabold">Wholesale Notifications</h2>
+          <h2 className="text-lg font-extrabold">{isHindi ? 'थोक सूचनाएं' : 'Wholesale Notifications'}</h2>
           {notifications.length === 0 ? (
-            <Card className="p-8 text-center text-xs text-slate-500">No notifications yet.</Card>
+            <Card className="p-8 text-center text-xs text-slate-500">{isHindi ? 'अभी तक कोई सूचना नहीं है।' : 'No notifications yet.'}</Card>
           ) : (
             notifications.map((n: { _id: string; title: string; message: string; isRead: boolean; createdAt: string }) => (
               <Card key={n._id} className={`p-4 flex justify-between items-center gap-3 text-xs ${!n.isRead ? 'border-l-4 border-l-blue-600 bg-blue-50/30' : ''}`}>
@@ -954,7 +960,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                       qc.invalidateQueries({ queryKey: ['ws-summary'] });
                     }}
                   >
-                    Mark Read
+                    {isHindi ? 'पठित चिह्नित करें' : 'Mark Read'}
                   </Button>
                 )}
               </Card>
@@ -968,10 +974,10 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
         <Card className="p-5 space-y-4 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-extrabold text-slate-900">KYC &amp; Food Certification Vault</h2>
+              <h2 className="text-base font-extrabold text-slate-900">{isHindi ? 'KYC व खाद्य प्रमाणपत्र वॉल्ट' : 'KYC & Food Certification Vault'}</h2>
               <p className="text-slate-500">
                 PAN: <span className="font-mono font-bold">{profile.panNumber || '—'}</span> · GSTIN:{' '}
-                <span className="font-mono font-bold">{profile.gstin || 'Optional'}</span> · FSSAI:{' '}
+                <span className="font-mono font-bold">{profile.gstin || (isHindi ? 'वैकल्पिक' : 'Optional')}</span> · FSSAI:{' '}
                 <span className="font-mono font-bold">{profile.fssaiNumber || '—'}</span>
               </p>
             </div>
@@ -1005,7 +1011,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
               <h3 className="font-extrabold text-base">{profile.companyName}</h3>
               <p className="text-xs text-slate-500">
                 {profile.wholesalerCode || profile._id} · {profile.businessType || profile.category} ·{' '}
-                {profile.registrationType || 'Registered Business'}
+                {profile.registrationType || (isHindi ? 'पंजीकृत व्यापार' : 'Registered Business')}
               </p>
             </div>
             <StatusPill status={profile.approvalStatus} />
@@ -1028,7 +1034,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                   supplierCreditEnabled: profileForm.supplierCreditEnabled,
                 });
                 await qc.invalidateQueries({ queryKey: ['ws-profile'] });
-                notifyMsg('Wholesale supplier profile updated!');
+                notifyMsg(isHindi ? 'थोक आपूर्तिकर्ता प्रोफ़ाइल अपडेट की गई!' : 'Wholesale supplier profile updated!');
               } catch (err) {
                 notifyMsg(getApiError(err));
               }
@@ -1036,7 +1042,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
             className="grid sm:grid-cols-2 gap-4 text-xs"
           >
             <div className="sm:col-span-2">
-              <label className="block font-bold text-slate-700 mb-1">Business Description</label>
+              <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'व्यापार विवरण' : 'Business Description'}</label>
               <textarea
                 rows={2}
                 value={profileForm.description}
@@ -1045,7 +1051,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
               />
             </div>
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Warehouse Address</label>
+              <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'गोदाम का पता' : 'Warehouse Address'}</label>
               <input
                 value={profileForm.warehouseAddress}
                 onChange={(e) => setProfileForm({ ...profileForm, warehouseAddress: e.target.value })}
@@ -1053,7 +1059,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
               />
             </div>
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Serviceable Pincodes</label>
+              <label className="block font-bold text-slate-700 mb-1">{t('common:pincode.serviceableTitle')}</label>
               <input
                 value={profileForm.serviceablePincodesText}
                 onChange={(e) => setProfileForm({ ...profileForm, serviceablePincodesText: e.target.value })}
@@ -1061,7 +1067,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
               />
             </div>
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Dispatch Time (Hours)</label>
+              <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'डिस्पैच समय (घंटे)' : 'Dispatch Time (Hours)'}</label>
               <input
                 type="number"
                 value={profileForm.dispatchTimeHours}
@@ -1070,7 +1076,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
               />
             </div>
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Minimum Order Value (₹)</label>
+              <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'न्यूनतम ऑर्डर मूल्य (₹)' : 'Minimum Order Value (₹)'}</label>
               <input
                 type="number"
                 value={profileForm.minOrderRupees}
@@ -1085,7 +1091,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                   checked={profileForm.deliveryAvailable}
                   onChange={(e) => setProfileForm({ ...profileForm, deliveryAvailable: e.target.checked })}
                 />
-                Direct Wholesale Delivery Enabled
+                {isHindi ? 'सीधी थोक डिलीवरी सक्षम' : 'Direct Wholesale Delivery Enabled'}
               </label>
               <label className="inline-flex items-center gap-2 font-bold">
                 <input
@@ -1093,11 +1099,11 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
                   checked={profileForm.supplierCreditEnabled}
                   onChange={(e) => setProfileForm({ ...profileForm, supplierCreditEnabled: e.target.checked })}
                 />
-                Supplier Credit Terms Enabled
+                {isHindi ? 'आपूर्तिकर्ता क्रेडिट शर्तें सक्षम' : 'Supplier Credit Terms Enabled'}
               </label>
             </div>
             <div className="sm:col-span-2">
-              <Button type="submit">Save Wholesale Business Profile</Button>
+              <Button type="submit">{isHindi ? 'थोक व्यापार प्रोफ़ाइल सहेजें' : 'Save Wholesale Business Profile'}</Button>
             </div>
           </form>
         </Card>

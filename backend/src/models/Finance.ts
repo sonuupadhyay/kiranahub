@@ -164,6 +164,12 @@ export interface ILenderConfig extends Document {
   rbiRegulatedEntityName: string;
   isMock: boolean;
   isActive: boolean;
+  environment?: 'sandbox' | 'production';
+  webhookUrl?: string;
+  webhookSecretEncrypted?: string;
+  healthStatus?: 'healthy' | 'degraded' | 'untested';
+  lastHealthCheckAt?: Date;
+  lenderProducts?: string[];
   supportedTypes: ('b2c_personal' | 'b2b_business')[];
   minAmountPaise: number;
   maxAmountPaise: number;
@@ -178,6 +184,12 @@ const lenderConfigSchema = new Schema<ILenderConfig>(
     rbiRegulatedEntityName: { type: String, required: true },
     isMock: { type: Boolean, default: true },
     isActive: { type: Boolean, default: true },
+    environment: { type: String, enum: ['sandbox', 'production'], default: 'sandbox' },
+    webhookUrl: String,
+    webhookSecretEncrypted: { type: String, select: false },
+    healthStatus: { type: String, enum: ['healthy', 'degraded', 'untested'], default: 'healthy' },
+    lastHealthCheckAt: Date,
+    lenderProducts: { type: [String], default: ['Instant BNPL Credit', 'Working Capital Line'] },
     supportedTypes: { type: [String], enum: ['b2c_personal', 'b2b_business'], default: ['b2c_personal', 'b2b_business'] },
     minAmountPaise: { type: Number, default: 50000 },
     maxAmountPaise: { type: Number, default: 50000000 },

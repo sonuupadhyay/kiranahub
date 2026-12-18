@@ -8,6 +8,8 @@ import { signHmac } from '../utils/crypto.js';
 import { Category, Inventory, Product } from '../models/Catalog.js';
 import { Shop, Wholesaler } from '../models/Business.js';
 import { Address, User, UserRole } from '../models/User.js';
+import { Notification } from '../models/Platform.js';
+import { notificationService } from '../services/notifications.js';
 
 const app = createApp();
 
@@ -1274,4 +1276,284 @@ describe('14. Enterprise Full-Page Admin Detail Views (/api/admin/records/:entit
       .set('Authorization', `Bearer ${customerToken}`);
     expect(custDenied.status).toBe(403);
   }, 15000);
+});
+
+describe('15. Bilingual EN/HI Language Preference & Hindi Notification Dispatch', () => {
+  it('persists preferredLanguage on /api/users/language, exposes it via /auth/me, and dispatches Hindi notifications when hi is active', async () => {
+    const custUser = await User.findOne({ mobile: '9826000001' }).lean();
+    expect(custUser).toBeTruthy();
+
+    // 1. Default preference & validation check
+    const initialPref = await request(app)
+      .get('/api/users/language')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(initialPref.status).toBe(200);
+    expect(['en', 'hi']).toContain(initialPref.body.data.language);
+
+    const badPref = await request(app)
+      .patch('/api/users/language')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ language: 'fr' });
+    expect(badPref.status).toBe(400);
+
+    // 2. Switch customer preference to Hindi
+    const setHi = await request(app)
+      .patch('/api/users/language')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ language: 'hi' });
+    expect(setHi.status).toBe(200);
+    expect(setHi.body.data.language).toBe('hi');
+
+    const verifyMe = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(verifyMe.status).toBe(200);
+    expect(verifyMe.body.data.user.preferredLanguage).toBe('hi');
+
+    // 3. Dispatch notification and verify Hindi title & body are stored in DB
+    const uniqueKey = `i18n-test-${Date.now()}`;
+    await notificationService.dispatch({
+      userId: custUser!._id,
+      event: 'ORDER_CREATED',
+      title: 'Order Placed',
+      message: 'Order RH-101 placed',
+      metadata: { orderNumber: 'RH-101' },
+      dedupeKey: uniqueKey,
+    });
+
+    const latestNotif = await Notification.findOne({
+      userId: custUser!._id,
+      message: { $regex: 'RH-101' },
+    })
+      .sort({ createdAt: -1 })
+      .lean();
+    expect(latestNotif).toBeTruthy();
+    expect(latestNotif!.title).toBe('नया ऑर्डर प्राप्त हुआ');
+    expect(latestNotif!.message).toContain('RH-101');
+
+    // 4. Switch back to English to keep seed state clean
+    const setEn = await request(app)
+      .patch('/api/users/language')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ language: 'en' });
+    expect(setEn.status).toBe(200);
+    expect(setEn.body.data.language).toBe('en');
+  }, 15000);
+});
+
+describe('16. Enterprise Super Admin ERP Capabilities, Reversals, Encrypted Credentials & Multi-Filter Reports', () => {
+  it('verifies locations/taxonomy/product CRUD, B2C vs B2B promotions, commission reversal, lender encryption, staff/sessions, CMS/agreements, reports & RBAC', async () => {
+    const uniq = Date.now().toString().slice(-6);
+
+    // 1. Location hierarchy CRUD & seller mapping
+    const locCreate = await request(app)
+      .post('/api/admin/locations')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ level: 'zone', code: `BPL-Z-${uniq}`, name: `Bhopal East ${uniq}`, nameHi: 'भोपाल पूर्व', country: 'India', state: 'Madhya Pradesh', city: 'Bhopal', pincodes: ['462001', '462023'] });
+    expect(locCreate.status).toBe(201);
+    const locId = locCreate.body.data._id;
+
+    const locList = await request(app).get('/api/admin/locations').set('Authorization', `Bearer ${adminToken}`);
+    expect(locList.status).toBe(200);
+    expect(locList.body.data.nodes.some((n: { _id: string }) => n._id === locId)).toBe(true);
+
+    const sampleShop = await Shop.findOne().lean();
+    if (sampleShop) {
+      const mapRes = await request(app)
+        .patch('/api/admin/locations/assign-seller')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ sellerType: 'shop', sellerId: String(sampleShop._id), serviceablePincodes: [sampleShop.pincode || '462001', '462011'] });
+      expect(mapRes.status).toBe(200);
+    }
+
+    // 2. Catalog taxonomy & Master Product CRUD
+    const taxRes = await request(app)
+      .post('/api/admin/taxonomy')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ kind: 'brand', code: `BRD-${uniq}`, name: `Rasahan Gold ${uniq}`, nameHi: 'रशन गोल्ड' });
+    expect(taxRes.status).toBe(201);
+
+    const cat = await Category.findOne({ isActive: true }).lean();
+    expect(cat).toBeTruthy();
+
+    const prodCreate = await request(app)
+      .post('/api/admin/products')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        sellerType: 'shop',
+        categoryId: String(cat!._id),
+        name: `Enterprise Atta ${uniq}`,
+        nameHi: 'एंटरप्राइज आटा',
+        brand: `Rasahan Gold ${uniq}`,
+        sku: `ENT-${uniq}`,
+        barcode: `8901234${uniq}`,
+        unit: 'kg',
+        packSize: '5 kg',
+        packagingType: 'sack',
+        hsnCode: '11010000',
+        taxClass: 'GST 5%',
+        mrpPaise: 32000,
+        sellingPricePaise: 29500,
+        wholesalePricePaise: 27000,
+        initialStock: 25,
+      });
+    expect(prodCreate.status).toBe(201);
+    expect(prodCreate.body.data.hsnCode).toBe('11010000');
+
+    const prodPatch = await request(app)
+      .patch(`/api/admin/products/${prodCreate.body.data._id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sellingPricePaise: 28900, taxClass: 'GST 5%' });
+    expect(prodPatch.status).toBe(200);
+    expect(prodPatch.body.data.sellingPricePaise).toBe(28900);
+
+    // 3. B2C vs B2B Promotion channel isolation
+    const b2cPromo = await request(app)
+      .post('/api/admin/promotions')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ channel: 'b2c', code: `B2C${uniq}`, title: 'Retail Weekend', campaignType: 'flash_sale', discountType: 'flat', discountValue: 2500 });
+    expect(b2cPromo.status).toBe(201);
+
+    const b2bPromo = await request(app)
+      .post('/api/admin/promotions')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ channel: 'b2b', code: `B2B${uniq}`, title: 'Bulk Slab Deal', campaignType: 'category_offer', discountType: 'percentage', discountValue: 500 });
+    expect(b2bPromo.status).toBe(201);
+
+    const b2bPromoList = await request(app)
+      .get('/api/admin/promotions?channel=b2b')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(b2bPromoList.status).toBe(200);
+    expect(b2bPromoList.body.data.some((p: { code: string }) => p.code === `B2B${uniq}`)).toBe(true);
+    expect(b2bPromoList.body.data.some((p: { code: string }) => p.code === `B2C${uniq}`)).toBe(false);
+
+    // 4. Finance summary, Settlement auto-generate + Mark Settled, & Commission Reversal
+    const finSummary = await request(app).get('/api/admin/finance/summary').set('Authorization', `Bearer ${adminToken}`);
+    expect(finSummary.status).toBe(200);
+    expect(typeof finSummary.body.data.gmvPaise).toBe('number');
+    expect(typeof finSummary.body.data.commissionPaise).toBe('number');
+
+    const autoSettle = await request(app).post('/api/admin/settlements/generate').set('Authorization', `Bearer ${adminToken}`).send({});
+    expect([200, 201]).toContain(autoSettle.status);
+
+    // Pick first commission log (if exists) and record reversal
+    const commLogs = await request(app).get('/api/admin/commission-logs').set('Authorization', `Bearer ${adminToken}`);
+    expect(commLogs.status).toBe(200);
+    if (commLogs.body.data.length > 0) {
+      const targetOrderNo = commLogs.body.data[0].orderNumber;
+      const revRes = await request(app)
+        .post('/api/admin/commissions/reverse')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ orderNumber: targetOrderNo, reason: 'Automated QA refund reversal check' });
+      expect(revRes.status).toBe(201);
+      expect(revRes.body.data.isReversal).toBe(true);
+      expect(revRes.body.data.platformFeePaise).toBeLessThanOrEqual(0);
+    }
+
+    // 5. Regulated Lender encrypted credentials never exposed back + health check
+    const lendersRes = await request(app).get('/api/lenders').set('Authorization', `Bearer ${adminToken}`);
+    expect(lendersRes.status).toBe(200);
+    if (lendersRes.body.data.length > 0) {
+      const lid = lendersRes.body.data[0]._id;
+      const credRes = await request(app)
+        .put(`/api/admin/lenders/${lid}/credentials`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ clientId: `cid_${uniq}`, clientSecret: 'super-secret-xyz', apiKey: 'api-key-123', environment: 'sandbox' });
+      expect(credRes.status).toBe(200);
+      expect(JSON.stringify(credRes.body.data)).not.toContain('super-secret-xyz');
+      expect(JSON.stringify(credRes.body.data)).not.toContain('api-key-123');
+
+      const healthRes = await request(app)
+        .post(`/api/admin/lenders/${lid}/health-check`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(healthRes.status).toBe(200);
+      expect(healthRes.body.data.healthStatus).toBe('healthy');
+    }
+
+    // 6. CMS EN/HI draft + version history & Legal Agreements publishing
+    const cmsDraft = await request(app)
+      .put(`/api/admin/cms/qa-policy-${uniq}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ title: 'QA Policy v1', titleHi: 'क्यूए नीति', content: 'Draft text', contentHi: 'ड्राफ़्ट पाठ', sectionType: 'legal', status: 'draft', isPublished: false });
+    expect(cmsDraft.status).toBe(200);
+    expect(cmsDraft.body.data.status).toBe('draft');
+
+    const cmsPub = await request(app)
+      .put(`/api/admin/cms/qa-policy-${uniq}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ title: 'QA Policy v2', titleHi: 'क्यूए नीति २', content: 'Published text', contentHi: 'प्रकाशित पाठ', sectionType: 'legal', status: 'published', isPublished: true });
+    expect(cmsPub.status).toBe(200);
+    expect(cmsPub.body.data.version).toBeGreaterThanOrEqual(2);
+    expect(Array.isArray(cmsPub.body.data.history)).toBe(true);
+
+    const agreeTpl = await request(app)
+      .post('/api/admin/agreements/templates')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ code: `AGR-${uniq}`, agreementType: 'retailer', title: 'Retailer SLA', titleHi: 'खुदरा समझौता', body: 'Terms body' });
+    expect(agreeTpl.status).toBe(201);
+
+    // 7. Staff lifecycle & security sessions + Multi-filter Analytics Reports
+    const staffCreate = await request(app)
+      .post('/api/admin/staff')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ fullName: 'QA Analyst', mobile: `91${uniq.padStart(8, '0').slice(0, 8)}`, password: 'Password@123', staffRoleCode: 'analyst' });
+    expect(staffCreate.status).toBe(201);
+    const assignId = staffCreate.body.data.assignment._id;
+
+    const deactRes = await request(app)
+      .patch(`/api/admin/staff/assignments/${assignId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ isActive: false });
+    expect(deactRes.status).toBe(200);
+    expect(deactRes.body.data.isActive).toBe(false);
+
+    const secSessions = await request(app).get('/api/admin/security/sessions').set('Authorization', `Bearer ${adminToken}`);
+    expect(secSessions.status).toBe(200);
+    expect(Array.isArray(secSessions.body.data.sessions)).toBe(true);
+
+    const repFin = await request(app)
+      .get('/api/analytics/reports?reportType=financial&city=Bhopal')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(repFin.status).toBe(200);
+    expect(Array.isArray(repFin.body.data.rows)).toBe(true);
+
+    // 8. RBAC 403 enforcement: non-admin customer blocked from enterprise endpoints
+    const custBlocked = await request(app).get('/api/admin/security/sessions').set('Authorization', `Bearer ${customerToken}`);
+    expect(custBlocked.status).toBe(403);
+    const custStaffBlocked = await request(app).post('/api/admin/locations').set('Authorization', `Bearer ${customerToken}`).send({ level: 'city', code: 'X', name: 'X' });
+    expect(custStaffBlocked.status).toBe(403);
+  }, 25000);
+});
+
+describe('17. Real-Time Dynamic Endpoints & Admin Customer Isolation', () => {
+  it('serves live featured reviews, empty-query b2b comparison, and excludes non-customer active roles from admin customer listing', async () => {
+    const revRes = await request(app).get('/api/reviews/featured');
+    expect(revRes.status).toBe(200);
+    expect(Array.isArray(revRes.body.data)).toBe(true);
+
+    const cmpRes = await request(app).get('/api/b2b/compare?pincode=462001&qty=5');
+    expect(cmpRes.status).toBe(200);
+    expect(Array.isArray(cmpRes.body.data)).toBe(true);
+
+    const adminLogin = await request(app)
+      .post('/api/auth/admin/login')
+      .send({ mobile: '8319955741', password: 'NewSecurePassword@2026' });
+    const token =
+      adminLogin.status === 200
+        ? adminLogin.body.data.accessToken
+        : (
+            await request(app)
+              .post('/api/auth/login')
+              .send({ mobile: '9999000001', password: 'Password@123' })
+          ).body.data.accessToken;
+
+    const custList = await request(app)
+      .get('/api/admin/users?role=customer')
+      .set('Authorization', `Bearer ${token}`);
+    expect(custList.status).toBe(200);
+    const nonCust = (custList.body.data as Array<{ activeRole?: string }>).filter(
+      (u) => u.activeRole && u.activeRole !== 'customer'
+    );
+    expect(nonCust.length).toBe(0);
+  });
 });

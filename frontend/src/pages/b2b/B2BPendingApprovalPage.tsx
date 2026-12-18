@@ -15,6 +15,7 @@ import { api, getApiError } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { Button, Card } from '../../components/ui/Primitives';
 import { formatDateIST } from '../../utils/format';
+import { useLanguage } from '../../hooks/useLanguage';
 
 interface PendingStatusState {
   _id?: string;
@@ -38,6 +39,7 @@ interface PendingStatusState {
 }
 
 export function B2BPendingApprovalPage() {
+  const { t, isHindi } = useLanguage();
   const navigate = useNavigate();
   const accessToken = useAppStore((s) => s.accessToken);
   const [state, setState] = useState<PendingStatusState | null>(() => {
@@ -122,14 +124,18 @@ export function B2BPendingApprovalPage() {
       <div className="min-h-[75vh] bg-slate-50 flex items-center justify-center p-4">
         <Card className="max-w-md w-full p-6 text-center space-y-4">
           <Clock className="w-10 h-10 text-blue-600 mx-auto" />
-          <h1 className="text-xl font-black text-slate-900">Check Your Business Approval Status</h1>
+          <h1 className="text-xl font-black text-slate-900">
+            {isHindi ? 'अपना व्यापार अनुमोदन स्टेटस देखें' : 'Check Your Business Approval Status'}
+          </h1>
           <p className="text-xs text-slate-600">
-            Sign in on the B2B Login page with your registered mobile number to inspect your KYC verification status or resubmit requested documents.
+            {isHindi
+              ? 'अपने पंजीकृत मोबाइल नंबर से B2B लॉगिन पृष्ठ पर साइन इन करके KYC स्थिति देखें या मांगे गए दस्तावेज़ अपलोड करें।'
+              : 'Sign in on the B2B Login page with your registered mobile number to inspect your KYC verification status or resubmit requested documents.'}
           </p>
           <div className="flex flex-col gap-2">
-            <Button onClick={() => navigate('/b2b/login')}>Sign In to Check Status</Button>
+            <Button onClick={() => navigate('/b2b/login')}>{t('customer:b2b.buyerLoginBtn')}</Button>
             <Button variant="outline" onClick={() => navigate('/b2b/register')}>
-              Register New Business
+              {t('customer:b2b.registerBusinessBtn')}
             </Button>
           </div>
         </Card>
@@ -144,7 +150,7 @@ export function B2BPendingApprovalPage() {
     <div className="min-h-[82vh] bg-slate-50 py-10 px-4">
       <div className="max-w-2xl mx-auto space-y-5">
         <Link to="/b2b" className="text-xs font-bold text-blue-700 hover:underline inline-flex items-center gap-1">
-          <ArrowLeft className="w-3.5 h-3.5" /> Back to B2B Wholesale Marketplace
+          <ArrowLeft className="w-3.5 h-3.5" /> {isHindi ? 'B2B थोक मार्केटप्लेस पर वापस जाएँ' : 'Back to B2B Wholesale Marketplace'}
         </Link>
 
         <Card className="p-6 sm:p-8 space-y-5">
@@ -166,59 +172,73 @@ export function B2BPendingApprovalPage() {
               </div>
             </div>
             <Button size="sm" variant="outline" disabled={loading} onClick={fetchLatestStatus}>
-              <RefreshCw className={`w-3.5 h-3.5 mr-1 ${loading ? 'animate-spin' : ''}`} /> Refresh
+              <RefreshCw className={`w-3.5 h-3.5 mr-1 ${loading ? 'animate-spin' : ''}`} /> {t('common:actions.refresh')}
             </Button>
           </div>
 
           {st === 'pending' && (
             <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
-              <p className="font-black text-sm">Verification Pending Admin Review</p>
-              <p>
-                Your business registration & KYC documents have been forwarded to the RashanHub Admin Verification team.
-                Once approved, you can sign in to the B2B Wholesale Dashboard immediately.
-              </p>
+              <p className="font-black text-sm">{t('customer:b2b.pendingTitle')}</p>
+              <p>{t('customer:b2b.pendingDesc')}</p>
             </div>
           )}
 
           {st === 'under_review' && (
             <div className="p-4 rounded-2xl bg-blue-50 border border-blue-200 text-xs text-blue-900 space-y-1">
-              <p className="font-black text-sm">KYC Under Active Review</p>
-              <p>An Admin verification officer is currently inspecting your uploaded business & KYC records.</p>
+              <p className="font-black text-sm">
+                {isHindi ? 'KYC सक्रिय समीक्षा में है' : 'KYC Under Active Review'}
+              </p>
+              <p>
+                {isHindi
+                  ? 'एडमिन सत्यापन अधिकारी आपके व्यापार और KYC दस्तावेज़ों की जाँच कर रहे हैं।'
+                  : 'An Admin verification officer is currently inspecting your uploaded business & KYC records.'}
+              </p>
             </div>
           )}
 
           {st === 'approved' && (
             <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-3">
-              <p className="font-black text-sm">Your Business Account is Approved!</p>
-              <p>Sign in with your mobile number & password or OTP to start ordering from verified wholesalers.</p>
-              <Button onClick={() => navigate('/b2b/login')}>Proceed to B2B Buyer Login →</Button>
+              <p className="font-black text-sm">
+                {isHindi ? 'आपका व्यापार खाता स्वीकृत हो गया है!' : 'Your Business Account is Approved!'}
+              </p>
+              <p>
+                {isHindi
+                  ? 'सत्यापित थोक विक्रेताओं से ऑर्डर शुरू करने के लिए अपने मोबाइल नंबर और पासवर्ड या OTP से साइन इन करें।'
+                  : 'Sign in with your mobile number & password or OTP to start ordering from verified wholesalers.'}
+              </p>
+              <Button onClick={() => navigate('/b2b/login')}>{t('customer:b2b.buyerLoginBtn')} →</Button>
             </div>
           )}
 
           {st === 'additional_docs_required' && (
             <div className="p-4 rounded-2xl bg-orange-50 border border-orange-200 text-xs text-orange-900 space-y-2">
               <p className="font-black text-sm flex items-center gap-1.5">
-                <AlertTriangle className="w-4 h-4" /> Additional / Clearer Documents Requested
+                <AlertTriangle className="w-4 h-4" />{' '}
+                {isHindi ? 'अतिरिक्त / स्पष्ट दस्तावेज़ मांगे गए हैं' : 'Additional / Clearer Documents Requested'}
               </p>
               {state.requestedDocuments && state.requestedDocuments.length > 0 && (
-                <p><strong>Requested Documents:</strong> {state.requestedDocuments.join(', ')}</p>
+                <p><strong>{isHindi ? 'मांगे गए दस्तावेज़:' : 'Requested Documents:'}</strong> {state.requestedDocuments.join(', ')}</p>
               )}
-              {state.verificationNotes && <p><strong>Admin Instructions:</strong> {state.verificationNotes}</p>}
+              {state.verificationNotes && <p><strong>{isHindi ? 'एडमिन निर्देश:' : 'Admin Instructions:'}</strong> {state.verificationNotes}</p>}
             </div>
           )}
 
           {st === 'rejected' && (
             <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1.5">
-              <p className="font-black text-sm">Application Rejected</p>
-              <p><strong>Reason:</strong> {state.rejectionReason || state.verificationNotes || 'Please upload clear valid documents.'}</p>
+              <p className="font-black text-sm">{isHindi ? 'आवेदन अस्वीकृत' : 'Application Rejected'}</p>
+              <p><strong>{isHindi ? 'कारण:' : 'Reason:'}</strong> {state.rejectionReason || state.verificationNotes || 'Please upload clear valid documents.'}</p>
             </div>
           )}
 
           {st === 'suspended' && (
             <div className="p-4 rounded-2xl bg-slate-100 border border-slate-300 text-xs text-slate-900 space-y-1.5">
-              <p className="font-black text-sm">Business Buyer Account Suspended</p>
-              <p><strong>Reason:</strong> {state.suspensionReason || 'Compliance hold'}</p>
-              <p className="text-slate-600">All past orders, invoices, and credit statements remain safely preserved.</p>
+              <p className="font-black text-sm">
+                {isHindi ? 'बिज़नेस खरीदार खाता निलंबित' : 'Business Buyer Account Suspended'}
+              </p>
+              <p><strong>{isHindi ? 'कारण:' : 'Reason:'}</strong> {state.suspensionReason || 'Compliance hold'}</p>
+              <p className="text-slate-600">
+                {isHindi ? 'सभी पुराने ऑर्डर, इनवॉइस और क्रेडिट विवरण सुरक्षित हैं।' : 'All past orders, invoices, and credit statements remain safely preserved.'}
+              </p>
             </div>
           )}
 

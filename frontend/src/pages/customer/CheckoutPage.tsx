@@ -6,8 +6,10 @@ import { api, getApiError } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { Badge, Button, Card } from '../../components/ui/Primitives';
 import { formatINR } from '../../utils/format';
+import { useLanguage } from '../../hooks/useLanguage';
 
 export function CheckoutPage() {
+  const { t, isHindi } = useLanguage();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { user, pincode } = useAppStore();
@@ -90,8 +92,12 @@ export function CheckoutPage() {
     return (
       <div className="max-w-lg mx-auto p-8 text-center">
         <Card className="p-6">
-          <p className="font-bold text-slate-800">Please sign in to proceed with checkout</p>
-          <Button className="mt-4" onClick={() => navigate('/login')}>Login</Button>
+          <p className="font-bold text-slate-800">
+            {isHindi ? 'चेकआउट आगे बढ़ाने के लिए कृपया साइन इन करें' : 'Please sign in to proceed with checkout'}
+          </p>
+          <Button className="mt-4" onClick={() => navigate('/login')}>
+            {t('common:nav.login')}
+          </Button>
         </Card>
       </div>
     );
@@ -103,10 +109,16 @@ export function CheckoutPage() {
         <Card className="p-8 text-center space-y-4">
           <CheckCircle2 className="w-14 h-14 text-blue-600 mx-auto" />
           <h1 className="text-2xl font-extrabold text-slate-900">
-            {resultOrders.length > 1 ? `${resultOrders.length} Shop Orders Confirmed!` : 'Order Confirmed!'}
+            {resultOrders.length > 1
+              ? isHindi
+                ? `${resultOrders.length} स्टोर ऑर्डर की पुष्टि हुई!`
+                : `${resultOrders.length} Shop Orders Confirmed!`
+              : t('customer:checkout.orderConfirmed')}
           </h1>
           <p className="text-sm text-slate-600">
-            Your orders have been atomically reserved and dispatched to the respective Bhopal Kirana stores.
+            {isHindi
+              ? 'आपके ऑर्डर संबंधित भोपाल किराना स्टोर पर सुरक्षित रूप से दर्ज और भेज दिए गए हैं।'
+              : 'Your orders have been atomically reserved and dispatched to the respective Bhopal Kirana stores.'}
           </p>
           <div className="space-y-2 text-left">
             {resultOrders.map((o) => (
@@ -117,8 +129,10 @@ export function CheckoutPage() {
             ))}
           </div>
           <div className="flex gap-3 justify-center pt-2">
-            <Button onClick={() => navigate('/dashboard/customer')}>Track in Customer Dashboard</Button>
-            <Button variant="outline" onClick={() => navigate('/marketplace')}>Continue Shopping</Button>
+            <Button onClick={() => navigate('/dashboard/customer')}>{t('customer:checkout.trackOrder')}</Button>
+            <Button variant="outline" onClick={() => navigate('/marketplace')}>
+              {isHindi ? 'खरीदारी जारी रखें' : 'Continue Shopping'}
+            </Button>
           </div>
         </Card>
       </div>
@@ -130,16 +144,16 @@ export function CheckoutPage() {
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 grid grid-cols-1 lg:grid-cols-12 gap-6">
       <div className="lg:col-span-8 space-y-5">
-        <h1 className="text-2xl font-extrabold text-slate-900">B2C Grocery Checkout</h1>
+        <h1 className="text-2xl font-extrabold text-slate-900">{t('customer:checkout.title')}</h1>
 
         {/* Delivery Address */}
         <Card className="p-5 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-blue-600" /> Delivery Address
+              <MapPin className="w-4 h-4 text-blue-600" /> {t('customer:checkout.stepAddress')}
             </h2>
             <Button size="sm" variant="ghost" onClick={() => navigate('/dashboard/customer?tab=addresses')}>
-              Manage Addresses
+              {t('customer:dashboard.tabs.addresses')}
             </Button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -163,27 +177,35 @@ export function CheckoutPage() {
         {/* Fulfillment & Substitution */}
         <Card className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">Delivery / Pickup Option</label>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              {isHindi ? 'डिलीवरी / पिकअप विकल्प' : 'Delivery / Pickup Option'}
+            </label>
             <select
               value={fulfillmentType}
               onChange={(e) => setFulfillmentType(e.target.value as typeof fulfillmentType)}
               className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm bg-white"
             >
-              <option value="shop_delivery">Kirana Shop Delivery</option>
-              <option value="platform_delivery">Platform Delivery Partner</option>
-              <option value="store_pickup">Self Store Pickup (Zero Delivery Fee)</option>
+              <option value="shop_delivery">{isHindi ? 'किराना स्टोर द्वारा डिलीवरी' : 'Kirana Shop Delivery'}</option>
+              <option value="platform_delivery">{isHindi ? 'प्लेटफ़ॉर्म डिलीवरी पार्टनर' : 'Platform Delivery Partner'}</option>
+              <option value="store_pickup">{isHindi ? 'स्वयं स्टोर से पिकअप (मुफ़्त)' : 'Self Store Pickup (Zero Delivery Fee)'}</option>
             </select>
           </div>
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">If an item is unavailable</label>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              {isHindi ? 'यदि कोई आइटम अनुपलब्ध हो' : 'If an item is unavailable'}
+            </label>
             <select
               value={substitutionPreference}
               onChange={(e) => setSubstitutionPreference(e.target.value as typeof substitutionPreference)}
               className="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm bg-white"
             >
-              <option value="contact_before_replace">Contact me before replacement</option>
-              <option value="accept_similar">Accept similar brand/pack</option>
-              <option value="cancel_item">Cancel unavailable item</option>
+              <option value="contact_before_replace">
+                {isHindi ? 'विकल्प से पहले मुझे संपर्क करें' : 'Contact me before replacement'}
+              </option>
+              <option value="accept_similar">
+                {isHindi ? 'समान ब्रांड / पैक स्वीकार करें' : 'Accept similar brand/pack'}
+              </option>
+              <option value="cancel_item">{isHindi ? 'अनुपलब्ध आइटम रद्द करें' : 'Cancel unavailable item'}</option>
             </select>
           </div>
         </Card>
@@ -191,16 +213,25 @@ export function CheckoutPage() {
         {/* Payment Method */}
         <Card className="p-5 space-y-3">
           <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-            <Wallet className="w-4 h-4 text-blue-600" /> Payment Mode
+            <Wallet className="w-4 h-4 text-blue-600" /> {t('customer:checkout.stepPayment')}
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {[
-              ['upi', 'UPI (Sandbox Verified)', 'Instant server-verified payment'],
-              ['card', 'Credit / Debit Card (Sandbox)', 'Verified gateway flow'],
-              ['cash', 'Cash on Delivery', 'Pay at doorstep where supported'],
-              ['shopkeeper_credit', 'Shopkeeper Digital Khata', 'Requires active shop approval'],
-              ['lender_financing', 'Partner Lender Financing (Mock)', 'RBI-compliant KFS test loan'],
-            ].map(([val, title, sub]) => (
+            {(isHindi
+              ? [
+                  ['upi', 'UPI (सत्यापित)', 'तुरंत सर्वर-सत्यापित भुगतान'],
+                  ['card', 'क्रेडिट / डेबिट कार्ड', 'सुरक्षित गेटवे भुगतान'],
+                  ['cash', 'कैश ऑन डिलीवरी (COD)', 'डिलीवरी पर नकद भुगतान'],
+                  ['shopkeeper_credit', 'दुकानदार डिजिटल खाता', 'सक्रिय दुकान स्वीकृति आवश्यक'],
+                  ['lender_financing', 'पार्टनर ऋणदाता वित्तपोषण', 'RBI KFS अनुपालित ऋण'],
+                ]
+              : [
+                  ['upi', 'UPI (Verified)', 'Instant server-verified payment'],
+                  ['card', 'Credit / Debit Card', 'Verified gateway flow'],
+                  ['cash', 'Cash on Delivery', 'Pay at doorstep where supported'],
+                  ['shopkeeper_credit', 'Shopkeeper Digital Khata', 'Requires active shop approval'],
+                  ['lender_financing', 'Partner Lender Financing (Sandbox)', 'RBI-compliant KFS sandbox loan'],
+                ]
+            ).map(([val, title, sub]) => (
               <button
                 key={val}
                 type="button"
@@ -217,16 +248,18 @@ export function CheckoutPage() {
 
           {paymentMode === 'lender_financing' && (
             <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs space-y-2">
-              <p className="font-bold text-amber-900">Select an Approved Mock Lender Application (TEST DATA):</p>
+              <p className="font-bold text-amber-900">
+                {isHindi ? 'स्वीकृत ऋणदाता आवेदन चुनें:' : 'Select an Approved Partner Lender Application:'}
+              </p>
               <select
                 value={lenderApplicationId}
                 onChange={(e) => setLenderApplicationId(e.target.value)}
                 className="w-full px-3 py-2 border border-amber-300 rounded-lg bg-white"
               >
-                <option value="">-- Choose Approved Application --</option>
+                <option value="">{isHindi ? '-- स्वीकृत आवेदन चुनें --' : '-- Choose Approved Application --'}</option>
                 {approvedLoans.map((l: { _id: string; applicationNumber: string; approvedLimitPaise: number }) => (
                   <option key={l._id} value={l._id}>
-                    {l.applicationNumber} — Approved Limit {formatINR(l.approvedLimitPaise)} (TEST DATA)
+                    {l.applicationNumber} — {isHindi ? 'स्वीकृत सीमा' : 'Approved Limit'} {formatINR(l.approvedLimitPaise)}
                   </option>
                 ))}
               </select>
@@ -238,12 +271,13 @@ export function CheckoutPage() {
       {/* Order Summary */}
       <div className="lg:col-span-4 space-y-4">
         <Card className="p-5 space-y-4 sticky top-24">
-          <h2 className="text-base font-extrabold text-slate-900">Order Summary</h2>
+          <h2 className="text-base font-extrabold text-slate-900">{t('customer:checkout.stepSummary')}</h2>
           {cart?.hasUnavailableItems && fulfillmentType !== 'store_pickup' && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-800 space-y-2">
               <div>
-                One or more sellers in your cart do not deliver to pincode {activeCheckoutPincode}. Remove unavailable
-                items or select a different delivery address.
+                {isHindi
+                  ? `कार्ट के कुछ विक्रेता पिनकोड ${activeCheckoutPincode} पर डिलीवर नहीं करते। अनुपलब्ध आइटम हटाएँ या दूसरा पता चुनें।`
+                  : `One or more sellers in your cart do not deliver to pincode ${activeCheckoutPincode}. Remove unavailable items or select a different delivery address.`}
               </div>
               <Button
                 size="sm"
@@ -260,7 +294,7 @@ export function CheckoutPage() {
                   await qc.invalidateQueries({ queryKey: ['cart'] });
                 }}
               >
-                Remove Unavailable Items
+                {isHindi ? 'अनुपलब्ध आइटम हटाएँ' : 'Remove Unavailable Items'}
               </Button>
             </div>
           )}
@@ -286,7 +320,7 @@ export function CheckoutPage() {
                 </div>
                 {g.isServiceableForPincode === false && fulfillmentType !== 'store_pickup' && (
                   <div className="text-[11px] font-bold text-rose-700">
-                    Unavailable for pincode {activeCheckoutPincode}
+                    {isHindi ? `पिनकोड ${activeCheckoutPincode} हेतु अनुपलब्ध` : `Unavailable for pincode ${activeCheckoutPincode}`}
                   </div>
                 )}
                 {g.items.map((i) => (
@@ -300,18 +334,20 @@ export function CheckoutPage() {
           )}
 
           <div>
-            <label className="block text-xs font-bold text-slate-600 mb-1">Coupon Code (Try BHOPAL50)</label>
+            <label className="block text-xs font-bold text-slate-600 mb-1">
+              {t('customer:checkout.couponPlaceholder')}
+            </label>
             <input
               type="text"
               value={couponCode}
               onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
-              placeholder="BHOPAL50 or KIRANA10"
+              placeholder="BHOPAL50 / KIRANA10"
               className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm font-bold uppercase"
             />
           </div>
 
           <div className="pt-2 border-t border-slate-100 flex justify-between items-center">
-            <span className="text-sm font-bold text-slate-700">Estimated Subtotal</span>
+            <span className="text-sm font-bold text-slate-700">{t('customer:cart.subtotal')}</span>
             <span className="text-xl font-black text-slate-900">{formatINR(cart?.subtotalPaise)}</span>
           </div>
 
@@ -324,10 +360,11 @@ export function CheckoutPage() {
             disabled={groups.length === 0 || (Boolean(cart?.hasUnavailableItems) && fulfillmentType !== 'store_pickup')}
             onClick={handleCheckout}
           >
-            <CreditCard className="w-4 h-4" /> Confirm & Place Order
+            <CreditCard className="w-4 h-4" /> {t('customer:checkout.placeOrder')}
           </Button>
           <p className="text-[11px] text-slate-400 flex items-center justify-center gap-1">
-            <ShieldCheck className="w-3.5 h-3.5 text-blue-600" /> Server-verified totals, stock & payments
+            <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />{' '}
+            {isHindi ? 'सर्वर-सत्यापित कुल राशि, स्टॉक व भुगतान' : 'Server-verified totals, stock & payments'}
           </p>
         </Card>
       </div>

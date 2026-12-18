@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Pause, Play, RotateCcw } from 'lucide-react';
+import { useLanguage } from '../../hooks/useLanguage';
 
 export interface Series3DDef {
   key: string;
@@ -86,6 +87,7 @@ function Chart3DViewport({
   defaultAutoRotate?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const { isHindi } = useLanguage();
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const [hoverInfo, setHoverInfo] = useState<HoverInfo3D | null>(null);
@@ -298,7 +300,9 @@ function Chart3DViewport({
   if (webglUnsupported) {
     return (
       <div className="h-[260px] rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center text-xs text-slate-500 p-4 text-center">
-        WebGL 3D rendering is unavailable in this browser context. Switch to 2D Classic view above.
+        {isHindi
+          ? 'इस ब्राउज़र में WebGL 3D रेंडरिंग उपलब्ध नहीं है। ऊपर 2D क्लासिक व्यू पर स्विच करें।'
+          : 'WebGL 3D rendering is unavailable in this browser context. Switch to 2D Classic view above.'}
       </div>
     );
   }
@@ -313,7 +317,7 @@ function Chart3DViewport({
           <button
             type="button"
             onClick={() => setAutoSpin((s) => !s)}
-            title={autoSpin ? 'Pause 3D rotation' : 'Auto-rotate 3D view'}
+            title={autoSpin ? (isHindi ? '3D रोटेशन रोकें' : 'Pause 3D rotation') : (isHindi ? '3D व्यू ऑटो-रोटेट करें' : 'Auto-rotate 3D view')}
             className="p-1.5 rounded-lg bg-white/90 backdrop-blur-xs border border-slate-200/80 text-slate-600 hover:text-blue-600 shadow-xs"
           >
             {autoSpin ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
@@ -321,7 +325,7 @@ function Chart3DViewport({
           <button
             type="button"
             onClick={handleResetView}
-            title="Reset 3D camera"
+            title={isHindi ? '3D कैमरा रीसेट करें' : 'Reset 3D camera'}
             className="p-1.5 rounded-lg bg-white/90 backdrop-blur-xs border border-slate-200/80 text-slate-600 hover:text-blue-600 shadow-xs"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -329,7 +333,7 @@ function Chart3DViewport({
         </div>
 
         <div className="absolute bottom-2 left-2.5 px-2 py-0.5 rounded-md bg-white/80 backdrop-blur-xs border border-slate-200/60 text-[10px] font-semibold text-slate-500 pointer-events-none">
-          3D Interactive • Drag to rotate • Scroll to zoom
+          {isHindi ? '3D इंटरैक्टिव • घुमाने के लिए ड्रैग करें • ज़ूम के लिए स्क्रॉल करें' : '3D Interactive • Drag to rotate • Scroll to zoom'}
         </div>
 
         {/* Floating WebGL Raycast Hover Tooltip */}
@@ -379,7 +383,7 @@ export function Bar3DChart({
   data,
   xKey,
   series,
-  valueFormatter = (v: number) => v.toLocaleString('en-IN'),
+  valueFormatter,
   height = 270,
 }: {
   data: Record<string, unknown>[];
@@ -388,6 +392,8 @@ export function Bar3DChart({
   valueFormatter?: (v: number) => string;
   height?: number;
 }) {
+  const { isHindi } = useLanguage();
+  const fmt = valueFormatter ?? ((v: number) => v.toLocaleString(isHindi ? 'hi-IN' : 'en-IN'));
   const rows = useMemo(() => downsampleRows(data, 14), [data]);
   const maxVal = useMemo(() => {
     let m = 1;
@@ -400,12 +406,12 @@ export function Bar3DChart({
     return m;
   }, [rows, series]);
 
-  const depsKey = JSON.stringify({ rows, series });
+  const depsKey = JSON.stringify({ rows, series, isHindi });
 
   if (!rows.length) {
     return (
       <div className="h-[260px] rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-center text-xs text-slate-500">
-        No records available for the selected date range.
+        {isHindi ? 'चयनित तिथि सीमा के लिए कोई रिकॉर्ड उपलब्ध नहीं है।' : 'No records available for the selected date range.'}
       </div>
     );
   }
@@ -452,7 +458,7 @@ export function Bar3DChart({
             mesh.userData.tooltip = {
               title: `${String(row[xKey] || '')}`,
               subtitle: s.label,
-              valueText: valueFormatter(rawVal),
+              valueText: fmt(rawVal),
               color: s.color,
             };
             group.add(mesh);
@@ -468,7 +474,7 @@ export function RibbonSurface3DChart({
   data,
   xKey,
   series,
-  valueFormatter = (v: number) => `₹${v.toLocaleString('en-IN')}`,
+  valueFormatter,
   height = 270,
 }: {
   data: Record<string, unknown>[];
@@ -477,11 +483,13 @@ export function RibbonSurface3DChart({
   valueFormatter?: (v: number) => string;
   height?: number;
 }) {
+  const { isHindi } = useLanguage();
+  const fmt = valueFormatter ?? ((v: number) => `₹${v.toLocaleString(isHindi ? 'hi-IN' : 'en-IN')}`);
   const rows = useMemo(() => downsampleRows(data, 18), [data]);
 
   // If 1 single data point exists, render grouped 3D extruded comparison columns instead of a 1-point ribbon
   if (rows.length <= 1) {
-    return <Bar3DChart data={rows} xKey={xKey} series={series} valueFormatter={valueFormatter} height={height} />;
+    return <Bar3DChart data={rows} xKey={xKey} series={series} valueFormatter={fmt} height={height} />;
   }
 
   let maxVal = 1;
@@ -492,7 +500,7 @@ export function RibbonSurface3DChart({
     }
   }
 
-  const depsKey = JSON.stringify({ rows, series });
+  const depsKey = JSON.stringify({ rows, series, isHindi });
 
   return (
     <Chart3DViewport
@@ -542,8 +550,8 @@ export function RibbonSurface3DChart({
           const totalSeriesVal = rows.reduce((sum, r) => sum + Number(r[s.key] || 0), 0);
           mesh.userData.tooltip = {
             title: s.label,
-            subtitle: `${rows.length} day window total`,
-            valueText: valueFormatter(totalSeriesVal),
+            subtitle: isHindi ? `${rows.length} दिन की कुल अवधि` : `${rows.length} day window total`,
+            valueText: fmt(totalSeriesVal),
             color: s.color,
           };
           group.add(mesh);
@@ -561,7 +569,7 @@ export function RibbonSurface3DChart({
             dot.userData.tooltip = {
               title: String(r[xKey] || ''),
               subtitle: s.label,
-              valueText: valueFormatter(val),
+              valueText: fmt(val),
               color: s.color,
             };
             group.add(dot);
@@ -580,7 +588,7 @@ export function DonutPie3DChart({
   innerRadius = 1.05,
   outerRadius = 2.3,
   height = 270,
-  valueFormatter = (v: number) => `${v} orders`,
+  valueFormatter,
 }: {
   data: Record<string, unknown>[];
   nameKey?: string;
@@ -591,13 +599,15 @@ export function DonutPie3DChart({
   height?: number;
   valueFormatter?: (v: number) => string;
 }) {
+  const { isHindi } = useLanguage();
+  const fmt = valueFormatter ?? ((v: number) => `${v} ${isHindi ? 'ऑर्डर' : 'orders'}`);
   const total = data.reduce((s, d) => s + Number(d[valueKey] || 0), 0);
-  const depsKey = JSON.stringify({ data, innerRadius, outerRadius });
+  const depsKey = JSON.stringify({ data, innerRadius, outerRadius, isHindi });
 
   if (!data.length || total === 0) {
     return (
       <div className="h-[260px] rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-center text-xs text-slate-500">
-        No distribution records for selected window.
+        {isHindi ? 'चयनित अवधि के लिए कोई वितरण रिकॉर्ड नहीं।' : 'No distribution records for selected window.'}
       </div>
     );
   }
@@ -662,8 +672,8 @@ export function DonutPie3DChart({
           const pct = Math.round((val * 100) / total);
           mesh.userData.tooltip = {
             title: String(item[nameKey] || '').toUpperCase(),
-            subtitle: `${pct}% of total`,
-            valueText: valueFormatter(val),
+            subtitle: isHindi ? `कुल का ${pct}%` : `${pct}% of total`,
+            valueText: fmt(val),
             color: colorHex,
           };
 
