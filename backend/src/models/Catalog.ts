@@ -7,9 +7,11 @@ export interface ICategory extends Document {
   description?: string;
   descriptionI18n?: { en?: string; hi?: string };
   imageUrl?: string;
+  icon?: string;
   parentCategoryId?: Types.ObjectId;
   displayOrder: number;
   isActive: boolean;
+  isVisible?: boolean;
 }
 
 const categorySchema = new Schema<ICategory>(
@@ -20,21 +22,266 @@ const categorySchema = new Schema<ICategory>(
     description: String,
     descriptionI18n: { en: String, hi: String },
     imageUrl: String,
+    icon: String,
     parentCategoryId: { type: Schema.Types.ObjectId, ref: 'Category' },
     displayOrder: { type: Number, default: 0 },
     isActive: { type: Boolean, default: true, index: true },
+    isVisible: { type: Boolean, default: true, index: true },
   },
   { timestamps: true }
 );
 
 export const Category = mongoose.model<ICategory>('Category', categorySchema);
 
-export type ProductUnit = 'piece' | 'kg' | 'g' | 'l' | 'ml' | 'pack' | 'box' | 'carton' | 'bag';
+export type ProductUnit =
+  | 'piece'
+  | 'kg'
+  | 'g'
+  | 'l'
+  | 'ml'
+  | 'pack'
+  | 'box'
+  | 'carton'
+  | 'bag'
+  | 'dozen'
+  | 'bottle'
+  | 'packet';
+
+export type MasterProductStatus =
+  | 'draft'
+  | 'pending_approval'
+  | 'approved'
+  | 'rejected'
+  | 'active'
+  | 'inactive'
+  | 'discontinued';
+
+export interface IMasterProductVariant {
+  sku: string;
+  barcode?: string;
+  label: string;
+  unit: ProductUnit;
+  packSize: string;
+  packagingType?: string;
+  attributes?: Record<string, string>;
+  suggestedMrpPaise?: number;
+}
+
+export interface IMasterProduct extends Document {
+  name: string;
+  nameI18n?: { en?: string; hi?: string };
+  slug: string;
+  sku: string;
+  barcode?: string;
+  images: string[];
+  description: string;
+  descriptionI18n?: { en?: string; hi?: string };
+  categoryId: Types.ObjectId;
+  subcategoryId?: Types.ObjectId;
+  subcategory?: string;
+  brandId?: Types.ObjectId;
+  brand: string;
+  attributes?: Record<string, string>;
+  unit: ProductUnit;
+  packSize: string;
+  packagingType?: string;
+  hsnCode?: string;
+  taxClass?: string;
+  gstBps: number;
+  suggestedMrpPaise: number;
+  variants: IMasterProductVariant[];
+  visibility: 'public' | 'b2c_only' | 'b2b_only' | 'hidden';
+  status: MasterProductStatus;
+  isActive: boolean;
+  createdBy?: Types.ObjectId;
+  approvedBy?: Types.ObjectId;
+  approvedAt?: Date;
+  rejectionReason?: string;
+  approvalHistory: {
+    action: string;
+    status: string;
+    reason?: string;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    timestamp: Date;
+  }[];
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+const masterProductSchema = new Schema<IMasterProduct>(
+  {
+    name: { type: String, required: true, trim: true },
+    nameI18n: { en: String, hi: String },
+    slug: { type: String, required: true, unique: true, lowercase: true },
+    sku: { type: String, required: true, unique: true, uppercase: true, trim: true },
+    barcode: { type: String, trim: true, unique: true, sparse: true },
+    images: { type: [String], default: [] },
+    description: { type: String, default: '' },
+    descriptionI18n: { en: String, hi: String },
+    categoryId: { type: Schema.Types.ObjectId, ref: 'Category', required: true, index: true },
+    subcategoryId: { type: Schema.Types.ObjectId, ref: 'Category', index: true },
+    subcategory: { type: String, trim: true },
+    brandId: { type: Schema.Types.ObjectId, ref: 'CatalogTaxonomy', index: true },
+    brand: { type: String, required: true, trim: true, index: true },
+    attributes: { type: Schema.Types.Mixed, default: {} },
+    unit: {
+      type: String,
+      enum: ['piece', 'kg', 'g', 'l', 'ml', 'pack', 'box', 'carton', 'bag', 'dozen', 'bottle', 'packet'],
+      default: 'pack',
+    },
+    packSize: { type: String, required: true, default: '1 Unit' },
+    packagingType: { type: String, default: 'Pouch' },
+    hsnCode: { type: String, trim: true },
+    taxClass: { type: String, default: 'GST 5%' },
+    gstBps: { type: Number, default: 500, min: 0 },
+    suggestedMrpPaise: { type: Number, required: true, min: 1 },
+    variants: [
+      {
+        sku: { type: String, required: true, uppercase: true, trim: true },
+        barcode: { type: String, trim: true },
+        label: { type: String, required: true },
+        unit: { type: String, default: 'pack' },
+        packSize: { type: String, default: '1 Unit' },
+        packagingType: { type: String, default: 'Pouch' },
+        attributes: { type: Schema.Types.Mixed, default: {} },
+        suggestedMrpPaise: Number,
+      },
+    ],
+    visibility: { type: String, enum: ['public', 'b2c_only', 'b2b_only', 'hidden'], default: 'public', index: true },
+    status: {
+      type: String,
+      enum: ['draft', 'pending_approval', 'approved', 'rejected', 'active', 'inactive', 'discontinued'],
+      default: 'active',
+      index: true,
+    },
+    isActive: { type: Boolean, default: true, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    approvedAt: Date,
+    rejectionReason: String,
+    approvalHistory: [
+      {
+        action: { type: String, required: true },
+        status: { type: String, required: true },
+        reason: String,
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
+  },
+  { timestamps: true }
+);
+masterProductSchema.index({ name: 'text', brand: 'text', description: 'text', sku: 'text' });
+
+export const MasterProduct = mongoose.model<IMasterProduct>('MasterProduct', masterProductSchema);
+
+export interface IProductApprovalRequest extends Document {
+  requestNumber: string;
+  requestedBy: Types.ObjectId;
+  requesterRole: 'retail_shopkeeper' | 'wholesaler';
+  sellerType: 'shop' | 'wholesaler';
+  sellerId: Types.ObjectId;
+  sellerName: string;
+  name: string;
+  nameHi?: string;
+  sku: string;
+  barcode?: string;
+  description?: string;
+  categoryId: Types.ObjectId;
+  subcategoryId?: Types.ObjectId;
+  brand: string;
+  unit: ProductUnit;
+  packSize: string;
+  packagingType?: string;
+  taxClass?: string;
+  gstBps: number;
+  suggestedMrpPaise: number;
+  sellerPricePaise: number;
+  wholesalePricePaise?: number;
+  initialStock: number;
+  moq?: number;
+  attributes?: Record<string, string>;
+  images: string[];
+  variants?: IMasterProductVariant[];
+  status: 'pending' | 'approved' | 'rejected' | 'modification_requested';
+  masterProductId?: Types.ObjectId;
+  reviewedBy?: Types.ObjectId;
+  reviewedAt?: Date;
+  adminNotes?: string;
+  rejectionReason?: string;
+  history: {
+    action: string;
+    notes?: string;
+    actorId?: Types.ObjectId;
+    timestamp: Date;
+  }[];
+}
+
+const productApprovalRequestSchema = new Schema<IProductApprovalRequest>(
+  {
+    requestNumber: { type: String, required: true, unique: true },
+    requestedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    requesterRole: { type: String, enum: ['retail_shopkeeper', 'wholesaler'], required: true },
+    sellerType: { type: String, enum: ['shop', 'wholesaler'], required: true },
+    sellerId: { type: Schema.Types.ObjectId, required: true, index: true },
+    sellerName: { type: String, required: true },
+    name: { type: String, required: true, trim: true },
+    nameHi: String,
+    sku: { type: String, required: true, uppercase: true, trim: true },
+    barcode: { type: String, trim: true },
+    description: { type: String, default: '' },
+    categoryId: { type: Schema.Types.ObjectId, ref: 'Category', required: true },
+    subcategoryId: { type: Schema.Types.ObjectId, ref: 'Category' },
+    brand: { type: String, required: true, trim: true },
+    unit: { type: String, default: 'pack' },
+    packSize: { type: String, default: '1 Unit' },
+    packagingType: { type: String, default: 'Pouch' },
+    taxClass: { type: String, default: 'GST 5%' },
+    gstBps: { type: Number, default: 500 },
+    suggestedMrpPaise: { type: Number, required: true, min: 1 },
+    sellerPricePaise: { type: Number, required: true, min: 1 },
+    wholesalePricePaise: Number,
+    initialStock: { type: Number, default: 25, min: 0 },
+    moq: { type: Number, default: 1, min: 1 },
+    attributes: { type: Schema.Types.Mixed, default: {} },
+    images: { type: [String], default: [] },
+    variants: { type: [Schema.Types.Mixed], default: [] },
+    status: {
+      type: String,
+      enum: ['pending', 'approved', 'rejected', 'modification_requested'],
+      default: 'pending',
+      index: true,
+    },
+    masterProductId: { type: Schema.Types.ObjectId, ref: 'MasterProduct' },
+    reviewedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    reviewedAt: Date,
+    adminNotes: String,
+    rejectionReason: String,
+    history: [
+      {
+        action: { type: String, required: true },
+        notes: String,
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
+  },
+  { timestamps: true }
+);
+
+export const ProductApprovalRequest = mongoose.model<IProductApprovalRequest>(
+  'ProductApprovalRequest',
+  productApprovalRequestSchema
+);
 
 export interface IProduct extends Document {
+  masterProductId?: Types.ObjectId;
   sellerType: 'shop' | 'wholesaler';
   sellerId: Types.ObjectId;
   categoryId: Types.ObjectId;
+  subcategoryId?: Types.ObjectId;
   subcategory?: string;
   name: string;
   nameI18n?: { en?: string; hi?: string };
@@ -59,7 +306,7 @@ export interface IProduct extends Document {
   promotionalPricePaise?: number;
   promotionalStartsAt?: Date;
   promotionalEndsAt?: Date;
-  status?: 'draft' | 'pending' | 'active' | 'rejected' | 'inactive' | 'out_of_stock';
+  status?: 'draft' | 'pending' | 'pending_approval' | 'approved' | 'active' | 'rejected' | 'inactive' | 'discontinued' | 'out_of_stock';
   gstBps: number; // e.g., 500 = 5%
   moq: number;
   maxOrderQty: number;
@@ -76,9 +323,11 @@ export interface IProduct extends Document {
 
 const productSchema = new Schema<IProduct>(
   {
+    masterProductId: { type: Schema.Types.ObjectId, ref: 'MasterProduct', index: true },
     sellerType: { type: String, enum: ['shop', 'wholesaler'], required: true, index: true },
     sellerId: { type: Schema.Types.ObjectId, required: true, index: true },
     categoryId: { type: Schema.Types.ObjectId, ref: 'Category', required: true, index: true },
+    subcategoryId: { type: Schema.Types.ObjectId, ref: 'Category' },
     subcategory: { type: String, trim: true },
     name: { type: String, required: true, trim: true },
     nameI18n: { en: String, hi: String },
@@ -91,7 +340,7 @@ const productSchema = new Schema<IProduct>(
     images: { type: [String], default: [] },
     unit: {
       type: String,
-      enum: ['piece', 'kg', 'g', 'l', 'ml', 'pack', 'box', 'carton', 'bag'],
+      enum: ['piece', 'kg', 'g', 'l', 'ml', 'pack', 'box', 'carton', 'bag', 'dozen', 'bottle', 'packet'],
       default: 'pack',
     },
     packSize: { type: String, required: true, default: '1 Unit' },
@@ -109,7 +358,7 @@ const productSchema = new Schema<IProduct>(
     promotionalEndsAt: Date,
     status: {
       type: String,
-      enum: ['draft', 'pending', 'active', 'rejected', 'inactive', 'out_of_stock'],
+      enum: ['draft', 'pending', 'pending_approval', 'approved', 'active', 'rejected', 'inactive', 'discontinued', 'out_of_stock'],
       default: 'active',
     },
     gstBps: { type: Number, default: 500, min: 0 },
@@ -131,6 +380,7 @@ productSchema.index({ name: 'text', brand: 'text', description: 'text', sku: 'te
 productSchema.index({ sellerType: 1, sellerId: 1, categoryId: 1, isActive: 1 });
 productSchema.index({ isActive: 1, moderationStatus: 1, unit: 1, sellingPricePaise: 1 });
 productSchema.index({ sellerId: 1, sku: 1 }, { unique: true });
+productSchema.index({ sellerType: 1, sellerId: 1, masterProductId: 1 });
 
 export const Product = mongoose.model<IProduct>('Product', productSchema);
 

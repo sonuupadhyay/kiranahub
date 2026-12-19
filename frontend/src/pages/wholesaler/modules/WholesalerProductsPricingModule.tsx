@@ -20,6 +20,18 @@ export function WholesalerProductsPricingModule({ notify }: { notify: (msg: stri
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedProdId, setSelectedProdId] = useState<string | null>(null);
+  const [masterSearch, setMasterSearch] = useState('');
+  const [selectedMaster, setSelectedMaster] = useState<{
+    _id: string;
+    name: string;
+    brand: string;
+    packSize: string;
+    suggestedMrpPaise: number;
+  } | null>(null);
+  const [adoptWholesaleRupees, setAdoptWholesaleRupees] = useState('');
+  const [adoptBulkRupees, setAdoptBulkRupees] = useState('');
+  const [adoptMoq, setAdoptMoq] = useState('5');
+  const [adoptStock, setAdoptStock] = useState('100');
 
   const [form, setForm] = useState({
     name: '',
@@ -78,6 +90,17 @@ export function WholesalerProductsPricingModule({ notify }: { notify: (msg: stri
     queryKey: ['ws-price-history', selectedProdId],
     queryFn: async () => (await api.get(`/wholesalers/erp/products/${selectedProdId}/price-history`)).data.data,
     enabled: Boolean(selectedProdId),
+  });
+
+  const { data: masterCatalogue = [] } = useQuery({
+    queryKey: ['ws-master-catalogue', masterSearch],
+    queryFn: async () =>
+      (await api.get('/wholesalers/erp/master-catalogue', { params: { search: masterSearch || undefined } })).data.data,
+  });
+
+  const { data: productRequests = [] } = useQuery({
+    queryKey: ['ws-product-requests'],
+    queryFn: async () => (await api.get('/wholesalers/erp/product-requests')).data.data,
   });
 
   const handleCreateProduct = async (e: React.FormEvent) => {
@@ -182,10 +205,146 @@ export function WholesalerProductsPricingModule({ notify }: { notify: (msg: stri
               label={isHindi ? 'थोक उत्पाद फोटो अपलोड करें' : 'Upload Wholesale Product Photo'}
             />
           </div>
-          <div className="sm:col-span-2 lg:col-span-4">
+          <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap gap-2">
             <Button type="submit">{isHindi ? 'थोक SKU सहेजें' : 'Save Wholesale Product'}</Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={async () => {
+                try {
+                  await api.post('/wholesalers/erp/product-requests', {
+                    categoryId: form.categoryId || categories[0]?._id,
+                    name: form.name,
+                    brand: form.brand,
+                    sku: form.sku?.trim() || `WREQ-${Date.now().toString(36).toUpperCase()}`,
+                    barcode: form.barcode || undefined,
+                    unit: form.unit,
+                    packSize: form.packSize,
+                    packagingType: form.packagingType,
+                    suggestedMrpPaise: toPaiseInput(Number(form.mrpRupees)),
+                    wholesalePricePaise: toPaiseInput(Number(form.wholesaleRupees)),
+                    moq: Number(form.moq || 5),
+                    initialStock: Number(form.initialStock || 100),
+                    description: form.description || undefined,
+                    images: form.imageUrl ? [form.imageUrl] : [],
+                  });
+                  notify(isHindi ? 'नया मास्टर उत्पाद अनुरोध एडमिन को भेजा गया!' : 'New wholesale product request submitted for Admin review!');
+                  await qc.invalidateQueries({ queryKey: ['ws-product-requests'] });
+                } catch (err) {
+                  notify(getApiError(err));
+                }
+              }}
+            >
+              {isHindi ? 'नया मास्टर उत्पाद अनुरोध भेजें' : 'Submit Missing Product for Admin Approval'}
+            </Button>
           </div>
         </form>
+      </Card>
+
+      {/* Adopt from Admin Master Catalogue */}
+      <Card className="p-4 border-blue-200 bg-gradient-to-r from-blue-50/70 to-white space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-extrabold text-sm text-slate-900">
+              {isHindi ? 'मास्टर कैटलॉग से थोक उत्पाद अपनाएँ' : 'Adopt from Admin Master Catalogue'}
+            </h3>
+            <p className="text-xs text-slate-500">
+              {isHindi
+                ? 'केंद्रीकृत मास्टर उत्पाद चुनकर अपना थोक मूल्य, MOQ और गोदाम स्टॉक सेट करें।'
+                : 'Select a centralized master product and configure your wholesale pricing, MOQ & warehouse inventory.'}
+            </p>
+          </div>
+          <input
+            value={masterSearch}
+            onChange={(e) => setMasterSearch(e.target.value)}
+            placeholder={isHindi ? 'मास्टर SKU / ब्रांड खोजें...' : 'Search master SKU / brand...'}
+            className="h-9 px-3 border rounded-xl text-xs bg-white min-w-[220px]"
+          />
+        </div>
+
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
+          {masterCatalogue.slice(0, 9).map((mp: {
+            _id: string;
+            name: string;
+            brand: string;
+            sku: string;
+            packSize: string;
+            suggestedMrpPaise: number;
+            alreadyListed?: boolean;
+          }) => (
+            <div key={mp._id} className="p-2.5 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-2 text-xs">
+              <div className="min-w-0">
+                <p className="font-bold text-slate-900 truncate">{mp.name}</p>
+                <p className="text-[11px] text-slate-500 truncate">{mp.brand} · {mp.packSize} · MRP {formatINR(mp.suggestedMrpPaise)}</p>
+              </div>
+              <Button
+                size="sm"
+                disabled={mp.alreadyListed}
+                onClick={() => {
+                  setSelectedMaster(mp);
+                  setAdoptWholesaleRupees(String(Math.max(1, Math.round(((mp.suggestedMrpPaise || 0) * 0.8) / 100))));
+                  setAdoptBulkRupees(String(Math.max(1, Math.round(((mp.suggestedMrpPaise || 0) * 0.74) / 100))));
+                }}
+              >
+                {mp.alreadyListed ? (isHindi ? 'अपनाया गया' : 'Adopted') : isHindi ? 'अपनाएँ' : 'Adopt'}
+              </Button>
+            </div>
+          ))}
+        </div>
+
+        {selectedMaster && (
+          <form
+            className="p-3 rounded-xl bg-blue-50 border border-blue-200 flex flex-wrap items-end gap-2.5 text-xs"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              try {
+                const wsPaise = toPaiseInput(Number(adoptWholesaleRupees));
+                await api.post('/wholesalers/erp/products', {
+                  masterProductId: selectedMaster._id,
+                  mrpPaise: selectedMaster.suggestedMrpPaise || wsPaise,
+                  sellingPricePaise: wsPaise,
+                  wholesalePricePaise: wsPaise,
+                  bulkPricePaise: adoptBulkRupees ? toPaiseInput(Number(adoptBulkRupees)) : undefined,
+                  moq: Number(adoptMoq || 5),
+                  initialStock: Number(adoptStock || 100),
+                });
+                setSelectedMaster(null);
+                notify(isHindi ? 'मास्टर उत्पाद थोक कैटलॉग में जोड़ा गया' : 'Master product added to your wholesale catalog!');
+                await Promise.all([
+                  qc.invalidateQueries({ queryKey: ['ws-erp-products'] }),
+                  qc.invalidateQueries({ queryKey: ['ws-master-catalogue'] }),
+                ]);
+              } catch (err) {
+                notify(getApiError(err));
+              }
+            }}
+          >
+            <span className="font-bold text-blue-950 mr-2">{selectedMaster.name}</span>
+            <input type="number" required placeholder="Wholesale ₹" value={adoptWholesaleRupees} onChange={(e) => setAdoptWholesaleRupees(e.target.value)} className="h-8 w-24 px-2 border rounded-lg bg-white" />
+            <input type="number" placeholder="Bulk ₹" value={adoptBulkRupees} onChange={(e) => setAdoptBulkRupees(e.target.value)} className="h-8 w-24 px-2 border rounded-lg bg-white" />
+            <input type="number" required placeholder="MOQ" value={adoptMoq} onChange={(e) => setAdoptMoq(e.target.value)} className="h-8 w-20 px-2 border rounded-lg bg-white" />
+            <input type="number" required placeholder="Stock" value={adoptStock} onChange={(e) => setAdoptStock(e.target.value)} className="h-8 w-24 px-2 border rounded-lg bg-white" />
+            <Button type="submit" size="sm">{isHindi ? 'जोड़ें' : 'Add SKU'}</Button>
+            <Button type="button" size="sm" variant="secondary" onClick={() => setSelectedMaster(null)}>
+              <X className="w-3.5 h-3.5" />
+            </Button>
+          </form>
+        )}
+
+        {productRequests.length > 0 && (
+          <div className="pt-2 border-t border-slate-200 space-y-1 text-xs">
+            <span className="font-bold text-slate-700">{isHindi ? 'लंबित / समीक्षित अनुरोध' : 'Submitted Product Requests'} ({productRequests.length})</span>
+            {productRequests.slice(0, 4).map((rq: { _id: string; name: string; status: string; rejectionReason?: string }) => (
+              <div key={rq._id} className="flex items-center justify-between text-[11px] bg-white px-2.5 py-1.5 rounded-lg border border-slate-200">
+                <span>
+                  <b>{rq.name}</b>
+                  {rq.rejectionReason ? ` — ${rq.rejectionReason}` : ''}
+                </span>
+                <StatusPill status={rq.status} />
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
 
       {/* Catalog Filter & List */}

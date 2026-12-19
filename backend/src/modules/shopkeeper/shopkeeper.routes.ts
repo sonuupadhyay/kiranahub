@@ -4,7 +4,7 @@ import { authenticate, AuthenticatedRequest, recordAudit, requireRole } from '..
 import { validate } from '../../middleware/security.js';
 import { Shop } from '../../models/Business.js';
 import { User, UserRole } from '../../models/User.js';
-import { Category, Inventory, Product, StockMovement } from '../../models/Catalog.js';
+import { Category, Inventory, MasterProduct, Product, ProductApprovalRequest, StockMovement } from '../../models/Catalog.js';
 import { Delivery, Order, PosBill } from '../../models/Orders.js';
 import {
   FinancialLedgerEntry,
@@ -205,20 +205,123 @@ router.get(
   })
 );
 
+// Search approved Master Catalogue items + check adoption by this shop
+router.get(
+  '/master-catalogue',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const search = req.query.search ? String(req.query.search).trim() : '';
+    const categoryId = req.query.categoryId ? String(req.query.categoryId) : '';
+    const filter: Record<string, unknown> = {
+      isActive: true,
+      status: { $in: ['active', 'approved'] },
+      visibility: { $in: ['public', 'b2c_only'] },
+    };
+    if (categoryId) filter.categoryId = categoryId;
+    if (search) {
+      const rx = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ name: rx }, { brand: rx }, { sku: rx }, { barcode: rx }];
+    }
+    const [masterItems, adopted] = await Promise.all([
+      MasterProduct.find(filter)
+        .populate('categoryId', 'name slug')
+        .populate('subcategoryId', 'name slug')
+        .sort({ createdAt: -1 })
+        .limit(80)
+        .lean(),
+      Product.find({ sellerType: 'shop', sellerId: shop._id, masterProductId: { $ne: null } })
+        .select('masterProductId')
+        .lean(),
+    ]);
+    const adoptedSet = new Set(adopted.map((p) => String(p.masterProductId)));
+    return ok(
+      res,
+      masterItems.map((m) => ({
+        ...m,
+        alreadyListed: adoptedSet.has(String(m._id)),
+      }))
+    );
+  })
+);
+
+// Submit & view seller missing product approval requests
+router.get(
+  '/product-requests',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const items = await ProductApprovalRequest.find({ sellerType: 'shop', sellerId: shop._id })
+      .populate('categoryId', 'name')
+      .populate('masterProductId', 'name sku status')
+      .sort({ createdAt: -1 })
+      .lean();
+    return ok(res, items);
+  })
+);
+
+router.post(
+  '/product-requests',
+  validate(
+    z.object({
+      name: z.string().min(2),
+      nameHi: z.string().optional(),
+      sku: z.string().min(2),
+      barcode: z.string().optional(),
+      description: z.string().default(''),
+      categoryId: z.string(),
+      subcategoryId: z.string().optional(),
+      brand: z.string().min(1),
+      unit: z.enum(['piece', 'kg', 'g', 'l', 'ml', 'pack', 'box', 'carton', 'bag', 'dozen', 'bottle', 'packet']).default('pack'),
+      packSize: z.string().default('1 Pack'),
+      packagingType: z.string().default('Pouch'),
+      taxClass: z.string().default('GST 5%'),
+      gstBps: z.number().int().min(0).max(2800).default(500),
+      suggestedMrpPaise: z.number().int().positive(),
+      sellerPricePaise: z.number().int().positive(),
+      initialStock: z.number().int().min(0).default(20),
+      attributes: z.record(z.string()).default({}),
+      images: z.array(z.string()).default([]),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const doc = await ProductApprovalRequest.create({
+      requestNumber: generateRef('PRQ'),
+      requestedBy: req.user!._id,
+      requesterRole: 'retail_shopkeeper',
+      sellerType: 'shop',
+      sellerId: shop._id,
+      sellerName: shop.name,
+      ...req.body,
+      sku: req.body.sku.trim().toUpperCase(),
+      history: [{ action: 'SUBMITTED', notes: 'New product request submitted by retailer', actorId: req.user!._id, timestamp: new Date() }],
+    });
+    await publishDomainEvent({
+      eventType: 'STOCK_UPDATED',
+      aggregateType: 'ProductApprovalRequest',
+      aggregateId: String(doc._id),
+      targetRoles: ['super_admin', 'admin'],
+      payload: { kind: 'PRODUCT_APPROVAL_REQUESTED', requestNumber: doc.requestNumber },
+    });
+    return ok(res, doc, 'New product request submitted for Admin approval', 201);
+  })
+);
+
 router.post(
   '/products',
   validate(
     z.object({
-      categoryId: z.string(),
-      name: z.string().min(2),
+      masterProductId: z.string().optional(),
+      categoryId: z.string().optional(),
+      name: z.string().min(2).optional(),
       description: z.string().default(''),
-      brand: z.string().min(1),
-      sku: z.string().min(2),
+      brand: z.string().min(1).optional(),
+      sku: z.string().min(2).optional(),
       barcode: z.string().optional(),
       images: z.array(z.string()).default([]),
-      unit: z.enum(['piece', 'kg', 'g', 'l', 'ml', 'pack', 'box', 'carton']).default('pack'),
+      unit: z.enum(['piece', 'kg', 'g', 'l', 'ml', 'pack', 'box', 'carton', 'bag', 'dozen', 'bottle', 'packet']).default('pack'),
       packSize: z.string().default('1 Pack'),
-      mrpPaise: z.number().int().positive(),
+      packagingType: z.string().optional(),
+      mrpPaise: z.number().int().positive().optional(),
       sellingPricePaise: z.number().int().positive(),
       gstBps: z.number().int().min(0).max(2800).default(500),
       initialStock: z.number().int().min(0).default(20),
@@ -228,16 +331,59 @@ router.post(
   ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const shop = await getMyApprovedShop(req.user!._id);
-    const cat = await Category.findById(req.body.categoryId);
+    const master = req.body.masterProductId
+      ? await MasterProduct.findOne({
+          _id: req.body.masterProductId,
+          isActive: true,
+          status: { $in: ['active', 'approved'] },
+        }).lean()
+      : null;
+    if (req.body.masterProductId && !master) {
+      throw new AppError(404, 'Approved Master Product not found', 'MASTER_PRODUCT_NOT_FOUND');
+    }
+    if (master) {
+      const dupAdopt = await Product.findOne({ sellerType: 'shop', sellerId: shop._id, masterProductId: master._id }).lean();
+      if (dupAdopt) throw new AppError(409, 'This master product is already in your store catalogue', 'ALREADY_LISTED');
+    }
+
+    const catId = req.body.categoryId || (master ? String(master.categoryId) : '');
+    const cat = catId ? await Category.findById(catId) : null;
     if (!cat) throw new AppError(404, 'Category not found', 'CATEGORY_NOT_FOUND');
 
-    const slug = `${req.body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`;
+    const finalName = req.body.name?.trim() || master?.name;
+    const finalBrand = req.body.brand?.trim() || master?.brand;
+    const finalSku = req.body.sku?.trim() || (master ? `${master.sku}-${String(shop._id).slice(-4).toUpperCase()}` : '');
+    if (!finalName || !finalBrand || !finalSku) {
+      throw new AppError(400, 'Product name, brand, and SKU (or masterProductId) are required', 'VALIDATION_ERROR');
+    }
+
+    const slug = `${finalName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`;
     const product = await Product.create({
+      masterProductId: master?._id,
       sellerType: 'shop',
       sellerId: shop._id,
+      categoryId: cat._id,
+      subcategoryId: master?.subcategoryId,
+      subcategory: master?.subcategory,
+      name: finalName,
+      nameI18n: master?.nameI18n,
+      description: req.body.description || master?.description || '',
+      brand: finalBrand,
+      sku: finalSku,
+      barcode: req.body.barcode || master?.barcode,
+      images: req.body.images?.length ? req.body.images : master?.images || [],
+      unit: master?.unit || req.body.unit,
+      packSize: master?.packSize || req.body.packSize,
+      packagingType: req.body.packagingType || master?.packagingType,
+      taxClass: master?.taxClass,
+      attributes: master?.attributes || {},
+      gstBps: master?.gstBps ?? req.body.gstBps,
+      mrpPaise: req.body.mrpPaise ?? master?.suggestedMrpPaise ?? req.body.sellingPricePaise,
+      sellingPricePaise: req.body.sellingPricePaise,
       slug,
-      ...req.body,
       expiryDate: req.body.expiryDate ? new Date(req.body.expiryDate) : undefined,
+      isActive: true,
+      moderationStatus: 'approved',
     });
 
     const inv = await Inventory.create({

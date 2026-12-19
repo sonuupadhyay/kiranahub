@@ -7,7 +7,9 @@ import { WholesalerWarehouse } from '../../models/Business.js';
 import {
   Category,
   Inventory,
+  MasterProduct,
   Product,
+  ProductApprovalRequest,
   QuantityPriceSlab,
   StockMovement,
   WholesalePriceHistory,
@@ -430,22 +432,23 @@ router.get(
 );
 
 const createErpProductSchema = z.object({
-  categoryId: z.string(),
+  masterProductId: z.string().optional(),
+  categoryId: z.string().optional(),
   subcategory: z.string().optional(),
-  name: z.string().min(2),
+  name: z.string().min(2).optional(),
   nameHi: z.string().optional(),
-  brand: z.string().min(1),
-  sku: z.string().min(2),
+  brand: z.string().min(1).optional(),
+  sku: z.string().min(2).optional(),
   barcode: z.string().optional(),
   description: z.string().default(''),
   images: z.array(z.string()).default([]),
-  unit: z.enum(['piece', 'kg', 'g', 'l', 'ml', 'pack', 'box', 'carton', 'bag']).default('carton'),
+  unit: z.enum(['piece', 'kg', 'g', 'l', 'ml', 'pack', 'box', 'carton', 'bag', 'dozen', 'bottle', 'packet']).default('carton'),
   packagingType: z.string().default('Standard Pack'),
   packSize: z.string().default('25 KG Bag'),
   cartonQuantity: z.number().int().min(1).default(10),
   hsnCode: z.string().optional(),
   gstBps: z.number().int().min(0).max(2800).default(500),
-  mrpPaise: z.number().int().positive(),
+  mrpPaise: z.number().int().positive().optional(),
   wholesalePricePaise: z.number().int().positive(),
   bulkPricePaise: z.number().int().positive().optional(),
   moq: z.number().int().min(1).default(1),
@@ -466,6 +469,91 @@ const createErpProductSchema = z.object({
     .default([]),
 });
 
+router.get(
+  '/erp/master-catalogue',
+  authenticate,
+  requireRole('wholesaler'),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'view');
+    const search = req.query.search ? String(req.query.search).trim() : '';
+    const filter: Record<string, unknown> = {
+      isActive: true,
+      status: { $in: ['active', 'approved'] },
+      visibility: { $in: ['public', 'b2b_only'] },
+    };
+    if (search) {
+      const rx = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ name: rx }, { brand: rx }, { sku: rx }, { barcode: rx }];
+    }
+    const [items, adopted] = await Promise.all([
+      MasterProduct.find(filter).populate('categoryId', 'name slug').sort({ createdAt: -1 }).limit(80).lean(),
+      Product.find({ sellerType: 'wholesaler', sellerId: actor.wholesaler._id, masterProductId: { $ne: null } })
+        .select('masterProductId')
+        .lean(),
+    ]);
+    const adoptedSet = new Set(adopted.map((p) => String(p.masterProductId)));
+    return ok(
+      res,
+      items.map((m) => ({ ...m, alreadyListed: adoptedSet.has(String(m._id)) }))
+    );
+  })
+);
+
+router.get(
+  '/erp/product-requests',
+  authenticate,
+  requireRole('wholesaler'),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'view');
+    const items = await ProductApprovalRequest.find({ sellerType: 'wholesaler', sellerId: actor.wholesaler._id })
+      .populate('categoryId', 'name')
+      .populate('masterProductId', 'name sku status')
+      .sort({ createdAt: -1 })
+      .lean();
+    return ok(res, items);
+  })
+);
+
+router.post(
+  '/erp/product-requests',
+  authenticate,
+  requireRole('wholesaler'),
+  validate(
+    z.object({
+      name: z.string().min(2),
+      sku: z.string().min(2),
+      barcode: z.string().optional(),
+      description: z.string().default(''),
+      categoryId: z.string(),
+      brand: z.string().min(1),
+      unit: z.enum(['piece', 'kg', 'g', 'l', 'ml', 'pack', 'box', 'carton', 'bag', 'dozen', 'bottle', 'packet']).default('carton'),
+      packSize: z.string().default('25 KG Bag'),
+      packagingType: z.string().default('Carton'),
+      suggestedMrpPaise: z.number().int().positive(),
+      wholesalePricePaise: z.number().int().positive(),
+      initialStock: z.number().int().min(0).default(100),
+      moq: z.number().int().min(1).default(1),
+      images: z.array(z.string()).default([]),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'create');
+    const doc = await ProductApprovalRequest.create({
+      requestNumber: generateRef('WPR'),
+      requestedBy: actor.actorId,
+      requesterRole: 'wholesaler',
+      sellerType: 'wholesaler',
+      sellerId: actor.wholesaler._id,
+      sellerName: actor.wholesaler.companyName,
+      ...req.body,
+      sku: req.body.sku.trim().toUpperCase(),
+      sellerPricePaise: req.body.wholesalePricePaise,
+      history: [{ action: 'SUBMITTED', notes: 'Wholesale missing product request submitted', actorId: actor.actorId, timestamp: new Date() }],
+    });
+    return ok(res, doc, 'Wholesale product request submitted for Admin review', 201);
+  })
+);
+
 router.post(
   '/erp/products',
   authenticate,
@@ -474,35 +562,61 @@ router.post(
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const actor = await resolveApprovedWholesalerActor(req, 'create');
     const w = actor.wholesaler;
-    const cat = await Category.findById(req.body.categoryId);
+    const master = req.body.masterProductId
+      ? await MasterProduct.findOne({
+          _id: req.body.masterProductId,
+          isActive: true,
+          status: { $in: ['active', 'approved'] },
+        }).lean()
+      : null;
+    if (req.body.masterProductId && !master) {
+      throw new AppError(404, 'Approved Master Product not found', 'MASTER_PRODUCT_NOT_FOUND');
+    }
+    if (master) {
+      const dupAdopt = await Product.findOne({ sellerType: 'wholesaler', sellerId: w._id, masterProductId: master._id }).lean();
+      if (dupAdopt) throw new AppError(409, 'Master product already listed in your wholesale catalog', 'ALREADY_LISTED');
+    }
+
+    const catId = req.body.categoryId || (master ? String(master.categoryId) : '');
+    const cat = catId ? await Category.findById(catId) : null;
     if (!cat) throw new AppError(404, 'Category not found', 'CATEGORY_NOT_FOUND');
 
-    const slug = `${req.body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`;
-    const taxClass = `GST ${Math.round(req.body.gstBps / 100)}%`;
+    const finalName = req.body.name?.trim() || master?.name;
+    const finalBrand = req.body.brand?.trim() || master?.brand;
+    const finalSku = req.body.sku?.trim() || (master ? `${master.sku}-${String(w._id).slice(-4).toUpperCase()}` : '');
+    if (!finalName || !finalBrand || !finalSku) {
+      throw new AppError(400, 'Name, brand, and SKU (or masterProductId) required', 'VALIDATION_ERROR');
+    }
+
+    const slug = `${finalName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`;
+    const taxClass = master?.taxClass || `GST ${Math.round(req.body.gstBps / 100)}%`;
     const isActive = req.body.status === 'active';
     const moderationStatus = req.body.status === 'pending' ? 'pending' : 'approved';
 
     const product = await Product.create({
+      masterProductId: master?._id,
       sellerType: 'wholesaler',
       sellerId: w._id,
       categoryId: cat._id,
-      subcategory: req.body.subcategory,
-      name: req.body.name.trim(),
-      nameI18n: { en: req.body.name.trim(), hi: req.body.nameHi || '' },
+      subcategoryId: master?.subcategoryId,
+      subcategory: req.body.subcategory || master?.subcategory,
+      name: finalName,
+      nameI18n: { en: finalName, hi: req.body.nameHi || master?.nameI18n?.hi || '' },
       slug,
-      description: req.body.description,
-      brand: req.body.brand.trim(),
-      sku: req.body.sku.trim(),
-      barcode: req.body.barcode?.trim() || undefined,
-      images: req.body.images,
-      unit: req.body.unit,
-      packagingType: req.body.packagingType,
-      packSize: req.body.packSize,
+      description: req.body.description || master?.description || '',
+      brand: finalBrand,
+      sku: finalSku,
+      barcode: req.body.barcode?.trim() || master?.barcode || undefined,
+      images: req.body.images?.length ? req.body.images : master?.images || [],
+      unit: master?.unit || req.body.unit,
+      packagingType: req.body.packagingType || master?.packagingType,
+      packSize: master?.packSize || req.body.packSize,
       cartonQuantity: req.body.cartonQuantity,
-      hsnCode: req.body.hsnCode?.trim() || undefined,
+      attributes: master?.attributes || {},
+      hsnCode: req.body.hsnCode?.trim() || master?.hsnCode || undefined,
       taxClass,
-      gstBps: req.body.gstBps,
-      mrpPaise: req.body.mrpPaise,
+      gstBps: master?.gstBps ?? req.body.gstBps,
+      mrpPaise: req.body.mrpPaise ?? master?.suggestedMrpPaise ?? req.body.wholesalePricePaise,
       sellingPricePaise: req.body.wholesalePricePaise,
       wholesalePricePaise: req.body.wholesalePricePaise,
       bulkPricePaise: req.body.bulkPricePaise,

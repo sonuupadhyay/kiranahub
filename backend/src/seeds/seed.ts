@@ -10,7 +10,7 @@ import {
   Shop,
   Wholesaler,
 } from '../models/Business.js';
-import { Category, ContractPrice, Inventory, Product, QuantityPriceSlab } from '../models/Catalog.js';
+import { Category, ContractPrice, Inventory, MasterProduct, Product, QuantityPriceSlab } from '../models/Catalog.js';
 import { Delivery, Order, PosBill, PurchaseOrder, Quotation, RFQ } from '../models/Orders.js';
 import {
   FinancialLedgerEntry,
@@ -479,7 +479,44 @@ export async function seedDatabase(clearExisting = true) {
   }
   const catByName = new Map(categories.map((c) => [c.name, c._id]));
 
-  // 9. 30 B2C Retail Grocery Products distributed across Bhopal Shops
+  // 8B. Seed Master Catalogue Units, Packaging Types, Product Attributes & Top Brands
+  const { CatalogTaxonomy } = await import('../models/EnterpriseGovernance.js');
+  const standardTaxonomies = [
+    // Units
+    ...['kg', 'g', 'l', 'ml', 'piece', 'dozen', 'pack', 'box', 'bottle', 'packet'].map((u) => ({
+      kind: 'unit' as const,
+      code: u.toUpperCase(),
+      name: u === 'kg' ? 'Kilogram (kg)' : u === 'g' ? 'Gram (g)' : u === 'l' ? 'Litre (L)' : u === 'ml' ? 'Millilitre (ml)' : u.charAt(0).toUpperCase() + u.slice(1),
+      isActive: true,
+    })),
+    // Packaging Types
+    ...['Pouch', 'Bottle', 'Jar', 'Box', 'Carton', 'Packet', 'Bag', 'Tin', 'Bulk packaging'].map((p) => ({
+      kind: 'packaging' as const,
+      code: p.toUpperCase().replace(/\s+/g, '_'),
+      name: p,
+      isActive: true,
+    })),
+    // Product Attributes
+    ...['Weight', 'Size', 'Colour', 'Flavour', 'Material', 'Expiry Period', 'Pack Quantity', 'Product Dimensions'].map((a) => ({
+      kind: 'attribute' as const,
+      code: a.toUpperCase().replace(/\s+/g, '_'),
+      name: a,
+      assignedCategoryIds: [catByName.get('Atta & Flour'), catByName.get('Rice'), catByName.get('Dairy Products')].filter(Boolean),
+      isActive: true,
+    })),
+    // Brands
+    ...['Aashirvaad', 'Fortune', 'India Gate', 'Tata Sampann', 'Amul', 'Sanchi', 'Daawat', 'Parle'].map((b) => ({
+      kind: 'brand' as const,
+      code: b.toUpperCase().replace(/\s+/g, '_'),
+      name: b,
+      description: `Verified RasahanHub master catalogue brand: ${b}`,
+      assignedCategoryIds: [catByName.get('Atta & Flour'), catByName.get('Rice'), catByName.get('Edible Oil')].filter(Boolean),
+      isActive: true,
+    })),
+  ];
+  await CatalogTaxonomy.insertMany(standardTaxonomies);
+
+  // 9. 30 B2C Retail Grocery Products distributed across Bhopal Shops + MasterProduct Catalog links
   const retailCatalog: Array<[string, string, string, string, 'piece' | 'kg' | 'g' | 'l' | 'ml' | 'pack', number, number, number, boolean]> = [
     ['Aashirvaad Shudh Chakki Atta', 'Aashirvaad', 'Atta & Flour', '5 kg', 'pack', 29500, 25500, 0, true],
     ['Fortune Chakki Fresh Atta', 'Fortune', 'Atta & Flour', '10 kg', 'pack', 48000, 42500, 0, true],
@@ -519,7 +556,30 @@ export async function seedDatabase(clearExisting = true) {
     const shop = shops[i % shops.length];
     const sku = `RTL-${String(i + 101)}`;
     const barcode = `89010${String(100000 + i)}`;
+    const mp = await MasterProduct.create({
+      name,
+      slug: `master-rtl-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${i}`,
+      sku: `M-${sku}`,
+      barcode: `89090${String(100000 + i)}`,
+      images: [],
+      description: `${name} (${packSize}) — standardized Master Catalogue specification.`,
+      categoryId: catByName.get(catName),
+      brand,
+      unit,
+      packSize,
+      packagingType: 'Pouch',
+      taxClass: `GST ${Math.round(gstBps / 100)}%`,
+      gstBps,
+      suggestedMrpPaise: mrpPaise,
+      visibility: 'public',
+      status: 'active',
+      isActive: true,
+      approvedBy: admin._id,
+      approvedAt: new Date(),
+      approvalHistory: [{ action: 'SEEDED', status: 'active', actorId: admin._id, actorName: admin.fullName, timestamp: new Date() }],
+    });
     const prod = await Product.create({
+      masterProductId: mp._id,
       sellerType: 'shop',
       sellerId: shop._id,
       categoryId: catByName.get(catName),
@@ -577,7 +637,30 @@ export async function seedDatabase(clearExisting = true) {
   for (let i = 0; i < wholesaleCatalog.length; i++) {
     const [name, brand, catName, packSize, mrpPaise, wholesalePricePaise, bulkPricePaise, moq, gstBps] = wholesaleCatalog[i];
     const ws = wholesalers[i % wholesalers.length];
+    const wsSku = `WSL-${201 + i}`;
+    const wsMp = await MasterProduct.create({
+      name,
+      slug: `master-ws-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${i}`,
+      sku: `M-${wsSku}`,
+      images: [],
+      description: `Wholesale bulk specification: ${name}.`,
+      categoryId: catByName.get(catName),
+      brand,
+      unit: 'carton',
+      packSize,
+      packagingType: 'Carton',
+      taxClass: `GST ${Math.round(gstBps / 100)}%`,
+      gstBps,
+      suggestedMrpPaise: mrpPaise,
+      visibility: 'b2b_only',
+      status: 'active',
+      isActive: true,
+      approvedBy: admin._id,
+      approvedAt: new Date(),
+      approvalHistory: [{ action: 'SEEDED', status: 'active', actorId: admin._id, actorName: admin.fullName, timestamp: new Date() }],
+    });
     const prod = await Product.create({
+      masterProductId: wsMp._id,
       sellerType: 'wholesaler',
       sellerId: ws._id,
       categoryId: catByName.get(catName),
@@ -585,7 +668,7 @@ export async function seedDatabase(clearExisting = true) {
       slug: `ws-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${i}`,
       description: `Wholesale bulk supply: ${name}. Direct dispatch from ${ws.companyName}, Bhopal.`,
       brand,
-      sku: `WSL-${201 + i}`,
+      sku: wsSku,
       unit: 'carton',
       packSize,
       cartonQuantity: 10,

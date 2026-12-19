@@ -21,6 +21,7 @@ import { ImageUploadInput } from '../../components/ui/ImageUploadInput';
 import { formatDateIST, formatINR, toPaiseInput } from '../../utils/format';
 import { RoleAnalyticsPanel } from '../../components/RoleAnalyticsPanel';
 import { useLanguage } from '../../hooks/useLanguage';
+import { localizeField } from '../../i18n/helpers';
 
 export function ShopkeeperDashboard() {
   const { t, isHindi } = useLanguage();
@@ -53,6 +54,22 @@ export function ShopkeeperDashboard() {
   const [khataForm, setKhataForm] = useState({ customerMobile: '', creditLimitRupees: '5000', durationDays: '15' });
   const [selectedKhataId, setSelectedKhataId] = useState('');
   const [khataAmountRupees, setKhataAmountRupees] = useState('');
+
+  // Master Catalogue Adopt & Request State
+  const [masterSearch, setMasterSearch] = useState('');
+  const [selectedMaster, setSelectedMaster] = useState<{
+    _id: string;
+    name: string;
+    nameI18n?: { hi?: string };
+    brand: string;
+    sku: string;
+    packSize: string;
+    unit: string;
+    suggestedMrpPaise: number;
+  } | null>(null);
+  const [adoptSellingRupees, setAdoptSellingRupees] = useState('');
+  const [adoptMrpRupees, setAdoptMrpRupees] = useState('');
+  const [adoptStock, setAdoptStock] = useState('25');
 
   const { data: shop } = useQuery({
     queryKey: ['shopkeeper-shop'],
@@ -90,6 +107,15 @@ export function ShopkeeperDashboard() {
   const { data: reports } = useQuery({
     queryKey: ['shopkeeper-reports'],
     queryFn: async () => (await api.get('/shopkeeper/reports')).data.data,
+  });
+  const { data: masterCatalogue = [] } = useQuery({
+    queryKey: ['shopkeeper-master-catalogue', masterSearch],
+    queryFn: async () =>
+      (await api.get('/shopkeeper/master-catalogue', { params: { search: masterSearch || undefined } })).data.data,
+  });
+  const { data: productRequests = [] } = useQuery({
+    queryKey: ['shopkeeper-product-requests'],
+    queryFn: async () => (await api.get('/shopkeeper/product-requests')).data.data,
   });
 
   const tabs: NavTab[] = [
@@ -463,6 +489,130 @@ export function ShopkeeperDashboard() {
 
       {activeTab === 'products' && (
         <div className="space-y-5">
+          {/* Browse & Adopt from Admin Master Catalogue */}
+          <Card className="p-5 border-blue-200 bg-gradient-to-r from-blue-50/60 to-white">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <h3 className="font-extrabold text-base text-slate-900 flex items-center gap-2">
+                  <Boxes className="w-4 h-4 text-blue-600" />
+                  {isHindi ? 'मास्टर कैटलॉग से उत्पाद चुनें' : 'Select from Admin Master Catalogue'}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {isHindi
+                    ? 'मास्टर उत्पाद चुनकर अपना स्टोर मूल्य व स्टॉक सेट करें — या नया उत्पाद स्वीकृति हेतु भेजें।'
+                    : 'Pick a verified master product and set your store selling price & stock — or submit a missing product for Admin approval.'}
+                </p>
+              </div>
+              <input
+                value={masterSearch}
+                onChange={(e) => setMasterSearch(e.target.value)}
+                placeholder={isHindi ? 'नाम, SKU, ब्रांड खोजें...' : 'Search name, SKU, brand...'}
+                className="px-3 py-1.5 text-xs border border-slate-300 rounded-xl bg-white min-w-[220px]"
+              />
+            </div>
+
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto pr-1">
+              {masterCatalogue.slice(0, 12).map((mp: {
+                _id: string;
+                name: string;
+                nameI18n?: { hi?: string };
+                brand: string;
+                sku: string;
+                packSize: string;
+                unit: string;
+                suggestedMrpPaise: number;
+                alreadyListed?: boolean;
+              }) => (
+                <div key={mp._id} className="p-3 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-bold text-slate-900 truncate">{localizeField(mp.name, mp.nameI18n, isHindi ? 'hi' : 'en')}</p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {mp.brand} • {mp.packSize} • MRP {formatINR(mp.suggestedMrpPaise)}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant={mp.alreadyListed ? 'outline' : 'primary'}
+                    disabled={mp.alreadyListed}
+                    onClick={() => {
+                      setSelectedMaster(mp);
+                      const mrpR = String(Math.round((mp.suggestedMrpPaise || 0) / 100));
+                      setAdoptMrpRupees(mrpR);
+                      setAdoptSellingRupees(String(Math.max(1, Math.round(((mp.suggestedMrpPaise || 0) * 0.92) / 100))));
+                    }}
+                  >
+                    {mp.alreadyListed ? (isHindi ? 'जोड़ा गया' : 'Added') : isHindi ? 'चुनें' : 'Select'}
+                  </Button>
+                </div>
+              ))}
+            </div>
+
+            {selectedMaster && (
+              <form
+                className="mt-3 p-3 rounded-xl bg-blue-50 border border-blue-200 flex flex-wrap items-end gap-2.5 text-xs"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  try {
+                    await api.post('/shopkeeper/products', {
+                      masterProductId: selectedMaster._id,
+                      mrpPaise: toPaiseInput(Number(adoptMrpRupees)),
+                      sellingPricePaise: toPaiseInput(Number(adoptSellingRupees)),
+                      initialStock: Number(adoptStock || 0),
+                    });
+                    setSelectedMaster(null);
+                    setMsg(isHindi ? 'मास्टर उत्पाद स्टोर में जोड़ा गया!' : 'Master product added to your store!');
+                    await Promise.all([
+                      qc.invalidateQueries({ queryKey: ['shopkeeper-products'] }),
+                      qc.invalidateQueries({ queryKey: ['shopkeeper-master-catalogue'] }),
+                    ]);
+                  } catch (err) {
+                    setMsg(getApiError(err));
+                  }
+                }}
+              >
+                <div className="font-bold text-blue-950 mr-2">
+                  {localizeField(selectedMaster.name, selectedMaster.nameI18n, isHindi ? 'hi' : 'en')} ({selectedMaster.packSize})
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600">{isHindi ? 'MRP ₹' : 'MRP ₹'}</label>
+                  <input
+                    required
+                    type="number"
+                    value={adoptMrpRupees}
+                    onChange={(e) => setAdoptMrpRupees(e.target.value)}
+                    className="w-24 px-2 py-1.5 border rounded-lg bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600">{isHindi ? 'बिक्री मूल्य ₹' : 'Selling ₹'}</label>
+                  <input
+                    required
+                    type="number"
+                    value={adoptSellingRupees}
+                    onChange={(e) => setAdoptSellingRupees(e.target.value)}
+                    className="w-24 px-2 py-1.5 border rounded-lg bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600">{isHindi ? 'प्रारंभिक स्टॉक' : 'Stock'}</label>
+                  <input
+                    required
+                    type="number"
+                    value={adoptStock}
+                    onChange={(e) => setAdoptStock(e.target.value)}
+                    className="w-20 px-2 py-1.5 border rounded-lg bg-white"
+                  />
+                </div>
+                <Button type="submit" size="sm">
+                  {isHindi ? 'स्टोर में जोड़ें' : 'Add to Store'}
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={() => setSelectedMaster(null)}>
+                  {isHindi ? 'रद्द करें' : 'Cancel'}
+                </Button>
+              </form>
+            )}
+          </Card>
+
           <Card className="p-5">
             <h3 className="font-extrabold text-base mb-3 flex items-center gap-2"><Plus className="w-4 h-4" /> {isHindi ? 'खुदरा उत्पाद जोड़ें' : 'Add Retail Product'}</h3>
             <form
@@ -499,9 +649,60 @@ export function ShopkeeperDashboard() {
                   label={isHindi ? 'उत्पाद चित्र अपलोड करें (Cloudinary)' : 'Upload Product Image (Cloudinary)'}
                 />
               </div>
-              <Button type="submit" className="sm:col-span-3">{isHindi ? 'उत्पाद व स्टॉक जोड़ें' : 'Add Product & Stock'}</Button>
+              <div className="sm:col-span-3 flex flex-wrap gap-2">
+                <Button type="submit">{isHindi ? 'उत्पाद व स्टॉक जोड़ें' : 'Add Product & Stock'}</Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={async () => {
+                    try {
+                      await api.post('/shopkeeper/product-requests', {
+                        name: prodForm.name,
+                        brand: prodForm.brand,
+                        sku: prodForm.sku?.trim() || `REQ-${Date.now().toString(36).toUpperCase()}`,
+                        categoryId: prodForm.categoryId || categories[0]?._id,
+                        unit: 'pack',
+                        packSize: prodForm.packSize,
+                        suggestedMrpPaise: toPaiseInput(Number(prodForm.mrpRupees)),
+                        sellerPricePaise: toPaiseInput(Number(prodForm.sellingRupees)),
+                        initialStock: Number(prodForm.initialStock || 0),
+                        images: prodForm.imageUrl ? [prodForm.imageUrl] : [],
+                      });
+                      setMsg(isHindi ? 'नया मास्टर उत्पाद अनुरोध एडमिन को भेजा गया!' : 'New product approval request sent to Admin!');
+                      await qc.invalidateQueries({ queryKey: ['shopkeeper-product-requests'] });
+                    } catch (err) {
+                      setMsg(getApiError(err));
+                    }
+                  }}
+                >
+                  {isHindi ? 'एडमिन स्वीकृति हेतु नया उत्पाद भेजें' : 'Submit New Product Request to Admin'}
+                </Button>
+              </div>
             </form>
           </Card>
+
+          {productRequests.length > 0 && (
+            <Card className="p-4 space-y-2 text-xs">
+              <h4 className="font-extrabold text-sm text-slate-900">
+                {isHindi ? 'मेरी मास्टर उत्पाद अनुरोध स्थिति' : 'My Submitted Product Requests'} ({productRequests.length})
+              </h4>
+              <div className="space-y-1.5">
+                {productRequests.map((reqItem: { _id: string; name: string; brand: string; packSize: string; status: string; rejectionReason?: string }) => (
+                  <div key={reqItem._id} className="p-2.5 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-bold">{reqItem.name}</span> ({reqItem.brand} • {reqItem.packSize})
+                      {reqItem.rejectionReason && (
+                        <p className="text-rose-700 font-semibold">{reqItem.rejectionReason}</p>
+                      )}
+                    </div>
+                    <Badge tone={reqItem.status === 'approved' ? 'green' : reqItem.status === 'rejected' ? 'red' : 'amber'}>
+                      {reqItem.status}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {products.map((p: { _id: string; name: string; sku: string; sellingPricePaise: number; inventory?: { availableStock: number } }) => (
               <Card key={p._id} className="p-4 flex justify-between items-center text-sm">

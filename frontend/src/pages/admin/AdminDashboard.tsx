@@ -11,6 +11,7 @@ import { AdminWholesalersModule } from './AdminWholesalersModule';
 import { AdminRecordDetailPage, ENTITY_BACK_TAB } from './AdminRecordDetailPage';
 import { AdminKpiDrilldownPage } from './AdminKpiDrilldownPage';
 import { AdminLocationManagement, LOCATION_TABS } from './AdminLocationManagement';
+import { AdminCatalogueManagement } from './AdminCatalogueManagement';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
 
@@ -44,6 +45,9 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   'locations/zones': 'loc-zones',
   'locations/serviceability': 'loc-serviceability',
   'locations/analytics': 'loc-analytics',
+  'master-catalogue': 'master-catalogue',
+  'catalogue-approvals': 'catalogue-approvals',
+  catalogue: 'master-catalogue',
 };
 
 const KPI_PARENT_TAB_MAP: Record<string, string> = {
@@ -212,9 +216,13 @@ export function AdminDashboard() {
         <AdminBusinessBuyersModule onNotify={notify} />
       ) : activeTab === 'wholesalers' ? (
         <AdminWholesalersModule onNotify={notify} />
+      ) : activeTab === 'master-catalogue' ? (
+        <AdminCatalogueManagement initialTab="master-products" onNotify={notify} />
+      ) : activeTab === 'catalogue-approvals' ? (
+        <AdminCatalogueManagement initialTab="approvals" onNotify={notify} />
       ) : activeTab === 'categories' ? (
         <div className="space-y-5">
-          <AdminEntitiesAndOrders tab="categories" onNotify={notify} />
+          <AdminCatalogueManagement initialTab="categories" onNotify={notify} />
           <AdminB2BCategoriesPanel onNotify={notify} />
         </div>
       ) : ENTITIES_TABS.has(activeTab) ? (

@@ -2491,4 +2491,257 @@ describe('18. Enterprise Wholesaler ERP End-to-End Workflows & Isolation', () =>
       .set('Authorization', `Bearer ${customerToken}`);
     expect(denied.status).toBe(403);
   }, 30000);
+
+  it('25. Module 4 Master Catalogue & Taxonomy: Admin CRUD, Variants, Duplicate Guards, Seller Adoption, Approval Queue, Customer Sync & Deactivation', async () => {
+    const uniq = Date.now().toString().slice(-6);
+
+    // 1. Category -> Subcategory -> Safe Delete -> Brand -> Attribute -> Unit -> Packaging
+    const catRes = await request(app)
+      .post('/api/admin/catalogue/categories')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: `Organic Millets ${uniq}`, nameHi: 'जैविक बाजरा', icon: '🌾', displayOrder: 25, isActive: true, isVisible: true });
+    expect(catRes.status).toBe(201);
+    const catId = catRes.body.data._id;
+
+    const subCatRes = await request(app)
+      .post('/api/admin/catalogue/categories')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: `Foxtail Millet ${uniq}`, parentCategoryId: catId, displayOrder: 1, isActive: true });
+    expect(subCatRes.status).toBe(201);
+    const subCatId = subCatRes.body.data._id;
+
+    // Cannot delete category while subcategory references it
+    const catDelBlocked = await request(app)
+      .delete(`/api/admin/catalogue/categories/${catId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(catDelBlocked.status).toBe(409);
+
+    const brandRes = await request(app)
+      .post('/api/admin/catalogue/taxonomy')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ kind: 'brand', code: `brand_${uniq}`, name: `DesiHarvest ${uniq}`, assignedCategoryIds: [catId], logoUrl: '/images/products/atta.jpg' });
+    expect(brandRes.status).toBe(201);
+
+    const attrRes = await request(app)
+      .post('/api/admin/catalogue/taxonomy')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        kind: 'attribute',
+        code: `grain_grade_${uniq}`,
+        name: 'Grain Grade',
+        assignedCategoryIds: [catId],
+        metadata: { dataType: 'select', options: ['Organic A+', 'Standard'] },
+      });
+    expect(attrRes.status).toBe(201);
+
+    const unitRes = await request(app)
+      .post('/api/admin/catalogue/taxonomy')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ kind: 'unit', code: `sack_${uniq}`, name: 'Jute Sack' });
+    expect(unitRes.status).toBe(201);
+
+    const pkgRes = await request(app)
+      .post('/api/admin/catalogue/taxonomy')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ kind: 'packaging', code: `kraft_${uniq}`, name: 'Kraft Paper Bag' });
+    expect(pkgRes.status).toBe(201);
+
+    // 2. Master Product + Variants + Duplicate SKU & Barcode Guards
+    const masterSku = `M-MILLET-${uniq}`;
+    const masterBarcode = `89099${uniq}01`;
+    const mpRes = await request(app)
+      .post('/api/admin/catalogue/master-products')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        name: `Golden Foxtail Millet ${uniq}`,
+        nameHi: 'सुनहरा कांगनी बाजरा',
+        sku: masterSku,
+        barcode: masterBarcode,
+        images: ['/images/products/rice.jpg'],
+        description: 'Unpolished highland organic foxtail millet',
+        categoryId: catId,
+        subcategoryId: subCatId,
+        brand: `DesiHarvest ${uniq}`,
+        attributes: { 'Grain Grade': 'Organic A+' },
+        unit: 'kg',
+        packSize: '1 kg',
+        packagingType: 'Kraft Paper Bag',
+        taxClass: 'GST 5%',
+        gstBps: 500,
+        suggestedMrpPaise: 14000,
+        visibility: 'public',
+        status: 'active',
+        variants: [
+          { sku: `${masterSku}-5KG`, barcode: `89099${uniq}02`, label: '5 kg Family Pack', unit: 'kg', packSize: '5 kg', suggestedMrpPaise: 65000 },
+        ],
+      });
+    expect(mpRes.status).toBe(201);
+    const masterId = mpRes.body.data._id;
+
+    const dupSkuRes = await request(app)
+      .post('/api/admin/catalogue/master-products')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Dup SKU Test', sku: masterSku, categoryId: catId, brand: 'DesiHarvest', unit: 'kg', packSize: '1 kg', suggestedMrpPaise: 10000 });
+    expect(dupSkuRes.status).toBe(409);
+
+    const dupBarRes = await request(app)
+      .post('/api/admin/catalogue/master-products')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Dup Barcode Test', sku: `${masterSku}-OTHER`, barcode: masterBarcode, categoryId: catId, brand: 'DesiHarvest', unit: 'kg', packSize: '1 kg', suggestedMrpPaise: 10000 });
+    expect(dupBarRes.status).toBe(409);
+
+    // 3. Retailer adopts Master Product with store price & stock
+    const skCatRes = await request(app)
+      .get(`/api/shopkeeper/master-catalogue?search=${masterSku}`)
+      .set('Authorization', `Bearer ${shopkeeperToken}`);
+    expect(skCatRes.status).toBe(200);
+    expect(skCatRes.body.data.some((m: { _id: string }) => m._id === masterId)).toBe(true);
+
+    const adoptRetailRes = await request(app)
+      .post('/api/shopkeeper/products')
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({ masterProductId: masterId, mrpPaise: 14000, sellingPricePaise: 12200, initialStock: 40 });
+    expect(adoptRetailRes.status).toBe(201);
+    const retailProdId = adoptRetailRes.body.data.product?._id || adoptRetailRes.body.data._id;
+
+    // Duplicate adoption by same seller blocked
+    const dupAdoptRes = await request(app)
+      .post('/api/shopkeeper/products')
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({ masterProductId: masterId, sellingPricePaise: 12000, initialStock: 10 });
+    expect(dupAdoptRes.status).toBe(409);
+
+    // 4. Wholesaler adopts Master Product with wholesale pricing & MOQ
+    const wsCatRes = await request(app)
+      .get(`/api/wholesalers/erp/master-catalogue?search=${masterSku}`)
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(wsCatRes.status).toBe(200);
+    expect(wsCatRes.body.data.some((m: { _id: string }) => m._id === masterId)).toBe(true);
+
+    const adoptWsRes = await request(app)
+      .post('/api/wholesalers/erp/products')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        masterProductId: masterId,
+        mrpPaise: 14000,
+        sellingPricePaise: 10500,
+        wholesalePricePaise: 10500,
+        bulkPricePaise: 9800,
+        moq: 5,
+        initialStock: 200,
+      });
+    expect(adoptWsRes.status).toBe(201);
+
+    // 5. Customer discovers Master-enriched product with real retailer price & places order
+    const custSearch = await request(app).get(`/api/products/search?pincode=462001&q=Golden+Foxtail+Millet+${uniq}`);
+    expect(custSearch.status).toBe(200);
+    const foundProd = custSearch.body.data.items.find((p: { _id: string }) => p._id === retailProdId);
+    expect(foundProd).toBeTruthy();
+    expect(foundProd.sellingPricePaise).toBe(12200);
+    expect(foundProd.attributes?.['Grain Grade']).toBe('Organic A+');
+
+    const addrListRes = await request(app)
+      .get('/api/addresses')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(addrListRes.status).toBe(200);
+    const custAddrId = addrListRes.body.data[0]._id;
+
+    const cartAdd = await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', productId: retailProdId, quantity: 3 });
+    expect([200, 201]).toContain(cartAdd.status);
+
+    const checkoutRes = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ addressId: custAddrId, paymentMode: 'cash', idempotencyKey: `mod4_co_${uniq}` });
+    expect([200, 201]).toContain(checkoutRes.status);
+    const createdOrderId = checkoutRes.body.data.orders[0]._id;
+
+    // 6. Seller submits missing Product Request -> Reject with reason -> Second request Approved -> MasterProduct + Product created
+    const req1Res = await request(app)
+      .post('/api/shopkeeper/product-requests')
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({
+        name: `Rejected Snack ${uniq}`,
+        brand: 'LocalBrand',
+        sku: `REQ-REJ-${uniq}`,
+        categoryId: catId,
+        unit: 'pack',
+        packSize: '200 g',
+        suggestedMrpPaise: 5000,
+        sellerPricePaise: 4500,
+        initialStock: 10,
+      });
+    expect(req1Res.status).toBe(201);
+
+    const rejectMissingReason = await request(app)
+      .patch(`/api/admin/catalogue/approval-requests/${req1Res.body.data._id}/review`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'reject' });
+    expect(rejectMissingReason.status).toBe(400);
+
+    const rejectOk = await request(app)
+      .patch(`/api/admin/catalogue/approval-requests/${req1Res.body.data._id}/review`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'reject', rejectionReason: 'Incomplete FSSAI & image details' });
+    expect(rejectOk.status).toBe(200);
+    expect(rejectOk.body.data.status).toBe('rejected');
+
+    const req2Res = await request(app)
+      .post('/api/shopkeeper/product-requests')
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({
+        name: `Organic Jaggery Powder ${uniq}`,
+        brand: `DesiHarvest ${uniq}`,
+        sku: `REQ-JAG-${uniq}`,
+        categoryId: catId,
+        unit: 'kg',
+        packSize: '1 kg',
+        suggestedMrpPaise: 11000,
+        sellerPricePaise: 9500,
+        initialStock: 35,
+      });
+    expect(req2Res.status).toBe(201);
+
+    const approveReqRes = await request(app)
+      .patch(`/api/admin/catalogue/approval-requests/${req2Res.body.data._id}/review`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'approve', notes: 'Verified and added to central catalogue' });
+    expect(approveReqRes.status).toBe(200);
+    expect(approveReqRes.body.data.status).toBe('approved');
+    expect(approveReqRes.body.data.masterProductId).toBeTruthy();
+    const createdFromReqSellerProd = await Product.findOne({ masterProductId: approveReqRes.body.data.masterProductId }).lean();
+    expect(createdFromReqSellerProd).toBeTruthy();
+
+    // 7. Deactivate MasterProduct -> hidden from customer search, historical order preserved
+    const deactRes = await request(app)
+      .patch(`/api/admin/catalogue/master-products/${masterId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'inactive' });
+    expect(deactRes.status).toBe(200);
+
+    const searchAfterDeact = await request(app).get(`/api/products/search?pincode=462001&q=Golden+Foxtail+Millet+${uniq}`);
+    expect(searchAfterDeact.status).toBe(200);
+    expect(searchAfterDeact.body.data.items.some((p: { _id: string }) => p._id === retailProdId)).toBe(false);
+
+    const orderCheckRes = await request(app)
+      .get(`/api/orders/${createdOrderId}`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(orderCheckRes.status).toBe(200);
+    expect(String(orderCheckRes.body.data.order._id)).toBe(createdOrderId);
+
+    // 8. Export CSV & RBAC guard
+    const csvExport = await request(app)
+      .get('/api/admin/catalogue/master-products/export')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(csvExport.status).toBe(200);
+    expect(csvExport.text).toContain(`REQ-JAG-${uniq}`);
+
+    const rbacDeny = await request(app)
+      .get('/api/admin/catalogue/categories')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(rbacDeny.status).toBe(403);
+  }, 30000);
 });

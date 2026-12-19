@@ -102,12 +102,15 @@ locationNodeSchema.index({ level: 1, country: 1, state: 1, city: 1 });
 
 export const LocationNode = mongoose.model<ILocationNode>('LocationNode', locationNodeSchema);
 
-// 2. Master Catalogue Taxonomy (Subcategories, Brands, Attributes, Units, Packaging Types)
+// 2. Master Catalogue Taxonomy (Brands, Attributes, Units, Packaging Types)
 export interface ICatalogTaxonomy extends Document {
   kind: 'brand' | 'attribute' | 'unit' | 'packaging';
   code: string;
   name: string;
   nameHi?: string;
+  description?: string;
+  logoUrl?: string;
+  assignedCategoryIds?: Types.ObjectId[];
   metadata?: Record<string, unknown>;
   isActive: boolean;
 }
@@ -118,6 +121,9 @@ const catalogTaxonomySchema = new Schema<ICatalogTaxonomy>(
     code: { type: String, required: true, uppercase: true, trim: true },
     name: { type: String, required: true, trim: true },
     nameHi: { type: String, trim: true },
+    description: { type: String, trim: true },
+    logoUrl: String,
+    assignedCategoryIds: [{ type: Schema.Types.ObjectId, ref: 'Category' }],
     metadata: { type: Schema.Types.Mixed, default: {} },
     isActive: { type: Boolean, default: true, index: true },
   },

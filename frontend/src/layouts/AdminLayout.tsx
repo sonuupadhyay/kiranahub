@@ -7,6 +7,7 @@ import {
   BarChart3,
   Bell,
   BookOpen,
+  Boxes,
   Building2,
   CheckCircle2,
   ChevronRight,
@@ -95,6 +96,8 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'pincodes', label: 'Pincode Management', section: 'Territory & Catalog', permission: 'pincodes.manage', icon: <MapPin className="w-4 h-4" /> },
   { id: 'service-areas', label: 'Service Area Management', section: 'Territory & Catalog', permission: 'pincodes.manage', icon: <Navigation className="w-4 h-4" /> },
   { id: 'categories', label: 'Product Categories', section: 'Territory & Catalog', permission: 'categories.manage', icon: <Layers className="w-4 h-4" /> },
+  { id: 'master-catalogue', label: 'Master Product Catalogue', section: 'Territory & Catalog', permission: 'categories.manage', icon: <Boxes className="w-4 h-4" /> },
+  { id: 'catalogue-approvals', label: 'Product Approval Requests', section: 'Territory & Catalog', permission: 'products.moderate', icon: <ClipboardCheck className="w-4 h-4" /> },
   { id: 'product-moderation', label: 'Product Moderation', section: 'Territory & Catalog', permission: 'products.moderate', icon: <PackageCheck className="w-4 h-4" /> },
 
   // 12-15. Commerce Operations

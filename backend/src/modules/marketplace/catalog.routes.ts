@@ -2,7 +2,7 @@ import { Router } from 'express';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { PincodeServiceArea, Shop, Wholesaler } from '../../models/Business.js';
-import { Category, Inventory, Product, QuantityPriceSlab } from '../../models/Catalog.js';
+import { Category, Inventory, MasterProduct, Product, QuantityPriceSlab } from '../../models/Catalog.js';
 import { CMSPage, Coupon, FAQ, Review } from '../../models/Platform.js';
 import { AdCampaign } from '../../models/Enterprise.js';
 import { CatalogTaxonomy, PromotionCampaign } from '../../models/EnterpriseGovernance.js';
@@ -274,9 +274,16 @@ router.get(
       throw new AppError(400, 'Enter a valid 6-digit Indian pincode', 'INVALID_PINCODE');
     }
 
+    const inactiveMasterIds = await MasterProduct.distinct('_id', {
+      $or: [
+        { isActive: false },
+        { status: { $in: ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval'] } },
+      ],
+    });
     const baseFilter: Record<string, unknown> = {
       isActive: true,
       moderationStatus: 'approved',
+      ...(inactiveMasterIds.length > 0 ? { masterProductId: { $nin: inactiveMasterIds } } : {}),
     };
     if (mode !== 'all') baseFilter.sellerType = mode;
 
@@ -358,9 +365,16 @@ router.get(
       throw new AppError(400, 'Enter a valid 6-digit Indian pincode', 'INVALID_PINCODE');
     }
 
+    const inactiveMasterIds = await MasterProduct.distinct('_id', {
+      $or: [
+        { isActive: false },
+        { status: { $in: ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval'] } },
+      ],
+    });
     const baseFilter: Record<string, unknown> = {
       isActive: true,
       moderationStatus: 'approved',
+      ...(inactiveMasterIds.length > 0 ? { masterProductId: { $nin: inactiveMasterIds } } : {}),
     };
     if (mode !== 'all') baseFilter.sellerType = mode;
     const { sellerIds } = await resolveEligibleSellerIds(mode, pincode, shopId);
@@ -445,9 +459,16 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
     throw new AppError(400, 'Enter a valid 6-digit Indian pincode', 'INVALID_PINCODE');
   }
 
+  const inactiveMasterIds = await MasterProduct.distinct('_id', {
+    $or: [
+      { isActive: false },
+      { status: { $in: ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval'] } },
+    ],
+  });
   const filter: Record<string, unknown> = {
     isActive: true,
     moderationStatus: 'approved',
+    ...(inactiveMasterIds.length > 0 ? { masterProductId: { $nin: inactiveMasterIds } } : {}),
   };
   if (sellerType !== 'all') {
     filter.sellerType = sellerType;
@@ -533,7 +554,13 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
   if (sortKey === 'newest') sortObj = { createdAt: -1 };
 
   const fetchTypedPage = () =>
-    Product.find(filter).populate('categoryId', 'name nameI18n slug').sort(sortObj).skip(skip).limit(limit).lean();
+    Product.find(filter)
+      .populate('categoryId', 'name nameI18n slug')
+      .populate('masterProductId', 'name nameI18n images description attributes variants packagingType taxClass status isActive')
+      .sort(sortObj)
+      .skip(skip)
+      .limit(limit)
+      .lean();
   let items: Awaited<ReturnType<typeof fetchTypedPage>> = [];
   let total = 0;
 
@@ -566,7 +593,10 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
     ]);
     const orderedIds = aggResult.map((r) => r._id);
     const docs = orderedIds.length
-      ? await Product.find({ _id: { $in: orderedIds } }).populate('categoryId', 'name nameI18n slug').lean()
+      ? await Product.find({ _id: { $in: orderedIds } })
+          .populate('categoryId', 'name nameI18n slug')
+          .populate('masterProductId', 'name nameI18n images description attributes variants packagingType taxClass status isActive')
+          .lean()
       : [];
     const docMap = new Map(docs.map((d) => [String(d._id), d]));
     items = orderedIds.map((id) => docMap.get(String(id))).filter((d): d is NonNullable<typeof d> => Boolean(d));
@@ -603,6 +633,14 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
   const enriched = items.map((p) => {
     const inv = invMap.get(`${p.sellerId}:${p._id}`);
     const sellerInfo = p.sellerType === 'shop' ? shopMap.get(String(p.sellerId)) : wholeMap.get(String(p.sellerId));
+    const mp = p.masterProductId as unknown as {
+      images?: string[];
+      description?: string;
+      attributes?: Record<string, string>;
+      variants?: unknown[];
+      packagingType?: string;
+      taxClass?: string;
+    } | null;
     const mrpPaise = Number(p.mrpPaise || 0);
     const sellingPricePaise = Number(p.sellingPricePaise || 0);
     const wholesalePricePaise = p.wholesalePricePaise !== undefined ? Number(p.wholesalePricePaise) : undefined;
@@ -610,6 +648,12 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
       p.sellerType === 'wholesaler' ? wholesalePricePaise ?? sellingPricePaise : sellingPricePaise;
     return {
       ...p,
+      images: (p.images && p.images.length > 0 ? p.images : mp?.images) || [],
+      description: p.description || mp?.description || '',
+      attributes: (p.attributes && Object.keys(p.attributes).length > 0 ? p.attributes : mp?.attributes) || {},
+      masterVariants: mp?.variants || [],
+      packagingType: p.packagingType || mp?.packagingType,
+      taxClass: p.taxClass || mp?.taxClass,
       discountPct: calculateDiscountPct(mrpPaise, displayPrice),
       availableStock: inv?.availableStock ?? 0,
       sellerInfo: sellerInfo || null,
@@ -674,8 +718,34 @@ router.get(
       throw new AppError(400, 'Enter a valid 6-digit Indian pincode', 'INVALID_PINCODE');
     }
 
-    const product = await Product.findById(req.params.id).populate('categoryId', 'name slug').lean();
+    const product = await Product.findById(req.params.id)
+      .populate('categoryId', 'name slug')
+      .populate('masterProductId', 'name nameI18n images description attributes variants packagingType taxClass status isActive')
+      .lean();
     if (!product) throw new AppError(404, 'Product not found', 'NOT_FOUND');
+
+    const masterPop = product.masterProductId as unknown as {
+      images?: string[];
+      description?: string;
+      attributes?: Record<string, string>;
+      variants?: unknown[];
+      packagingType?: string;
+      taxClass?: string;
+      status?: string;
+      isActive?: boolean;
+    } | null;
+    if (masterPop) {
+      if (!product.images?.length && masterPop.images?.length) product.images = masterPop.images;
+      if (!product.description && masterPop.description) product.description = masterPop.description;
+      if ((!product.attributes || Object.keys(product.attributes).length === 0) && masterPop.attributes) {
+        product.attributes = masterPop.attributes;
+      }
+    }
+    const masterDeactivated = Boolean(
+      masterPop &&
+        (masterPop.isActive === false ||
+          ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval'].includes(String(masterPop.status || '')))
+    );
 
     const [inv, slabs, reviews, seller] = await Promise.all([
       Inventory.findOne({ sellerId: product.sellerId, productId: product._id }).lean(),
@@ -693,12 +763,14 @@ router.get(
     const sellerPins = (seller as { serviceablePincodes?: string[] } | null)?.serviceablePincodes || [];
     const sellerApproved = (seller as { approvalStatus?: string } | null)?.approvalStatus === 'approved';
     const isAvailable =
-      Boolean(seller && sellerApproved) && (!pincode || sellerPins.includes(pincode));
+      !masterDeactivated && Boolean(seller && sellerApproved) && (!pincode || sellerPins.includes(pincode));
 
     const deliveryAvailability = {
       pincode: pincode || null,
       isAvailable,
-      message: !pincode
+      message: masterDeactivated
+        ? 'This product is currently unavailable in the marketplace catalogue.'
+        : !pincode
         ? 'Select a delivery pincode to verify delivery availability.'
         : isAvailable
         ? `Delivery available to pincode ${pincode}`
@@ -707,7 +779,13 @@ router.get(
       estimatedDeliveryMins: (seller as { estimatedDeliveryMins?: number } | null)?.estimatedDeliveryMins ?? undefined,
     };
 
-    // Related products strictly filtered to customer pincode
+    // Related products strictly filtered to customer pincode and active master catalogue
+    const inactiveMasterIds = await MasterProduct.distinct('_id', {
+      $or: [
+        { isActive: false },
+        { status: { $in: ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval'] } },
+      ],
+    });
     const { sellerIds: relatedSellerIds } = await resolveEligibleSellerIds(product.sellerType, pincode);
     const relatedFilter: Record<string, unknown> = {
       _id: { $ne: product._id },
@@ -715,6 +793,7 @@ router.get(
       sellerType: product.sellerType,
       isActive: true,
       moderationStatus: 'approved',
+      ...(inactiveMasterIds.length > 0 ? { masterProductId: { $nin: inactiveMasterIds } } : {}),
     };
     if (relatedSellerIds !== null) {
       relatedFilter.sellerId = { $in: relatedSellerIds };
