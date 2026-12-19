@@ -5,165 +5,55 @@ import { useAppStore } from '../../store/useAppStore';
 import { useLanguage } from '../../hooks/useLanguage';
 import { Card } from '../../components/ui/Primitives';
 import { AdminOverview } from './AdminOverview';
-import { AdminEntitiesAndOrders } from './AdminEntitiesAndOrders';
-import { AdminBusinessBuyersModule, AdminB2BCategoriesPanel } from './AdminBusinessBuyersModule';
-import { AdminWholesalersModule } from './AdminWholesalersModule';
-import { AdminRecordDetailPage, ENTITY_BACK_TAB } from './AdminRecordDetailPage';
-import { AdminFinanceCredit } from './AdminFinanceCredit';
-import { AdminRevenueGovernance } from './AdminRevenueGovernance';
-
-const ADMIN_PATH_ALIASES: Record<string, string> = {
-  overview: 'overview',
-  customers: 'customers',
-  'business-buyers': 'business-buyers',
-  shops: 'shops',
-  wholesalers: 'wholesalers',
-  delivery: 'delivery-partners',
-  'delivery-partners': 'delivery-partners',
-  verifications: 'seller-verification',
-  'seller-verification': 'seller-verification',
-  orders: 'b2c-orders',
-  'b2c-orders': 'b2c-orders',
-  'b2b-orders': 'b2b-orders',
-  'purchase-orders': 'purchase-orders',
-  rfqs: 'rfqs',
-  payments: 'payments',
-  refunds: 'refunds',
-  settlements: 'settlements',
-  analytics: 'reports-analytics',
-  reports: 'reports-analytics',
-  'reports-analytics': 'reports-analytics',
-  settings: 'settings',
-};
-
-function resolveTabFromRoute(pathname: string, requestedTab: string | null, fallbackTab: string): string {
-  if (requestedTab && ADMIN_37_MODULES.some((m) => m.id === requestedTab)) {
-    return requestedTab;
-  }
-  const subPath = pathname.replace(/^\/+admin\/?/i, '').replace(/\/+$/, '').toLowerCase();
-  if (subPath) {
-    const mapped = ADMIN_PATH_ALIASES[subPath] || subPath;
-    if (ADMIN_37_MODULES.some((m) => m.id === mapped)) {
-      return mapped;
-    }
-  }
-  return fallbackTab;
-}
-
-const ENTITIES_TABS = new Set([
-  'customers',
-  'shops',
-  'delivery-partners',
-  'seller-verification',
-  'pincodes',
-  'service-areas',
-  'categories',
-  'product-moderation',
-  'b2c-orders',
-  'b2b-orders',
-  'purchase-orders',
-  'rfqs',
-]);
-
-const FINANCE_TABS = new Set([
-  'payments',
-  'refunds',
-  'settlements',
-  'shopkeeper-credit',
-  'supplier-credit',
-  'lender-management',
-  'lender-transactions',
-  'credit-analytics',
-]);
 
 export function AdminDashboard() {
   const user = useAppStore((s) => s.user);
-  const { t, isHindi } = useLanguage();
+  const { isHindi } = useLanguage();
   const location = useLocation();
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const requestedTab = searchParams.get('tab');
-  const recordMatch = location.pathname.match(/^\/admin\/records\/([^/]+)\/([^/]+)/);
-  const matchedDetailType = recordMatch?.[1];
-  const matchedDetailId = recordMatch?.[2];
-  const firstPermitted = ADMIN_37_MODULES.find((m) => hasAdminPermission(user, m.permission))?.id || 'overview';
-  const initialTab = matchedDetailType
-    ? requestedTab || ENTITY_BACK_TAB[matchedDetailType]?.tab || 'overview'
-    : resolveTabFromRoute(location.pathname, requestedTab, firstPermitted);
-  const [activeTab, setActiveTabState] = useState(initialTab);
-  const [toast, setToast] = useState('');
+  const [, setSearchParams] = useSearchParams();
+  const [activeTab, setActiveTabState] = useState('overview');
 
   useEffect(() => {
-    if (matchedDetailType) {
-      const parentTab = searchParams.get('from') || ENTITY_BACK_TAB[matchedDetailType]?.tab || 'overview';
-      setActiveTabState((prev) => (prev === parentTab ? prev : parentTab));
-      return;
+    if (location.pathname !== '/admin') {
+      navigate('/admin?tab=overview', { replace: true });
     }
-    const resolved = resolveTabFromRoute(location.pathname, requestedTab, firstPermitted);
-    setActiveTabState((prev) => (prev === resolved ? prev : resolved));
-  }, [location.pathname, requestedTab, firstPermitted, matchedDetailType, searchParams]);
+    setActiveTabState('overview');
+  }, [location.pathname, navigate]);
 
   const setActiveTab = (tabId: string) => {
-    setActiveTabState(tabId);
+    const resolved = ADMIN_37_MODULES.some((m) => m.id === tabId) ? tabId : 'overview';
+    setActiveTabState(resolved);
     if (location.pathname !== '/admin') {
-      navigate(`/admin?tab=${encodeURIComponent(tabId)}`, { replace: true });
+      navigate(`/admin?tab=${encodeURIComponent(resolved)}`, { replace: true });
     } else {
-      setSearchParams({ tab: tabId }, { replace: true });
+      setSearchParams({ tab: resolved }, { replace: true });
     }
   };
 
-  const notify = (m: string) => {
-    setToast(m);
-    window.setTimeout(() => setToast(''), 4000);
-  };
-
-  const activeSpec = ADMIN_37_MODULES.find((m) => m.id === activeTab);
+  const activeSpec = ADMIN_37_MODULES[0];
   const isPermitted = hasAdminPermission(user, activeSpec?.permission);
 
   return (
     <AdminLayout activeTab={activeTab} onTabChange={setActiveTab}>
-      {toast && (
-        <div className="mb-4 px-4 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-semibold shadow-sm flex items-center justify-between">
-          <span>{toast}</span>
-          <button onClick={() => setToast('')} className="underline ml-3">{t('common:actions.dismiss')}</button>
-        </div>
-      )}
-
-      {matchedDetailType && matchedDetailId ? (
-        <AdminRecordDetailPage
-          entityType={matchedDetailType}
-          recordId={matchedDetailId}
-          onNotify={notify}
-        />
-      ) : !isPermitted ? (
+      {!isPermitted ? (
         <Card className="p-8 text-center space-y-2">
-          <h2 className="text-base font-extrabold text-rose-700">{isHindi ? 'प्रतिबंधित मॉड्यूल' : 'Restricted Module'}</h2>
+          <h2 className="text-base font-extrabold text-rose-700">
+            {isHindi ? 'प्रतिबंधित मॉड्यूल' : 'Restricted Module'}
+          </h2>
           <p className="text-xs text-slate-600">
             {isHindi
               ? `आपकी सौंपी गई स्टाफ भूमिका (${user?.adminStaffRole || user?.activeRole}) के पास अनुमति ${activeSpec?.permission} नहीं है।`
-              : <>Your assigned staff role ({user?.adminStaffRole || user?.activeRole}) does not grant permission <code>{activeSpec?.permission}</code>.</>}
+              : (
+                <>
+                  Your assigned staff role ({user?.adminStaffRole || user?.activeRole}) does not grant permission{' '}
+                  <code>{activeSpec?.permission}</code>.
+                </>
+              )}
           </p>
         </Card>
-      ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (
-        <AdminOverview
-          mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}
-          onNavigateTab={setActiveTab}
-        />
-      ) : activeTab === 'business-buyers' ? (
-        <AdminBusinessBuyersModule onNotify={notify} />
-      ) : activeTab === 'wholesalers' ? (
-        <AdminWholesalersModule onNotify={notify} />
-      ) : activeTab === 'categories' ? (
-        <div className="space-y-5">
-          <AdminEntitiesAndOrders tab="categories" onNotify={notify} />
-          <AdminB2BCategoriesPanel onNotify={notify} />
-        </div>
-      ) : ENTITIES_TABS.has(activeTab) ? (
-        <AdminEntitiesAndOrders tab={activeTab} onNotify={notify} />
-      ) : FINANCE_TABS.has(activeTab) ? (
-        <AdminFinanceCredit tab={activeTab} onNotify={notify} />
       ) : (
-        <AdminRevenueGovernance tab={activeTab} onNotify={notify} />
+        <AdminOverview mode="overview" onNavigateTab={setActiveTab} />
       )}
     </AdminLayout>
   );

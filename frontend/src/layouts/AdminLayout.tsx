@@ -2,48 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  Activity,
-  Award,
-  BarChart3,
   Bell,
-  BookOpen,
-  Building2,
-  CheckCircle2,
-  ClipboardCheck,
-  Coins,
-  CreditCard,
-  FileCheck2,
-  FileSpreadsheet,
-  FileText,
-  HelpCircle,
-  KeyRound,
-  Landmark,
-  Layers,
   LayoutDashboard,
   LogOut,
-  MapPin,
-  Megaphone,
   Menu,
-  MessageSquareWarning,
-  Navigation,
-  PackageCheck,
   PanelLeftClose,
   PanelLeftOpen,
-  Percent,
-  ReceiptIndianRupee,
-  RefreshCcw,
-  Scale,
   Search,
-  Settings,
-  ShieldAlert,
-  ShieldCheck,
-  ShoppingBag,
-  Store,
-  Tag,
-  Truck,
-  Users,
-  Wallet,
-  Warehouse,
   Wifi,
   WifiOff,
   X,
@@ -65,56 +30,7 @@ export interface AdminNavItem {
 }
 
 export const ADMIN_37_MODULES: AdminNavItem[] = [
-  // 1. Overview
   { id: 'overview', label: 'Dashboard Overview', section: 'Core Command', permission: 'dashboard.view', icon: <LayoutDashboard className="w-4 h-4" /> },
-
-  // 2-7. Ecosystem Participants & Verifications
-  { id: 'customers', label: 'Customer Management', section: 'Participants & KYC', permission: 'customers.manage', icon: <Users className="w-4 h-4" /> },
-  { id: 'business-buyers', label: 'Business Buyer Management', section: 'Participants & KYC', permission: 'businesses.manage', icon: <Building2 className="w-4 h-4" /> },
-  { id: 'shops', label: 'Retail Shopkeeper Management', section: 'Participants & KYC', permission: 'shops.manage', icon: <Store className="w-4 h-4" /> },
-  { id: 'wholesalers', label: 'Wholesaler Management', section: 'Participants & KYC', permission: 'wholesalers.manage', icon: <Warehouse className="w-4 h-4" /> },
-  { id: 'delivery-partners', label: 'Delivery Partner Management', section: 'Participants & KYC', permission: 'delivery.manage', icon: <Truck className="w-4 h-4" /> },
-  { id: 'seller-verification', label: 'Seller Verification', section: 'Participants & KYC', permission: 'sellers.verify', icon: <ShieldCheck className="w-4 h-4" /> },
-
-  // 8-11. Territory & Catalog
-  { id: 'pincodes', label: 'Pincode Management', section: 'Territory & Catalog', permission: 'pincodes.manage', icon: <MapPin className="w-4 h-4" /> },
-  { id: 'service-areas', label: 'Service Area Management', section: 'Territory & Catalog', permission: 'pincodes.manage', icon: <Navigation className="w-4 h-4" /> },
-  { id: 'categories', label: 'Product Categories', section: 'Territory & Catalog', permission: 'categories.manage', icon: <Layers className="w-4 h-4" /> },
-  { id: 'product-moderation', label: 'Product Moderation', section: 'Territory & Catalog', permission: 'products.moderate', icon: <PackageCheck className="w-4 h-4" /> },
-
-  // 12-15. Commerce Operations
-  { id: 'b2c-orders', label: 'B2C Orders', section: 'Orders & Trade', permission: 'orders.view', icon: <ShoppingBag className="w-4 h-4" /> },
-  { id: 'b2b-orders', label: 'B2B Orders', section: 'Orders & Trade', permission: 'orders.view', icon: <FileSpreadsheet className="w-4 h-4" /> },
-  { id: 'purchase-orders', label: 'Purchase Orders', section: 'Orders & Trade', permission: 'orders.view', icon: <FileCheck2 className="w-4 h-4" /> },
-  { id: 'rfqs', label: 'RFQ Management', section: 'Orders & Trade', permission: 'rfqs.view', icon: <ClipboardCheck className="w-4 h-4" /> },
-
-  // 16-23. Payments, Settlements, Credit & Lenders
-  { id: 'payments', label: 'Payment Management', section: 'Finance & Credit', permission: 'payments.view', icon: <CreditCard className="w-4 h-4" /> },
-  { id: 'refunds', label: 'Refund Management', section: 'Finance & Credit', permission: 'refunds.manage', icon: <RefreshCcw className="w-4 h-4" /> },
-  { id: 'settlements', label: 'Settlement Management', section: 'Finance & Credit', permission: 'settlements.manage', icon: <Wallet className="w-4 h-4" /> },
-  { id: 'shopkeeper-credit', label: 'Shopkeeper Credit Monitoring', section: 'Finance & Credit', permission: 'credit.monitor', icon: <BookOpen className="w-4 h-4" /> },
-  { id: 'supplier-credit', label: 'Supplier Credit Monitoring', section: 'Finance & Credit', permission: 'credit.monitor', icon: <ReceiptIndianRupee className="w-4 h-4" /> },
-  { id: 'lender-management', label: 'Lender Management', section: 'Finance & Credit', permission: 'lenders.manage', icon: <Landmark className="w-4 h-4" /> },
-  { id: 'lender-transactions', label: 'Lender Transactions', section: 'Finance & Credit', permission: 'lenders.view_restricted', icon: <Coins className="w-4 h-4" /> },
-  { id: 'credit-analytics', label: 'Credit Analytics', section: 'Finance & Credit', permission: 'credit.monitor', icon: <Scale className="w-4 h-4" /> },
-
-  // 24-30. Revenue, Growth & Reports
-  { id: 'coupons', label: 'Coupons & Promotions', section: 'Revenue & Growth', permission: 'promotions.manage', icon: <Tag className="w-4 h-4" /> },
-  { id: 'memberships', label: 'Membership Plans', section: 'Revenue & Growth', permission: 'memberships.manage', icon: <Award className="w-4 h-4" /> },
-  { id: 'commissions', label: 'Commission Management', section: 'Revenue & Growth', permission: 'commissions.manage', icon: <Percent className="w-4 h-4" /> },
-  { id: 'subscriptions', label: 'Subscription Management', section: 'Revenue & Growth', permission: 'subscriptions.manage', icon: <CheckCircle2 className="w-4 h-4" /> },
-  { id: 'advertising', label: 'Advertising Management', section: 'Revenue & Growth', permission: 'advertising.manage', icon: <Megaphone className="w-4 h-4" /> },
-  { id: 'reviews-complaints', label: 'Reviews & Complaints', section: 'Revenue & Growth', permission: 'support.manage', icon: <MessageSquareWarning className="w-4 h-4" /> },
-  { id: 'reports-analytics', label: 'Reports & Analytics', section: 'Revenue & Growth', permission: 'reports.view', icon: <BarChart3 className="w-4 h-4" /> },
-
-  // 31-37. Governance, Notifications & System
-  { id: 'cms', label: 'CMS Management', section: 'Governance & System', permission: 'cms.manage', icon: <FileText className="w-4 h-4" /> },
-  { id: 'faqs', label: 'FAQ Management', section: 'Governance & System', permission: 'cms.manage', icon: <HelpCircle className="w-4 h-4" /> },
-  { id: 'policies', label: 'Policy Management', section: 'Governance & System', permission: 'cms.manage', icon: <ShieldAlert className="w-4 h-4" /> },
-  { id: 'notifications', label: 'Notification Management', section: 'Governance & System', permission: 'notifications.manage', icon: <Bell className="w-4 h-4" /> },
-  { id: 'staff-roles', label: 'Staff & Role Management', section: 'Governance & System', permission: 'staff.manage', icon: <KeyRound className="w-4 h-4" /> },
-  { id: 'audit-logs', label: 'Audit Logs', section: 'Governance & System', permission: 'audit.view', icon: <Activity className="w-4 h-4" /> },
-  { id: 'settings', label: 'System Settings', section: 'Governance & System', permission: 'settings.manage', icon: <Settings className="w-4 h-4" /> },
 ];
 
 export function hasAdminPermission(user: { activeRole?: string; adminPermissions?: string[] } | null, permission?: string): boolean {
@@ -233,7 +149,7 @@ export function AdminLayout({
           </button>
         </div>
 
-        {!sidebarCollapsed && (
+        {!sidebarCollapsed && ADMIN_37_MODULES.length > 1 && (
           <div className="p-3 border-b border-white/15 shrink-0">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-blue-200 absolute left-3 top-2.5" />
