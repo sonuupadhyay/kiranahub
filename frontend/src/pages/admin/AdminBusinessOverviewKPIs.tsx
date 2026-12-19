@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
@@ -68,15 +69,29 @@ export function AdminBusinessOverviewKPIs({
   fromDate,
   toDate,
   activePreset,
-  onNavigateTab,
 }: BusinessOverviewKpisProps) {
   const { t, isHindi } = useLanguage();
+  const navigate = useNavigate();
   const [city, setCity] = useState('');
   const [pincode, setPincode] = useState('');
   const [portal, setPortal] = useState<'all' | 'b2c' | 'b2b'>('all');
 
   const trimmedPincode = pincode.trim();
   const validPincode = /^\d{6}$/.test(trimmedPincode) ? trimmedPincode : undefined;
+
+  const openKpiDrilldown = (kpiSlug: string, extraParams: Record<string, string> = {}) => {
+    const qs = new URLSearchParams();
+    if (fromDate) qs.set('startDate', fromDate);
+    if (toDate) qs.set('endDate', toDate);
+    if (city.trim()) qs.set('city', city.trim());
+    if (validPincode) qs.set('pincode', validPincode);
+    if (portal !== 'all') qs.set('portal', portal);
+    Object.entries(extraParams).forEach(([k, v]) => {
+      if (v) qs.set(k, v);
+    });
+    const qStr = qs.toString();
+    navigate(`/admin/kpi/${kpiSlug}${qStr ? `?${qStr}` : ''}`);
+  };
 
   const overviewQ = useQuery({
     queryKey: ['admin-business-overview', fromDate, toDate, activePreset, city.trim(), validPincode || '', portal],
@@ -216,7 +231,7 @@ export function AdminBusinessOverviewKPIs({
             ]
           : []),
       ],
-      onClick: () => onNavigateTab?.('customers', { view: 'all' }),
+      onClick: () => openKpiDrilldown('total-customers'),
     },
     {
       id: 'active-customers',
@@ -232,7 +247,7 @@ export function AdminBusinessOverviewKPIs({
           tone: 'green',
         },
       ],
-      onClick: () => onNavigateTab?.('customers', { view: 'active' }),
+      onClick: () => openKpiDrilldown('active-customers'),
     },
     {
       id: 'total-retailers',
@@ -247,7 +262,7 @@ export function AdminBusinessOverviewKPIs({
         { label: `${t('admin:overview.businessKpis.totalRetailers.pending')}: ${num(k.totalRetailers?.pending)}`, tone: 'amber' },
         { label: `${t('admin:overview.businessKpis.totalRetailers.rejected')}: ${num(k.totalRetailers?.rejected)}`, tone: 'rose' },
       ],
-      onClick: () => onNavigateTab?.('shops'),
+      onClick: () => openKpiDrilldown('total-retailers'),
     },
     {
       id: 'active-retailers',
@@ -263,7 +278,7 @@ export function AdminBusinessOverviewKPIs({
           tone: 'green',
         },
       ],
-      onClick: () => onNavigateTab?.('shops', { status: 'approved' }),
+      onClick: () => openKpiDrilldown('active-retailers'),
     },
     {
       id: 'total-wholesalers',
@@ -278,7 +293,7 @@ export function AdminBusinessOverviewKPIs({
         { label: `${t('admin:overview.businessKpis.totalWholesalers.pending')}: ${num(k.totalWholesalers?.pending)}`, tone: 'amber' },
         { label: `${t('admin:overview.businessKpis.totalWholesalers.rejected')}: ${num(k.totalWholesalers?.rejected)}`, tone: 'rose' },
       ],
-      onClick: () => onNavigateTab?.('wholesalers'),
+      onClick: () => openKpiDrilldown('total-wholesalers'),
     },
     {
       id: 'active-wholesalers',
@@ -294,7 +309,7 @@ export function AdminBusinessOverviewKPIs({
           tone: 'green',
         },
       ],
-      onClick: () => onNavigateTab?.('wholesalers', { status: 'approved' }),
+      onClick: () => openKpiDrilldown('active-wholesalers'),
     },
   ];
 
@@ -315,7 +330,7 @@ export function AdminBusinessOverviewKPIs({
         { label: `${t('admin:overview.businessKpis.totalProducts.active')}: ${num(k.totalProducts?.activeListings)}`, tone: 'green' },
         { label: `${t('admin:overview.businessKpis.totalProducts.pending')}: ${num(k.totalProducts?.pendingApproval)}`, tone: 'amber' },
       ],
-      onClick: () => onNavigateTab?.('product-moderation'),
+      onClick: () => openKpiDrilldown('total-products'),
     },
     {
       id: 'total-b2c-orders',
@@ -331,7 +346,7 @@ export function AdminBusinessOverviewKPIs({
         { label: `${t('admin:overview.businessKpis.totalB2cOrders.delivered')}: ${num((b2cStatus.delivered || 0) + (b2cStatus.completed || 0))}`, tone: 'green' },
         { label: `${t('admin:overview.businessKpis.totalB2cOrders.cancelled')}: ${num(b2cStatus.cancelled || 0)}`, tone: 'rose' },
       ],
-      onClick: () => onNavigateTab?.('b2c-orders'),
+      onClick: () => openKpiDrilldown('total-b2c-orders'),
     },
     {
       id: 'total-b2b-orders',
@@ -347,7 +362,7 @@ export function AdminBusinessOverviewKPIs({
         { label: `${t('admin:overview.businessKpis.totalB2bOrders.pending')}: ${num((b2bStatus.placed || 0) + (b2bStatus.pending || 0))}`, tone: 'amber' },
         { label: `${t('admin:overview.businessKpis.totalB2bOrders.delivered')}: ${num((b2bStatus.delivered || 0) + (b2bStatus.completed || 0))}`, tone: 'green' },
       ],
-      onClick: () => onNavigateTab?.('b2b-orders'),
+      onClick: () => openKpiDrilldown('total-b2b-orders'),
     },
   ];
 
@@ -367,7 +382,7 @@ export function AdminBusinessOverviewKPIs({
           tone: 'blue',
         },
       ],
-      onClick: () => onNavigateTab?.('commissions'),
+      onClick: () => openKpiDrilldown('total-revenue'),
     },
     {
       id: 'gmv',
@@ -383,7 +398,7 @@ export function AdminBusinessOverviewKPIs({
         { label: `${t('admin:overview.businessKpis.gmv.b2b')}: ${formatINR(k.gmv?.b2bGmvPaise)}`, tone: 'blue' },
         { label: `${t('admin:overview.businessKpis.gmv.discounts')}: ${formatINR(k.gmv?.discountsPaise)}`, tone: 'slate' },
       ],
-      onClick: () => onNavigateTab?.('payments', { subtab: 'all' }),
+      onClick: () => openKpiDrilldown('gmv'),
     },
     {
       id: 'platform-commission',
@@ -399,7 +414,7 @@ export function AdminBusinessOverviewKPIs({
         { label: `${t('admin:overview.businessKpis.platformCommission.b2b')}: ${formatINR(k.platformCommission?.b2bCommissionPaise)}`, tone: 'blue' },
         { label: `${t('admin:overview.businessKpis.platformCommission.reversed')}: ${formatINR(k.platformCommission?.reversedCommissionPaise)}`, tone: 'rose' },
       ],
-      onClick: () => onNavigateTab?.('payments', { subtab: 'ledger' }),
+      onClick: () => openKpiDrilldown('platform-commission'),
     },
   ];
 
@@ -418,7 +433,7 @@ export function AdminBusinessOverviewKPIs({
         { label: `${t('admin:overview.businessKpis.totalPayout.wholesalers')}: ${formatINR(k.totalPayout?.wholesalerPayoutPaise)}`, tone: 'blue' },
         { label: `${num(k.totalPayout?.completedCount)} ${t('admin:overview.businessKpis.totalPayout.batches')}`, tone: 'slate' },
       ],
-      onClick: () => onNavigateTab?.('settlements', { settlementFilter: 'settled' }),
+      onClick: () => openKpiDrilldown('total-payout'),
     },
     {
       id: 'pending-settlements',
@@ -433,7 +448,7 @@ export function AdminBusinessOverviewKPIs({
         { label: `${t('admin:overview.businessKpis.pendingSettlements.processing')}: ${num(k.pendingSettlements?.processingCount)}`, tone: 'blue' },
         { label: `${t('admin:overview.businessKpis.pendingSettlements.failed')}: ${num(k.pendingSettlements?.failedCount)}`, tone: 'rose' },
       ],
-      onClick: () => onNavigateTab?.('settlements', { settlementFilter: 'pending' }),
+      onClick: () => openKpiDrilldown('pending-settlements'),
     },
     {
       id: 'refunds',
@@ -449,7 +464,7 @@ export function AdminBusinessOverviewKPIs({
         { label: `${t('admin:overview.businessKpis.refunds.b2c')}: ${formatINR(k.refunds?.b2cRefundPaise)}`, tone: 'blue' },
         { label: `${t('admin:overview.businessKpis.refunds.b2b')}: ${formatINR(k.refunds?.b2bRefundPaise)}`, tone: 'slate' },
       ],
-      onClick: () => onNavigateTab?.('refunds'),
+      onClick: () => openKpiDrilldown('refunds'),
     },
   ];
 
@@ -467,7 +482,7 @@ export function AdminBusinessOverviewKPIs({
         { label: `${t('admin:overview.businessKpis.totalCreditIssued.supplier')}: ${formatINR(k.totalCreditIssued?.wholesalerRetailerCreditPaise)}`, tone: 'green' },
         { label: `${t('admin:overview.businessKpis.totalCreditIssued.lender')}: ${formatINR(k.totalCreditIssued?.lenderCreditPaise)}`, tone: 'slate' },
       ],
-      onClick: () => onNavigateTab?.('credit-analytics'),
+      onClick: () => openKpiDrilldown('total-credit-issued'),
     },
     {
       id: 'total-credit-outstanding',
@@ -481,7 +496,7 @@ export function AdminBusinessOverviewKPIs({
         { label: `${t('admin:overview.businessKpis.totalCreditOutstanding.overdue')}: ${formatINR(k.totalCreditOutstanding?.overduePaise)}`, tone: 'rose' },
         { label: `${t('admin:overview.businessKpis.totalCreditOutstanding.onTrack')}: ${formatINR(k.totalCreditOutstanding?.nonOverduePaise)}`, tone: 'green' },
       ],
-      onClick: () => onNavigateTab?.('shopkeeper-credit', { overdue: 'true' }),
+      onClick: () => openKpiDrilldown('total-credit-outstanding', { overdueOnly: 'true' }),
     },
     {
       id: 'total-active-credit-accounts',
@@ -496,7 +511,7 @@ export function AdminBusinessOverviewKPIs({
         { label: `${t('admin:overview.businessKpis.totalActiveCreditAccounts.supplier')}: ${num(k.totalActiveCreditAccounts?.supplierCreditActive)}`, tone: 'green' },
         { label: `${t('admin:overview.businessKpis.totalActiveCreditAccounts.lender')}: ${num(k.totalActiveCreditAccounts?.lenderCreditActive)}`, tone: 'slate' },
       ],
-      onClick: () => onNavigateTab?.('shopkeeper-credit'),
+      onClick: () => openKpiDrilldown('active-credit-accounts'),
     },
   ];
 

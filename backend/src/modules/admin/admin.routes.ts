@@ -21,6 +21,7 @@ import {
 import { attachSignedDocumentUrls } from '../b2b/businessBuyers.routes.js';
 import { attachWholesalerSignedDocUrls } from '../b2b/wholesalers.routes.js';
 import adminDetailRoutes from './adminDetail.routes.js';
+import adminKpiRoutes from './adminKpi.routes.js';
 import adminEnterpriseRoutes from './adminEnterprise.routes.js';
 import { Category, Product } from '../../models/Catalog.js';
 import { Order, PurchaseOrder, RFQ } from '../../models/Orders.js';
@@ -59,6 +60,7 @@ const router = Router();
 
 router.use(authenticate, requireAdminAccess);
 router.use('/records', adminDetailRoutes);
+router.use('/kpi', adminKpiRoutes);
 router.use(adminEnterpriseRoutes);
 
 const businessOverviewQuerySchema = z.object({

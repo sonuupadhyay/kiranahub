@@ -50,6 +50,7 @@ export const ENTITY_BACK_TAB: Record<string, { tab: string; label: string; label
   shopkeeper_credit: { tab: 'shopkeeper-credit', label: 'Shopkeeper Credit Monitoring', labelHi: 'दुकानदार क्रेडिट निगरानी' },
   supplier_credit: { tab: 'supplier-credit', label: 'Supplier Credit Monitoring', labelHi: 'आपूर्तिकर्ता क्रेडिट निगरानी' },
   lender_app: { tab: 'lender-transactions', label: 'Lender Transactions', labelHi: 'ऋणदाता लेनदेन' },
+  commission_log: { tab: 'commissions', label: 'Commission Management', labelHi: 'कमीशन प्रबंधन' },
 };
 
 const DOC_LABEL_MAP: Record<string, { en: string; hi: string }> = {
@@ -108,10 +109,17 @@ export function AdminRecordDetailPage({
   const qc = useQueryClient();
   const [searchParams] = useSearchParams();
   const fromTab = searchParams.get('from');
+  const fromKpi = searchParams.get('fromKpi');
 
   const backMeta = ENTITY_BACK_TAB[entityType] || { tab: 'overview', label: 'Admin Dashboard', labelHi: 'एडमिन डैशबोर्ड' };
-  const backLabel = isHindi ? backMeta.labelHi : backMeta.label;
-  const backPath = `/admin?tab=${encodeURIComponent(fromTab || backMeta.tab)}`;
+  const backLabel = fromKpi
+    ? t(`admin:drilldown.titles.${fromKpi}`)
+    : isHindi
+    ? backMeta.labelHi
+    : backMeta.label;
+  const backPath = fromKpi
+    ? `/admin/kpi/${encodeURIComponent(fromKpi)}`
+    : `/admin?tab=${encodeURIComponent(fromTab || backMeta.tab)}`;
 
   const [activityTab, setActivityTab] = useState<string>('');
   const [revealSensitive, setRevealSensitive] = useState(false);
@@ -124,8 +132,9 @@ export function AdminRecordDetailPage({
   const [busy, setBusy] = useState(false);
 
   const detailQ = useQuery({
-    queryKey: ['admin-record-detail', entityType, recordId],
-    queryFn: async () => (await api.get(`/admin/records/${entityType}/${recordId}`)).data.data,
+    queryKey: ['admin-record-detail', entityType, recordId, revealSensitive],
+    queryFn: async () =>
+      (await api.get(`/admin/records/${entityType}/${recordId}`, { params: { revealSensitive: revealSensitive ? 'true' : 'false' } })).data.data,
   });
 
   const payload = detailQ.data;
@@ -185,22 +194,30 @@ export function AdminRecordDetailPage({
   // Resolve available Activity tabs dynamically
   const activityTabs = useMemo(() => {
     const list: { id: string; label: string; count: number }[] = [];
-    if (Array.isArray(rel.orders)) list.push({ id: 'orders', label: isHindi ? 'ऑर्डर' : 'Orders', count: rel.orders.length });
-    if (Array.isArray(rel.products)) list.push({ id: 'products', label: isHindi ? 'उत्पाद व इन्वेंट्री' : 'Products & Inventory', count: rel.products.length });
-    if (Array.isArray(rel.purchaseOrders)) list.push({ id: 'purchaseOrders', label: isHindi ? 'क्रय आदेश' : 'Purchase Orders', count: rel.purchaseOrders.length });
-    if (Array.isArray(rel.quotations)) list.push({ id: 'quotations', label: isHindi ? 'आपूर्तिकर्ता कोटेशन' : 'Supplier Quotations', count: rel.quotations.length });
-    if (Array.isArray(rel.deliveries)) list.push({ id: 'deliveries', label: isHindi ? 'डिलीवरी' : 'Deliveries', count: rel.deliveries.length });
-    if (Array.isArray(rel.transactions)) list.push({ id: 'transactions', label: isHindi ? 'लेनदेन खाता' : 'Transactions Ledger', count: rel.transactions.length });
-    if (Array.isArray(rel.ledgerEntries)) list.push({ id: 'ledgerEntries', label: isHindi ? 'वित्तीय खाता' : 'Financial Ledger', count: rel.ledgerEntries.length });
-    if (Array.isArray(rel.settlements)) list.push({ id: 'settlements', label: isHindi ? 'निपटान' : 'Settlements', count: rel.settlements.length });
-    if (Array.isArray(rel.shopCredit)) list.push({ id: 'shopCredit', label: isHindi ? 'खाता क्रेडिट' : 'Khata Credit', count: rel.shopCredit.length });
-    if (Array.isArray(rel.supplierCredit)) list.push({ id: 'supplierCredit', label: isHindi ? 'आपूर्तिकर्ता क्रेडिट' : 'Supplier Credit', count: rel.supplierCredit.length });
-    if (Array.isArray(rel.addresses)) list.push({ id: 'addresses', label: isHindi ? 'सहेजे गए पते' : 'Saved Addresses', count: rel.addresses.length });
-    if (Array.isArray(rel.refunds)) list.push({ id: 'refunds', label: isHindi ? 'रिफंड' : 'Refunds', count: rel.refunds.length });
-    if (Array.isArray(rel.reviews)) list.push({ id: 'reviews', label: isHindi ? 'समीक्षाएं' : 'Reviews', count: rel.reviews.length });
-    if (Array.isArray(rel.auditLogs)) list.push({ id: 'auditLogs', label: isHindi ? 'ऑडिट ट्रेल' : 'Audit Trail', count: rel.auditLogs.length });
+    if (Array.isArray(rel.orders)) list.push({ id: 'orders', label: t('admin:records.tabs.orders'), count: rel.orders.length });
+    if (Array.isArray(rel.products)) list.push({ id: 'products', label: t('admin:records.tabs.products'), count: rel.products.length });
+    if (Array.isArray(rel.warehouses)) list.push({ id: 'warehouses', label: t('admin:records.tabs.warehouses'), count: rel.warehouses.length });
+    if (Array.isArray(rel.slabs)) list.push({ id: 'slabs', label: t('admin:records.tabs.slabs'), count: rel.slabs.length });
+    if (Array.isArray(rel.purchaseOrders)) list.push({ id: 'purchaseOrders', label: t('admin:records.tabs.purchaseOrders'), count: rel.purchaseOrders.length });
+    if (Array.isArray(rel.quotations)) list.push({ id: 'quotations', label: t('admin:records.tabs.quotations'), count: rel.quotations.length });
+    if (Array.isArray(rel.payments)) list.push({ id: 'payments', label: t('admin:records.tabs.payments'), count: rel.payments.length });
+    if (Array.isArray(rel.commissionLogs)) list.push({ id: 'commissionLogs', label: t('admin:records.tabs.commissionLogs'), count: rel.commissionLogs.length });
+    if (Array.isArray(rel.deliveries)) list.push({ id: 'deliveries', label: t('admin:records.tabs.deliveries'), count: rel.deliveries.length });
+    if (Array.isArray(rel.transactions)) list.push({ id: 'transactions', label: t('admin:records.tabs.transactions'), count: rel.transactions.length });
+    if (Array.isArray(rel.ledgerEntries)) list.push({ id: 'ledgerEntries', label: t('admin:records.tabs.ledgerEntries'), count: rel.ledgerEntries.length });
+    if (Array.isArray(rel.settlements)) list.push({ id: 'settlements', label: t('admin:records.tabs.settlements'), count: rel.settlements.length });
+    if (Array.isArray(rel.shopCredit)) list.push({ id: 'shopCredit', label: t('admin:records.tabs.shopCredit'), count: rel.shopCredit.length });
+    if (Array.isArray(rel.supplierCredit)) list.push({ id: 'supplierCredit', label: t('admin:records.tabs.supplierCredit'), count: rel.supplierCredit.length });
+    if (Array.isArray(rel.lenderApps)) list.push({ id: 'lenderApps', label: t('admin:records.tabs.lenderApps'), count: rel.lenderApps.length });
+    if (Array.isArray(rel.addresses)) list.push({ id: 'addresses', label: t('admin:records.tabs.addresses'), count: rel.addresses.length });
+    if (Array.isArray(rel.refunds)) list.push({ id: 'refunds', label: t('admin:records.tabs.refunds'), count: rel.refunds.length });
+    if (Array.isArray(rel.returns)) list.push({ id: 'returns', label: isHindi ? 'रिटर्न व दावे' : 'Returns & Claims', count: rel.returns.length });
+    if (Array.isArray(rel.complaints)) list.push({ id: 'complaints', label: t('admin:records.tabs.complaints'), count: rel.complaints.length });
+    if (Array.isArray(rel.reviews)) list.push({ id: 'reviews', label: t('admin:records.tabs.reviews'), count: rel.reviews.length });
+    if (Array.isArray(rec.repaymentSchedule)) list.push({ id: 'repaymentSchedule', label: t('admin:records.tabs.repaymentSchedule'), count: rec.repaymentSchedule.length });
+    if (Array.isArray(rel.auditLogs)) list.push({ id: 'auditLogs', label: t('admin:records.tabs.auditLogs'), count: rel.auditLogs.length });
     return list;
-  }, [rel, isHindi]);
+  }, [rel, rec.repaymentSchedule, t, isHindi]);
 
   const currentActivityTab = activityTab || activityTabs[0]?.id || 'auditLogs';
 
@@ -716,14 +733,14 @@ export function AdminRecordDetailPage({
               <h3 className="font-extrabold text-xs uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
                 <CreditCard className="w-4 h-4 text-blue-600" /> {t('admin:records.sections.financial')}
               </h3>
-              {(Boolean(rec.utrNumber) || Boolean(rec.gatewayPaymentId)) && (
+              {(Boolean(rec.utrNumber) || Boolean(rec.gatewayPaymentId) || Boolean(rec.panNumber) || Boolean(rec.bankDetails)) && (
                 <button
                   type="button"
                   onClick={() => setRevealSensitive((v) => !v)}
                   className="text-[11px] font-bold text-blue-600 inline-flex items-center gap-1"
                 >
                   {revealSensitive ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  {revealSensitive ? (isHindi ? 'ID छुपाएं' : 'Mask IDs') : (isHindi ? 'ID दिखाएं' : 'Reveal IDs')}
+                  {revealSensitive ? t('admin:records.maskSensitive') : t('admin:records.revealSensitive')}
                 </button>
               )}
             </div>
@@ -862,6 +879,72 @@ export function AdminRecordDetailPage({
           </div>
         )}
 
+        {/* Interconnected Quick Links Bar */}
+        {(Boolean(rel.seller) || Boolean(rel.buyer) || Boolean(rel.payment) || Boolean(rel.purchaseOrder) || Boolean(rec.orderId) || Boolean(rec.buyerId) || Boolean(rec.customerId) || Boolean(rec.wholesalerId) || Boolean(rec.shopId)) && (
+          <div className="flex flex-wrap gap-2">
+            {Boolean((rec.buyerId as { _id?: string; fullName?: string } | undefined)?._id || (rel.buyer as { _id?: string } | undefined)?._id) && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  navigate(
+                    `/admin/records/customer/${String((rec.buyerId as { _id?: string })?._id || (rel.buyer as { _id?: string })?._id)}${fromKpi ? `?fromKpi=${encodeURIComponent(fromKpi)}` : ''}`
+                  )
+                }
+              >
+                {isHindi ? 'ग्राहक / खरीदार प्रोफ़ाइल →' : 'Buyer Profile →'}
+              </Button>
+            )}
+            {Boolean((rec.customerId as { _id?: string } | undefined)?._id) && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => navigate(`/admin/records/customer/${String((rec.customerId as { _id?: string })._id)}`)}
+              >
+                {isHindi ? 'ग्राहक प्रोफ़ाइल →' : 'Customer Profile →'}
+              </Button>
+            )}
+            {Boolean((rel.seller as { _id?: string } | undefined)?._id) && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const s = rel.seller as { _id?: string; companyName?: string };
+                  const sType = rec.sellerType === 'wholesaler' || s.companyName ? 'wholesaler' : 'shop';
+                  navigate(`/admin/records/${sType}/${String(s._id)}${fromKpi ? `?fromKpi=${encodeURIComponent(fromKpi)}` : ''}`);
+                }}
+              >
+                {isHindi ? 'विक्रेता प्रोफ़ाइल →' : 'Seller Profile →'}
+              </Button>
+            )}
+            {Boolean((rec.shopId as { _id?: string } | undefined)?._id) && (
+              <Button size="sm" variant="outline" onClick={() => navigate(`/admin/records/shop/${String((rec.shopId as { _id?: string })._id)}`)}>
+                {isHindi ? 'दुकान प्रोफ़ाइल →' : 'Retailer Profile →'}
+              </Button>
+            )}
+            {Boolean((rec.wholesalerId as { _id?: string } | undefined)?._id) && (
+              <Button size="sm" variant="outline" onClick={() => navigate(`/admin/records/wholesaler/${String((rec.wholesalerId as { _id?: string })._id)}`)}>
+                {isHindi ? 'थोक विक्रेता प्रोफ़ाइल →' : 'Wholesaler Profile →'}
+              </Button>
+            )}
+            {Boolean((rec.orderId as { _id?: string } | undefined)?._id) && (
+              <Button size="sm" variant="outline" onClick={() => navigate(`/admin/records/order/${String((rec.orderId as { _id?: string })._id)}`)}>
+                {isHindi ? 'संबंधित ऑर्डर →' : 'Related Order →'}
+              </Button>
+            )}
+            {Boolean((rel.payment as { _id?: string } | undefined)?._id) && (
+              <Button size="sm" variant="outline" onClick={() => navigate(`/admin/records/payment/${String((rel.payment as { _id?: string })._id)}`)}>
+                {isHindi ? 'भुगतान विवरण →' : 'Payment Details →'}
+              </Button>
+            )}
+            {Boolean((rel.purchaseOrder as { _id?: string } | undefined)?._id) && (
+              <Button size="sm" variant="outline" onClick={() => navigate(`/admin/records/purchase_order/${String((rel.purchaseOrder as { _id?: string })._id)}`)}>
+                {isHindi ? 'परचेज़ ऑर्डर →' : 'Purchase Order →'}
+              </Button>
+            )}
+          </div>
+        )}
+
         {/* Dynamic Activity Tabs */}
         {activityTabs.length > 0 && (
           <>
@@ -889,7 +972,11 @@ export function AdminRecordDetailPage({
 
             <div className="space-y-2.5 text-xs">
               {(() => {
-                const list = (rel[currentActivityTab] || []) as Record<string, unknown>[];
+                const list = (
+                  currentActivityTab === 'repaymentSchedule'
+                    ? (rec.repaymentSchedule as Record<string, unknown>[]) || []
+                    : (rel[currentActivityTab] || [])
+                ) as Record<string, unknown>[];
                 if (!list.length) {
                   return (
                     <div className="p-8 text-center text-slate-400 border-2 border-dashed border-slate-100 rounded-xl">
@@ -909,12 +996,20 @@ export function AdminRecordDetailPage({
                       ? `/admin/records/product/${row._id}`
                       : currentActivityTab === 'purchaseOrders'
                       ? `/admin/records/purchase_order/${row._id}`
+                      : currentActivityTab === 'payments'
+                      ? `/admin/records/payment/${row._id}`
+                      : currentActivityTab === 'refunds'
+                      ? `/admin/records/refund/${row._id}`
+                      : currentActivityTab === 'commissionLogs'
+                      ? `/admin/records/commission_log/${row._id}`
                       : currentActivityTab === 'settlements'
                       ? `/admin/records/settlement/${row._id}`
                       : currentActivityTab === 'shopCredit'
                       ? `/admin/records/shopkeeper_credit/${row._id}`
                       : currentActivityTab === 'supplierCredit'
                       ? `/admin/records/supplier_credit/${row._id}`
+                      : currentActivityTab === 'lenderApps'
+                      ? `/admin/records/lender_app/${row._id}`
                       : null;
 
                   return (
@@ -932,13 +1027,18 @@ export function AdminRecordDetailPage({
                               row.name ||
                               row.poNumber ||
                               row.quotationNumber ||
+                              row.paymentRef ||
                               row.settlementRef ||
                               row.transactionRef ||
+                              row.subject ||
+                              row.ruleCode ||
                               row.action ||
                               row.label ||
                               row.refundRef ||
                               row.entryRef ||
                               row.comment ||
+                              (row.installmentNo ? `Installment #${row.installmentNo}` : '') ||
+                              (row.minQty ? `MOQ ${row.minQty}+` : '') ||
                               'Activity Record'
                           )}
                         </div>

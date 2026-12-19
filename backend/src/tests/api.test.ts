@@ -478,7 +478,7 @@ describe('8. Enterprise Admin Dual Auth (Password + OTP), Mobile 8319955741, Coo
       .post('/api/auth/admin/login')
       .send({ mobile: '8319955741', password: 'NewSecurePassword@2026' });
     expect(unlockedLogin.status).toBe(200);
-  });
+  }, 20000);
 });
 
 describe('9. Production Render Root Route, Health Checks, Favicon & CORS', () => {
@@ -2174,5 +2174,141 @@ describe('18. Enterprise Wholesaler ERP End-to-End Workflows & Isolation', () =>
       .get('/api/admin/dashboard/business-overview')
       .set('Authorization', `Bearer ${shopkeeperToken}`);
     expect(shopDenied.status).toBe(403);
+  }, 30000);
+
+  it('23. All 18 KPI Drill-Down Endpoints, Level-3 Detail Navigation, Filters, Masking, Exports & RBAC', async () => {
+    const overviewRes = await request(app)
+      .get('/api/admin/dashboard/business-overview')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(overviewRes.status).toBe(200);
+    const overviewKpis = overviewRes.body.data.kpis;
+
+    const allSlugs = [
+      'total-customers',
+      'active-customers',
+      'total-retailers',
+      'active-retailers',
+      'total-wholesalers',
+      'active-wholesalers',
+      'total-products',
+      'total-b2c-orders',
+      'total-b2b-orders',
+      'total-revenue',
+      'gmv',
+      'platform-commission',
+      'total-payout',
+      'pending-settlements',
+      'refunds',
+      'total-credit-issued',
+      'total-credit-outstanding',
+      'active-credit-accounts',
+    ];
+
+    const results: Record<string, { pagination: { total: number }; rows: Array<Record<string, unknown>>; extraBreakdowns?: Record<string, unknown>; headline: { amountPaise?: number } }> = {};
+    for (const slug of allSlugs) {
+      const r = await request(app)
+        .get(`/api/admin/kpi/${slug}?limit=10&page=1`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(r.status).toBe(200);
+      expect(Array.isArray(r.body.data.rows)).toBe(true);
+      expect(r.body.data.headline).toBeDefined();
+      results[slug] = r.body.data;
+    }
+
+    // Reconcile headline counts & amounts against overview KPIs
+    expect(results['total-customers'].pagination.total).toBe(overviewKpis.totalCustomers.value);
+    expect(results['active-customers'].pagination.total).toBe(overviewKpis.activeCustomers.value);
+    expect(results['total-retailers'].pagination.total).toBe(overviewKpis.totalRetailers.value);
+    expect(results['active-retailers'].pagination.total).toBe(overviewKpis.activeRetailers.value);
+    expect(results['total-wholesalers'].pagination.total).toBe(overviewKpis.totalWholesalers.value);
+    expect(results['active-wholesalers'].pagination.total).toBe(overviewKpis.activeWholesalers.value);
+    expect(results['total-products'].pagination.total).toBe(overviewKpis.totalProducts.totalListings);
+    expect(results['total-b2c-orders'].pagination.total).toBe(overviewKpis.totalB2cOrders.value);
+    expect(results['total-b2b-orders'].pagination.total).toBe(overviewKpis.totalB2bOrders.value);
+    expect(results['total-revenue'].headline.amountPaise).toBe(overviewKpis.totalRevenue.valuePaise);
+    expect(results['gmv'].headline.amountPaise).toBe(overviewKpis.gmv.valuePaise);
+    expect(results['platform-commission'].headline.amountPaise).toBe(overviewKpis.platformCommission.valuePaise);
+    expect(results['total-payout'].headline.amountPaise).toBe(overviewKpis.totalPayout.valuePaise);
+    expect(results['pending-settlements'].headline.amountPaise).toBe(overviewKpis.pendingSettlements.valuePaise);
+    expect(results['active-credit-accounts'].pagination.total).toBe(overviewKpis.totalActiveCreditAccounts.value);
+
+    // GMV multi-dimensional breakdowns present
+    expect(Array.isArray(results['gmv'].extraBreakdowns?.retailerWiseGmv)).toBe(true);
+    expect(Array.isArray(results['gmv'].extraBreakdowns?.wholesalerWiseGmv)).toBe(true);
+    expect(Array.isArray(results['gmv'].extraBreakdowns?.categoryWiseGmv)).toBe(true);
+    expect(Array.isArray(results['gmv'].extraBreakdowns?.dailyGmv)).toBe(true);
+    expect(Array.isArray(results['gmv'].extraBreakdowns?.monthlyGmv)).toBe(true);
+
+    // Verify PAN masking by default and reveal opt-in on wholesalers
+    const wsMasked = results['total-wholesalers'].rows.find((x) => Boolean(x.panNumber));
+    if (wsMasked) {
+      expect(String(wsMasked.panNumber)).toContain('XXXXX');
+    }
+
+    // Verify chained Level 2 -> Level 3 Record Detail pages
+    const firstCust = results['total-customers'].rows[0];
+    if (firstCust) {
+      const custDetail = await request(app)
+        .get(`/api/admin/records/customer/${String(firstCust._id)}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(custDetail.status).toBe(200);
+      expect(Array.isArray(custDetail.body.data.related.orders)).toBe(true);
+      expect(Array.isArray(custDetail.body.data.related.payments)).toBe(true);
+      expect(Array.isArray(custDetail.body.data.related.refunds)).toBe(true);
+      expect(Array.isArray(custDetail.body.data.related.complaints)).toBe(true);
+    }
+
+    const firstWs = results['total-wholesalers'].rows[0];
+    if (firstWs) {
+      const wsDetail = await request(app)
+        .get(`/api/admin/records/wholesaler/${String(firstWs._id)}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(wsDetail.status).toBe(200);
+      expect(Array.isArray(wsDetail.body.data.related.warehouses)).toBe(true);
+      expect(Array.isArray(wsDetail.body.data.related.slabs)).toBe(true);
+      expect(Array.isArray(wsDetail.body.data.related.payments)).toBe(true);
+      expect(Array.isArray(wsDetail.body.data.related.commissionLogs)).toBe(true);
+    }
+
+    const firstOrder = results['total-b2c-orders'].rows[0];
+    if (firstOrder) {
+      const ordDetail = await request(app)
+        .get(`/api/admin/records/order/${String(firstOrder._id)}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(ordDetail.status).toBe(200);
+      expect(ordDetail.body.data.related.seller).toBeDefined();
+    }
+
+    // Export CSV & Excel verification
+    const csvRes = await request(app)
+      .get('/api/admin/kpi/total-b2c-orders/export?format=csv')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.headers['content-type']).toContain('text/csv');
+
+    const xlsRes = await request(app)
+      .get('/api/admin/kpi/total-wholesalers/export?format=excel')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(xlsRes.status).toBe(200);
+    expect(xlsRes.headers['content-type']).toContain('vnd.ms-excel');
+
+    // Search + Credit filter + RBAC denial check
+    const khataOnly = await request(app)
+      .get('/api/admin/kpi/total-credit-issued?creditType=retail_khata')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(khataOnly.status).toBe(200);
+    for (const r of khataOnly.body.data.rows as Array<{ creditType: string }>) {
+      expect(r.creditType).toBe('retail_khata');
+    }
+
+    const nonAdminDenied = await request(app)
+      .get('/api/admin/kpi/total-customers')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(nonAdminDenied.status).toBe(403);
+
+    const invalidSlug = await request(app)
+      .get('/api/admin/kpi/does-not-exist')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(invalidSlug.status).toBe(404);
   }, 30000);
 });

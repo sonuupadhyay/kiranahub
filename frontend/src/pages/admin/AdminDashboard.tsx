@@ -9,6 +9,7 @@ import { AdminEntitiesAndOrders } from './AdminEntitiesAndOrders';
 import { AdminBusinessBuyersModule, AdminB2BCategoriesPanel } from './AdminBusinessBuyersModule';
 import { AdminWholesalersModule } from './AdminWholesalersModule';
 import { AdminRecordDetailPage, ENTITY_BACK_TAB } from './AdminRecordDetailPage';
+import { AdminKpiDrilldownPage } from './AdminKpiDrilldownPage';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
 
@@ -34,6 +35,27 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   reports: 'reports-analytics',
   'reports-analytics': 'reports-analytics',
   settings: 'settings',
+};
+
+const KPI_PARENT_TAB_MAP: Record<string, string> = {
+  'total-customers': 'customers',
+  'active-customers': 'customers',
+  'total-retailers': 'shops',
+  'active-retailers': 'shops',
+  'total-wholesalers': 'wholesalers',
+  'active-wholesalers': 'wholesalers',
+  'total-products': 'product-moderation',
+  'total-b2c-orders': 'b2c-orders',
+  'total-b2b-orders': 'b2b-orders',
+  'total-revenue': 'commissions',
+  gmv: 'payments',
+  'platform-commission': 'commissions',
+  'total-payout': 'settlements',
+  'pending-settlements': 'settlements',
+  refunds: 'refunds',
+  'total-credit-issued': 'credit-analytics',
+  'total-credit-outstanding': 'shopkeeper-credit',
+  'active-credit-accounts': 'shopkeeper-credit',
 };
 
 function resolveTabFromRoute(pathname: string, requestedTab: string | null, fallbackTab: string): string {
@@ -83,17 +105,26 @@ export function AdminDashboard() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
+  const kpiMatch = location.pathname.match(/^\/admin\/kpi\/([^/]+)/);
+  const matchedKpiKey = kpiMatch?.[1];
   const recordMatch = location.pathname.match(/^\/admin\/records\/([^/]+)\/([^/]+)/);
   const matchedDetailType = recordMatch?.[1];
   const matchedDetailId = recordMatch?.[2];
   const firstPermitted = ADMIN_37_MODULES.find((m) => hasAdminPermission(user, m.permission))?.id || 'overview';
-  const initialTab = matchedDetailType
+  const initialTab = matchedKpiKey
+    ? KPI_PARENT_TAB_MAP[matchedKpiKey] || 'overview'
+    : matchedDetailType
     ? requestedTab || ENTITY_BACK_TAB[matchedDetailType]?.tab || 'overview'
     : resolveTabFromRoute(location.pathname, requestedTab, firstPermitted);
   const [activeTab, setActiveTabState] = useState(initialTab);
   const [toast, setToast] = useState('');
 
   useEffect(() => {
+    if (matchedKpiKey) {
+      const kpiTab = KPI_PARENT_TAB_MAP[matchedKpiKey] || 'overview';
+      setActiveTabState((prev) => (prev === kpiTab ? prev : kpiTab));
+      return;
+    }
     if (matchedDetailType) {
       const parentTab = searchParams.get('from') || ENTITY_BACK_TAB[matchedDetailType]?.tab || 'overview';
       setActiveTabState((prev) => (prev === parentTab ? prev : parentTab));
@@ -101,7 +132,7 @@ export function AdminDashboard() {
     }
     const resolved = resolveTabFromRoute(location.pathname, requestedTab, firstPermitted);
     setActiveTabState((prev) => (prev === resolved ? prev : resolved));
-  }, [location.pathname, requestedTab, firstPermitted, matchedDetailType, searchParams]);
+  }, [location.pathname, requestedTab, firstPermitted, matchedDetailType, matchedKpiKey, searchParams]);
 
   const setActiveTab = (tabId: string, queryExtras?: Record<string, string>) => {
     setActiveTabState(tabId);
@@ -126,7 +157,13 @@ export function AdminDashboard() {
     <AdminLayout
       activeTab={activeTab}
       onTabChange={setActiveTab}
-      detailBreadcrumb={matchedDetailType ? `${matchedDetailType} #${matchedDetailId?.slice(-6)}` : undefined}
+      detailBreadcrumb={
+        matchedDetailType
+          ? `${matchedDetailType} #${matchedDetailId?.slice(-6)}`
+          : matchedKpiKey
+          ? `KPI: ${matchedKpiKey}`
+          : undefined
+      }
     >
       {toast && (
         <div className="mb-4 px-4 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-semibold shadow-sm flex items-center justify-between">
@@ -137,7 +174,9 @@ export function AdminDashboard() {
         </div>
       )}
 
-      {matchedDetailType && matchedDetailId ? (
+      {matchedKpiKey ? (
+        <AdminKpiDrilldownPage kpiKey={matchedKpiKey} />
+      ) : matchedDetailType && matchedDetailId ? (
         <AdminRecordDetailPage entityType={matchedDetailType} recordId={matchedDetailId} onNotify={notify} />
       ) : !isPermitted ? (
         <Card className="p-8 text-center space-y-2">
