@@ -3,12 +3,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Bell,
-  LayoutDashboard,
   LogOut,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
-  Search,
   Wifi,
   WifiOff,
   X,
@@ -29,9 +27,7 @@ export interface AdminNavItem {
   icon: React.ReactNode;
 }
 
-export const ADMIN_37_MODULES: AdminNavItem[] = [
-  { id: 'overview', label: 'Dashboard Overview', section: 'Core Command', permission: 'dashboard.view', icon: <LayoutDashboard className="w-4 h-4" /> },
-];
+export const ADMIN_37_MODULES: AdminNavItem[] = [];
 
 export function hasAdminPermission(user: { activeRole?: string; adminPermissions?: string[] } | null, permission?: string): boolean {
   if (!user) return false;
@@ -56,24 +52,15 @@ export function AdminLayout({
   const { status: wsStatus, recentEvents } = useRealtimeEvents();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [navSearch, setNavSearch] = useState('');
   const [notifOpen, setNotifOpen] = useState(false);
 
   const permittedModules = useMemo(() => {
-    const allowed = ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
+    return ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
       ...m,
       translatedLabel: t(`admin:modules.${m.id}`, { defaultValue: m.label }),
       translatedSection: t(`admin:sections.${m.section}`, { defaultValue: m.section }),
     }));
-    if (!navSearch.trim()) return allowed;
-    const q = navSearch.trim().toLowerCase();
-    return allowed.filter(
-      (m) =>
-        m.translatedLabel.toLowerCase().includes(q) ||
-        m.label.toLowerCase().includes(q) ||
-        m.translatedSection.toLowerCase().includes(q)
-    );
-  }, [user, navSearch, t]);
+  }, [user, t]);
 
   const sections = useMemo(() => {
     const groups: Record<string, typeof permittedModules> = {};
@@ -148,20 +135,6 @@ export function AdminLayout({
             {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
           </button>
         </div>
-
-        {!sidebarCollapsed && ADMIN_37_MODULES.length > 1 && (
-          <div className="p-3 border-b border-white/15 shrink-0">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-blue-200 absolute left-3 top-2.5" />
-              <input
-                value={navSearch}
-                onChange={(e) => setNavSearch(e.target.value)}
-                placeholder={t('admin:brand.searchPlaceholder')}
-                className="w-full bg-white/10 border border-white/20 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-blue-200 focus:outline-none focus:border-white/50 focus:bg-white/20"
-              />
-            </div>
-          </div>
-        )}
 
         <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 py-3 space-y-5 admin-sidebar-scroll">
           {sections.map(([section, items]) => (
@@ -275,12 +248,14 @@ export function AdminLayout({
                 <h1 className="text-base sm:text-lg font-extrabold text-slate-900 truncate">
                   {activeModule?.translatedLabel || t('admin:brand.title')}
                 </h1>
-                <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-100">
-                  {activeModule?.translatedSection}
-                </span>
+                {activeModule?.translatedSection && (
+                  <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-100">
+                    {activeModule.translatedSection}
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-slate-500 hidden sm:block">
-                {t('admin:brand.headerSubtitle')} • {t('admin:brand.permittedCount', { count: permittedModules.length })}
+                {t('admin:brand.headerSubtitle')}
               </p>
             </div>
           </div>

@@ -31,8 +31,7 @@ export function AdminDashboard() {
     }
   };
 
-  const activeSpec = ADMIN_37_MODULES[0];
-  const isPermitted = hasAdminPermission(user, activeSpec?.permission);
+  const isPermitted = hasAdminPermission(user, 'dashboard.view');
 
   return (
     <AdminLayout activeTab={activeTab} onTabChange={setActiveTab}>
@@ -43,11 +42,11 @@ export function AdminDashboard() {
           </h2>
           <p className="text-xs text-slate-600">
             {isHindi
-              ? `आपकी सौंपी गई स्टाफ भूमिका (${user?.adminStaffRole || user?.activeRole}) के पास अनुमति ${activeSpec?.permission} नहीं है।`
+              ? `आपकी सौंपी गई स्टाफ भूमिका (${user?.adminStaffRole || user?.activeRole}) के पास अनुमति dashboard.view नहीं है।`
               : (
                 <>
                   Your assigned staff role ({user?.adminStaffRole || user?.activeRole}) does not grant permission{' '}
-                  <code>{activeSpec?.permission}</code>.
+                  <code>dashboard.view</code>.
                 </>
               )}
           </p>
