@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, getApiError } from '../../services/api';
 import { Badge, Button, Card } from '../../components/ui/Primitives';
@@ -17,6 +17,7 @@ export function AdminEntitiesAndOrders({
 }) {
   const { t, isHindi } = useLanguage();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -33,6 +34,18 @@ export function AdminEntitiesAndOrders({
   const [catForm, setCatForm] = useState({ name: '', nameHi: '', slug: '', description: '', parentCategoryId: '' });
   const [customerViewTab, setCustomerViewTab] = useState<'all' | 'active' | 'inactive' | 'blocked' | 'pending_verif'>('all');
   const [maskPii, setMaskPii] = useState(true);
+
+  useEffect(() => {
+    const paramView = searchParams.get('view');
+    const paramStatus = searchParams.get('status') || '';
+    setStatusFilter(paramStatus);
+    if (tab === 'customers' && (paramView === 'active' || paramView === 'inactive' || paramView === 'blocked' || paramView === 'pending_verif' || paramView === 'all')) {
+      setCustomerViewTab(paramView);
+    } else {
+      setCustomerViewTab('all');
+    }
+    setPage(1);
+  }, [tab, searchParams]);
 
   // Location Hierarchy & Seller Service Mapping
   const [locTab, setLocTab] = useState<'pincodes' | 'hierarchy' | 'mapping'>('pincodes');

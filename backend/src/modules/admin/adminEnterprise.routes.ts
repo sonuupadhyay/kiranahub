@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import { AuthenticatedRequest, recordAudit, requirePermission } from '../../middleware/auth.js';
 import { validate } from '../../middleware/security.js';
 import { Session, User, UserRole } from '../../models/User.js';
-import { DeliveryPartner, PincodeServiceArea, Shop, Wholesaler } from '../../models/Business.js';
+import { BusinessProfile, DeliveryPartner, PincodeServiceArea, Shop, Wholesaler } from '../../models/Business.js';
 import { Category, Inventory, Product } from '../../models/Catalog.js';
 import { B2BReturn, Delivery, Order } from '../../models/Orders.js';
 import {
@@ -23,6 +24,7 @@ import {
   AdminStaffAssignment,
   CommissionCalculationLog,
   CommissionRule,
+  DomainEventOutbox,
 } from '../../models/Enterprise.js';
 import {
   AgreementTemplate,
@@ -1083,6 +1085,54 @@ router.delete(
     const faq = await FAQ.findByIdAndDelete(req.params.id);
     if (!faq) throw new AppError(404, 'FAQ not found');
     return ok(res, { deleted: true }, 'FAQ deleted');
+  })
+);
+
+// ─── 11. PLATFORM & ALL-PORTAL HEALTH MONITOR ──────────────────────────────────
+router.get(
+  '/platform-health',
+  requirePermission('dashboard.view'),
+  asyncHandler(async (_req, res) => {
+    const [
+      customers,
+      shops,
+      wholesalers,
+      businesses,
+      deliveryPartners,
+      products,
+      orders,
+      pendingOutbox,
+      failedOutbox,
+    ] = await Promise.all([
+      User.countDocuments({ activeRole: 'customer', status: 'active' }),
+      Shop.countDocuments({ approvalStatus: 'approved' }),
+      Wholesaler.countDocuments({ approvalStatus: 'approved' }),
+      BusinessProfile.countDocuments({ verificationStatus: 'approved' }),
+      DeliveryPartner.countDocuments({ verificationStatus: 'approved' }),
+      Product.countDocuments({ isActive: true }),
+      Order.countDocuments(),
+      DomainEventOutbox.countDocuments({ status: 'pending' }),
+      DomainEventOutbox.countDocuments({ status: 'failed' }),
+    ]);
+
+    const mem = process.memoryUsage();
+    return ok(res, {
+      status: mongoose.connection.readyState === 1 ? 'operational' : 'degraded',
+      database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+      uptimeSeconds: Math.round(process.uptime()),
+      memoryMb: Math.round(mem.rss / (1024 * 1024)),
+      outbox: { pending: pendingOutbox, failed: failedOutbox },
+      portals: [
+        { id: 'customer', name: 'Customer B2C Portal', port: 5173, activeEntities: customers, status: 'integrated' },
+        { id: 'admin', name: 'Super Admin Portal', port: 5175, activeEntities: orders, status: 'integrated' },
+        { id: 'wholesaler', name: 'Wholesaler ERP Portal', port: 5176, activeEntities: wholesalers, status: 'integrated' },
+        { id: 'shopkeeper', name: 'Retail Shopkeeper Portal', port: 5177, activeEntities: shops, status: 'integrated' },
+        { id: 'business', name: 'Business Buyer B2B Portal', port: 5178, activeEntities: businesses, status: 'integrated' },
+        { id: 'delivery', name: 'Delivery Partner Portal', port: 5179, activeEntities: deliveryPartners, status: 'integrated' },
+      ],
+      catalogCount: products,
+      checkedAt: new Date().toISOString(),
+    });
   })
 );
 

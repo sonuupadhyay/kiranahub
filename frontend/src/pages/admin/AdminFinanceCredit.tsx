@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Box, Layers, ShieldAlert } from 'lucide-react';
@@ -14,11 +14,25 @@ import { translatePaymentMode, translateStatus } from '../../i18n/helpers';
 export function AdminFinanceCredit({ tab, onNotify }: { tab: string; onNotify: (m: string) => void }) {
   const { t, isHindi } = useLanguage();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
   const [paySubTab, setPaySubTab] = useState<'all' | 'b2c' | 'b2b' | 'failed' | 'ledger'>('all');
   const [payModeFilter, setPayModeFilter] = useState('');
+  const [settlementFilter, setSettlementFilter] = useState<'' | 'settled' | 'pending'>('');
   const [overdueOnly, setOverdueOnly] = useState(false);
+
+  useEffect(() => {
+    const sub = searchParams.get('subtab');
+    if (sub === 'all' || sub === 'b2c' || sub === 'b2b' || sub === 'failed' || sub === 'ledger') {
+      setPaySubTab(sub);
+    } else if (tab === 'payments') {
+      setPaySubTab('all');
+    }
+    const sf = searchParams.get('settlementFilter');
+    setSettlementFilter(sf === 'settled' || sf === 'pending' ? sf : '');
+    setOverdueOnly(searchParams.get('overdue') === 'true');
+  }, [tab, searchParams]);
   const [selectedLenderId, setSelectedLenderId] = useState('');
   const [credForm, setCredForm] = useState({ apiKey: '', apiSecret: '', webhookUrl: '', webhookSecret: '', environment: 'sandbox' as 'sandbox' | 'production' });
   const [creditChartMode, setCreditChartMode] = useState<'3d' | '2d'>('3d');
@@ -331,7 +345,31 @@ export function AdminFinanceCredit({ tab, onNotify }: { tab: string; onNotify: (
             </Button>
           </Card>
 
-          <Card className="p-4 overflow-x-auto">
+          <Card className="p-4 overflow-x-auto space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1 bg-slate-100 p-1 rounded-xl text-xs font-bold">
+                {[
+                  { id: '', label: isHindi ? 'सभी निपटान' : 'All Settlements' },
+                  { id: 'settled', label: isHindi ? 'निपटाए गए (Payouts)' : 'Settled Payouts' },
+                  { id: 'pending', label: isHindi ? 'लंबित / विफल' : 'Pending / Failed' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id || 'all'}
+                    onClick={() => {
+                      const val = opt.id as '' | 'settled' | 'pending';
+                      setSettlementFilter(val);
+                      if (val) setSearchParams({ tab: 'settlements', settlementFilter: val }, { replace: true });
+                      else setSearchParams({ tab: 'settlements' }, { replace: true });
+                    }}
+                    className={`px-3 py-1 rounded-lg transition-colors ${
+                      settlementFilter === opt.id ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-white/70'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-left text-slate-500 border-b">
@@ -345,7 +383,13 @@ export function AdminFinanceCredit({ tab, onNotify }: { tab: string; onNotify: (
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {(settlementsQ.data || []).map((s: { _id: string; settlementRef: string; sellerType: string; grossPaise: number; commissionPaise: number; netPayablePaise: number; status: string }) => (
+                {(settlementsQ.data || [])
+                  .filter((s: { status: string }) => {
+                    if (settlementFilter === 'settled') return s.status === 'settled';
+                    if (settlementFilter === 'pending') return s.status !== 'settled';
+                    return true;
+                  })
+                  .map((s: { _id: string; settlementRef: string; sellerType: string; grossPaise: number; commissionPaise: number; netPayablePaise: number; status: string }) => (
                   <tr key={s._id}>
                     <td className="py-2 font-bold">{s.settlementRef}</td>
                     <td className="uppercase">{s.sellerType}</td>

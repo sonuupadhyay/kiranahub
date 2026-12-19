@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -10,6 +11,7 @@ import {
   IndianRupee,
   Landmark,
   Layers,
+  Printer,
   RefreshCcw,
   ShieldCheck,
   ShoppingBag,
@@ -41,6 +43,7 @@ import { Button, Card } from '../../components/ui/Primitives';
 import { formatINR } from '../../utils/format';
 import { Bar3DChart, DonutPie3DChart, RibbonSurface3DChart } from '../../components/charts3d/Chart3D';
 import { AdminReportsPanel } from './AdminReportsPanel';
+import { AdminBusinessOverviewKPIs } from './AdminBusinessOverviewKPIs';
 import { useLanguage } from '../../hooks/useLanguage';
 import { localizeCatalogText, translatePaymentMode, translateStatus } from '../../i18n/helpers';
 
@@ -57,9 +60,10 @@ export function AdminOverview({
   onNavigateTab,
 }: {
   mode?: 'overview' | 'reports';
-  onNavigateTab?: (tabId: string) => void;
+  onNavigateTab?: (tabId: string, queryExtras?: Record<string, string>) => void;
 }) {
   const { t, isHindi, language } = useLanguage();
+  const navigate = useNavigate();
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [activePreset, setActivePreset] = useState<number | null>(null);
@@ -169,6 +173,26 @@ export function AdminOverview({
     );
   }
 
+  if (dashQ.isError || analyticsQ.isError) {
+    return (
+      <Card className="p-6 border border-rose-200 bg-rose-50/70 flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs font-bold text-rose-800">
+          {isHindi ? 'एनालिटिक्स डेटा लोड करने में समस्या आई।' : 'Unable to load real-time admin analytics right now.'}
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            void dashQ.refetch();
+            void analyticsQ.refetch();
+          }}
+        >
+          <RefreshCcw className="w-3.5 h-3.5" /> {isHindi ? 'पुनः प्रयास करें' : 'Retry'}
+        </Button>
+      </Card>
+    );
+  }
+
   return (
     <div className="space-y-5">
       {mode === 'reports' && <AdminReportsPanel fromDate={fromDate} toDate={toDate} />}
@@ -247,8 +271,19 @@ export function AdminOverview({
           <Button variant="primary" size="sm" className="whitespace-nowrap" onClick={handleExportAnalytics}>
             <Download className="w-3.5 h-3.5" /> {t('common:actions.export')}
           </Button>
+          <Button variant="outline" size="sm" className="whitespace-nowrap no-print" onClick={() => window.print()}>
+            <Printer className="w-3.5 h-3.5" /> PDF
+          </Button>
         </div>
       </Card>
+
+      {/* Dedicated 18-KPI Business Overview (All 5 Sections, Real-Time & Bilingual) */}
+      <AdminBusinessOverviewKPIs
+        fromDate={fromDate}
+        toDate={toDate}
+        activePreset={activePreset}
+        onNavigateTab={onNavigateTab}
+      />
 
       {/* Tier 1: Hero Revenue & Order KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -632,7 +667,12 @@ export function AdminOverview({
                 {t('admin:overview.kpis.totalShops')} ({analytics.sellerCounts?.retailShops ?? 0})
               </p>
               {(analytics.topShops || []).map((s: { id: string; name: string; gmvPaise: number }, i: number) => (
-                <div key={s.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/60 space-y-1.5">
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => navigate(`/admin/records/shop/${s.id}?from=overview`)}
+                  className="w-full text-left p-2.5 rounded-xl bg-slate-50 hover:bg-blue-50/70 border border-slate-200/60 hover:border-blue-200 space-y-1.5 transition-colors"
+                >
                   <div className="flex justify-between items-center gap-2">
                     <span className="font-semibold text-slate-800 truncate">
                       <span className="inline-block w-4 text-blue-600 font-black">#{i + 1}</span> {s.name}
@@ -642,7 +682,7 @@ export function AdminOverview({
                   <div className="w-full h-1.5 rounded-full bg-slate-200/70 overflow-hidden">
                     <div className="h-full bg-blue-600 rounded-full" style={{ width: `${Math.round((s.gmvPaise * 100) / topShopMax)}%` }} />
                   </div>
-                </div>
+                </button>
               ))}
             </div>
             <div className="space-y-2">
@@ -650,7 +690,12 @@ export function AdminOverview({
                 {t('admin:overview.kpis.totalWholesalers')} ({analytics.sellerCounts?.wholesalers ?? 0})
               </p>
               {(analytics.topWholesalers || []).map((w: { id: string; name: string; gmvPaise: number }, i: number) => (
-                <div key={w.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/60 space-y-1.5">
+                <button
+                  key={w.id}
+                  type="button"
+                  onClick={() => navigate(`/admin/records/wholesaler/${w.id}?from=overview`)}
+                  className="w-full text-left p-2.5 rounded-xl bg-slate-50 hover:bg-emerald-50/70 border border-slate-200/60 hover:border-emerald-200 space-y-1.5 transition-colors"
+                >
                   <div className="flex justify-between items-center gap-2">
                     <span className="font-semibold text-slate-800 truncate">
                       <span className="inline-block w-4 text-emerald-600 font-black">#{i + 1}</span> {w.name}
@@ -660,7 +705,7 @@ export function AdminOverview({
                   <div className="w-full h-1.5 rounded-full bg-slate-200/70 overflow-hidden">
                     <div className="h-full bg-emerald-600 rounded-full" style={{ width: `${Math.round((w.gmvPaise * 100) / topWsMax)}%` }} />
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           </div>
@@ -677,16 +722,24 @@ export function AdminOverview({
             </p>
           </div>
           <div className="grid grid-cols-2 gap-3 text-xs">
-            <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/70">
+            <button
+              type="button"
+              onClick={() => jump('refunds')}
+              className="text-left p-3 rounded-xl bg-amber-50/70 hover:bg-amber-100/70 border border-amber-200/70 transition-colors"
+            >
               <p className="text-slate-600 font-semibold">
                 {t('admin:overview.kpis.refundRequests')} ({analytics.refundStats?.totalCount ?? 0})
               </p>
               <p className="text-base font-black text-amber-900 mt-0.5">{formatINR(analytics.refundStats?.totalPaise)}</p>
-            </div>
-            <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/70">
+            </button>
+            <button
+              type="button"
+              onClick={() => jump('settlements')}
+              className="text-left p-3 rounded-xl bg-emerald-50/70 hover:bg-emerald-100/70 border border-emerald-200/70 transition-colors"
+            >
               <p className="text-slate-600 font-semibold">{t('admin:modules.settlements')}</p>
               <p className="text-base font-black text-emerald-900 mt-0.5">{formatINR(analytics.settlementReconciliation?.settledPaise)}</p>
-            </div>
+            </button>
           </div>
 
           {chartDim === '3d' ? (
@@ -727,18 +780,37 @@ export function AdminOverview({
               {isHindi ? 'शीर्ष डिलीवरी पिनकोड और शहर GMV वितरण' : 'Top delivery pincodes and city-level GMV performance'}
             </p>
           </div>
-          <Bar3DChart
-            data={pincodeSalesData}
-            xKey="pincode"
-            series={[{ key: 'gmvRupees', label: isHindi ? 'पिनकोड GMV (₹)' : 'Pincode GMV (₹)', color: '#0891b2' }]}
-            valueFormatter={(v) => `₹${v.toLocaleString(isHindi ? 'hi-IN' : 'en-IN')}`}
-            height={220}
-          />
+          {chartDim === '3d' ? (
+            <Bar3DChart
+              data={pincodeSalesData}
+              xKey="pincode"
+              series={[{ key: 'gmvRupees', label: isHindi ? 'पिनकोड GMV (₹)' : 'Pincode GMV (₹)', color: '#0891b2' }]}
+              valueFormatter={(v) => `₹${v.toLocaleString(isHindi ? 'hi-IN' : 'en-IN')}`}
+              height={220}
+            />
+          ) : (
+            <div className="h-56">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={pincodeSalesData} maxBarSize={44}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis dataKey="pincode" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                  <YAxis tickFormatter={(v) => formatCompactINR(Number(v), isHindi)} tick={{ fontSize: 10, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                  <Tooltip formatter={(val: number) => `₹${val.toLocaleString(isHindi ? 'hi-IN' : 'en-IN')}`} contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '12px' }} />
+                  <Bar dataKey="gmvRupees" name={isHindi ? 'पिनकोड GMV (₹)' : 'Pincode GMV (₹)'} fill="#0891b2" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
           <div className="flex flex-wrap gap-2 text-[11px]">
             {(analytics.citySales || []).map((c: { city: string; gmvPaise: number }) => (
-              <span key={c.city} className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-bold">
+              <button
+                key={c.city}
+                type="button"
+                onClick={() => jump('pincodes')}
+                className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-700 font-bold transition-colors"
+              >
                 {localizeCatalogText(c.city, language)}: {formatINR(c.gmvPaise)}
-              </span>
+              </button>
             ))}
           </div>
         </Card>
@@ -753,19 +825,40 @@ export function AdminOverview({
               {isHindi ? 'श्रेणी राजस्व व UPI/कार्ड/नकद/क्रेडिट अनुपात' : 'Revenue by grocery category and payment mode mix'}
             </p>
           </div>
-          <DonutPie3DChart
-            data={categorySalesData}
-            nameKey="category"
-            valueKey="rupees"
-            colors={['#2563eb', '#16a34a', '#f59e0b', '#7c3aed', '#0891b2', '#ec4899']}
-            valueFormatter={(v) => `₹${v.toLocaleString(isHindi ? 'hi-IN' : 'en-IN')}`}
-            height={220}
-          />
+          {chartDim === '3d' ? (
+            <DonutPie3DChart
+              data={categorySalesData}
+              nameKey="category"
+              valueKey="rupees"
+              colors={['#2563eb', '#16a34a', '#f59e0b', '#7c3aed', '#0891b2', '#ec4899']}
+              valueFormatter={(v) => `₹${v.toLocaleString(isHindi ? 'hi-IN' : 'en-IN')}`}
+              height={220}
+            />
+          ) : (
+            <div className="h-56">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie data={categorySalesData} dataKey="rupees" nameKey="category" cx="50%" cy="50%" innerRadius={42} outerRadius={78} paddingAngle={3}>
+                    {categorySalesData.map((_: unknown, idx: number) => (
+                      <Cell key={idx} fill={COLORS[idx % COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip formatter={(val: number) => `₹${val.toLocaleString(isHindi ? 'hi-IN' : 'en-IN')}`} contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '12px' }} />
+                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+          )}
           <div className="flex flex-wrap gap-2 text-[11px]">
             {(analytics.paymentDistribution || []).map((pm: { mode: string; count: number; amountPaise: number }) => (
-              <span key={pm.mode} className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-800 border border-blue-100 font-bold">
+              <button
+                key={pm.mode}
+                type="button"
+                onClick={() => jump('payments')}
+                className="px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-100 font-bold transition-colors"
+              >
                 {translatePaymentMode(pm.mode, t)}: {pm.count} ({formatINR(pm.amountPaise)})
-              </span>
+              </button>
             ))}
           </div>
         </Card>

@@ -255,6 +255,15 @@ router.post(
   })
 );
 
+router.patch(
+  '/notifications/read-all',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    await Notification.updateMany({ userId: req.user!._id, isRead: false }, { isRead: true });
+    return ok(res, { readAll: true });
+  })
+);
+
 router.delete(
   '/notifications/:id',
   authenticate,

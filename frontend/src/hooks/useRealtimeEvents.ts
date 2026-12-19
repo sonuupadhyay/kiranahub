@@ -32,6 +32,10 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   SETTLEMENT_COMPLETED: ['admin-', 'shopkeeper-', 'wholesaler-', 'ws-', 'analytics-'],
   COMMISSION_UPDATED: ['admin-', 'commissions', 'analytics-'],
   NOTIFICATION_DISPATCHED: ['notifications', 'admin-notif', 'ws-notifications'],
+  USER_REGISTERED: ['admin-', 'analytics-'],
+  PRODUCT_MODERATED: ['admin-', 'marketplace', 'home-', 'products', 'ws-'],
+  TICKET_CREATED: ['admin-support', 'support-tickets'],
+  TICKET_UPDATED: ['admin-support', 'support-tickets'],
 };
 
 export function useRealtimeEvents() {

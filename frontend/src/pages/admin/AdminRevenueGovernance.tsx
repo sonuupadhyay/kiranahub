@@ -88,6 +88,11 @@ export function AdminRevenueGovernance({ tab, onNotify }: { tab: string; onNotif
   const auditQ = useQuery({ queryKey: ['admin-audit'], queryFn: async () => (await api.get('/admin/audit-logs')).data.data, enabled: tab === 'audit-logs' });
   const outboxQ = useQuery({ queryKey: ['admin-outbox'], queryFn: async () => (await api.get('/admin/events/outbox')).data.data, enabled: tab === 'audit-logs' });
   const settingsQ = useQuery({ queryKey: ['admin-settings'], queryFn: async () => (await api.get('/admin/settings')).data.data, enabled: tab === 'settings' });
+  const platformHealthQ = useQuery({
+    queryKey: ['admin-platform-health'],
+    queryFn: async () => (await api.get('/admin/platform-health')).data.data,
+    enabled: tab === 'settings' || tab === 'audit-logs',
+  });
 
   return (
     <div className="space-y-4">
@@ -1318,10 +1323,68 @@ export function AdminRevenueGovernance({ tab, onNotify }: { tab: string; onNotif
         </div>
       )}
 
-      {/* MODULE 37: Structured System Settings */}
+      {/* MODULE 37: Structured System Settings & Platform Health */}
       {tab === 'settings' && (
-        <Card className="p-4 space-y-4">
-          <h3 className="font-extrabold text-sm">{isHindi ? 'वैश्विक प्लेटफ़ॉर्म कॉन्फ़िगरेशन सेटिंग्स' : 'Global Platform Configuration Settings'}</h3>
+        <div className="space-y-4">
+          <Card className="p-4 space-y-3 border border-blue-100/90">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-extrabold text-sm text-slate-900">
+                  {isHindi ? 'लाइव प्लेटफ़ॉर्म व सभी-पोर्टल स्वास्थ्य मॉनिटर' : 'Live Platform & All-Portal Integration Monitor'}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  {isHindi
+                    ? 'डेटाबेस कनेक्टिविटी, आउटबॉक्स क्यू और सभी 6 जुड़े पोर्टल्स की लाइव स्थिति'
+                    : 'Database connectivity, event outbox queue & live operational status across all 6 portals'}
+                </p>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => void platformHealthQ.refetch()}>
+                {isHindi ? 'रिफ़्रेश करें' : 'Refresh Health'}
+              </Button>
+            </div>
+            {platformHealthQ.data && (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                  <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200/80">
+                    <span className="text-[10px] font-bold uppercase text-emerald-700">Database</span>
+                    <div className="font-extrabold text-emerald-950 capitalize">{platformHealthQ.data.database}</div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200/80">
+                    <span className="text-[10px] font-bold uppercase text-blue-700">API Uptime</span>
+                    <div className="font-extrabold text-blue-950">{platformHealthQ.data.uptimeSeconds}s ({platformHealthQ.data.memoryMb} MB)</div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200/80">
+                    <span className="text-[10px] font-bold uppercase text-amber-800">Outbox Pending / Failed</span>
+                    <div className="font-extrabold text-amber-950">
+                      {platformHealthQ.data.outbox?.pending ?? 0} / {platformHealthQ.data.outbox?.failed ?? 0}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <span className="text-[10px] font-bold uppercase text-slate-600">Active Catalog</span>
+                    <div className="font-extrabold text-slate-900">{platformHealthQ.data.catalogCount ?? 0} SKUs</div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+                  {(platformHealthQ.data.portals || []).map(
+                    (p: { id: string; name: string; port: number; activeEntities: number; status: string }) => (
+                      <div key={p.id} className="p-2.5 rounded-xl border border-slate-200/80 bg-white flex items-center justify-between">
+                        <div>
+                          <div className="font-bold text-slate-900">{p.name}</div>
+                          <div className="text-[11px] text-slate-500">Port {p.port} • {p.activeEntities} active</div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase">
+                          {p.status}
+                        </span>
+                      </div>
+                    )
+                  )}
+                </div>
+              </>
+            )}
+          </Card>
+
+          <Card className="p-4 space-y-4">
+            <h3 className="font-extrabold text-sm">{isHindi ? 'वैश्विक प्लेटफ़ॉर्म कॉन्फ़िगरेशन सेटिंग्स' : 'Global Platform Configuration Settings'}</h3>
           <div className="flex flex-wrap gap-1.5">
             {[
               { k: 'platform_brand_name', v: 'RashanHub', label: isHindi ? 'प्लेटफ़ॉर्म ब्रांडिंग' : 'Platform Branding' },
@@ -1359,7 +1422,8 @@ export function AdminRevenueGovernance({ tab, onNotify }: { tab: string; onNotif
               </div>
             ))}
           </div>
-        </Card>
+          </Card>
+        </div>
       )}
     </div>
   );

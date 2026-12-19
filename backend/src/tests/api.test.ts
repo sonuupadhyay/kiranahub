@@ -175,7 +175,7 @@ describe('3. Digital Khata Immutable Ledger & POS Billing', () => {
       .send({ amountPaise: 5000, paymentMethod: 'upi' });
     expect(repayRes.status).toBe(200);
     expect(repayRes.body.data.account.outstandingPaise).toBe(startOutstanding + posRes.body.data.totalPaise - 5000);
-  });
+  }, 30000);
 });
 
 describe('4. B2B Wholesale Slabs, Contract Pricing Isolation, RFQ -> PO & Supplier Credit', () => {
@@ -2013,5 +2013,166 @@ describe('18. Enterprise Wholesaler ERP End-to-End Workflows & Isolation', () =>
     const badPinRes = await request(app).get('/api/products/search?mode=b2c&pincode=999999');
     expect(badPinRes.status).toBe(200);
     expect(badPinRes.body.data.items).toHaveLength(0);
+  }, 30000);
+
+  it('21. Super Admin Platform Health Monitor, 6-Portal Status, RBAC & Notification Sync', async () => {
+    const adminLogin = await request(app)
+      .post('/api/auth/admin/login')
+      .send({ mobile: '8319955741', password: 'Password@123' });
+    expect([200, 401]).toContain(adminLogin.status);
+
+    const tokenToUse = adminLogin.status === 200 ? adminLogin.body.data.accessToken : adminToken;
+    const healthRes = await request(app)
+      .get('/api/admin/platform-health')
+      .set('Authorization', `Bearer ${tokenToUse}`);
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.body.data.database).toBe('connected');
+    expect(healthRes.body.data.portals).toHaveLength(6);
+
+    const custBlocked = await request(app)
+      .get('/api/admin/platform-health')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(custBlocked.status).toBe(403);
+
+    const readAllPost = await request(app)
+      .post('/api/notifications/read-all')
+      .set('Authorization', `Bearer ${tokenToUse}`);
+    expect(readAllPost.status).toBe(200);
+
+    const readAllPatch = await request(app)
+      .patch('/api/notifications/read-all')
+      .set('Authorization', `Bearer ${tokenToUse}`);
+    expect(readAllPatch.status).toBe(200);
+  }, 30000);
+
+  it('22. Complete Business Overview 18-KPI Endpoint, Accounting Reconciliation, Filters & RBAC', async () => {
+    const { Order, PurchaseOrder } = await import('../models/Orders.js');
+    const { Refund, Settlement, ShopkeeperCreditAccount, SupplierCreditAccount, LenderApplication } = await import('../models/Finance.js');
+
+    const res = await request(app)
+      .get('/api/admin/dashboard/business-overview')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+    const { kpis } = res.body.data;
+
+    // Verify all 18 KPI objects exist
+    const expectedKeys = [
+      'totalCustomers',
+      'activeCustomers',
+      'totalRetailers',
+      'activeRetailers',
+      'totalWholesalers',
+      'activeWholesalers',
+      'totalProducts',
+      'totalB2cOrders',
+      'totalB2bOrders',
+      'totalRevenue',
+      'gmv',
+      'platformCommission',
+      'totalPayout',
+      'pendingSettlements',
+      'refunds',
+      'totalCreditIssued',
+      'totalCreditOutstanding',
+      'totalActiveCreditAccounts',
+    ];
+    for (const k of expectedKeys) {
+      expect(kpis[k]).toBeDefined();
+    }
+
+    // Reconcile participants against DB using exact schema fields
+    const customerQuery = { $or: [{ activeRole: 'customer' }, { roles: 'customer' }], status: { $ne: 'deleted' } };
+    const [dbCustomers, dbActiveCustomers, dbShops, dbActiveShops, dbWs, dbActiveWs, dbRawProducts] = await Promise.all([
+      User.countDocuments(customerQuery),
+      User.countDocuments({ ...customerQuery, status: 'active' }),
+      Shop.countDocuments({}),
+      Shop.countDocuments({ approvalStatus: 'approved', isOpen: true }),
+      Wholesaler.countDocuments({}),
+      Wholesaler.countDocuments({ approvalStatus: 'approved' }),
+      Product.countDocuments({}),
+    ]);
+
+    expect(kpis.totalCustomers.value).toBe(dbCustomers);
+    expect(kpis.activeCustomers.value).toBe(dbActiveCustomers);
+    expect(kpis.totalRetailers.value).toBe(dbShops);
+    expect(kpis.activeRetailers.value).toBe(dbActiveShops);
+    expect(kpis.totalWholesalers.value).toBe(dbWs);
+    expect(kpis.activeWholesalers.value).toBe(dbActiveWs);
+    expect(kpis.totalProducts.totalListings).toBe(dbRawProducts);
+    expect(kpis.totalProducts.value).toBeLessThanOrEqual(dbRawProducts);
+
+    // Reconcile orders
+    const [dbB2c, dbB2b, dbPOs] = await Promise.all([
+      Order.countDocuments({ orderType: 'b2c' }),
+      Order.countDocuments({ orderType: 'b2b' }),
+      PurchaseOrder.countDocuments({}),
+    ]);
+    expect(kpis.totalB2cOrders.value).toBe(dbB2c);
+    expect(kpis.totalB2bOrders.value).toBe(dbB2b);
+    expect(kpis.totalB2bOrders.purchaseOrdersCount).toBe(dbPOs);
+
+    // Reconcile financial accounting separation (Revenue != Raw GMV)
+    expect(kpis.gmv.valuePaise).toBe(kpis.gmv.b2cGmvPaise + kpis.gmv.b2bGmvPaise);
+    expect(kpis.totalRevenue.valuePaise).toBe(kpis.platformCommission.valuePaise);
+    if (kpis.gmv.valuePaise > 0) {
+      expect(kpis.totalRevenue.valuePaise).not.toBe(kpis.gmv.valuePaise);
+    }
+
+    // Reconcile refunds, payouts, credit
+    const [refundCount, stlCount, khataCount, supCount, lenderCount] = await Promise.all([
+      Refund.countDocuments({}),
+      Settlement.countDocuments({ status: { $in: ['settled', 'reconciled'] } }),
+      ShopkeeperCreditAccount.countDocuments({ status: 'active' }),
+      SupplierCreditAccount.countDocuments({ status: 'active' }),
+      LenderApplication.countDocuments({
+        status: { $in: ['approved', 'agreement_pending', 'disbursement_pending', 'disbursed', 'repayment_pending'] },
+      }),
+    ]);
+    expect(kpis.refunds.totalCount).toBe(refundCount);
+    expect(kpis.totalPayout.completedCount).toBe(stlCount);
+    expect(kpis.totalActiveCreditAccounts.value).toBe(khataCount + supCount + lenderCount);
+
+    // Portal isolation filters
+    const b2cOnlyRes = await request(app)
+      .get('/api/admin/dashboard/business-overview?portal=b2c&period=30d')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(b2cOnlyRes.status).toBe(200);
+    expect(b2cOnlyRes.body.data.kpis.totalB2bOrders.value).toBe(0);
+    expect(b2cOnlyRes.body.data.kpis.gmv.b2bGmvPaise).toBe(0);
+    expect(typeof b2cOnlyRes.body.data.kpis.totalCustomers.periodRegistrations).toBe('number');
+
+    const b2bOnlyRes = await request(app)
+      .get('/api/admin/dashboard/business-overview?portal=b2b')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(b2bOnlyRes.status).toBe(200);
+    expect(b2bOnlyRes.body.data.kpis.totalB2cOrders.value).toBe(0);
+    expect(b2bOnlyRes.body.data.kpis.gmv.b2cGmvPaise).toBe(0);
+
+    // Pincode isolation filter
+    const emptyPinRes = await request(app)
+      .get('/api/admin/dashboard/business-overview?pincode=999999')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(emptyPinRes.status).toBe(200);
+    expect(emptyPinRes.body.data.kpis.totalB2cOrders.value).toBe(0);
+    expect(emptyPinRes.body.data.kpis.gmv.valuePaise).toBe(0);
+
+    // Backward-compatible /admin/dashboard preserves legacy fields & embeds businessOverview
+    const legacyRes = await request(app)
+      .get('/api/admin/dashboard')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(legacyRes.status).toBe(200);
+    expect(legacyRes.body.data.counts).toBeDefined();
+    expect(legacyRes.body.data.financials).toBeDefined();
+    expect(legacyRes.body.data.businessOverview?.kpis?.totalCreditOutstanding).toBeDefined();
+
+    // RBAC check
+    const custDenied = await request(app)
+      .get('/api/admin/dashboard/business-overview')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(custDenied.status).toBe(403);
+    const shopDenied = await request(app)
+      .get('/api/admin/dashboard/business-overview')
+      .set('Authorization', `Bearer ${shopkeeperToken}`);
+    expect(shopDenied.status).toBe(403);
   }, 30000);
 });

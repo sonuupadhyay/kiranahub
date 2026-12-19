@@ -53,6 +53,7 @@ import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.
 import { generateRef } from '../../utils/crypto.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { notificationService } from '../../services/notifications.js';
+import { getBusinessOverviewKPIs } from '../../services/businessOverview.js';
 
 const router = Router();
 
@@ -60,114 +61,100 @@ router.use(authenticate, requireAdminAccess);
 router.use('/records', adminDetailRoutes);
 router.use(adminEnterpriseRoutes);
 
+const businessOverviewQuerySchema = z.object({
+  startDate: z.string().optional(),
+  endDate: z.string().optional(),
+  from: z.string().optional(),
+  to: z.string().optional(),
+  period: z.enum(['7d', '30d', '90d', 'all', 'custom']).optional(),
+  city: z.string().max(80).optional(),
+  pincode: z.string().regex(/^\d{6}$/).optional().or(z.literal('')),
+  portal: z.enum(['all', 'b2c', 'b2b']).optional(),
+  status: z.string().max(40).optional(),
+});
+
+// 1A. CENTRALIZED 18-KPI BUSINESS OVERVIEW ENDPOINT
+router.get(
+  '/dashboard/business-overview',
+  requirePermission('dashboard.view'),
+  asyncHandler(async (req, res) => {
+    const parsed = businessOverviewQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      throw new AppError(400, parsed.error.issues[0]?.message || 'Invalid overview filter parameters', 'VALIDATION_ERROR');
+    }
+    const q = parsed.data;
+    const data = await getBusinessOverviewKPIs({
+      startDate: q.startDate || q.from,
+      endDate: q.endDate || q.to,
+      period: q.period,
+      city: q.city,
+      pincode: q.pincode || undefined,
+      portal: q.portal,
+      status: q.status,
+    });
+    return ok(res, data);
+  })
+);
+
 // 1. DASHBOARD KPIs (Date filtered, real DB records)
 router.get(
   '/dashboard',
   requirePermission('dashboard.view'),
   asyncHandler(async (req, res) => {
-    const to = req.query.to ? new Date(String(req.query.to)) : new Date();
-    const from = req.query.from ? new Date(String(req.query.from)) : new Date(0);
-    const dateFilter = req.query.from || req.query.to ? { createdAt: { $gte: from, $lte: to } } : {};
+    const data = await getBusinessOverviewKPIs({
+      startDate: req.query.from ? String(req.query.from) : req.query.startDate ? String(req.query.startDate) : undefined,
+      endDate: req.query.to ? String(req.query.to) : req.query.endDate ? String(req.query.endDate) : undefined,
+      period: req.query.period ? String(req.query.period) : undefined,
+      city: req.query.city ? String(req.query.city) : undefined,
+      pincode: req.query.pincode ? String(req.query.pincode) : undefined,
+      portal: req.query.portal ? String(req.query.portal) : undefined,
+    });
 
-    const customerMatch = { $or: [{ activeRole: 'customer' }, { roles: ['customer'] }] };
-    const [
-      customersCount,
-      activeCustomersCount,
-      businessBuyersCount,
-      shopsCount,
-      activeShopsCount,
-      wholesalersCount,
-      activeWholesalersCount,
-      deliveryPartnersCount,
-      productsCount,
-      b2cOrders,
-      b2bOrders,
-      pendingVerifications,
-      shopCreditAccounts,
-      supplierCreditAccounts,
-      lenderApps,
-      failedPaymentsCount,
-      pendingRefundsCount,
-      processedRefunds,
-      settlementsAll,
-    ] = await Promise.all([
-      User.countDocuments(customerMatch),
-      User.countDocuments({ ...customerMatch, status: 'active' }),
-      BusinessProfile.countDocuments(),
-      Shop.countDocuments(),
-      Shop.countDocuments({ approvalStatus: 'approved', isOpen: true }),
-      Wholesaler.countDocuments(),
-      Wholesaler.countDocuments({ approvalStatus: 'approved' }),
-      DeliveryPartner.countDocuments(),
-      Product.countDocuments(),
-      Order.find({ orderType: 'b2c', ...dateFilter }).select('totalPaise platformFeePaise status').lean(),
-      Order.find({ orderType: 'b2b', ...dateFilter }).select('totalPaise platformFeePaise status').lean(),
-      UserRole.countDocuments({ approvalStatus: 'pending' }),
-      ShopkeeperCreditAccount.find().select('outstandingPaise creditLimitPaise status').lean(),
-      SupplierCreditAccount.find().select('outstandingPaise creditLimitPaise status').lean(),
-      LenderApplication.find().select('status requestedAmountPaise approvedLimitPaise isTestData').lean(),
-      Payment.countDocuments({ status: 'failed', ...dateFilter }),
-      Refund.countDocuments({ status: 'requested', ...dateFilter }),
-      Refund.find({ status: 'processed', ...dateFilter }).select('amountPaise').lean(),
-      Settlement.find().select('netPayablePaise status').lean(),
-    ]);
-
-    const b2cGmvPaise = b2cOrders
-      .filter((o) => !['cancelled', 'rejected', 'refunded'].includes(o.status))
-      .reduce((s, o) => s + o.totalPaise, 0);
-    const b2bGmvPaise = b2bOrders
-      .filter((o) => !['cancelled', 'rejected', 'refunded'].includes(o.status))
-      .reduce((s, o) => s + o.totalPaise, 0);
-    const platformRevenuePaise = [...b2cOrders, ...b2bOrders]
-      .filter((o) => !['cancelled', 'rejected', 'refunded'].includes(o.status))
-      .reduce((s, o) => s + o.platformFeePaise, 0);
-    const totalCreditIssuedPaise =
-      shopCreditAccounts.reduce((s, a) => s + a.creditLimitPaise, 0) +
-      supplierCreditAccounts.reduce((s, a) => s + a.creditLimitPaise, 0);
-    const activeCreditAccountsCount =
-      shopCreditAccounts.filter((a) => a.status === 'active').length +
-      supplierCreditAccounts.filter((a) => a.status === 'active').length;
+    const k = data.kpis;
+    const leg = data.legacySummary;
 
     return ok(res, {
       counts: {
-        customers: customersCount,
-        activeCustomers: activeCustomersCount,
-        businessBuyers: businessBuyersCount,
-        retailShops: shopsCount,
-        activeRetailShops: activeShopsCount,
-        wholesalers: wholesalersCount,
-        activeWholesalers: activeWholesalersCount,
-        deliveryPartners: deliveryPartnersCount,
-        products: productsCount,
-        totalOrders: b2cOrders.length + b2bOrders.length,
-        b2cOrders: b2cOrders.length,
-        b2bOrders: b2bOrders.length,
-        pendingOrders: [...b2cOrders, ...b2bOrders].filter((o) => o.status === 'pending').length,
-        pendingVerifications,
-        failedPayments: failedPaymentsCount,
-        refundRequests: pendingRefundsCount,
-        activeCreditAccounts: activeCreditAccountsCount,
+        customers: k.totalCustomers.value,
+        activeCustomers: k.activeCustomers.value,
+        businessBuyers: leg.businessBuyers,
+        retailShops: k.totalRetailers.value,
+        activeRetailShops: k.activeRetailers.value,
+        wholesalers: k.totalWholesalers.value,
+        activeWholesalers: k.activeWholesalers.value,
+        deliveryPartners: leg.deliveryPartners,
+        products: k.totalProducts.totalListings,
+        uniqueProducts: k.totalProducts.value,
+        totalOrders: k.totalB2cOrders.value + k.totalB2bOrders.value,
+        b2cOrders: k.totalB2cOrders.value,
+        b2bOrders: k.totalB2bOrders.value,
+        pendingOrders: leg.pendingOrders,
+        pendingVerifications: leg.pendingVerifications,
+        failedPayments: leg.failedPayments,
+        refundRequests: k.refunds.pendingCount,
+        activeCreditAccounts: k.totalActiveCreditAccounts.value,
       },
       financials: {
-        b2cGmvPaise,
-        b2bGmvPaise,
-        totalGmvPaise: b2cGmvPaise + b2bGmvPaise,
-        platformRevenuePaise,
-        totalRefundsPaise: processedRefunds.reduce((s, r) => s + r.amountPaise, 0),
-        settledPayoutsPaise: settlementsAll.filter((s) => s.status === 'settled').reduce((a, b) => a + b.netPayablePaise, 0),
-        pendingSettlementsPaise: settlementsAll.filter((s) => s.status !== 'settled').reduce((a, b) => a + b.netPayablePaise, 0),
-        totalCreditIssuedPaise,
-        outstandingShopkeeperCreditPaise: shopCreditAccounts.reduce((s, a) => s + a.outstandingPaise, 0),
-        outstandingSupplierCreditPaise: supplierCreditAccounts.reduce((s, a) => s + a.outstandingPaise, 0),
+        b2cGmvPaise: k.gmv.b2cGmvPaise,
+        b2bGmvPaise: k.gmv.b2bGmvPaise,
+        totalGmvPaise: k.gmv.valuePaise,
+        platformRevenuePaise: k.totalRevenue.valuePaise,
+        platformCommissionPaise: k.platformCommission.valuePaise,
+        totalRefundsPaise: k.refunds.valuePaise,
+        settledPayoutsPaise: k.totalPayout.valuePaise,
+        pendingSettlementsPaise: k.pendingSettlements.valuePaise,
+        totalCreditIssuedPaise: k.totalCreditIssued.valuePaise,
+        totalCreditOutstandingPaise: k.totalCreditOutstanding.valuePaise,
+        outstandingShopkeeperCreditPaise: k.totalCreditOutstanding.shopkeeperCreditPaise,
+        outstandingSupplierCreditPaise: k.totalCreditOutstanding.supplierCreditPaise,
       },
       lenderStats: {
-        totalApplications: lenderApps.length,
-        approvedOrDisbursed: lenderApps.filter((l) =>
-          ['approved', 'agreement_pending', 'disbursed', 'closed'].includes(l.status)
-        ).length,
-        rejected: lenderApps.filter((l) => l.status === 'rejected').length,
-        testModeCount: lenderApps.filter((l) => l.isTestData).length,
+        totalApplications: leg.lenderTotalApplications,
+        approvedOrDisbursed: leg.lenderApprovedOrDisbursed,
+        rejected: leg.lenderRejected,
+        testModeCount: leg.lenderTestModeCount,
       },
+      businessOverview: data,
     });
   })
 );

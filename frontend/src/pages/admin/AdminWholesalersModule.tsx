@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Building2,
@@ -149,9 +149,16 @@ const DOC_LABELS: { key: WholesalerDocItem['docType']; label: string; labelHi: s
 export function AdminWholesalersModule({ onNotify }: { onNotify: (msg: string) => void }) {
   const { t, isHindi, language } = useLanguage();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || '');
+
+  useEffect(() => {
+    const st = searchParams.get('status') || '';
+    setStatusFilter(st);
+    setPage(1);
+  }, [searchParams]);
   const [typeFilter, setTypeFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [viewMode, setViewMode] = useState<'directory' | 'pincodes'>('directory');

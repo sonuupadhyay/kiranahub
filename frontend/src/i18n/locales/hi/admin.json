@@ -103,6 +103,154 @@
     "refreshAnalytics": "डेटा रीफ़्रेश करें",
     "viewMode3D": "इंटरैक्टिव 3D दृश्य",
     "viewMode2D": "2D क्लासिक दृश्य",
+    "businessHeader": "व्यवसाय सारांश — सभी 18 बाज़ार और वित्तीय KPI",
+    "businessSubtitle": "रियल-टाइम MongoDB व लेजर आँकड़े, सीधे संबंधित मॉड्यूल ड्रिल-डाउन के साथ",
+    "filters": {
+      "period": "समय अवधि",
+      "allTime": "संपूर्ण अवधि",
+      "last7d": "पिछले 7 दिन",
+      "last30d": "पिछले 30 दिन",
+      "last90d": "पिछले 90 दिन",
+      "custom": "कस्टम तिथि",
+      "cityPlaceholder": "शहर फ़िल्टर (जैसे भोपाल)",
+      "pincodePlaceholder": "पिनकोड (6 अंक)",
+      "portalAll": "सभी पोर्टल",
+      "portalB2c": "B2C रिटेल",
+      "portalB2b": "B2B थोक",
+      "clearFilters": "फ़िल्टर रीसेट",
+      "vsPrevPeriod": "पिछली अवधि से",
+      "retryLoad": "KPI पुनः लोड करें",
+      "loadError": "रियल-टाइम व्यवसाय सारांश KPI लोड नहीं हो सके।"
+    },
+    "businessSections": {
+      "participants": "खंड A — मार्केटप्लेस प्रतिभागी",
+      "productsOrders": "खंड B — उत्पाद और ऑर्डर",
+      "revenueCommission": "खंड C — राजस्व और कमीशन",
+      "payoutsRefunds": "खंड D — भुगतान (Payout) और रिफंड",
+      "creditLending": "खंड E — क्रेडिट और ऋण"
+    },
+    "businessKpis": {
+      "totalCustomers": {
+        "title": "कुल ग्राहक",
+        "desc": "सभी पंजीकृत B2C ग्राहक खाते",
+        "inactive": "निष्क्रिय / ब्लॉक",
+        "newInPeriod": "अवधि में नए"
+      },
+      "activeCustomers": {
+        "title": "सक्रिय ग्राहक",
+        "desc": "सक्रिय व बिना-निलंबन ग्राहक खाते",
+        "ofTotal": "कुल ग्राहकों का"
+      },
+      "totalRetailers": {
+        "title": "कुल रिटेल दुकानदार",
+        "desc": "सभी पंजीकृत किराना और रिटेल दुकानें",
+        "approved": "स्वीकृत",
+        "pending": "लंबित",
+        "rejected": "अस्वीकृत"
+      },
+      "activeRetailers": {
+        "title": "सक्रिय रिटेल दुकानदार",
+        "desc": "स्वीकृत व कार्यरत किराना स्टोर",
+        "ofRegistered": "पंजीकृत का"
+      },
+      "totalWholesalers": {
+        "title": "कुल थोक विक्रेता",
+        "desc": "सभी पंजीकृत B2B थोक विक्रेता व सप्लायर",
+        "approved": "स्वीकृत",
+        "pending": "लंबित",
+        "rejected": "अस्वीकृत"
+      },
+      "activeWholesalers": {
+        "title": "सक्रिय थोक विक्रेता",
+        "desc": "स्वीकृत व सक्रिय थोक सप्लायर",
+        "ofRegistered": "पंजीकृत का"
+      },
+      "totalProducts": {
+        "title": "कुल उत्पाद",
+        "desc": "विक्रेताओं में विशिष्ट (Deduplicated) मास्टर SKU",
+        "retailListings": "रिटेल लिस्टिंग",
+        "wholesaleListings": "थोक लिस्टिंग",
+        "active": "सक्रिय",
+        "inactive": "निष्क्रिय",
+        "pending": "लंबित"
+      },
+      "totalB2cOrders": {
+        "title": "कुल B2C ऑर्डर",
+        "desc": "ग्राहक स्टोरफ्रंट के रिटेल किराना ऑर्डर",
+        "pending": "लंबित",
+        "delivered": "डिलीवर",
+        "cancelled": "रद्द"
+      },
+      "totalB2bOrders": {
+        "title": "कुल B2B ऑर्डर",
+        "desc": "थोक बल्क ऑर्डर व परचेज़ ऑर्डर (PO)",
+        "poCount": "POs",
+        "pending": "लंबित",
+        "delivered": "डिलीवर"
+      },
+      "totalRevenue": {
+        "title": "कुल राजस्व",
+        "desc": "स्वीकृत शुद्ध प्लेटफ़ॉर्म कमीशन व शुल्क (GMV अलग है)",
+        "recognizedEntries": "कमीशन प्रविष्टियाँ"
+      },
+      "gmv": {
+        "title": "कुल व्यापार मूल्य (GMV)",
+        "desc": "प्रोसेस हुआ कुल B2C + B2B ऑर्डर मूल्य",
+        "b2c": "B2C GMV",
+        "b2b": "B2B GMV",
+        "discounts": "छूट",
+        "taxesFees": "कर व डिलीवरी"
+      },
+      "platformCommission": {
+        "title": "प्लेटफ़ॉर्म कमीशन",
+        "desc": "रिफंड समायोजन के बाद शुद्ध B2C + B2B कमीशन",
+        "b2c": "B2C कमीशन",
+        "b2b": "B2B कमीशन",
+        "reversed": "रिवर्सल"
+      },
+      "totalPayout": {
+        "title": "कुल विक्रेता भुगतान",
+        "desc": "पूर्ण व मिलान किए गए विक्रेता सेटलमेंट",
+        "retailers": "रिटेलर",
+        "wholesalers": "थोक विक्रेता",
+        "batches": "बैच निपटाए गए"
+      },
+      "pendingSettlements": {
+        "title": "लंबित सेटलमेंट",
+        "desc": "देय, प्रक्रियाधीन व विफल सेटलमेंट कतार",
+        "pending": "लंबित",
+        "processing": "प्रक्रियाधीन",
+        "failed": "विफल"
+      },
+      "refunds": {
+        "title": "रिफंड",
+        "desc": "संसाधित B2C व B2B ग्राहक रिफंड",
+        "pendingAmt": "लंबित",
+        "b2c": "B2C",
+        "b2b": "B2B",
+        "rejected": "अस्वीकृत"
+      },
+      "totalCreditIssued": {
+        "title": "कुल जारी क्रेडिट",
+        "desc": "स्वीकृत क्रेडिट सीमा (खाता + सप्लायर + ऋणदाता)",
+        "khata": "रिटेल खाता",
+        "supplier": "सप्लायर",
+        "lender": "ऋणदाता"
+      },
+      "totalCreditOutstanding": {
+        "title": "कुल बकाया क्रेडिट",
+        "desc": "तीनों बही-खातों में शेष बकाया राशि",
+        "overdue": "अतिदेय (Overdue)",
+        "onTrack": "समय पर / सामान्य"
+      },
+      "totalActiveCreditAccounts": {
+        "title": "सक्रिय क्रेडिट खाते",
+        "desc": "प्लेटफ़ॉर्म पर सक्रिय व खुले क्रेडिट खाते",
+        "khata": "खाता",
+        "supplier": "सप्लायर",
+        "lender": "ऋणदाता"
+      }
+    },
     "kpis": {
       "totalCustomers": "कुल ग्राहक",
       "totalBusinessBuyers": "कुल बिज़नेस खरीदार",

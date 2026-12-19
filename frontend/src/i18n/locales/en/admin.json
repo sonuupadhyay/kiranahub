@@ -103,6 +103,154 @@
     "refreshAnalytics": "Refresh Data",
     "viewMode3D": "Interactive 3D View",
     "viewMode2D": "2D Classic View",
+    "businessHeader": "Business Overview — All 18 Marketplace & Financial KPIs",
+    "businessSubtitle": "Real-time deduplicated MongoDB & ledger figures with drill-down navigation",
+    "filters": {
+      "period": "Time Window",
+      "allTime": "All Time",
+      "last7d": "Last 7 Days",
+      "last30d": "Last 30 Days",
+      "last90d": "Last 90 Days",
+      "custom": "Custom Range",
+      "cityPlaceholder": "Filter City (e.g. Bhopal)",
+      "pincodePlaceholder": "Pincode (6 digits)",
+      "portalAll": "All Portals",
+      "portalB2c": "B2C Retail",
+      "portalB2b": "B2B Wholesale",
+      "clearFilters": "Reset Filters",
+      "vsPrevPeriod": "vs prev period",
+      "retryLoad": "Retry KPI Load",
+      "loadError": "Could not load real-time Business Overview KPIs."
+    },
+    "businessSections": {
+      "participants": "Section A — Marketplace Participants",
+      "productsOrders": "Section B — Products & Orders",
+      "revenueCommission": "Section C — Revenue & Commission",
+      "payoutsRefunds": "Section D — Payouts & Refunds",
+      "creditLending": "Section E — Credit & Lending"
+    },
+    "businessKpis": {
+      "totalCustomers": {
+        "title": "Total Customers",
+        "desc": "All registered B2C customer accounts",
+        "inactive": "Inactive / Blocked",
+        "newInPeriod": "New in window"
+      },
+      "activeCustomers": {
+        "title": "Active Customers",
+        "desc": "Active, non-suspended customer accounts",
+        "ofTotal": "of total customers"
+      },
+      "totalRetailers": {
+        "title": "Total Retailers",
+        "desc": "All kirana / retail shops registered",
+        "approved": "Approved",
+        "pending": "Pending",
+        "rejected": "Rejected"
+      },
+      "activeRetailers": {
+        "title": "Active Retailers",
+        "desc": "Approved & operational kirana stores",
+        "ofRegistered": "of registered"
+      },
+      "totalWholesalers": {
+        "title": "Total Wholesalers",
+        "desc": "All registered B2B wholesalers & suppliers",
+        "approved": "Approved",
+        "pending": "Pending",
+        "rejected": "Rejected"
+      },
+      "activeWholesalers": {
+        "title": "Active Wholesalers",
+        "desc": "Approved & operational wholesale suppliers",
+        "ofRegistered": "of registered"
+      },
+      "totalProducts": {
+        "title": "Total Products",
+        "desc": "Deduplicated master SKUs across sellers",
+        "retailListings": "Retail Listings",
+        "wholesaleListings": "Wholesale",
+        "active": "Active",
+        "inactive": "Inactive",
+        "pending": "Pending"
+      },
+      "totalB2cOrders": {
+        "title": "Total B2C Orders",
+        "desc": "Consumer grocery orders via storefront",
+        "pending": "Pending",
+        "delivered": "Delivered",
+        "cancelled": "Cancelled"
+      },
+      "totalB2bOrders": {
+        "title": "Total B2B Orders",
+        "desc": "Wholesale bulk orders & purchase orders",
+        "poCount": "POs",
+        "pending": "Pending",
+        "delivered": "Delivered"
+      },
+      "totalRevenue": {
+        "title": "Total Revenue",
+        "desc": "Recognized net platform commission & fees (excludes GMV)",
+        "recognizedEntries": "commission entries"
+      },
+      "gmv": {
+        "title": "Gross Merchandise Value",
+        "desc": "Total B2C + B2B order volume processed",
+        "b2c": "B2C GMV",
+        "b2b": "B2B GMV",
+        "discounts": "Discounts",
+        "taxesFees": "Taxes & Delivery"
+      },
+      "platformCommission": {
+        "title": "Platform Commission",
+        "desc": "Net earned B2C + B2B platform fees after reversals",
+        "b2c": "B2C Comm.",
+        "b2b": "B2B Comm.",
+        "reversed": "Reversed"
+      },
+      "totalPayout": {
+        "title": "Total Payout",
+        "desc": "Completed & reconciled seller settlements",
+        "retailers": "Retailers",
+        "wholesalers": "Wholesalers",
+        "batches": "batches settled"
+      },
+      "pendingSettlements": {
+        "title": "Pending Settlements",
+        "desc": "Due, processing & failed payout queue",
+        "pending": "Pending",
+        "processing": "Processing",
+        "failed": "Failed"
+      },
+      "refunds": {
+        "title": "Refunds",
+        "desc": "Processed B2C & B2B customer refunds",
+        "pendingAmt": "Pending",
+        "b2c": "B2C",
+        "b2b": "B2B",
+        "rejected": "Rejected"
+      },
+      "totalCreditIssued": {
+        "title": "Total Credit Issued",
+        "desc": "Approved credit limits (Khata + Supplier + Lender)",
+        "khata": "Retail Khata",
+        "supplier": "Supplier",
+        "lender": "Lender"
+      },
+      "totalCreditOutstanding": {
+        "title": "Total Credit Outstanding",
+        "desc": "Unpaid credit balance across all 3 books",
+        "overdue": "Overdue",
+        "onTrack": "Current / On-track"
+      },
+      "totalActiveCreditAccounts": {
+        "title": "Active Credit Accounts",
+        "desc": "Open & active credit lines across ecosystem",
+        "khata": "Khata",
+        "supplier": "Supplier",
+        "lender": "Lender"
+      }
+    },
     "kpis": {
       "totalCustomers": "Total Customers",
       "totalBusinessBuyers": "Total Business Buyers",
