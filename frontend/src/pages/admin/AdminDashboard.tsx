@@ -1,40 +1,26 @@
-import { useEffect, useState } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { AdminLayout, ADMIN_37_MODULES, hasAdminPermission } from '../../layouts/AdminLayout';
+import { useEffect } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { AdminLayout, hasAdminPermission } from '../../layouts/AdminLayout';
 import { useAppStore } from '../../store/useAppStore';
 import { useLanguage } from '../../hooks/useLanguage';
 import { Card } from '../../components/ui/Primitives';
-import { AdminOverview } from './AdminOverview';
 
 export function AdminDashboard() {
   const user = useAppStore((s) => s.user);
   const { isHindi } = useLanguage();
   const location = useLocation();
   const navigate = useNavigate();
-  const [, setSearchParams] = useSearchParams();
-  const [activeTab, setActiveTabState] = useState('overview');
 
   useEffect(() => {
     if (location.pathname !== '/admin') {
-      navigate('/admin?tab=overview', { replace: true });
+      navigate('/admin', { replace: true });
     }
-    setActiveTabState('overview');
   }, [location.pathname, navigate]);
-
-  const setActiveTab = (tabId: string) => {
-    const resolved = ADMIN_37_MODULES.some((m) => m.id === tabId) ? tabId : 'overview';
-    setActiveTabState(resolved);
-    if (location.pathname !== '/admin') {
-      navigate(`/admin?tab=${encodeURIComponent(resolved)}`, { replace: true });
-    } else {
-      setSearchParams({ tab: resolved }, { replace: true });
-    }
-  };
 
   const isPermitted = hasAdminPermission(user, 'dashboard.view');
 
   return (
-    <AdminLayout activeTab={activeTab} onTabChange={setActiveTab}>
+    <AdminLayout activeTab="overview" onTabChange={() => undefined}>
       {!isPermitted ? (
         <Card className="p-8 text-center space-y-2">
           <h2 className="text-base font-extrabold text-rose-700">
@@ -51,9 +37,7 @@ export function AdminDashboard() {
               )}
           </p>
         </Card>
-      ) : (
-        <AdminOverview mode="overview" onNavigateTab={setActiveTab} />
-      )}
+      ) : null}
     </AdminLayout>
   );
 }
