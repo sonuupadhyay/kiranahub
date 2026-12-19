@@ -9,6 +9,7 @@
   },
   "sections": {
     "Core Command": "Core Command",
+    "Location Management": "Location Management",
     "Participants & KYC": "Participants & KYC",
     "Territory & Catalog": "Territory & Catalog",
     "Orders & Trade": "Orders & Trade",
@@ -18,6 +19,14 @@
   },
   "modules": {
     "overview": "Dashboard Overview",
+    "loc-countries": "Country Management",
+    "loc-states": "State Management",
+    "loc-cities": "City Management",
+    "loc-areas": "Area Management",
+    "loc-pincodes": "PIN Code Management",
+    "loc-zones": "Delivery Zones",
+    "loc-serviceability": "Serviceable Locations",
+    "loc-analytics": "Location Performance Analytics",
     "customers": "Customer Management",
     "business-buyers": "Business Buyer Management",
     "shops": "Retail Shopkeeper Management",

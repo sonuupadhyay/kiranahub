@@ -9,6 +9,7 @@
   },
   "sections": {
     "Core Command": "मुख्य कमांड",
+    "Location Management": "स्थान प्रबंधन",
     "Participants & KYC": "प्रतिभागी और KYC",
     "Territory & Catalog": "क्षेत्र और कैटलॉग",
     "Orders & Trade": "ऑर्डर और व्यापार",
@@ -18,6 +19,14 @@
   },
   "modules": {
     "overview": "डैशबोर्ड सारांश",
+    "loc-countries": "देश प्रबंधन",
+    "loc-states": "राज्य प्रबंधन",
+    "loc-cities": "शहर प्रबंधन",
+    "loc-areas": "क्षेत्र प्रबंधन",
+    "loc-pincodes": "पिनकोड प्रबंधन",
+    "loc-zones": "डिलीवरी ज़ोन",
+    "loc-serviceability": "सेवा योग्य स्थान",
+    "loc-analytics": "स्थान प्रदर्शन विश्लेषण",
     "customers": "ग्राहक प्रबंधन",
     "business-buyers": "बिज़नेस खरीदार प्रबंधन",
     "shops": "रिटेल दुकानदार प्रबंधन",

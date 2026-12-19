@@ -2311,4 +2311,184 @@ describe('18. Enterprise Wholesaler ERP End-to-End Workflows & Isolation', () =>
       .set('Authorization', `Bearer ${adminToken}`);
     expect(invalidSlug.status).toBe(404);
   }, 30000);
+
+  it('24. Complete Location Management Workflows A-F: Hierarchy, PIN Detail, Zones, Warehouse Mapping, Portal Sync & Analytics', async () => {
+    // Workflow A: Country -> State -> City -> Area -> PIN Code -> Delivery Zone -> Serviceability
+    const countryDup = await request(app)
+      .post('/api/admin/locations/countries')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ code: 'IN', name: 'India', iso2: 'IN', iso3: 'IND', dialCode: '+91', currency: 'INR', currencySymbol: '₹', timezone: 'Asia/Kolkata' });
+    expect(countryDup.status).toBe(409);
+
+    const newCountry = await request(app)
+      .post('/api/admin/locations/countries')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ code: 'NP', name: 'Nepal', iso2: 'NP', iso3: 'NPL', dialCode: '+977', currency: 'NPR', currencySymbol: '₨', timezone: 'Asia/Kathmandu' });
+    expect(newCountry.status).toBe(201);
+
+    const stateRes = await request(app)
+      .post('/api/admin/locations/states')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ code: 'IN-UP-LOC', name: 'Uttar Pradesh', country: 'India' });
+    expect(stateRes.status).toBe(201);
+
+    const cityRes = await request(app)
+      .post('/api/admin/locations/cities')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ code: 'UP-LKO', name: 'Lucknow', state: 'Uttar Pradesh', country: 'India', cityType: 'tier_1' });
+    expect(cityRes.status).toBe(201);
+
+    const areaRes = await request(app)
+      .post('/api/admin/locations/areas')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ code: 'AREA-226001', name: 'Hazratganj', state: 'Uttar Pradesh', city: 'Lucknow', pincodes: ['226001'], lat: 26.8467, lng: 80.9462 });
+    expect(areaRes.status).toBe(201);
+
+    // Invalid geography hierarchy rejected
+    const badPinRes = await request(app)
+      .post('/api/admin/locations/pincodes')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ pincode: '226099', areaName: 'Fake', city: 'Atlantis', state: 'Madhya Pradesh', country: 'India' });
+    expect(badPinRes.status).toBe(400);
+
+    const zoneRes = await request(app)
+      .post('/api/admin/locations/zones')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ code: 'ZONE-LKO-CORE', name: 'Lucknow Central', country: 'India', state: 'Uttar Pradesh', city: 'Lucknow', pincodes: ['226001'], estimatedDeliveryMins: 19, deliveryChargePaise: 1500, priority: 1 });
+    expect(zoneRes.status).toBe(201);
+
+    const pinRes = await request(app)
+      .post('/api/admin/locations/pincodes')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ pincode: '226001', areaName: 'Hazratganj', city: 'Lucknow', state: 'Uttar Pradesh', country: 'India', assignedZoneCode: 'ZONE-LKO-CORE', isServiceable: true, b2cServiceable: true, b2bServiceable: true });
+    expect(pinRes.status).toBe(201);
+
+    // PIN Code 12-section Detail Page
+    const pinDetail = await request(app)
+      .get('/api/admin/locations/pincodes/462001/detail')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(pinDetail.status).toBe(200);
+    expect(pinDetail.body.data.serviceability.isServiceable).toBe(true);
+    expect(pinDetail.body.data.serviceability.zone.code).toBe('ZONE-BHO-CENTRAL');
+    expect(Array.isArray(pinDetail.body.data.retailers)).toBe(true);
+    expect(Array.isArray(pinDetail.body.data.orders)).toBe(true);
+
+    // Delete referenced PIN safely blocked
+    const refPinId = String(pinDetail.body.data.record._id);
+    const blockedDel = await request(app)
+      .delete(`/api/admin/locations/pincodes/${refPinId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(blockedDel.status).toBe(409);
+
+    // Delete unreferenced PIN succeeds cleanly
+    const unrefPin = await request(app)
+      .post('/api/admin/locations/pincodes')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ pincode: '226002', areaName: 'Gomti Nagar Ext', city: 'Lucknow', state: 'Uttar Pradesh', country: 'India', isServiceable: false });
+    expect(unrefPin.status).toBe(201);
+    const unrefDel = await request(app)
+      .delete(`/api/admin/locations/pincodes/${String(unrefPin.body.data._id)}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(unrefDel.status).toBe(200);
+
+    // Workflow B: Retailer location mapping preserves previous location history
+    const shopDoc = await Shop.findOne({ approvalStatus: 'approved' }).lean();
+    expect(shopDoc).toBeTruthy();
+    const shopMapRes = await request(app)
+      .patch(`/api/admin/locations/retailers/${String(shopDoc!._id)}/mapping`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ city: 'Bhopal', areaName: 'MP Nagar Zone 1', primaryZoneCode: 'ZONE-BHO-CENTRAL', serviceablePincodes: ['462001', '462011', '462016'] });
+    expect(shopMapRes.status).toBe(200);
+    expect(shopMapRes.body.data.locationHistory.length).toBeGreaterThanOrEqual(1);
+
+    // Workflow C: Wholesaler multiple warehouse mapping
+    const wsDoc = await Wholesaler.findOne({ approvalStatus: 'approved' }).lean();
+    expect(wsDoc).toBeTruthy();
+    const whAdd = await request(app)
+      .post(`/api/admin/locations/wholesalers/${String(wsDoc!._id)}/warehouses`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Bhopal East Cold Depot', address: 'Plot 88, Mandideep', city: 'Bhopal', state: 'Madhya Pradesh', pincode: '462046', assignedZoneCode: 'ZONE-BHO-SOUTH', serviceablePincodes: ['462046'] });
+    expect(whAdd.status).toBe(201);
+    const whList = await request(app)
+      .get(`/api/admin/locations/wholesalers/${String(wsDoc!._id)}/warehouses`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(whList.status).toBe(200);
+    expect(whList.body.data.warehouses.some((w: { pincode: string }) => w.pincode === '462046')).toBe(true);
+
+    // Workflow D: Public customer serviceability & portal check
+    const custCheck = await request(app).get('/api/pincodes/check?pincode=226001&portal=b2c');
+    expect(custCheck.status).toBe(200);
+    expect(custCheck.body.data.isServiceable).toBe(true);
+    expect(custCheck.body.data.zone.code).toBe('ZONE-LKO-CORE');
+
+    // Workflow E: Coverage map + Delivery partner out-of-coverage guard
+    const mapRes = await request(app)
+      .get('/api/admin/locations/zones/coverage-map')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(mapRes.status).toBe(200);
+    expect(mapRes.body.data.zones.length).toBeGreaterThanOrEqual(4);
+
+    // Create an unassigned delivery job for 226001 (not in Bhopal delivery partner coverage) and confirm partner is blocked from accepting
+    const anyOrder = await (await import('../models/Orders.js')).Order.findOne({ orderType: 'b2c' }).lean();
+    if (anyOrder) {
+      const dummyOrder = await (await import('../models/Orders.js')).Order.create({
+        orderNumber: `ORD-LOC-${Date.now()}`,
+        orderType: 'b2c',
+        buyerId: anyOrder.buyerId,
+        sellerType: 'shop',
+        sellerId: anyOrder.sellerId,
+        items: anyOrder.items,
+        paymentMode: 'upi',
+        paymentStatus: 'paid',
+        deliveryAddress: { recipientName: 'LKO Test', mobile: '9826000001', line1: 'Hazratganj', pincode: '226001', city: 'Lucknow', state: 'Uttar Pradesh' },
+        subtotalPaise: 10000,
+        sellerPayablePaise: 9500,
+        totalPaise: 10000,
+      });
+      const outDeliv = await (await import('../models/Orders.js')).Delivery.create({
+        deliveryRef: `DLV-LOC-${Date.now()}`,
+        orderId: dummyOrder._id,
+        orderType: 'b2c',
+        sellerId: anyOrder.sellerId,
+        buyerId: anyOrder.buyerId,
+        status: 'unassigned',
+        pickupAddress: 'Bhopal',
+        dropAddress: 'Lucknow 226001',
+        pincode: '226001',
+        zoneCode: 'ZONE-LKO-CORE',
+      });
+      const outClaim = await request(app)
+        .post(`/api/delivery/${String(outDeliv._id)}/accept`)
+        .set('Authorization', `Bearer ${deliveryToken}`);
+      expect(outClaim.status).toBe(403);
+      expect(outClaim.body.code).toBe('OUTSIDE_SERVICE_COVERAGE');
+    }
+
+    // Workflow F: Bulk CSV export + import + Location Performance Analytics + RBAC check
+    const exportCsv = await request(app)
+      .get('/api/admin/locations/pincodes/export')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(exportCsv.status).toBe(200);
+    expect(exportCsv.text).toContain('462001');
+
+    const bulkRes = await request(app)
+      .post('/api/admin/locations/pincodes/bulk-import')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ rows: [{ pincode: '226010', areaName: 'Gomti Nagar', city: 'Lucknow', state: 'Uttar Pradesh', country: 'India', isServiceable: true }] });
+    expect(bulkRes.status).toBe(200);
+    expect(bulkRes.body.data.created).toBe(1);
+
+    const perfRes = await request(app)
+      .get('/api/admin/locations/performance')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(perfRes.status).toBe(200);
+    expect(perfRes.body.data.geographicalKpis.totalCountries).toBeGreaterThanOrEqual(2);
+    expect(perfRes.body.data.geographicalKpis.totalDeliveryZones).toBeGreaterThanOrEqual(4);
+    expect(Array.isArray(perfRes.body.data.charts.citySales)).toBe(true);
+
+    const denied = await request(app)
+      .get('/api/admin/locations/countries')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(denied.status).toBe(403);
+  }, 30000);
 });

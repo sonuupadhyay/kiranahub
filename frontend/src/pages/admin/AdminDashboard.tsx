@@ -10,6 +10,7 @@ import { AdminBusinessBuyersModule, AdminB2BCategoriesPanel } from './AdminBusin
 import { AdminWholesalersModule } from './AdminWholesalersModule';
 import { AdminRecordDetailPage, ENTITY_BACK_TAB } from './AdminRecordDetailPage';
 import { AdminKpiDrilldownPage } from './AdminKpiDrilldownPage';
+import { AdminLocationManagement, LOCATION_TABS } from './AdminLocationManagement';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
 
@@ -35,6 +36,14 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   reports: 'reports-analytics',
   'reports-analytics': 'reports-analytics',
   settings: 'settings',
+  'locations/countries': 'loc-countries',
+  'locations/states': 'loc-states',
+  'locations/cities': 'loc-cities',
+  'locations/areas': 'loc-areas',
+  'locations/pincodes': 'loc-pincodes',
+  'locations/zones': 'loc-zones',
+  'locations/serviceability': 'loc-serviceability',
+  'locations/analytics': 'loc-analytics',
 };
 
 const KPI_PARENT_TAB_MAP: Record<string, string> = {
@@ -192,6 +201,8 @@ export function AdminDashboard() {
             )}
           </p>
         </Card>
+      ) : LOCATION_TABS.has(activeTab) ? (
+        <AdminLocationManagement tab={activeTab} onNotify={notify} />
       ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (
         <AdminOverview
           mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}

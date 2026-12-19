@@ -16,6 +16,7 @@ import {
   FileCheck2,
   FileSpreadsheet,
   FileText,
+  Globe,
   HelpCircle,
   KeyRound,
   Landmark,
@@ -23,6 +24,7 @@ import {
   LayoutDashboard,
   LogOut,
   MapPin,
+  MapPinned,
   Megaphone,
   Menu,
   MessageSquareWarning,
@@ -31,6 +33,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Percent,
+  Radar,
   ReceiptIndianRupee,
   RefreshCcw,
   Scale,
@@ -41,6 +44,7 @@ import {
   ShoppingBag,
   Store,
   Tag,
+  TrendingUp,
   Truck,
   Users,
   Wallet,
@@ -68,6 +72,16 @@ export interface AdminNavItem {
 export const ADMIN_37_MODULES: AdminNavItem[] = [
   // 1. Overview
   { id: 'overview', label: 'Dashboard Overview', section: 'Core Command', permission: 'dashboard.view', icon: <LayoutDashboard className="w-4 h-4" /> },
+
+  // Location Management (Placed immediately after Dashboard Overview)
+  { id: 'loc-countries', label: 'Country Management', section: 'Location Management', permission: 'pincodes.manage', icon: <Globe className="w-4 h-4" /> },
+  { id: 'loc-states', label: 'State Management', section: 'Location Management', permission: 'pincodes.manage', icon: <MapPinned className="w-4 h-4" /> },
+  { id: 'loc-cities', label: 'City Management', section: 'Location Management', permission: 'pincodes.manage', icon: <Building2 className="w-4 h-4" /> },
+  { id: 'loc-areas', label: 'Area Management', section: 'Location Management', permission: 'pincodes.manage', icon: <Navigation className="w-4 h-4" /> },
+  { id: 'loc-pincodes', label: 'PIN Code Management', section: 'Location Management', permission: 'pincodes.manage', icon: <MapPin className="w-4 h-4" /> },
+  { id: 'loc-zones', label: 'Delivery Zones', section: 'Location Management', permission: 'pincodes.manage', icon: <Radar className="w-4 h-4" /> },
+  { id: 'loc-serviceability', label: 'Serviceable Locations', section: 'Location Management', permission: 'pincodes.manage', icon: <ShieldCheck className="w-4 h-4" /> },
+  { id: 'loc-analytics', label: 'Location Performance Analytics', section: 'Location Management', permission: 'pincodes.manage', icon: <TrendingUp className="w-4 h-4" /> },
 
   // 2-7. Ecosystem Participants & Verifications
   { id: 'customers', label: 'Customer Management', section: 'Participants & KYC', permission: 'customers.manage', icon: <Users className="w-4 h-4" /> },

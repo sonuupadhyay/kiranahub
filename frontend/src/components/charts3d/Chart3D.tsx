@@ -1,7 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Pause, Play, RotateCcw } from 'lucide-react';
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { useLanguage } from '../../hooks/useLanguage';
 
 export interface Series3DDef {
@@ -73,6 +87,7 @@ function Chart3DViewport({
   buildScene,
   depsKey,
   defaultAutoRotate = false,
+  fallback2D,
 }: {
   height?: number;
   cameraPos: [number, number, number];
@@ -85,6 +100,7 @@ function Chart3DViewport({
   ) => void;
   depsKey: string;
   defaultAutoRotate?: boolean;
+  fallback2D?: ReactNode;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const { isHindi } = useLanguage();
@@ -298,11 +314,28 @@ function Chart3DViewport({
   };
 
   if (webglUnsupported) {
+    if (fallback2D) {
+      return (
+        <div className="space-y-2">
+          <div style={{ height }} className="rounded-2xl border border-slate-200/80 bg-white/95 p-2">
+            {fallback2D}
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-[11px]">
+            {legendItems.map((l) => (
+              <span key={l.label} className="inline-flex items-center gap-1.5 font-semibold text-slate-600">
+                <span className="w-2.5 h-2.5 rounded-xs shrink-0" style={{ backgroundColor: l.color }} />
+                {l.label}
+              </span>
+            ))}
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="h-[260px] rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center text-xs text-slate-500 p-4 text-center">
         {isHindi
-          ? 'इस ब्राउज़र में WebGL 3D रेंडरिंग उपलब्ध नहीं है। ऊपर 2D क्लासिक व्यू पर स्विच करें।'
-          : 'WebGL 3D rendering is unavailable in this browser context. Switch to 2D Classic view above.'}
+          ? 'इस ब्राउज़र में WebGL 3D रेंडरिंग उपलब्ध नहीं है। 2D दृश्य सक्रिय किया गया।'
+          : 'WebGL 3D rendering is unavailable in this browser context. Switched to 2D fallback.'}
       </div>
     );
   }
@@ -424,6 +457,19 @@ export function Bar3DChart({
       depsKey={depsKey}
       legendItems={series.map((s) => ({ label: s.label, color: s.color }))}
       xLabels={rows.map((r) => String(r[xKey] || ''))}
+      fallback2D={
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={rows} margin={{ top: 12, right: 12, left: 0, bottom: 4 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+            <XAxis dataKey={xKey} tick={{ fontSize: 10 }} />
+            <YAxis tick={{ fontSize: 10 }} />
+            <Tooltip formatter={(value: number) => fmt(Number(value || 0))} />
+            {series.map((s) => (
+              <Bar key={s.key} dataKey={s.key} name={s.label} fill={s.color} radius={[6, 6, 0, 0]} />
+            ))}
+          </BarChart>
+        </ResponsiveContainer>
+      }
       buildScene={(group, animated) => {
         const maxBarH = 3.2;
         const barShape = createRoundedSquareShape(0.55, 0.55, 0.08);
@@ -510,6 +556,27 @@ export function RibbonSurface3DChart({
       depsKey={depsKey}
       legendItems={series.map((s) => ({ label: s.label, color: s.color }))}
       xLabels={rows.map((r) => String(r[xKey] || ''))}
+      fallback2D={
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={rows} margin={{ top: 12, right: 12, left: 0, bottom: 4 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+            <XAxis dataKey={xKey} tick={{ fontSize: 10 }} />
+            <YAxis tick={{ fontSize: 10 }} />
+            <Tooltip formatter={(value: number) => fmt(Number(value || 0))} />
+            {series.map((s) => (
+              <Area
+                key={s.key}
+                type="monotone"
+                dataKey={s.key}
+                name={s.label}
+                stroke={s.color}
+                fill={s.color}
+                fillOpacity={0.22}
+              />
+            ))}
+          </AreaChart>
+        </ResponsiveContainer>
+      }
       buildScene={(group, animated) => {
         const spanW = 6.4;
         const maxH = 3.0;
@@ -619,6 +686,25 @@ export function DonutPie3DChart({
       targetPos={[0, 0.25, 0]}
       depsKey={depsKey}
       defaultAutoRotate
+      fallback2D={
+        <ResponsiveContainer width="100%" height="100%">
+          <PieChart>
+            <Tooltip formatter={(value: number) => fmt(Number(value || 0))} />
+            <Pie
+              data={data}
+              dataKey={valueKey}
+              nameKey={nameKey}
+              innerRadius={innerRadius > 0 ? 45 : 0}
+              outerRadius={88}
+              paddingAngle={2}
+            >
+              {data.map((_, idx) => (
+                <Cell key={idx} fill={colors[idx % colors.length]} />
+              ))}
+            </Pie>
+          </PieChart>
+        </ResponsiveContainer>
+      }
       legendItems={data.map((d, i) => ({
         label: `${String(d[nameKey])} (${Number(d[valueKey] || 0)})`,
         color: colors[i % colors.length],

@@ -11,6 +11,8 @@ import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.
 import { calculateDiscountPct } from '../../utils/money.js';
 import { authenticate, AuthenticatedRequest, optionalAuth } from '../../middleware/auth.js';
 import { validate } from '../../middleware/security.js';
+import { LocationNode } from '../../models/EnterpriseGovernance.js';
+import { checkLocationServiceability } from '../../services/locationService.js';
 
 const router = Router();
 
@@ -29,22 +31,30 @@ router.get(
     if (!/^\d{6}$/.test(pincode)) {
       throw new AppError(400, 'Enter a valid 6-digit pincode', 'INVALID_PINCODE');
     }
-    const area = await PincodeServiceArea.findOne({ pincode, isServiceable: true });
-    const shopCount = await Shop.countDocuments({
-      approvalStatus: 'approved',
-      serviceablePincodes: pincode,
-    });
-    const wholesalerCount = await Wholesaler.countDocuments({
-      approvalStatus: 'approved',
-      serviceablePincodes: pincode,
-    });
+    const portalParam = req.query.portal === 'b2c' || req.query.portal === 'b2b' ? req.query.portal : 'all';
+    const fulfillmentType = req.query.fulfillmentType ? String(req.query.fulfillmentType) : undefined;
+    const svc = await checkLocationServiceability({ pincode, portal: portalParam, fulfillmentType });
+    const area = await PincodeServiceArea.findOne({ pincode, isServiceable: true }).lean();
     return ok(res, {
-      pincode,
-      isServiceable: Boolean(area || shopCount > 0 || wholesalerCount > 0),
-      area: area || null,
-      shopCount,
-      wholesalerCount,
+      ...svc,
+      area: area || svc.area,
+      shopCount: svc.retailersCount,
+      wholesalerCount: svc.wholesalersCount,
     });
+  })
+);
+
+router.get(
+  '/locations/active-zones',
+  asyncHandler(async (req, res) => {
+    const city = req.query.city ? String(req.query.city).trim() : undefined;
+    const portal = req.query.portal ? String(req.query.portal) : 'all';
+    const filter: Record<string, unknown> = { level: 'zone', isActive: true };
+    if (city) filter.city = new RegExp(`^${city.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+    if (portal === 'b2c') filter.b2cAvailable = true;
+    else if (portal === 'b2b') filter.b2bAvailable = true;
+    const zones = await LocationNode.find(filter).sort({ priority: 1, name: 1 }).lean();
+    return ok(res, zones);
   })
 );
 

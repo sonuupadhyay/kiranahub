@@ -10,6 +10,7 @@ import { Refund, WalletTransaction } from '../../models/Finance.js';
 import { Order } from '../../models/Orders.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { generateRef } from '../../utils/crypto.js';
+import { checkLocationServiceability } from '../../services/locationService.js';
 
 const router = Router();
 
@@ -73,21 +74,25 @@ router.get(
       });
     }
 
-    const [area, shopCount, wholesalerCount] = await Promise.all([
+    const [svc, area] = await Promise.all([
+      checkLocationServiceability({ pincode, portal: 'b2c' }),
       PincodeServiceArea.findOne({ pincode }).lean(),
-      Shop.countDocuments({ approvalStatus: 'approved', serviceablePincodes: pincode }),
-      Wholesaler.countDocuments({ approvalStatus: 'approved', serviceablePincodes: pincode }),
     ]);
 
     return ok(res, {
       pincode,
-      areaName: areaName || area?.areaName || `Pincode ${pincode}`,
-      city: city || area?.city || '',
-      state: state || area?.state || '',
+      areaName: areaName || area?.areaName || svc.area?.name || `Pincode ${pincode}`,
+      city: city || area?.city || svc.city?.name || '',
+      state: state || area?.state || svc.state?.name || '',
       source,
-      shopCount,
-      wholesalerCount,
-      isServiceable: shopCount > 0 || wholesalerCount > 0 || Boolean(area?.isServiceable),
+      shopCount: svc.retailersCount,
+      wholesalerCount: svc.wholesalersCount,
+      isServiceable: svc.isServiceable,
+      zone: svc.zone,
+      estimatedDeliveryMins: svc.estimatedDeliveryMins,
+      deliveryChargePaise: svc.deliveryChargePaise,
+      freeDeliveryAbovePaise: svc.freeDeliveryAbovePaise,
+      b2cEnabled: svc.b2cEnabled,
     });
   })
 );
@@ -105,15 +110,14 @@ router.post(
   ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const pincode = String(req.body.pincode).trim();
-    const [area, shopCount, wholesalerCount] = await Promise.all([
+    const [svc, area] = await Promise.all([
+      checkLocationServiceability({ pincode, portal: 'b2c' }),
       PincodeServiceArea.findOne({ pincode }).lean(),
-      Shop.countDocuments({ approvalStatus: 'approved', serviceablePincodes: pincode }),
-      Wholesaler.countDocuments({ approvalStatus: 'approved', serviceablePincodes: pincode }),
     ]);
 
-    const areaName = req.body.areaName?.trim() || area?.areaName || `Area ${pincode}`;
-    const city = req.body.city?.trim() || area?.city || 'India';
-    const state = req.body.state?.trim() || area?.state || '';
+    const areaName = req.body.areaName?.trim() || area?.areaName || svc.area?.name || `Area ${pincode}`;
+    const city = req.body.city?.trim() || area?.city || svc.city?.name || 'India';
+    const state = req.body.state?.trim() || area?.state || svc.state?.name || '';
 
     if (req.user) {
       await User.updateOne(
@@ -137,9 +141,13 @@ router.post(
       areaName,
       city,
       state,
-      shopCount,
-      wholesalerCount,
-      isServiceable: shopCount > 0 || wholesalerCount > 0 || Boolean(area?.isServiceable),
+      shopCount: svc.retailersCount,
+      wholesalerCount: svc.wholesalersCount,
+      isServiceable: svc.isServiceable,
+      zone: svc.zone,
+      estimatedDeliveryMins: svc.estimatedDeliveryMins,
+      deliveryChargePaise: svc.deliveryChargePaise,
+      freeDeliveryAbovePaise: svc.freeDeliveryAbovePaise,
       persisted: Boolean(req.user),
     }, 'Delivery location updated');
   })

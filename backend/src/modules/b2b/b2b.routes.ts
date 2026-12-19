@@ -20,6 +20,7 @@ import { generateRef } from '../../utils/crypto.js';
 import { notificationAdapter, paymentGatewayAdapter } from '../../integrations/adapters.js';
 import { calculateOrderCommission } from '../../services/commissions.js';
 import { publishDomainEvent } from '../../services/events.js';
+import { checkLocationServiceability } from '../../services/locationService.js';
 import { commitReservedStockAtomic, releaseInventoryAtomic, reserveInventoryAtomic } from '../orders/b2c.routes.js';
 import { Types } from 'mongoose';
 
@@ -301,6 +302,19 @@ router.post(
       throw new AppError(404, 'Wholesaler unavailable', 'WHOLESALER_UNAVAILABLE');
     }
 
+    const locSvc = await checkLocationServiceability({
+      pincode: body.deliveryAddress.pincode,
+      portal: 'b2b',
+      fulfillmentType: body.fulfillmentType,
+    });
+    if (!locSvc.isServiceable) {
+      throw new AppError(
+        400,
+        `B2B delivery is currently unavailable for PIN ${body.deliveryAddress.pincode} (${locSvc.reason || 'UNAVAILABLE'})`,
+        locSvc.reason || 'PINCODE_NOT_SERVICEABLE'
+      );
+    }
+
     const orderNumber = generateRef('B2B');
     let subtotalPaise = 0;
     let taxPaise = 0;
@@ -445,6 +459,14 @@ router.post(
         paymentStatus,
         fulfillmentType: body.fulfillmentType,
         deliveryAddress: body.deliveryAddress,
+        deliveryZoneSnapshot: locSvc.zone
+          ? {
+              zoneCode: locSvc.zone.code,
+              zoneName: locSvc.zone.name,
+              deliveryChargePaise: deliveryFeePaise,
+              estimatedDeliveryMins: locSvc.zone.estimatedDeliveryMins,
+            }
+          : undefined,
         subtotalPaise,
         taxPaise,
         deliveryFeePaise,
@@ -464,6 +486,8 @@ router.post(
         pickupAddress: `${wholesaler.companyName}, ${wholesaler.address}`,
         dropAddress: `${body.deliveryAddress.line1}, ${body.deliveryAddress.city} - ${body.deliveryAddress.pincode}`,
         pincode: body.deliveryAddress.pincode,
+        zoneCode: locSvc.zone?.code,
+        zoneName: locSvc.zone?.name,
         deliveryChargePaise: deliveryFeePaise,
         partnerEarningPaise: Math.max(10000, Math.round(deliveryFeePaise * 0.7)),
         timeline: [{ status: 'unassigned', timestamp: new Date(), note: 'B2B shipment queued' }],

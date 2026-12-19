@@ -4,13 +4,28 @@ import { ApprovalStatus } from './User.js';
 export interface IPincodeServiceArea extends Document {
   pincode: string;
   areaName: string;
+  district?: string;
   city: string;
   state: string;
   country?: string;
   zoneName?: string;
+  assignedZoneCode?: string;
   cityCode?: string;
   stateCode?: string;
   isServiceable: boolean;
+  b2cServiceable?: boolean;
+  b2bServiceable?: boolean;
+  retailerAvailable?: boolean;
+  wholesalerAvailable?: boolean;
+  pickupAvailable?: boolean;
+  homeDeliveryAvailable?: boolean;
+  estimatedDeliveryMins?: number;
+  deliveryChargePaise?: number;
+  minOrderPaise?: number;
+  freeDeliveryAbovePaise?: number;
+  codAvailable?: boolean;
+  onlinePaymentAvailable?: boolean;
+  expiryDate?: Date;
   deliveryRadiusKm: number;
   location: { type: 'Point'; coordinates: [number, number] };
 }
@@ -19,13 +34,28 @@ const pincodeServiceAreaSchema = new Schema<IPincodeServiceArea>(
   {
     pincode: { type: String, required: true, unique: true, trim: true },
     areaName: { type: String, required: true, trim: true },
+    district: { type: String, trim: true },
     city: { type: String, required: true, default: 'Bhopal', index: true },
     state: { type: String, required: true, default: 'Madhya Pradesh' },
     country: { type: String, default: 'India' },
     zoneName: { type: String, default: 'Central Zone' },
+    assignedZoneCode: { type: String, uppercase: true, trim: true, index: true },
     cityCode: { type: String, default: 'BHO' },
     stateCode: { type: String, default: 'MP' },
     isServiceable: { type: Boolean, default: true, index: true },
+    b2cServiceable: { type: Boolean, default: true },
+    b2bServiceable: { type: Boolean, default: true },
+    retailerAvailable: { type: Boolean, default: true },
+    wholesalerAvailable: { type: Boolean, default: true },
+    pickupAvailable: { type: Boolean, default: true },
+    homeDeliveryAvailable: { type: Boolean, default: true },
+    estimatedDeliveryMins: { type: Number, default: 20, min: 1 },
+    deliveryChargePaise: { type: Number, default: 1900, min: 0 },
+    minOrderPaise: { type: Number, default: 9900, min: 0 },
+    freeDeliveryAbovePaise: { type: Number, default: 39900, min: 0 },
+    codAvailable: { type: Boolean, default: true },
+    onlinePaymentAvailable: { type: Boolean, default: true },
+    expiryDate: Date,
     deliveryRadiusKm: { type: Number, default: 8 },
     location: {
       type: { type: String, enum: ['Point'], default: 'Point' },
@@ -45,10 +75,24 @@ export interface IShop extends Document {
   description: string;
   mobile: string;
   address: string;
+  areaName?: string;
+  district?: string;
   pincode: string;
   city: string;
   state: string;
+  country?: string;
+  primaryZoneCode?: string;
   serviceablePincodes: string[];
+  locationHistory?: {
+    address: string;
+    pincode: string;
+    city: string;
+    state: string;
+    areaName?: string;
+    zoneCode?: string;
+    changedAt: Date;
+    changedBy?: Types.ObjectId;
+  }[];
   deliveryRadiusKm: number;
   location: { type: 'Point'; coordinates: [number, number] };
   operatingHours: { open: string; close: string };
@@ -77,10 +121,26 @@ const shopSchema = new Schema<IShop>(
     description: { type: String, default: '' },
     mobile: { type: String, required: true },
     address: { type: String, required: true },
+    areaName: { type: String, trim: true },
+    district: { type: String, trim: true },
     pincode: { type: String, required: true, index: true },
     city: { type: String, default: 'Bhopal' },
     state: { type: String, default: 'Madhya Pradesh' },
+    country: { type: String, default: 'India' },
+    primaryZoneCode: { type: String, uppercase: true, trim: true },
     serviceablePincodes: { type: [String], default: [], index: true },
+    locationHistory: [
+      {
+        address: String,
+        pincode: String,
+        city: String,
+        state: String,
+        areaName: String,
+        zoneCode: String,
+        changedAt: { type: Date, default: Date.now },
+        changedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      },
+    ],
     deliveryRadiusKm: { type: Number, default: 6 },
     location: {
       type: { type: String, enum: ['Point'], default: 'Point' },
@@ -322,13 +382,25 @@ export interface IWholesaler extends Document {
   fssaiExpiryDate?: Date;
   operatingSince?: number;
   address: string;
+  areaName?: string;
   warehouseAddress?: string;
   pincode: string;
   district?: string;
   city: string;
   state: string;
   country?: string;
+  primaryZoneCode?: string;
   serviceablePincodes: string[];
+  locationHistory?: {
+    address: string;
+    pincode: string;
+    city: string;
+    state: string;
+    areaName?: string;
+    zoneCode?: string;
+    changedAt: Date;
+    changedBy?: Types.ObjectId;
+  }[];
   deliveryAvailable: boolean;
   deliveryRadiusKm?: number;
   deliveryDays?: string[];
@@ -403,13 +475,27 @@ const wholesalerSchema = new Schema<IWholesaler>(
     fssaiExpiryDate: Date,
     operatingSince: Number,
     address: { type: String, required: true },
+    areaName: { type: String, trim: true },
     warehouseAddress: { type: String, default: '' },
     pincode: { type: String, required: true, index: true },
     district: { type: String, default: 'Bhopal' },
     city: { type: String, default: 'Bhopal' },
     state: { type: String, default: 'Madhya Pradesh' },
     country: { type: String, default: 'India' },
+    primaryZoneCode: { type: String, uppercase: true, trim: true },
     serviceablePincodes: { type: [String], default: [], index: true },
+    locationHistory: [
+      {
+        address: String,
+        pincode: String,
+        city: String,
+        state: String,
+        areaName: String,
+        zoneCode: String,
+        changedAt: { type: Date, default: Date.now },
+        changedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      },
+    ],
     deliveryAvailable: { type: Boolean, default: true },
     deliveryRadiusKm: { type: Number, default: 25 },
     deliveryDays: { type: [String], default: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] },
@@ -521,6 +607,10 @@ export interface IWholesalerWarehouse extends Document {
   city: string;
   state: string;
   pincode: string;
+  lat?: number;
+  lng?: number;
+  assignedZoneCode?: string;
+  serviceablePincodes?: string[];
   managerName?: string;
   managerMobile?: string;
   capacityUnits: number;
@@ -537,6 +627,10 @@ const wholesalerWarehouseSchema = new Schema<IWholesalerWarehouse>(
     city: { type: String, default: 'Bhopal', trim: true },
     state: { type: String, default: 'Madhya Pradesh', trim: true },
     pincode: { type: String, required: true, trim: true },
+    lat: Number,
+    lng: Number,
+    assignedZoneCode: { type: String, uppercase: true, trim: true },
+    serviceablePincodes: { type: [String], default: [] },
     managerName: String,
     managerMobile: String,
     capacityUnits: { type: Number, default: 10000, min: 0 },
@@ -557,6 +651,9 @@ export interface IDeliveryPartner extends Document {
   vehicleType: 'bike' | 'scooter' | 'mini_truck' | 'tempo';
   vehicleNumber: string;
   licenseNumber: string;
+  city?: string;
+  state?: string;
+  assignedZoneCodes?: string[];
   serviceablePincodes: string[];
   verificationStatus: ApprovalStatus;
   isAvailable: boolean;
@@ -571,6 +668,9 @@ const deliveryPartnerSchema = new Schema<IDeliveryPartner>(
     vehicleType: { type: String, enum: ['bike', 'scooter', 'mini_truck', 'tempo'], default: 'bike' },
     vehicleNumber: { type: String, required: true, uppercase: true },
     licenseNumber: { type: String, required: true, uppercase: true },
+    city: { type: String, default: 'Bhopal', trim: true },
+    state: { type: String, default: 'Madhya Pradesh', trim: true },
+    assignedZoneCodes: { type: [String], default: [] },
     serviceablePincodes: { type: [String], default: [], index: true },
     verificationStatus: {
       type: String,

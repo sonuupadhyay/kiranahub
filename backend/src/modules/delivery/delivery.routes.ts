@@ -58,9 +58,13 @@ router.get(
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const partner = await DeliveryPartner.findOne({ userId: req.user!._id });
     if (!partner) throw new AppError(404, 'Partner not found');
+    const coverageOr: Record<string, unknown>[] = [{ pincode: { $in: partner.serviceablePincodes || [] } }];
+    if (partner.assignedZoneCodes && partner.assignedZoneCodes.length > 0) {
+      coverageOr.push({ zoneCode: { $in: partner.assignedZoneCodes } });
+    }
     const jobs = await Delivery.find({
       status: 'unassigned',
-      pincode: { $in: partner.serviceablePincodes },
+      $or: coverageOr,
     })
       .populate('orderId', 'orderNumber orderType totalPaise paymentMode')
       .sort({ createdAt: -1 });
@@ -85,6 +89,18 @@ router.post(
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const partner = await DeliveryPartner.findOne({ userId: req.user!._id });
     if (!partner) throw new AppError(404, 'Partner not found');
+
+    const candidate = await Delivery.findById(req.params.id).lean();
+    if (!candidate) throw new AppError(404, 'Delivery job not found', 'NOT_FOUND');
+    const pinAllowed = (partner.serviceablePincodes || []).includes(candidate.pincode);
+    const zoneAllowed = Boolean(candidate.zoneCode && (partner.assignedZoneCodes || []).includes(candidate.zoneCode));
+    if (!pinAllowed && !zoneAllowed) {
+      throw new AppError(
+        403,
+        `Delivery PIN ${candidate.pincode} is outside your approved service coverage`,
+        'OUTSIDE_SERVICE_COVERAGE'
+      );
+    }
 
     const job = await Delivery.findOneAndUpdate(
       { _id: req.params.id, status: 'unassigned' },

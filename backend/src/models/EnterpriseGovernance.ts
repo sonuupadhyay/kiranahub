@@ -1,40 +1,104 @@
 import mongoose, { Document, Schema, Types } from 'mongoose';
 
-// 1. Hierarchical Location & Delivery Zone Master (Country -> State -> City -> Area -> Delivery Zone)
+// 1. Hierarchical Location & Delivery Zone Master (Country -> State -> City -> Area -> Delivery Zone -> Serviceability)
+export type LocationLevel = 'country' | 'state' | 'city' | 'area' | 'zone' | 'serviceability';
+
 export interface ILocationNode extends Document {
-  level: 'country' | 'state' | 'city' | 'area' | 'zone';
+  level: LocationLevel;
   code: string;
   name: string;
   nameHi?: string;
+  parentId?: Types.ObjectId;
   country: string;
+  iso2?: string;
+  iso3?: string;
+  dialCode?: string;
+  currency?: string;
+  currencySymbol?: string;
+  timezone?: string;
   state?: string;
   city?: string;
+  district?: string;
+  cityType?: 'metro' | 'tier_1' | 'tier_2' | 'tier_3' | 'town' | 'rural';
+  population?: number;
   areaName?: string;
   zoneName?: string;
+  description?: string;
+  lat?: number;
+  lng?: number;
+  radiusKm?: number;
+  polygonGeoJson?: unknown;
   pincodes: string[];
   deliveryChargePaise: number;
+  expressDeliveryChargePaise?: number;
+  freeDeliveryAbovePaise?: number;
   minOrderPaise: number;
+  estimatedDeliveryMins?: number;
+  operatingDays?: string[];
+  operatingHours?: { open: string; close: string };
+  b2cAvailable?: boolean;
+  b2bAvailable?: boolean;
+  pickupAvailable?: boolean;
+  homeDeliveryAvailable?: boolean;
+  priority?: number;
+  assignedDeliveryPartnerIds?: Types.ObjectId[];
+  assignedShopIds?: Types.ObjectId[];
+  assignedWholesalerIds?: Types.ObjectId[];
+  expiryDate?: Date;
   isActive: boolean;
 }
 
 const locationNodeSchema = new Schema<ILocationNode>(
   {
-    level: { type: String, enum: ['country', 'state', 'city', 'area', 'zone'], required: true, index: true },
+    level: { type: String, enum: ['country', 'state', 'city', 'area', 'zone', 'serviceability'], required: true, index: true },
     code: { type: String, required: true, unique: true, uppercase: true, trim: true },
     name: { type: String, required: true, trim: true },
     nameHi: { type: String, trim: true },
+    parentId: { type: Schema.Types.ObjectId, ref: 'LocationNode', index: true },
     country: { type: String, default: 'India', trim: true },
+    iso2: { type: String, uppercase: true, trim: true },
+    iso3: { type: String, uppercase: true, trim: true },
+    dialCode: { type: String, trim: true },
+    currency: { type: String, uppercase: true, trim: true, default: 'INR' },
+    currencySymbol: { type: String, default: '₹' },
+    timezone: { type: String, default: 'Asia/Kolkata' },
     state: { type: String, trim: true },
     city: { type: String, trim: true },
+    district: { type: String, trim: true },
+    cityType: { type: String, enum: ['metro', 'tier_1', 'tier_2', 'tier_3', 'town', 'rural'], default: 'tier_2' },
+    population: { type: Number, min: 0 },
     areaName: { type: String, trim: true },
     zoneName: { type: String, trim: true },
+    description: { type: String, trim: true },
+    lat: { type: Number },
+    lng: { type: Number },
+    radiusKm: { type: Number, default: 6, min: 0 },
+    polygonGeoJson: { type: Schema.Types.Mixed },
     pincodes: { type: [String], default: [], index: true },
     deliveryChargePaise: { type: Number, default: 0, min: 0 },
+    expressDeliveryChargePaise: { type: Number, default: 0, min: 0 },
+    freeDeliveryAbovePaise: { type: Number, default: 39900, min: 0 },
     minOrderPaise: { type: Number, default: 0, min: 0 },
+    estimatedDeliveryMins: { type: Number, default: 25, min: 1 },
+    operatingDays: { type: [String], default: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] },
+    operatingHours: {
+      open: { type: String, default: '06:00' },
+      close: { type: String, default: '23:00' },
+    },
+    b2cAvailable: { type: Boolean, default: true },
+    b2bAvailable: { type: Boolean, default: true },
+    pickupAvailable: { type: Boolean, default: true },
+    homeDeliveryAvailable: { type: Boolean, default: true },
+    priority: { type: Number, default: 10 },
+    assignedDeliveryPartnerIds: [{ type: Schema.Types.ObjectId, ref: 'DeliveryPartner' }],
+    assignedShopIds: [{ type: Schema.Types.ObjectId, ref: 'Shop' }],
+    assignedWholesalerIds: [{ type: Schema.Types.ObjectId, ref: 'Wholesaler' }],
+    expiryDate: Date,
     isActive: { type: Boolean, default: true, index: true },
   },
   { timestamps: true }
 );
+locationNodeSchema.index({ level: 1, country: 1, state: 1, city: 1 });
 
 export const LocationNode = mongoose.model<ILocationNode>('LocationNode', locationNodeSchema);
 

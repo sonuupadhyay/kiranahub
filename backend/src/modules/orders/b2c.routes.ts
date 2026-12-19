@@ -24,6 +24,7 @@ import { generateRef } from '../../utils/crypto.js';
 import { notificationAdapter, paymentGatewayAdapter } from '../../integrations/adapters.js';
 import { calculateOrderCommission } from '../../services/commissions.js';
 import { publishDomainEvent } from '../../services/events.js';
+import { checkLocationServiceability } from '../../services/locationService.js';
 
 const router = Router();
 
@@ -547,6 +548,19 @@ router.post(
       if (!coupon) throw new AppError(400, 'Invalid or expired coupon code', 'INVALID_COUPON');
     }
 
+    const locSvc = await checkLocationServiceability({
+      pincode: address.pincode,
+      portal: 'b2c',
+      fulfillmentType: body.fulfillmentType,
+    });
+    if (!locSvc.isServiceable) {
+      throw new AppError(
+        400,
+        `Location ${address.pincode} is currently not serviceable (${locSvc.reason || 'UNAVAILABLE'})`,
+        locSvc.reason || 'PINCODE_NOT_SERVICEABLE'
+      );
+    }
+
     const createdOrders = [];
     const paymentActions = [];
     const reservedTracker: { sellerId: Types.ObjectId; productId: Types.ObjectId; qty: number; orderNum: string }[] = [];
@@ -726,6 +740,17 @@ router.post(
             city: address.city,
             state: address.state,
           },
+          deliveryZoneSnapshot: locSvc.zone
+            ? {
+                zoneCode: locSvc.zone.code,
+                zoneName: locSvc.zone.name,
+                deliveryChargePaise: deliveryFeePaise,
+                estimatedDeliveryMins: locSvc.zone.estimatedDeliveryMins,
+              }
+            : {
+                deliveryChargePaise: deliveryFeePaise,
+                estimatedDeliveryMins: locSvc.estimatedDeliveryMins,
+              },
           substitutionPreference: body.substitutionPreference,
           deliverySlot: body.deliverySlot || 'express_18m',
           deliveryInstructions: body.deliveryInstructions,
@@ -750,6 +775,8 @@ router.post(
           pickupAddress: `${shop.name}, ${shop.address}, ${shop.pincode}`,
           dropAddress: `${address.line1}, ${address.city} - ${address.pincode}`,
           pincode: address.pincode,
+          zoneCode: locSvc.zone?.code,
+          zoneName: locSvc.zone?.name,
           deliveryChargePaise: deliveryFeePaise,
           partnerEarningPaise: Math.max(2000, Math.round(deliveryFeePaise * 0.8)),
           timeline: [{ status: 'unassigned', timestamp: new Date(), note: 'Delivery record created' }],

@@ -89,6 +89,12 @@ export interface IOrder extends Document {
     city: string;
     state: string;
   };
+  deliveryZoneSnapshot?: {
+    zoneCode?: string;
+    zoneName?: string;
+    deliveryChargePaise?: number;
+    estimatedDeliveryMins?: number;
+  };
   substitutionPreference: 'accept_similar' | 'contact_before_replace' | 'cancel_item';
   deliverySlot?: string;
   deliveryInstructions?: string;
@@ -177,6 +183,12 @@ const orderSchema = new Schema<IOrder>(
       pincode: String,
       city: String,
       state: String,
+    },
+    deliveryZoneSnapshot: {
+      zoneCode: String,
+      zoneName: String,
+      deliveryChargePaise: Number,
+      estimatedDeliveryMins: Number,
     },
     substitutionPreference: {
       type: String,
@@ -383,6 +395,8 @@ export interface IDelivery extends Document {
   pickupAddress: string;
   dropAddress: string;
   pincode: string;
+  zoneCode?: string;
+  zoneName?: string;
   deliveryChargePaise: number;
   partnerEarningPaise: number;
   proofUrl?: string;
@@ -407,6 +421,8 @@ const deliverySchema = new Schema<IDelivery>(
     pickupAddress: String,
     dropAddress: String,
     pincode: { type: String, index: true },
+    zoneCode: { type: String, uppercase: true, trim: true, index: true },
+    zoneName: String,
     deliveryChargePaise: { type: Number, default: 0 },
     partnerEarningPaise: { type: Number, default: 2500 },
     proofUrl: String,
