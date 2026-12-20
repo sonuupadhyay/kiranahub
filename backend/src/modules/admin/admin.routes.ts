@@ -28,6 +28,7 @@ import adminCustomerRoutes from './adminCustomers.routes.js';
 import adminRetailerRoutes from './adminRetailers.routes.js';
 import adminWholesalerRoutes from './adminWholesalers.routes.js';
 import adminB2cOrderRoutes from './adminB2cOrders.routes.js';
+import adminB2bOrderRoutes from './adminB2bOrders.routes.js';
 import adminEnterpriseRoutes from './adminEnterprise.routes.js';
 import { Category, Product } from '../../models/Catalog.js';
 import { Order, PurchaseOrder, RFQ } from '../../models/Orders.js';
@@ -73,6 +74,7 @@ router.use(adminCustomerRoutes);
 router.use(adminRetailerRoutes);
 router.use(adminWholesalerRoutes);
 router.use(adminB2cOrderRoutes);
+router.use(adminB2bOrderRoutes);
 router.use(adminEnterpriseRoutes);
 
 const businessOverviewQuerySchema = z.object({

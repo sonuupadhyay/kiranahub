@@ -13,7 +13,7 @@ import {
   SupplierCreditAccount,
   SupplierCreditTransaction,
 } from '../../models/Finance.js';
-import { B2BReturn, Cart, Delivery, Order, PurchaseOrder } from '../../models/Orders.js';
+import { B2BDispute, B2BReturn, Cart, Delivery, Order, PurchaseOrder } from '../../models/Orders.js';
 import { Address, User } from '../../models/User.js';
 import { releaseInventoryAtomic, reserveInventoryAtomic } from '../orders/b2c.routes.js';
 import { calculateOrderCommission } from '../../services/commissions.js';
@@ -880,16 +880,28 @@ router.post(
             });
             reservedTracker.push({ sellerId: wholesaler._id, productId: product._id, qty: entry.quantity, orderNumber });
 
+            const isInterState = Boolean(
+              wholesaler.state &&
+                address?.state &&
+                wholesaler.state.trim().toLowerCase() !== address.state.trim().toLowerCase()
+            );
             orderLines.push({
               productId: product._id,
+              masterProductId: product.masterProductId,
               name: product.name,
               sku: product.sku,
+              brand: product.brand,
               unit: product.unit,
               packSize: product.packSize,
+              imageUrl: product.images?.[0],
               quantity: entry.quantity,
+              acceptedQty: entry.quantity,
               unitPricePaise: pricing.unitPricePaise,
               gstBps: product.gstBps || 0,
               taxPaise: lineTax,
+              cgstPaise: isInterState ? 0 : Math.floor(lineTax / 2),
+              sgstPaise: isInterState ? 0 : lineTax - Math.floor(lineTax / 2),
+              igstPaise: isInterState ? lineTax : 0,
               lineTotalPaise: lineSubtotal + lineTax,
               appliedPricingTier: pricing.appliedPricingTier,
             });
@@ -1285,6 +1297,21 @@ router.post(
       type: normalizedType,
       notes: req.body.notes,
       status: 'requested',
+      items: (order.items || []).map((it) => ({
+        productId: it.productId,
+        name: it.name,
+        sku: it.sku,
+        orderedQty: it.quantity,
+        deliveredQty: it.deliveredQty ?? it.quantity,
+        returnQty: it.quantity,
+        unitPricePaise: it.unitPricePaise,
+        reason: req.body.notes,
+        conditionVerified: 'unchecked' as const,
+        restockable: false,
+      })),
+      requestedAmountPaise: order.totalPaise,
+      stockRestored: false,
+      history: [{ status: 'requested', actorId: req.user!._id, actorName: req.user!.fullName, notes: req.body.notes, timestamp: new Date() }],
     });
 
     const ws = await Wholesaler.findById(order.sellerId).select('ownerId companyName');
@@ -1298,6 +1325,54 @@ router.post(
       });
     }
     return ok(res, ret, 'Return / short-supply claim submitted', 201);
+  })
+);
+
+router.post(
+  '/disputes',
+  authenticate,
+  validate(
+    z.object({
+      orderId: z.string().min(12),
+      category: z
+        .enum(['short_supply', 'damaged_goods', 'wrong_item', 'pricing_gst_discrepancy', 'delivery_delay', 'payment_credit_dispute', 'quality_issue', 'other'])
+        .default('other'),
+      description: z.string().min(8).max(1000),
+      evidence: z.array(z.object({ url: z.string().min(1), name: z.string().optional() })).default([]),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const order = await Order.findOne({ _id: req.body.orderId, buyerId: req.user!._id, orderType: 'b2b' });
+    if (!order) throw new AppError(404, 'B2B order not found', 'NOT_FOUND');
+
+    const dispute = await B2BDispute.create({
+      disputeRef: generateRef('BDSP'),
+      orderId: order._id,
+      orderNumber: order.orderNumber,
+      poNumber: order.b2bFulfillment?.poNumber,
+      buyerId: req.user!._id,
+      wholesalerId: order.sellerId,
+      category: req.body.category,
+      description: req.body.description,
+      evidence: (req.body.evidence || []).map((ev: { url: string; name?: string }) => ({
+        url: ev.url,
+        name: ev.name || 'Evidence',
+        uploadedBy: req.user!._id,
+        uploadedByRole: 'retailer',
+        uploadedAt: new Date(),
+      })),
+      status: 'open',
+      history: [{ status: 'open', actorId: req.user!._id, actorName: req.user!.fullName, notes: req.body.description, timestamp: new Date() }],
+    });
+
+    await publishDomainEvent({
+      eventType: 'B2B_DISPUTE_UPDATED',
+      aggregateType: 'B2BDispute',
+      aggregateId: String(dispute._id),
+      targetRoles: ['super_admin', 'admin', 'support_manager', 'operations_manager'],
+      payload: { disputeRef: dispute.disputeRef, orderNumber: order.orderNumber, status: 'open' },
+    });
+    return ok(res, dispute, 'B2B dispute logged cleanly', 201);
   })
 );
 

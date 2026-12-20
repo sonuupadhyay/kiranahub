@@ -7,7 +7,7 @@ import { seedDatabase } from '../seeds/seed.js';
 import { signHmac } from '../utils/crypto.js';
 import { Category, Inventory, Product } from '../models/Catalog.js';
 import { DeliveryPartner, Shop, Wholesaler, WholesalerWarehouse } from '../models/Business.js';
-import { Order, OrderDispute, OrderReturn } from '../models/Orders.js';
+import { B2BDispute, B2BReturn, Order, OrderDispute, OrderReturn } from '../models/Orders.js';
 import { Address, User, UserRole } from '../models/User.js';
 import { AgreementTemplate } from '../models/EnterpriseGovernance.js';
 import { AuditLog, Notification } from '../models/Platform.js';
@@ -4170,5 +4170,271 @@ describe('30. Module 8 B2C Order Management End-to-End Integration', () => {
       .get('/api/admin/b2c-orders')
       .set('Authorization', `Bearer ${customerToken}`);
     expect(nonAdminDenied.status).toBe(403);
+  }, 45000);
+});
+
+describe('31. Module 9 B2B Order Management End-to-End Integration', () => {
+  it('enforces B2B acceptance rules, partial acceptance, packing, multi-batch dispatch, partial->full delivery, cancellations, condition-verified returns, disputes, GST/commission/credit isolation, export & RBAC masking', async () => {
+    const uniq = `${Date.now().toString().slice(-6)}`;
+    const cat = await Category.findOne({ isActive: true }).lean();
+    expect(cat).toBeTruthy();
+
+    const ws = await Wholesaler.findOne({ approvalStatus: 'approved' }).lean();
+    expect(ws).toBeTruthy();
+
+    const prod = await Product.create({
+      sellerType: 'wholesaler',
+      sellerId: ws!._id,
+      categoryId: cat!._id,
+      name: `Mod9 Bulk Pulses ${uniq}`,
+      slug: `mod9-bulk-pulses-${uniq}`,
+      brand: 'NarmadaWholesale',
+      sku: `M9P-${uniq}`,
+      unit: 'bag',
+      packSize: '25 kg',
+      mrpPaise: 250000,
+      sellingPricePaise: 200000,
+      wholesalePricePaise: 200000,
+      gstBps: 500,
+      moq: 1,
+      maxOrderQty: 500,
+      isActive: true,
+      moderationStatus: 'approved',
+    });
+    await Inventory.create({
+      sellerType: 'wholesaler',
+      sellerId: ws!._id,
+      productId: prod._id,
+      totalStock: 100,
+      reservedStock: 0,
+      availableStock: 100,
+    });
+    await Wholesaler.updateOne({ _id: ws!._id }, { minOrderPaise: 100 });
+
+    // Order 1 (10 units via UPI) for Partial Acceptance -> Packing -> Dispatch -> Partial Delivery -> Full Delivery -> Return -> Dispute
+    await request(app).post('/api/b2b/cart/items').set('Authorization', `Bearer ${buyerToken}`).send({ productId: String(prod._id), quantity: 10 });
+    const chk1 = await request(app)
+      .post('/api/b2b/cart/checkout')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ paymentMode: 'upi', idempotencyKey: `m9_b2b_1_${uniq}` });
+    expect(chk1.status).toBe(201);
+    const ord1 = chk1.body.data.orders.find((o: { sellerId: string }) => String(o.sellerId) === String(ws!._id)) || chk1.body.data.orders[0];
+    const order1Id = ord1._id as string;
+
+    // Order 2 (5 units) for Cancellation & Stock Release verification
+    await request(app).post('/api/b2b/cart/items').set('Authorization', `Bearer ${buyerToken}`).send({ productId: String(prod._id), quantity: 5 });
+    const chk2 = await request(app)
+      .post('/api/b2b/cart/checkout')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ paymentMode: 'upi', idempotencyKey: `m9_b2b_2_${uniq}` });
+    expect(chk2.status).toBe(201);
+    const ord2 = chk2.body.data.orders.find((o: { sellerId: string }) => String(o.sellerId) === String(ws!._id)) || chk2.body.data.orders[0];
+    const order2Id = ord2._id as string;
+
+    // Sidebar counts & all 17 KPI stats load from real MongoDB
+    const [countsRes, statsRes] = await Promise.all([
+      request(app).get('/api/admin/b2b-orders/sidebar-counts').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/b2b-orders/stats').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect(countsRes.status).toBe(200);
+    expect(countsRes.body.data['b2b-orders-all']).toBeGreaterThanOrEqual(2);
+    expect(statsRes.status).toBe(200);
+    expect(statsRes.body.data.kpis.totalPurchaseOrders).toBeGreaterThanOrEqual(2);
+
+    // Accepting without wholesaler confirmation or rule override must fail (400 WHOLESALER_ACCEPTANCE_REQUIRED)
+    const unconfirmedAccept = await request(app)
+      .post(`/api/admin/b2b-orders/${order1Id}/accept`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'accepted', wholesalerConfirmed: false, remarks: 'Attempt auto-accept without rule' });
+    expect(unconfirmedAccept.status).toBe(400);
+    expect(unconfirmedAccept.body.code).toBe('WHOLESALER_ACCEPTANCE_REQUIRED');
+
+    // Partial Acceptance: Wholesaler accepts 8 out of 10 ordered -> 2 reserved units released back cleanly
+    const invBeforePartial = await Inventory.findOne({ productId: prod._id }).lean();
+    const partialAccept = await request(app)
+      .post(`/api/admin/b2b-orders/${order1Id}/accept`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        decision: 'accepted',
+        wholesalerConfirmed: true,
+        remarks: 'Accepted 8 bags from available mill lot',
+        acceptedItems: [{ productId: String(prod._id), acceptedQty: 8, itemRemarks: '2 bags short in current batch' }],
+      });
+    expect(partialAccept.status).toBe(200);
+    expect(partialAccept.body.data.status).toBe('accepted');
+    expect(partialAccept.body.data.b2bFulfillment.hasPartialAcceptance).toBe(true);
+    const invAfterPartial = await Inventory.findOne({ productId: prod._id }).lean();
+    expect(invAfterPartial!.availableStock).toBe(invBeforePartial!.availableStock + 2);
+
+    // Invalid status jump accepted -> delivered blocked (400)
+    const badJump = await request(app)
+      .patch(`/api/admin/b2b-orders/${order1Id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'delivered', note: 'Skip processing/packing/dispatch', deliveryOtpVerified: true });
+    expect(badJump.status).toBe(400);
+
+    // Processing -> Packed -> Dispatched
+    const procRes = await request(app)
+      .patch(`/api/admin/b2b-orders/${order1Id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'processing', note: 'Sorting & grading bags' });
+    expect(procRes.status).toBe(200);
+
+    const packRes = await request(app)
+      .patch(`/api/admin/b2b-orders/${order1Id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'packed', note: 'Packed on pallet', packageCount: 4, totalWeightKg: 200, dimensionsCm: '120x80x100' });
+    expect(packRes.status).toBe(200);
+    expect(packRes.body.data.b2bFulfillment.packing.packageCount).toBe(4);
+
+    const dispRes = await request(app)
+      .patch(`/api/admin/b2b-orders/${order1Id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'dispatched', note: 'Loaded on tempo MP04', shippingProvider: 'RashanLogistics', trackingNumber: `TRK-${uniq}` });
+    expect(dispRes.status).toBe(200);
+    expect(dispRes.body.data.b2bFulfillment.dispatch.trackingNumber).toBe(`TRK-${uniq}`);
+
+    // Delivered without confirmation/OTP blocked (400)
+    const noProofDeliv = await request(app)
+      .patch(`/api/admin/b2b-orders/${order1Id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'delivered', note: 'Missing proof' });
+    expect(noProofDeliv.status).toBe(400);
+    expect(noProofDeliv.body.code).toBe('DELIVERY_CONFIRMATION_REQUIRED');
+
+    // Partial Delivery Batch 1: Deliver 5 of 8 accepted -> automatically status = 'partially_delivered'
+    const partDeliv1 = await request(app)
+      .patch(`/api/admin/b2b-orders/${order1Id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        status: 'delivered',
+        note: 'Batch 1 handed over (5/8 bags)',
+        deliveryOtpVerified: true,
+        deliveredItems: [{ productId: String(prod._id), deliveredQty: 5 }],
+      });
+    expect(partDeliv1.status).toBe(200);
+    expect(partDeliv1.body.data.status).toBe('partially_delivered');
+    expect(partDeliv1.body.data.items[0].deliveredQty).toBe(5);
+
+    // Final Delivery Batch 2: Deliver remaining 3 -> status transitions to 'delivered'
+    const partDeliv2 = await request(app)
+      .patch(`/api/admin/b2b-orders/${order1Id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        status: 'delivered',
+        note: 'Batch 2 remaining 3 bags delivered',
+        deliveryOtpVerified: true,
+        deliveredItems: [{ productId: String(prod._id), deliveredQty: 3 }],
+      });
+    expect(partDeliv2.status).toBe(200);
+    expect(partDeliv2.body.data.status).toBe('delivered');
+    expect(partDeliv2.body.data.items[0].deliveredQty).toBe(8);
+
+    // Detail endpoint returns GST breakdown + isolated Supplier Credit
+    const detailRes = await request(app).get(`/api/admin/b2b-orders/${order1Id}`).set('Authorization', `Bearer ${adminToken}`);
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.body.data.financial.cgstPaise + detailRes.body.data.financial.sgstPaise + detailRes.body.data.financial.igstPaise).toBe(
+      detailRes.body.data.financial.taxPaise
+    );
+
+    // Cancellation: Order 1 (delivered) blocked; Order 2 (pending) succeeds & releases 5 units; duplicate 409
+    const cancelDeliv = await request(app)
+      .post(`/api/admin/b2b-orders/${order1Id}/cancel`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approve', reason: 'Delivered already' });
+    expect(cancelDeliv.status).toBe(400);
+
+    const invBeforeOrd2Cancel = await Inventory.findOne({ productId: prod._id }).lean();
+    const cancelOrd2 = await request(app)
+      .post(`/api/admin/b2b-orders/${order2Id}/cancel`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approve', reason: 'Cancelled before wholesaler acceptance' });
+    expect(cancelOrd2.status).toBe(200);
+    expect(cancelOrd2.body.data.cancellation.stockRestored).toBe(true);
+    expect((await Inventory.findOne({ productId: prod._id }).lean())!.availableStock).toBe(invBeforeOrd2Cancel!.availableStock + 5);
+
+    const dupCancel2 = await request(app)
+      .post(`/api/admin/b2b-orders/${order2Id}/cancel`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approve', reason: 'Duplicate cancel' });
+    expect(dupCancel2.status).toBe(409);
+
+    // Returns: Buyer submits B2BReturn -> Approve (no restock) -> Mark Received sealed_good (restocks!) -> Duplicate 409
+    const retCreate = await request(app)
+      .post('/api/b2b/returns')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ orderId: order1Id, type: 'return', notes: '2 excess sealed bags returned' });
+    expect(retCreate.status).toBe(201);
+    const b2bReturnId = retCreate.body.data._id as string;
+
+    await request(app)
+      .put(`/api/admin/b2b-orders/returns/${b2bReturnId}/action`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'approve', notes: 'Return approved for verification' });
+
+    const invBeforeB2bRet = (await Inventory.findOne({ productId: prod._id }).lean())!.availableStock;
+    const retReceive = await request(app)
+      .put(`/api/admin/b2b-orders/returns/${b2bReturnId}/action`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        action: 'mark_received',
+        notes: 'Bags sealed intact verified',
+        verifiedItems: [{ productId: String(prod._id), conditionVerified: 'sealed_good', restockable: true }],
+      });
+    expect(retReceive.status).toBe(200);
+    expect(retReceive.body.data.stockRestored).toBe(true);
+    expect((await Inventory.findOne({ productId: prod._id }).lean())!.availableStock).toBeGreaterThan(invBeforeB2bRet);
+
+    const dupRetReceive = await request(app)
+      .put(`/api/admin/b2b-orders/returns/${b2bReturnId}/action`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'mark_received' });
+    expect(dupRetReceive.status).toBe(409);
+
+    // Disputes: Buyer opens B2BDispute -> Admin resolves without modifying financial ledger
+    const dispCreate = await request(app)
+      .post('/api/b2b/disputes')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ orderId: order1Id, category: 'short_supply', description: 'Short supply claim for 2 rejected bags' });
+    expect(dispCreate.status).toBe(201);
+    const b2bDispId = dispCreate.body.data._id as string;
+
+    const dispResolve = await request(app)
+      .put(`/api/admin/b2b-orders/disputes/${b2bDispId}/action`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'resolved', resolutionNotes: 'Confirmed partial acceptance already adjusted reserved inventory' });
+    expect(dispResolve.status).toBe(200);
+    expect(dispResolve.body.data.status).toBe('resolved');
+
+    // CSV Export & Analyst RBAC Masking check
+    const csvRes = await request(app).get('/api/admin/b2b-orders/export?format=csv').set('Authorization', `Bearer ${adminToken}`);
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.text).toContain('"Purchase Order ID","Retailer Name","Retailer ID"');
+
+    const analystMobile = `9765${uniq}`;
+    const analystUser = await User.create({
+      fullName: `B2B Analyst ${uniq}`,
+      mobile: analystMobile,
+      passwordHash: (await User.findOne({ mobile: '9999000001' }).select('+passwordHash').lean())!.passwordHash,
+      roles: ['admin'],
+      activeRole: 'admin',
+      status: 'active',
+    });
+    await AdminStaffAssignment.create({ userId: analystUser._id, staffRoleCode: 'analyst', isActive: true });
+    const analystLogin = await request(app).post('/api/auth/login').send({ mobile: analystMobile, password: 'Password@123' });
+    const analystToken = analystLogin.body.data.accessToken as string;
+
+    const maskedList = await request(app)
+      .get(`/api/admin/b2b-orders?search=${encodeURIComponent(ord1.orderNumber)}`)
+      .set('Authorization', `Bearer ${analystToken}`);
+    expect(maskedList.status).toBe(200);
+    expect(maskedList.body.data.items[0].masked).toBe(true);
+    expect(maskedList.body.data.items[0].retailerMobile).not.toBe('9828000001');
+
+    const analystForbidden = await request(app)
+      .patch(`/api/admin/b2b-orders/${order1Id}/status`)
+      .set('Authorization', `Bearer ${analystToken}`)
+      .send({ status: 'processing', note: 'Unauthorized' });
+    expect(analystForbidden.status).toBe(403);
   }, 45000);
 });

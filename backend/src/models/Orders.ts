@@ -36,6 +36,7 @@ export const Cart = mongoose.model<ICart>('Cart', cartSchema);
 
 export const ORDER_STATUSES = [
   'pending',
+  'pending_acceptance',
   'accepted',
   'rejected',
   'confirmed',
@@ -44,6 +45,7 @@ export const ORDER_STATUSES = [
   'ready_for_pickup',
   'dispatched',
   'out_for_delivery',
+  'partially_delivered',
   'delivered',
   'cancelled',
   'refund_requested',
@@ -60,18 +62,31 @@ export interface IOrder extends Document {
   sellerId: Types.ObjectId;
   items: {
     productId: Types.ObjectId;
+    masterProductId?: Types.ObjectId;
     name: string;
     sku: string;
+    brand?: string;
+    categoryName?: string;
     unit: string;
     packSize: string;
     imageUrl?: string;
     quantity: number;
+    acceptedQty?: number;
+    packedQty?: number;
+    dispatchedQty?: number;
+    deliveredQty?: number;
+    returnedQty?: number;
     unitPricePaise: number;
     discountPaise?: number;
     gstBps: number;
     taxPaise: number;
+    cgstPaise?: number;
+    sgstPaise?: number;
+    igstPaise?: number;
+    commissionPaise?: number;
     lineTotalPaise: number;
     appliedPricingTier?: string;
+    itemRemarks?: string;
   }[];
   status: OrderStatus;
   statusHistory: {
@@ -139,7 +154,7 @@ export interface IOrder extends Document {
     createdAt: Date;
   }[];
   cancellation?: {
-    requestedBy?: 'customer' | 'retailer' | 'admin';
+    requestedBy?: 'customer' | 'retailer' | 'wholesaler' | 'admin';
     requestedById?: Types.ObjectId;
     requestedByName?: string;
     reason?: string;
@@ -152,6 +167,57 @@ export interface IOrder extends Document {
     stockRestored?: boolean;
   };
   returnStatus?: 'none' | 'requested' | 'under_review' | 'approved' | 'rejected' | 'pickup_scheduled' | 'received' | 'completed';
+  b2bFulfillment?: {
+    poNumber?: string;
+    expectedDispatchAt?: Date;
+    acceptanceDeadlineAt?: Date;
+    expectedPackingAt?: Date;
+    acceptedAt?: Date;
+    acceptedBy?: Types.ObjectId;
+    wholesalerRemarks?: string;
+    hasPartialAcceptance?: boolean;
+    isInterState?: boolean;
+    cgstPaise?: number;
+    sgstPaise?: number;
+    igstPaise?: number;
+    additionalChargesPaise?: number;
+    additionalChargesNote?: string;
+    packing?: {
+      packageCount?: number;
+      totalWeightKg?: number;
+      dimensionsCm?: string;
+      packagingNotes?: string;
+      packedAt?: Date;
+      packedConfirmedBy?: Types.ObjectId;
+    };
+    dispatch?: {
+      dispatchId?: string;
+      dispatchedAt?: Date;
+      shippingProvider?: string;
+      transportName?: string;
+      trackingNumber?: string;
+      vehicleNumber?: string;
+      packageSummary?: string;
+      dispatchStatus?: string;
+    };
+    dispatches?: {
+      dispatchId: string;
+      dispatchedAt: Date;
+      shippingProvider?: string;
+      trackingNumber?: string;
+      items?: { productId: Types.ObjectId; quantity: number }[];
+      status: 'dispatched' | 'partially_delivered' | 'delivered';
+      notes?: string;
+    }[];
+    deliveryConfirmation?: {
+      deliveredAt?: Date;
+      recipientName?: string;
+      proofUrl?: string;
+      otpVerified?: boolean;
+      notes?: string;
+      isPartial?: boolean;
+    };
+  };
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -166,18 +232,31 @@ const orderSchema = new Schema<IOrder>(
     items: [
       {
         productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
+        masterProductId: { type: Schema.Types.ObjectId, ref: 'MasterProduct' },
         name: String,
         sku: String,
+        brand: String,
+        categoryName: String,
         unit: String,
         packSize: String,
         imageUrl: String,
         quantity: { type: Number, required: true, min: 1 },
+        acceptedQty: Number,
+        packedQty: Number,
+        dispatchedQty: Number,
+        deliveredQty: Number,
+        returnedQty: Number,
         unitPricePaise: { type: Number, required: true },
         discountPaise: { type: Number, default: 0 },
         gstBps: { type: Number, default: 0 },
         taxPaise: { type: Number, default: 0 },
+        cgstPaise: { type: Number, default: 0 },
+        sgstPaise: { type: Number, default: 0 },
+        igstPaise: { type: Number, default: 0 },
+        commissionPaise: { type: Number, default: 0 },
         lineTotalPaise: { type: Number, required: true },
         appliedPricingTier: String,
+        itemRemarks: String,
       },
     ],
     status: { type: String, enum: ORDER_STATUSES, default: 'pending', index: true },
@@ -271,7 +350,7 @@ const orderSchema = new Schema<IOrder>(
       },
     ],
     cancellation: {
-      requestedBy: { type: String, enum: ['customer', 'retailer', 'admin'] },
+      requestedBy: { type: String, enum: ['customer', 'retailer', 'wholesaler', 'admin'] },
       requestedById: { type: Schema.Types.ObjectId, ref: 'User' },
       requestedByName: String,
       reason: String,
@@ -287,6 +366,59 @@ const orderSchema = new Schema<IOrder>(
       type: String,
       enum: ['none', 'requested', 'under_review', 'approved', 'rejected', 'pickup_scheduled', 'received', 'completed'],
       default: 'none',
+    },
+    b2bFulfillment: {
+      poNumber: String,
+      expectedDispatchAt: Date,
+      acceptanceDeadlineAt: Date,
+      expectedPackingAt: Date,
+      acceptedAt: Date,
+      acceptedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      wholesalerRemarks: String,
+      hasPartialAcceptance: { type: Boolean, default: false },
+      isInterState: { type: Boolean, default: false },
+      cgstPaise: { type: Number, default: 0 },
+      sgstPaise: { type: Number, default: 0 },
+      igstPaise: { type: Number, default: 0 },
+      additionalChargesPaise: { type: Number, default: 0 },
+      additionalChargesNote: String,
+      packing: {
+        packageCount: Number,
+        totalWeightKg: Number,
+        dimensionsCm: String,
+        packagingNotes: String,
+        packedAt: Date,
+        packedConfirmedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      },
+      dispatch: {
+        dispatchId: String,
+        dispatchedAt: Date,
+        shippingProvider: String,
+        transportName: String,
+        trackingNumber: String,
+        vehicleNumber: String,
+        packageSummary: String,
+        dispatchStatus: String,
+      },
+      dispatches: [
+        {
+          dispatchId: String,
+          dispatchedAt: Date,
+          shippingProvider: String,
+          trackingNumber: String,
+          items: [{ productId: Schema.Types.ObjectId, quantity: Number }],
+          status: { type: String, enum: ['dispatched', 'partially_delivered', 'delivered'], default: 'dispatched' },
+          notes: String,
+        },
+      ],
+      deliveryConfirmation: {
+        deliveredAt: Date,
+        recipientName: String,
+        proofUrl: String,
+        otpVerified: Boolean,
+        notes: String,
+        isPartial: Boolean,
+      },
     },
   },
   { timestamps: true }
@@ -553,6 +685,17 @@ const posBillSchema = new Schema<IPosBill>(
 
 export const PosBill = mongoose.model<IPosBill>('PosBill', posBillSchema);
 
+export const B2B_RETURN_STATUSES = [
+  'requested',
+  'under_review',
+  'approved',
+  'rejected',
+  'pickup_scheduled',
+  'received',
+  'replacement_dispatched',
+  'resolved',
+] as const;
+
 export interface IB2BReturn extends Document {
   returnNumber: string;
   orderId: Types.ObjectId;
@@ -560,9 +703,39 @@ export interface IB2BReturn extends Document {
   buyerId: Types.ObjectId;
   wholesalerId: Types.ObjectId;
   type: 'short_qty' | 'damaged' | 'replacement' | 'return';
+  items?: {
+    productId: Types.ObjectId;
+    name: string;
+    sku?: string;
+    orderedQty?: number;
+    deliveredQty?: number;
+    returnQty: number;
+    unitPricePaise?: number;
+    reason?: string;
+    conditionVerified?: 'unchecked' | 'sealed_good' | 'opened_good' | 'damaged' | 'expired';
+    restockable?: boolean;
+  }[];
+  requestedAmountPaise?: number;
   notes: string;
-  status: 'requested' | 'approved' | 'rejected' | 'replacement_dispatched' | 'resolved';
+  evidenceUrls?: string[];
+  status: (typeof B2B_RETURN_STATUSES)[number];
+  pickupStatus?: 'pending' | 'scheduled' | 'picked_up' | 'received_by_wholesaler';
+  stockRestored?: boolean;
+  restockReferenceId?: string;
+  refundId?: Types.ObjectId;
+  creditReversedPaise?: number;
+  reviewedBy?: Types.ObjectId;
+  reviewedAt?: Date;
   resolutionNotes?: string;
+  history?: {
+    status: string;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    notes?: string;
+    timestamp: Date;
+  }[];
+  createdAt?: Date;
+  updatedAt?: Date;
 }
 
 const b2bReturnSchema = new Schema<IB2BReturn>(
@@ -573,14 +746,54 @@ const b2bReturnSchema = new Schema<IB2BReturn>(
     buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
     type: { type: String, enum: ['short_qty', 'damaged', 'replacement', 'return'], default: 'damaged' },
+    items: [
+      {
+        productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
+        name: String,
+        sku: String,
+        orderedQty: Number,
+        deliveredQty: Number,
+        returnQty: { type: Number, required: true, min: 1 },
+        unitPricePaise: Number,
+        reason: String,
+        conditionVerified: {
+          type: String,
+          enum: ['unchecked', 'sealed_good', 'opened_good', 'damaged', 'expired'],
+          default: 'unchecked',
+        },
+        restockable: { type: Boolean, default: false },
+      },
+    ],
+    requestedAmountPaise: { type: Number, default: 0, min: 0 },
     notes: { type: String, required: true },
+    evidenceUrls: { type: [String], default: [] },
     status: {
       type: String,
-      enum: ['requested', 'approved', 'rejected', 'replacement_dispatched', 'resolved'],
+      enum: B2B_RETURN_STATUSES,
       default: 'requested',
       index: true,
     },
+    pickupStatus: {
+      type: String,
+      enum: ['pending', 'scheduled', 'picked_up', 'received_by_wholesaler'],
+      default: 'pending',
+    },
+    stockRestored: { type: Boolean, default: false },
+    restockReferenceId: String,
+    refundId: { type: Schema.Types.ObjectId, ref: 'Refund' },
+    creditReversedPaise: { type: Number, default: 0 },
+    reviewedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    reviewedAt: Date,
     resolutionNotes: String,
+    history: [
+      {
+        status: { type: String, required: true },
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        notes: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
   },
   { timestamps: true }
 );
@@ -787,3 +1000,119 @@ const orderDisputeSchema = new Schema<IOrderDispute>(
 orderDisputeSchema.index({ createdAt: -1 });
 
 export const OrderDispute = mongoose.model<IOrderDispute>('OrderDispute', orderDisputeSchema);
+
+export const B2B_DISPUTE_STATUSES = [
+  'open',
+  'under_review',
+  'awaiting_retailer_response',
+  'awaiting_wholesaler_response',
+  'escalated',
+  'resolved',
+  'rejected',
+  'closed',
+] as const;
+
+export interface IB2BDispute extends Document {
+  disputeRef: string;
+  orderId: Types.ObjectId;
+  orderNumber: string;
+  poNumber?: string;
+  buyerId: Types.ObjectId;
+  wholesalerId: Types.ObjectId;
+  category:
+    | 'short_supply'
+    | 'damaged_goods'
+    | 'wrong_item'
+    | 'pricing_gst_discrepancy'
+    | 'delivery_delay'
+    | 'payment_credit_dispute'
+    | 'quality_issue'
+    | 'other';
+  description: string;
+  evidence: {
+    url: string;
+    name?: string;
+    uploadedBy?: Types.ObjectId;
+    uploadedByRole?: 'retailer' | 'wholesaler' | 'admin';
+    uploadedAt: Date;
+  }[];
+  status: (typeof B2B_DISPUTE_STATUSES)[number];
+  assignedTo?: Types.ObjectId;
+  assignedAt?: Date;
+  resolutionNotes?: string;
+  internalNotes: {
+    note: string;
+    authorId?: Types.ObjectId;
+    authorName?: string;
+    createdAt: Date;
+  }[];
+  history: {
+    status: string;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    notes?: string;
+    timestamp: Date;
+  }[];
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+const b2bDisputeSchema = new Schema<IB2BDispute>(
+  {
+    disputeRef: { type: String, required: true, unique: true },
+    orderId: { type: Schema.Types.ObjectId, ref: 'Order', required: true, index: true },
+    orderNumber: { type: String, required: true },
+    poNumber: String,
+    buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    category: {
+      type: String,
+      enum: [
+        'short_supply',
+        'damaged_goods',
+        'wrong_item',
+        'pricing_gst_discrepancy',
+        'delivery_delay',
+        'payment_credit_dispute',
+        'quality_issue',
+        'other',
+      ],
+      default: 'other',
+    },
+    description: { type: String, required: true },
+    evidence: [
+      {
+        url: { type: String, required: true },
+        name: String,
+        uploadedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+        uploadedByRole: { type: String, enum: ['retailer', 'wholesaler', 'admin'] },
+        uploadedAt: { type: Date, default: Date.now },
+      },
+    ],
+    status: { type: String, enum: B2B_DISPUTE_STATUSES, default: 'open', index: true },
+    assignedTo: { type: Schema.Types.ObjectId, ref: 'User' },
+    assignedAt: Date,
+    resolutionNotes: String,
+    internalNotes: [
+      {
+        note: { type: String, required: true },
+        authorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        authorName: String,
+        createdAt: { type: Date, default: Date.now },
+      },
+    ],
+    history: [
+      {
+        status: { type: String, required: true },
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        notes: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
+  },
+  { timestamps: true }
+);
+b2bDisputeSchema.index({ createdAt: -1 });
+
+export const B2BDispute = mongoose.model<IB2BDispute>('B2BDispute', b2bDisputeSchema);

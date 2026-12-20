@@ -1128,8 +1128,9 @@ router.post(
     const { reason, decision, initiateRefund } = req.body as { reason: string; decision: 'approve' | 'reject'; initiateRefund: boolean };
 
     if (decision === 'reject') {
+      const curC = order.cancellation ? JSON.parse(JSON.stringify(order.cancellation)) : {};
       order.cancellation = {
-        ...(order.cancellation || {}),
+        ...curC,
         approvalStatus: 'rejected',
         reviewedBy: req.user!._id,
         reviewedAt: new Date(),

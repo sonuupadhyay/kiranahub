@@ -89,6 +89,14 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'orders.manage_returns',
     'orders.manage_disputes',
     'orders.export',
+    'b2b_orders.view',
+    'b2b_orders.view_sensitive',
+    'b2b_orders.manage',
+    'b2b_orders.update_status',
+    'b2b_orders.cancel',
+    'b2b_orders.manage_returns',
+    'b2b_orders.manage_disputes',
+    'b2b_orders.export',
     'rfqs.view',
     'reports.view',
   ],
@@ -116,6 +124,9 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'orders.view_sensitive',
     'orders.manage_refunds',
     'orders.export',
+    'b2b_orders.view',
+    'b2b_orders.view_sensitive',
+    'b2b_orders.export',
     'payments.view',
     'refunds.manage',
     'settlements.manage',
@@ -163,6 +174,9 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'orders.view',
     'orders.manage_returns',
     'orders.manage_disputes',
+    'b2b_orders.view',
+    'b2b_orders.manage_returns',
+    'b2b_orders.manage_disputes',
     'reviews.manage',
     'notifications.manage',
     'cms.manage',
@@ -186,6 +200,8 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'wholesalers.export',
     'orders.view',
     'orders.export',
+    'b2b_orders.view',
+    'b2b_orders.export',
     'payments.view',
     'credit.monitor',
     'reports.view',
@@ -305,7 +321,8 @@ export function requirePermission(...required: string[]) {
         (p.startsWith('customers.') && p !== 'customers.view_sensitive' && p !== 'customers.manage_wallet' && perms.includes('customers.manage')) ||
         (p.startsWith('retailers.') && p !== 'retailers.view_sensitive' && perms.includes('shops.manage')) ||
         (p.startsWith('wholesalers.') && p !== 'wholesalers.view_sensitive' && perms.includes('wholesalers.manage')) ||
-        (p.startsWith('orders.') && p !== 'orders.view_sensitive' && p !== 'orders.manage_refunds' && perms.includes('orders.manage'))
+        (p.startsWith('orders.') && p !== 'orders.view_sensitive' && p !== 'orders.manage_refunds' && perms.includes('orders.manage')) ||
+        (p.startsWith('b2b_orders.') && p !== 'b2b_orders.view_sensitive' && perms.includes('b2b_orders.manage'))
     );
     if (!hasAll) {
       return next(

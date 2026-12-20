@@ -172,6 +172,20 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'b2c-orders-refunds', label: 'Refunds', section: 'B2C Order Management', permission: 'orders.view', icon: <RefreshCcw className="w-4 h-4" /> },
   { id: 'b2c-orders-disputes', label: 'Disputes', section: 'B2C Order Management', permission: 'orders.view', icon: <AlertTriangle className="w-4 h-4" /> },
 
+  // B2B Order Management (Placed immediately after B2C Order Management)
+  { id: 'b2b-orders-all', label: 'All Purchase Orders', section: 'B2B Order Management', permission: 'b2b_orders.view', icon: <FileSpreadsheet className="w-4 h-4" /> },
+  { id: 'b2b-orders-new', label: 'New Orders', section: 'B2B Order Management', permission: 'b2b_orders.view', icon: <Clock className="w-4 h-4" /> },
+  { id: 'b2b-orders-pending-acceptance', label: 'Pending Acceptance', section: 'B2B Order Management', permission: 'b2b_orders.view', icon: <ShieldAlert className="w-4 h-4" /> },
+  { id: 'b2b-orders-accepted', label: 'Accepted', section: 'B2B Order Management', permission: 'b2b_orders.view', icon: <CheckCircle2 className="w-4 h-4" /> },
+  { id: 'b2b-orders-processing', label: 'Processing', section: 'B2B Order Management', permission: 'b2b_orders.view', icon: <Package className="w-4 h-4" /> },
+  { id: 'b2b-orders-packed', label: 'Packed', section: 'B2B Order Management', permission: 'b2b_orders.view', icon: <Boxes className="w-4 h-4" /> },
+  { id: 'b2b-orders-dispatched', label: 'Dispatched', section: 'B2B Order Management', permission: 'b2b_orders.view', icon: <Truck className="w-4 h-4" /> },
+  { id: 'b2b-orders-delivered', label: 'Delivered', section: 'B2B Order Management', permission: 'b2b_orders.view', icon: <PackageCheck className="w-4 h-4" /> },
+  { id: 'b2b-orders-partially-delivered', label: 'Partially Delivered', section: 'B2B Order Management', permission: 'b2b_orders.view', icon: <Layers className="w-4 h-4" /> },
+  { id: 'b2b-orders-cancelled', label: 'Cancelled', section: 'B2B Order Management', permission: 'b2b_orders.view', icon: <XCircle className="w-4 h-4" /> },
+  { id: 'b2b-orders-returns', label: 'Return Requests', section: 'B2B Order Management', permission: 'b2b_orders.view', icon: <RotateCcw className="w-4 h-4" /> },
+  { id: 'b2b-orders-disputes', label: 'Disputes', section: 'B2B Order Management', permission: 'b2b_orders.view', icon: <AlertTriangle className="w-4 h-4" /> },
+
   // 2-7. Ecosystem Participants & Verifications
   { id: 'business-buyers', label: 'Business Buyer Management', section: 'Participants & KYC', permission: 'businesses.manage', icon: <Building2 className="w-4 h-4" /> },
   { id: 'delivery-partners', label: 'Delivery Partner Management', section: 'Participants & KYC', permission: 'delivery.manage', icon: <Truck className="w-4 h-4" /> },
@@ -186,7 +200,6 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'product-moderation', label: 'Product Moderation', section: 'Territory & Catalog', permission: 'products.moderate', icon: <PackageCheck className="w-4 h-4" /> },
 
   // 12-15. Commerce Operations
-  { id: 'b2b-orders', label: 'B2B Orders', section: 'Orders & Trade', permission: 'orders.view', icon: <FileSpreadsheet className="w-4 h-4" /> },
   { id: 'purchase-orders', label: 'Purchase Orders', section: 'Orders & Trade', permission: 'orders.view', icon: <FileCheck2 className="w-4 h-4" /> },
   { id: 'rfqs', label: 'RFQ Management', section: 'Orders & Trade', permission: 'rfqs.view', icon: <ClipboardCheck className="w-4 h-4" /> },
 
@@ -252,6 +265,13 @@ export function hasAdminPermission(user: { activeRole?: string; adminPermissions
     permission !== 'orders.view_sensitive' &&
     permission !== 'orders.manage_refunds' &&
     perms.includes('orders.manage')
+  ) {
+    return true;
+  }
+  if (
+    permission.startsWith('b2b_orders.') &&
+    permission !== 'b2b_orders.view_sensitive' &&
+    perms.includes('b2b_orders.manage')
   ) {
     return true;
   }
@@ -389,7 +409,13 @@ export function AdminLayout({
     queryFn: async () => ((await api.get('/admin/b2c-orders/sidebar-counts')).data.data || {}) as Record<string, number>,
     staleTime: 15000,
   });
-  const b2cOrderCounts = b2cOrderCountsQ.data || {};
+  const b2bOrderCountsQ = useQuery({
+    queryKey: ['admin-b2b-orders-sidebar-counts'],
+    enabled: hasAdminPermission(user, 'b2b_orders.view'),
+    queryFn: async () => ((await api.get('/admin/b2b-orders/sidebar-counts')).data.data || {}) as Record<string, number>,
+    staleTime: 15000,
+  });
+  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}) };
 
   const permittedModules = useMemo(() => {
     const allowed = ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
@@ -504,7 +530,7 @@ export function AdminLayout({
                       {!sidebarCollapsed && (
                         <>
                           <span className="truncate flex-1">{item.translatedLabel}</span>
-                          {item.id.startsWith('b2c-orders-') && typeof b2cOrderCounts[item.id] === 'number' && (
+                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-')) && typeof b2cOrderCounts[item.id] === 'number' && (
                             <span
                               className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
                                 active ? 'bg-blue-100 text-blue-700' : 'bg-white/15 text-blue-100'
@@ -582,7 +608,7 @@ export function AdminLayout({
                     >
                       {item.icon}
                       <span className="flex-1 truncate">{item.translatedLabel}</span>
-                      {item.id.startsWith('b2c-orders-') && typeof b2cOrderCounts[item.id] === 'number' && (
+                      {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-')) && typeof b2cOrderCounts[item.id] === 'number' && (
                         <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-white/15 text-blue-100">
                           {b2cOrderCounts[item.id]}
                         </span>
