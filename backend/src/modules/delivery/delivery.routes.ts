@@ -9,6 +9,7 @@ import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { commitReservedStockAtomic } from '../orders/b2c.routes.js';
 import { notificationAdapter } from '../../integrations/adapters.js';
 import { publishDomainEvent } from '../../services/events.js';
+import { processOrderDeliveryPromotions } from '../../services/promotionEngine.js';
 
 const router = Router();
 
@@ -166,6 +167,9 @@ router.patch(
         note: req.body.note || `Delivery update: ${req.body.status}`,
       });
       await order.save();
+      if (req.body.status === 'delivered') {
+        await processOrderDeliveryPromotions(order);
+      }
       await notificationAdapter.notify({
         userId: order.buyerId,
         event: 'DELIVERY_UPDATE',

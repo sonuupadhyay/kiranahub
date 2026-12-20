@@ -21,8 +21,10 @@ import {
   FileSpreadsheet,
   FileText,
   FolderTree,
+  Gift,
   Globe,
   HelpCircle,
+  Image,
   KeyRound,
   Landmark,
   Layers,
@@ -46,11 +48,13 @@ import {
   Ruler,
   Scale,
   Search,
+  Send,
   Settings,
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
   SlidersHorizontal,
+  Sparkles,
   Store,
   Tag,
   TrendingUp,
@@ -64,6 +68,7 @@ import {
   WifiOff,
   X,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { api } from '../services/api';
@@ -186,6 +191,22 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'b2b-orders-returns', label: 'Return Requests', section: 'B2B Order Management', permission: 'b2b_orders.view', icon: <RotateCcw className="w-4 h-4" /> },
   { id: 'b2b-orders-disputes', label: 'Disputes', section: 'B2B Order Management', permission: 'b2b_orders.view', icon: <AlertTriangle className="w-4 h-4" /> },
 
+  // Customer Promotions (Placed immediately after B2B Order Management)
+  { id: 'cust-promo-dashboard', label: 'Promotion Dashboard', section: 'Customer Promotions', permission: 'promotions.view', icon: <Sparkles className="w-4 h-4" /> },
+  { id: 'cust-promo-coupons', label: 'Coupons', section: 'Customer Promotions', permission: 'promotions.view', icon: <Tag className="w-4 h-4" /> },
+  { id: 'cust-promo-discount-rules', label: 'Discount Rules', section: 'Customer Promotions', permission: 'promotions.view', icon: <Percent className="w-4 h-4" /> },
+  { id: 'cust-promo-flash-sales', label: 'Flash Sales', section: 'Customer Promotions', permission: 'promotions.view', icon: <Zap className="w-4 h-4" /> },
+  { id: 'cust-promo-banners', label: 'Banners', section: 'Customer Promotions', permission: 'promotions.view', icon: <Image className="w-4 h-4" /> },
+  { id: 'cust-promo-referrals', label: 'Referral Campaigns', section: 'Customer Promotions', permission: 'promotions.view', icon: <Gift className="w-4 h-4" /> },
+  { id: 'cust-promo-loyalty', label: 'Loyalty Campaigns', section: 'Customer Promotions', permission: 'promotions.view', icon: <Award className="w-4 h-4" /> },
+  { id: 'cust-promo-notifications', label: 'Promotional Notifications', section: 'Customer Promotions', permission: 'promotions.notifications', icon: <Send className="w-4 h-4" /> },
+  { id: 'cust-promo-active', label: 'Active Promotions', section: 'Customer Promotions', permission: 'promotions.view', icon: <CheckCircle2 className="w-4 h-4" /> },
+  { id: 'cust-promo-scheduled', label: 'Scheduled Promotions', section: 'Customer Promotions', permission: 'promotions.view', icon: <Clock className="w-4 h-4" /> },
+  { id: 'cust-promo-expired', label: 'Expired Promotions', section: 'Customer Promotions', permission: 'promotions.view', icon: <XCircle className="w-4 h-4" /> },
+  { id: 'cust-promo-draft', label: 'Draft Promotions', section: 'Customer Promotions', permission: 'promotions.view', icon: <FileText className="w-4 h-4" /> },
+  { id: 'cust-promo-analytics', label: 'Promotion Analytics', section: 'Customer Promotions', permission: 'promotions.analytics', icon: <BarChart3 className="w-4 h-4" /> },
+  { id: 'cust-promo-settings', label: 'Promotion Settings', section: 'Customer Promotions', permission: 'promotions.settings', icon: <Settings className="w-4 h-4" /> },
+
   // 2-7. Ecosystem Participants & Verifications
   { id: 'business-buyers', label: 'Business Buyer Management', section: 'Participants & KYC', permission: 'businesses.manage', icon: <Building2 className="w-4 h-4" /> },
   { id: 'delivery-partners', label: 'Delivery Partner Management', section: 'Participants & KYC', permission: 'delivery.manage', icon: <Truck className="w-4 h-4" /> },
@@ -273,6 +294,9 @@ export function hasAdminPermission(user: { activeRole?: string; adminPermissions
     permission !== 'b2b_orders.view_sensitive' &&
     perms.includes('b2b_orders.manage')
   ) {
+    return true;
+  }
+  if (permission.startsWith('promotions.') && perms.includes('promotions.manage')) {
     return true;
   }
   return false;
@@ -415,7 +439,13 @@ export function AdminLayout({
     queryFn: async () => ((await api.get('/admin/b2b-orders/sidebar-counts')).data.data || {}) as Record<string, number>,
     staleTime: 15000,
   });
-  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}) };
+  const promoCountsQ = useQuery({
+    queryKey: ['admin-promo-sidebar-counts'],
+    enabled: hasAdminPermission(user, 'promotions.view'),
+    queryFn: async () => ((await api.get('/admin/customer-promotions/sidebar-counts')).data.data || {}) as Record<string, number>,
+    staleTime: 15000,
+  });
+  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}) };
 
   const permittedModules = useMemo(() => {
     const allowed = ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
@@ -530,7 +560,7 @@ export function AdminLayout({
                       {!sidebarCollapsed && (
                         <>
                           <span className="truncate flex-1">{item.translatedLabel}</span>
-                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-')) && typeof b2cOrderCounts[item.id] === 'number' && (
+                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-')) && typeof b2cOrderCounts[item.id] === 'number' && (
                             <span
                               className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
                                 active ? 'bg-blue-100 text-blue-700' : 'bg-white/15 text-blue-100'
@@ -608,7 +638,7 @@ export function AdminLayout({
                     >
                       {item.icon}
                       <span className="flex-1 truncate">{item.translatedLabel}</span>
-                      {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-')) && typeof b2cOrderCounts[item.id] === 'number' && (
+                      {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-')) && typeof b2cOrderCounts[item.id] === 'number' && (
                         <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-white/15 text-blue-100">
                           {b2cOrderCounts[item.id]}
                         </span>

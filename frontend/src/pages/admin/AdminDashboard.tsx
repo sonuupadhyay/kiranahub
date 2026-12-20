@@ -25,6 +25,7 @@ import { AdminB2cOrderManagement, B2C_ORDER_SIDEBAR_TABS } from './AdminB2cOrder
 import { AdminB2cOrderDetailPage } from './AdminB2cOrderDetailPage';
 import { AdminB2bOrderManagement, B2B_ORDER_SIDEBAR_TABS } from './AdminB2bOrderManagement';
 import { AdminB2bOrderDetailPage } from './AdminB2bOrderDetailPage';
+import { AdminCustomerPromotions, CUSTOMER_PROMO_SIDEBAR_TABS } from './AdminCustomerPromotions';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
 
@@ -110,6 +111,21 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   'b2b-orders/cancelled': 'b2b-orders-cancelled',
   'b2b-orders/returns': 'b2b-orders-returns',
   'b2b-orders/disputes': 'b2b-orders-disputes',
+  'customer-promotions': 'cust-promo-dashboard',
+  'customer-promotions/dashboard': 'cust-promo-dashboard',
+  'customer-promotions/coupons': 'cust-promo-coupons',
+  'customer-promotions/discount-rules': 'cust-promo-discount-rules',
+  'customer-promotions/flash-sales': 'cust-promo-flash-sales',
+  'customer-promotions/banners': 'cust-promo-banners',
+  'customer-promotions/referrals': 'cust-promo-referrals',
+  'customer-promotions/loyalty': 'cust-promo-loyalty',
+  'customer-promotions/notifications': 'cust-promo-notifications',
+  'customer-promotions/active': 'cust-promo-active',
+  'customer-promotions/scheduled': 'cust-promo-scheduled',
+  'customer-promotions/expired': 'cust-promo-expired',
+  'customer-promotions/draft': 'cust-promo-draft',
+  'customer-promotions/analytics': 'cust-promo-analytics',
+  'customer-promotions/settings': 'cust-promo-settings',
   'purchase-orders': 'purchase-orders',
   rfqs: 'rfqs',
   payments: 'payments',
@@ -477,6 +493,8 @@ export function AdminDashboard() {
         <AdminB2cOrderManagement tab={activeTab} onNotify={notify} />
       ) : B2B_ORDER_SIDEBAR_TABS.has(activeTab) || activeTab === 'b2b-orders' ? (
         <AdminB2bOrderManagement tab={activeTab} onNotify={notify} />
+      ) : CUSTOMER_PROMO_SIDEBAR_TABS.has(activeTab) || activeTab === 'customer-promotions' ? (
+        <AdminCustomerPromotions tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (
         <AdminOverview
           mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}

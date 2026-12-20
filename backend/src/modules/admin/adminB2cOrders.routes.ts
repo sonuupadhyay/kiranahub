@@ -32,6 +32,7 @@ import { notificationService } from '../../services/notifications.js';
 import { generateRef } from '../../utils/crypto.js';
 import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.js';
 import { commitReservedStockAtomic, releaseInventoryAtomic } from '../orders/b2c.routes.js';
+import { processOrderDeliveryPromotions, reverseOrderPromotions } from '../../services/promotionEngine.js';
 
 const router = Router();
 
@@ -1085,6 +1086,9 @@ router.patch(
       details: { previousStatus: prevStatus, nextStatus, note: req.body.note },
       req,
     });
+    if (nextStatus === 'delivered' && prevStatus !== 'delivered') {
+      await processOrderDeliveryPromotions(order);
+    }
     return ok(res, order, `Order updated to ${nextStatus}`);
   })
 );
@@ -1278,6 +1282,7 @@ router.post(
       details: { previousStatus: prevStatus, reason, initiateRefund },
       req,
     });
+    await reverseOrderPromotions(order, `Order cancelled: ${reason}`);
     return ok(res, { order, refund: createdRefund }, 'Order cancelled and reserved stock released');
   })
 );
@@ -1718,6 +1723,7 @@ router.put(
     await refund.save();
 
     if (refund.status === 'successful') {
+      await reverseOrderPromotions(order, `Refund ${refund.refundRef} settled`);
       await publishDomainEvent({
         eventType: 'REFUND_COMPLETED',
         aggregateType: 'Refund',

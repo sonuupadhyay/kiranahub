@@ -10,7 +10,13 @@ import { DeliveryPartner, Shop, Wholesaler, WholesalerWarehouse } from '../model
 import { B2BDispute, B2BReturn, Order, OrderDispute, OrderReturn } from '../models/Orders.js';
 import { Address, User, UserRole } from '../models/User.js';
 import { AgreementTemplate } from '../models/EnterpriseGovernance.js';
-import { AuditLog, Notification } from '../models/Platform.js';
+import { AuditLog, Coupon, Notification } from '../models/Platform.js';
+import {
+  CouponRedemption,
+  FlashSaleProduct,
+  LoyaltyAccount,
+  ReferralTransaction,
+} from '../models/CustomerPromotions.js';
 import { AdminStaffAssignment } from '../models/Enterprise.js';
 import { LenderApplication, Payment, Refund, Settlement, ShopkeeperCreditAccount, SupplierCreditAccount } from '../models/Finance.js';
 import { notificationService } from '../services/notifications.js';
@@ -4436,5 +4442,403 @@ describe('31. Module 9 B2B Order Management End-to-End Integration', () => {
       .set('Authorization', `Bearer ${analystToken}`)
       .send({ status: 'processing', note: 'Unauthorized' });
     expect(analystForbidden.status).toBe(403);
+  }, 45000);
+
+  it('32. Module 10 Customer Promotions End-to-End Integration (Coupons, Rules, Flash Sales, Banners, Referrals, Loyalty, Notifications, Analytics & RBAC)', async () => {
+    const uniq = Date.now().toString().slice(-6);
+    const now = new Date();
+    const futureEnd = new Date(now.getTime() + 14 * 86400000).toISOString();
+    const pastStart = new Date(now.getTime() - 60000).toISOString();
+
+    // Non-admin customer blocked from Admin Promotions endpoints
+    const custDenied = await request(app).get('/api/admin/customer-promotions/dashboard').set('Authorization', `Bearer ${customerToken}`);
+    expect(custDenied.status).toBe(403);
+
+    // 1. Sidebar Counts & Dashboard
+    const [sbRes, dashRes, lookupsRes] = await Promise.all([
+      request(app).get('/api/admin/customer-promotions/sidebar-counts').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/customer-promotions/dashboard').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/customer-promotions/lookups').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect(sbRes.status).toBe(200);
+    expect(Object.keys(sbRes.body.data).length).toBe(14);
+    expect(dashRes.status).toBe(200);
+    expect(lookupsRes.status).toBe(200);
+
+    // Pick a real shop product + ensure stock and address for customer
+    const shopProd = await Product.findOne({ sellerType: 'shop', isActive: true, sellingPricePaise: { $gte: 5000 } }).lean();
+    expect(shopProd).toBeTruthy();
+    await Inventory.updateOne({ productId: shopProd!._id }, { $set: { availableStock: 100, reservedStock: 0 } });
+    const customerUser = await User.findOne({ mobile: '9826000001' }).lean();
+    let custAddr = await Address.findOne({ userId: customerUser!._id }).lean();
+    if (!custAddr) {
+      custAddr = await Address.create({
+        userId: customerUser!._id,
+        label: 'Home',
+        recipientName: 'Test Customer',
+        mobile: '9826000001',
+        line1: '10 MP Nagar Zone 1',
+        pincode: '462011',
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+        isDefault: true,
+      });
+    }
+    const custPin = custAddr.pincode || '462011';
+    const wrongPin = custPin === '462001' ? '462099' : '462001';
+    await Shop.updateOne({ _id: shopProd!.sellerId }, { $addToSet: { serviceablePincodes: custPin } });
+
+    // 2. Coupon Creation & Strict Validation (expired / wrong pincode / min cart / limit / valid)
+    const validCouponCode = `M10SAVE${uniq}`;
+    const cCreate = await request(app)
+      .post('/api/admin/customer-promotions/coupons')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: validCouponCode,
+        title: 'Module 10 Flat 25 Off',
+        titleHi: 'मॉड्यूल 10 फ्लैट ₹25 छूट',
+        discountType: 'flat',
+        discountValue: 2500,
+        minOrderPaise: shopProd!.sellingPricePaise,
+        usageLimit: 10,
+        perCustomerLimit: 2,
+        validFrom: pastStart,
+        validUntil: futureEnd,
+        targetPincodes: [custPin],
+        stackable: true,
+      });
+    expect(cCreate.status).toBe(201);
+
+    // Duplicate code returns 409
+    const dupC = await request(app)
+      .post('/api/admin/customer-promotions/coupons')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: validCouponCode,
+        title: 'Dup',
+        discountType: 'flat',
+        discountValue: 1000,
+        validFrom: pastStart,
+        validUntil: futureEnd,
+      });
+    expect(dupC.status).toBe(409);
+
+    // Wrong pincode coupon rejected when customer tries to apply
+    const pinCouponCode = `PINONLY${uniq}`;
+    await request(app)
+      .post('/api/admin/customer-promotions/coupons')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: pinCouponCode,
+        title: 'Other Pin Coupon',
+        discountType: 'flat',
+        discountValue: 1500,
+        minOrderPaise: 1000,
+        validFrom: pastStart,
+        validUntil: futureEnd,
+        targetPincodes: [wrongPin],
+      });
+
+    // Clear cart & add product
+    await request(app).delete('/api/carts?mode=b2c').set('Authorization', `Bearer ${customerToken}`);
+    await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', productId: String(shopProd!._id), quantity: 2, pincode: custPin });
+
+    const pinFailApply = await request(app)
+      .post('/api/carts/coupon')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ code: pinCouponCode, mode: 'b2c', pincode: custPin });
+    expect(pinFailApply.status).toBe(400);
+
+    // Paused coupon rejected
+    const pauseRes = await request(app)
+      .post(`/api/admin/customer-promotions/coupons/${cCreate.body.data._id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'pause' });
+    expect(pauseRes.status).toBe(200);
+    const pausedApply = await request(app)
+      .post('/api/carts/coupon')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ code: validCouponCode, mode: 'b2c', pincode: custPin });
+    expect(pausedApply.status).toBe(400);
+
+    // Re-activate coupon & verify apply succeeds
+    await request(app)
+      .post(`/api/admin/customer-promotions/coupons/${cCreate.body.data._id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'activate' });
+    const goodApply = await request(app)
+      .post('/api/carts/coupon')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ code: validCouponCode, mode: 'b2c', pincode: custPin });
+    expect(goodApply.status).toBe(200);
+
+    // 3. Dynamic Discount Rule + Flash Sale Creation
+    const ruleRes = await request(app)
+      .post('/api/admin/customer-promotions/discount-rules')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `RULE${uniq}`,
+        name: 'Bhopal 5% Basket Saver',
+        ruleType: 'cart_value',
+        discountType: 'percentage',
+        discountValue: 500,
+        minCartPaise: 5000,
+        maxDiscountPaise: 3000,
+        targetPincodes: [custPin],
+        priority: 10,
+        stackable: false,
+        stackWithCoupon: true,
+        startsAt: pastStart,
+        endsAt: futureEnd,
+      });
+    expect(ruleRes.status).toBe(201);
+
+    // Flash sale on shopProd with promotional price & qty 3
+    const flashPrice = Math.max(1000, shopProd!.sellingPricePaise - 1000);
+    const flashRes = await request(app)
+      .post('/api/admin/customer-promotions/flash-sales')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `FLASH${uniq}`,
+        name: 'Mega Grocery Flash',
+        startsAt: pastStart,
+        endsAt: futureEnd,
+        targetPincodes: [custPin],
+        products: [
+          { productId: String(shopProd!._id), promotionalPricePaise: flashPrice, totalPromoQty: 3, perCustomerLimit: 3 },
+        ],
+      });
+    expect(flashRes.status).toBe(201);
+
+    // Enable flash sale + coupon stacking for test order
+    await request(app)
+      .put('/api/admin/customer-promotions/settings')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ allowFlashSaleWithCoupon: true, allowCouponWithDiscountRules: true });
+
+    // Verify GET /api/carts computes flashSaleDiscountPaise + rulesDiscountPaise + couponDiscountPaise
+    const cartSummary = await request(app)
+      .get(`/api/carts?mode=b2c&pincode=${custPin}`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(cartSummary.status).toBe(200);
+    expect(cartSummary.body.data.flashSaleDiscountPaise).toBeGreaterThan(0);
+    expect(cartSummary.body.data.rulesDiscountPaise).toBeGreaterThan(0);
+    expect(cartSummary.body.data.couponDiscountPaise).toBe(2500);
+
+    // 4. Banner & Homepage Integration + Click Tracking
+    const bannerRes = await request(app)
+      .post('/api/admin/customer-promotions/banners')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `BNR${uniq}`,
+        title: 'Fresh Flash Deals',
+        subtitle: 'Save up to 25% today',
+        desktopImageUrl: 'https://res.cloudinary.com/demo/image/upload/sample.jpg',
+        ctaDestination: '/marketplace',
+        displayPosition: 'hero',
+        displayPriority: 1,
+        targetPincodes: [custPin],
+        startsAt: pastStart,
+        endsAt: futureEnd,
+      });
+    expect(bannerRes.status).toBe(201);
+
+    const feedRes = await request(app).get(`/api/homepage-feed?pincode=${custPin}`);
+    expect(feedRes.status).toBe(200);
+    expect(feedRes.body.data.banners.some((b: { id: string }) => b.id === bannerRes.body.data._id)).toBe(true);
+    expect(feedRes.body.data.activeFlashSaleProducts.length).toBeGreaterThanOrEqual(1);
+
+    const trackClick = await request(app)
+      .post('/api/promotions/track-event')
+      .send({ entityType: 'banner', entityId: bannerRes.body.data._id, eventType: 'click', pincode: custPin });
+    expect(trackClick.status).toBe(200);
+
+    // 5. Referral Campaign + Loyalty Campaign Creation + Checkout + Delivery Hooks
+    const refCampRes = await request(app)
+      .post('/api/admin/customer-promotions/referrals/campaigns')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `REFC${uniq}`,
+        name: 'Invite & Earn ₹40',
+        rewardType: 'wallet_credit',
+        referrerRewardValue: 4000,
+        referredRewardValue: 2000,
+        minQualifyingOrderPaise: 1000,
+        startsAt: pastStart,
+        endsAt: futureEnd,
+      });
+    expect(refCampRes.status).toBe(201);
+
+    const loyCampRes = await request(app)
+      .post('/api/admin/customer-promotions/loyalty/campaigns')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `LOY${uniq}`,
+        name: 'Super Kirana Club',
+        pointsPerPurchase: 10,
+        spendUnitPaise: 5000,
+        minOrderPaise: 1000,
+        pointValuePaise: 100,
+        bonusPoints: 5,
+        minRedemptionPoints: 5,
+        maxRedemptionPerOrderPoints: 200,
+        startsAt: pastStart,
+        endsAt: futureEnd,
+      });
+    expect(loyCampRes.status).toBe(201);
+
+    // Register referred customer using customerUser's referralCode
+    const myRew = await request(app).get('/api/rewards/my').set('Authorization', `Bearer ${customerToken}`);
+    expect(myRew.status).toBe(200);
+    const refCode = myRew.body.data.referralCode as string;
+
+    const friendMobile = `97${uniq}88`;
+    const regFriend = await request(app).post('/api/auth/register').send({
+      fullName: 'Referred Friend',
+      mobile: friendMobile,
+      password: 'Password@123',
+      referralCode: refCode,
+      pincode: custPin,
+    });
+    expect(regFriend.status).toBe(201);
+    const friendToken = regFriend.body.data.accessToken as string;
+    const friendAddr = await Address.findOne({ mobile: friendMobile }).lean();
+
+    // Friend buys flash sale qty 2 (atomic decrement: 3 -> 1) + uses coupon
+    await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${friendToken}`)
+      .send({ mode: 'b2c', productId: String(shopProd!._id), quantity: 2, pincode: custPin });
+
+    const checkoutRes = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${friendToken}`)
+      .send({
+        addressId: String(friendAddr!._id),
+        paymentMode: 'cash',
+        fulfillmentType: 'store_pickup',
+        couponCode: validCouponCode,
+        idempotencyKey: `promo_chk_${uniq}`,
+      });
+    expect(checkoutRes.status).toBe(201);
+    const createdOrd = checkoutRes.body.data.orders[0];
+    expect(createdOrd.flashSaleDiscountPaise).toBeGreaterThan(0);
+
+    const fsProdAfter = await FlashSaleProduct.findOne({ productId: shopProd!._id }).lean();
+    expect(fsProdAfter!.remainingPromoQty).toBe(1);
+    expect(fsProdAfter!.soldQty).toBe(2);
+
+    // Deliver order via Admin -> triggers Referral Reward + Loyalty Points Earn automatically!
+    for (const step of ['confirmed', 'processing', 'packed', 'ready_for_pickup']) {
+      const stepRes = await request(app)
+        .patch(`/api/admin/b2c-orders/${createdOrd._id}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ status: step, note: `Step ${step}` });
+      expect(stepRes.status).toBe(200);
+    }
+    const deliverRes = await request(app)
+      .patch(`/api/admin/b2c-orders/${createdOrd._id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'delivered', note: 'Picked up', deliveryOtpVerified: true });
+    expect(deliverRes.status).toBe(200);
+
+    const refTxns = await ReferralTransaction.find({ referralCode: refCode }).lean();
+    expect(refTxns.length).toBeGreaterThanOrEqual(1);
+    expect(refTxns[0].status).toBe('rewarded');
+
+    const friendLoyalty = await LoyaltyAccount.findOne({ customerId: regFriend.body.data.user.id }).lean();
+    expect(friendLoyalty!.availablePoints).toBeGreaterThan(0);
+
+    // Friend redeems loyalty points on next cart/checkout
+    const ptsToRedeem = Math.min(5, friendLoyalty!.availablePoints);
+    await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${friendToken}`)
+      .send({ mode: 'b2c', productId: String(shopProd!._id), quantity: 1, pincode: custPin });
+    const loyCartSet = await request(app)
+      .post('/api/carts/loyalty')
+      .set('Authorization', `Bearer ${friendToken}`)
+      .send({ points: ptsToRedeem, pincode: custPin });
+    expect(loyCartSet.status).toBe(200);
+
+    const checkoutWithLoy = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${friendToken}`)
+      .send({
+        addressId: String(friendAddr!._id),
+        paymentMode: 'cash',
+        fulfillmentType: 'store_pickup',
+        redeemLoyaltyPoints: ptsToRedeem,
+        idempotencyKey: `promo_loy_${uniq}`,
+      });
+    expect(checkoutWithLoy.status).toBe(201);
+    const loyOrd = checkoutWithLoy.body.data.orders[0];
+    expect(loyOrd.loyaltyPointsRedeemed).toBe(ptsToRedeem);
+
+    // Cancel that order before dispatch -> restores FlashSale stock + restores redeemed loyalty points!
+    const fsMid = await FlashSaleProduct.findOne({ productId: shopProd!._id }).lean();
+    expect(fsMid!.remainingPromoQty).toBe(0);
+    const cancelRes = await request(app)
+      .post(`/api/orders/${loyOrd._id}/cancel`)
+      .set('Authorization', `Bearer ${friendToken}`)
+      .send({ reason: 'Changed mind' });
+    expect(cancelRes.status).toBe(200);
+    const fsRestored = await FlashSaleProduct.findOne({ productId: shopProd!._id }).lean();
+    expect(fsRestored!.remainingPromoQty).toBe(1);
+
+    // 6. Promotional Notification Creation, Test & Broadcast
+    const notifRes = await request(app)
+      .post('/api/admin/customer-promotions/notifications')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        campaignName: `Flash Alert ${uniq}`,
+        title: 'Fresh Deals Live!',
+        titleHi: 'ताज़ा डील्स लाइव!',
+        message: `Use ${validCouponCode} before midnight.`,
+        channels: ['in_app'],
+        targetPincodes: [custPin],
+      });
+    expect(notifRes.status).toBe(201);
+
+    const testNotifRes = await request(app)
+      .post(`/api/admin/customer-promotions/notifications/${notifRes.body.data._id}/test`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({});
+    expect(testNotifRes.status).toBe(200);
+
+    const sendNotifRes = await request(app)
+      .post(`/api/admin/customer-promotions/notifications/${notifRes.body.data._id}/send`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({});
+    expect(sendNotifRes.status).toBe(200);
+    expect(sendNotifRes.body.data.stats.targetedCount).toBeGreaterThanOrEqual(1);
+
+    const dupSend = await request(app)
+      .post(`/api/admin/customer-promotions/notifications/${notifRes.body.data._id}/send`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({});
+    expect(dupSend.status).toBe(409);
+
+    // 7. Analytics & CSV/Excel Exports
+    const [anRes, csvRes, xlsRes] = await Promise.all([
+      request(app).get('/api/admin/customer-promotions/analytics').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/customer-promotions/analytics/export?format=csv').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/customer-promotions/analytics/export?format=excel').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect(anRes.status).toBe(200);
+    expect(anRes.body.data.campaigns.length).toBeGreaterThanOrEqual(5);
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.headers['content-type']).toContain('text/csv');
+    expect(xlsRes.status).toBe(200);
+    expect(xlsRes.headers['content-type']).toContain('application/vnd.ms-excel');
+
+    // Clean up test flash sale / coupon redemptions check
+    const redCount = await CouponRedemption.countDocuments({ couponCode: validCouponCode, status: 'applied' });
+    expect(redCount).toBe(1);
+    const createdCoupon = await Coupon.findOne({ code: validCouponCode }).lean();
+    expect(createdCoupon!.usedCount).toBe(1);
   }, 45000);
 });

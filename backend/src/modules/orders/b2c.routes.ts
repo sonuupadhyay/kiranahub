@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { ClientSession, Types } from 'mongoose';
 import { authenticate, AuthenticatedRequest, recordAudit } from '../../middleware/auth.js';
-import { validate } from '../../middleware/security.js';
+import { couponApplyLimiter, validate } from '../../middleware/security.js';
 import { withTransactionOrFallback } from '../../config/db.js';
 import { Inventory, MasterProduct, Product, StockMovement } from '../../models/Catalog.js';
 import { Cart, Delivery, Order, OrderDispute, OrderReturn } from '../../models/Orders.js';
@@ -18,6 +18,12 @@ import {
   WalletTransaction,
 } from '../../models/Finance.js';
 import { Coupon, FamilyList, MonthlyBudget, Subscription, SystemSetting } from '../../models/Platform.js';
+import {
+  CouponRedemption,
+  DiscountRule,
+  LoyaltyAccount,
+  PromotionEvent,
+} from '../../models/CustomerPromotions.js';
 import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.js';
 import { applyBps, calculateGstPaise } from '../../utils/money.js';
 import { generateRef } from '../../utils/crypto.js';
@@ -25,6 +31,13 @@ import { notificationAdapter, paymentGatewayAdapter } from '../../integrations/a
 import { calculateOrderCommission } from '../../services/commissions.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { checkLocationServiceability } from '../../services/locationService.js';
+import {
+  deductLoyaltyPointsAtomic,
+  evaluateCartPromotions,
+  releaseFlashSaleStockAtomic,
+  reserveFlashSaleStockAtomic,
+  reverseOrderPromotions,
+} from '../../services/promotionEngine.js';
 
 const router = Router();
 
@@ -241,6 +254,7 @@ router.get(
     for (const item of cart.items) {
       const prod = item.productId as unknown as {
         _id: Types.ObjectId;
+        categoryId?: Types.ObjectId;
         name: string;
         brand: string;
         images: string[];
@@ -291,6 +305,8 @@ router.get(
       const grp = groupsMap.get(sid)!;
       grp.items.push({
         productId: prod._id,
+        categoryId: prod.categoryId,
+        sellerId: item.sellerId,
         name: prod.name,
         brand: prod.brand,
         image: prod.images?.[0],
@@ -316,9 +332,65 @@ router.get(
     const deliveryFeePaise = shopGroups.reduce((s, g) => s + g.effectiveDeliveryFeePaise, 0);
 
     const reqCouponCode = req.query.couponCode ? String(req.query.couponCode).trim().toUpperCase() : cart.couponCode;
+    const reqLoyaltyPoints =
+      req.query.loyaltyPoints !== undefined
+        ? Math.max(0, Number(req.query.loyaltyPoints) || 0)
+        : cart.loyaltyPointsToRedeem || 0;
     let couponDiscountPaise = 0;
+    let flashSaleDiscountPaise = 0;
+    let rulesDiscountPaise = 0;
+    let loyaltyPointsRedeemed = 0;
+    let loyaltyDiscountPaise = 0;
+    let appliedDiscountRules: Array<{ ruleId: string; code: string; name: string; nameHi?: string; discountPaise: number }> = [];
     let appliedCoupon: { code: string; title: string; discountPaise: number } | null = null;
-    if (reqCouponCode && subtotalPaise > 0) {
+    let couponError: string | undefined;
+    let loyaltyError: string | undefined;
+
+    if (mode === 'b2c' && subtotalPaise > 0) {
+      const evalInputs = shopGroups.flatMap((g) =>
+        (g.items as Array<{
+          productId: Types.ObjectId;
+          categoryId?: Types.ObjectId;
+          sellerId: Types.ObjectId;
+          brand?: string;
+          name: string;
+          quantity: number;
+          unitPricePaise: number;
+        }>).map((it) => ({
+          productId: it.productId,
+          sellerId: it.sellerId,
+          categoryId: it.categoryId,
+          brand: it.brand,
+          name: it.name,
+          quantity: it.quantity,
+          baseUnitPricePaise: it.unitPricePaise,
+        }))
+      );
+      const promoEval = await evaluateCartPromotions({
+        userId: req.user!._id,
+        items: evalInputs,
+        pincode: activePincode || undefined,
+        couponCode: reqCouponCode,
+        redeemLoyaltyPoints: reqLoyaltyPoints,
+        strictCoupon: false,
+        strictLoyalty: false,
+      });
+      flashSaleDiscountPaise = promoEval.flashSaleDiscountPaise;
+      rulesDiscountPaise = promoEval.rulesDiscountPaise;
+      appliedDiscountRules = promoEval.appliedDiscountRules;
+      couponDiscountPaise = promoEval.couponDiscountPaise;
+      appliedCoupon = promoEval.appliedCoupon
+        ? {
+            code: promoEval.appliedCoupon.code,
+            title: promoEval.appliedCoupon.title,
+            discountPaise: promoEval.appliedCoupon.discountPaise,
+          }
+        : null;
+      couponError = promoEval.couponError;
+      loyaltyPointsRedeemed = promoEval.loyaltyPointsRedeemed;
+      loyaltyDiscountPaise = promoEval.loyaltyDiscountPaise;
+      loyaltyError = promoEval.loyaltyError;
+    } else if (reqCouponCode && subtotalPaise > 0) {
       const now = new Date();
       const coupon = await Coupon.findOne({
         code: reqCouponCode,
@@ -335,11 +407,23 @@ router.get(
       }
     }
 
+    const loyaltyAccount = mode === 'b2c' ? await LoyaltyAccount.findOne({ customerId: req.user!._id }).select('availablePoints tier').lean() : null;
+    const totalPromoSavingsPaise = flashSaleDiscountPaise + rulesDiscountPaise + couponDiscountPaise + loyaltyDiscountPaise;
+
     return ok(res, {
       mode,
       activePincode: activePincode || null,
       couponCode: appliedCoupon?.code || cart.couponCode,
       appliedCoupon,
+      couponError: couponError || null,
+      appliedDiscountRules,
+      flashSaleDiscountPaise,
+      rulesDiscountPaise,
+      loyaltyPointsRedeemed,
+      loyaltyDiscountPaise,
+      loyaltyError: loyaltyError || null,
+      availableLoyaltyPoints: loyaltyAccount?.availablePoints || 0,
+      loyaltyTier: loyaltyAccount?.tier || 'bronze',
       items: cart.items,
       shopGroups,
       subtotalPaise,
@@ -347,7 +431,7 @@ router.get(
       couponDiscountPaise,
       deliveryFeePaise,
       taxPaise,
-      grandTotalPaise: Math.max(0, subtotalPaise - couponDiscountPaise + taxPaise + deliveryFeePaise),
+      grandTotalPaise: Math.max(0, subtotalPaise - totalPromoSavingsPaise + taxPaise + deliveryFeePaise),
       hasUnavailableItems,
       multiSellerSplitCount: groupsMap.size,
     });
@@ -357,9 +441,71 @@ router.get(
 router.post(
   '/carts/coupon',
   authenticate,
-  validate(z.object({ code: z.string().min(2).max(40), mode: z.enum(['b2c', 'b2b']).default('b2c') })),
+  couponApplyLimiter,
+  validate(z.object({ code: z.string().min(2).max(40), mode: z.enum(['b2c', 'b2b']).default('b2c'), pincode: z.string().optional() })),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const code = req.body.code.trim().toUpperCase();
+    const mode = req.body.mode;
+    const cart = await Cart.findOne({ userId: req.user!._id, mode }).populate('items.productId');
+    if (!cart || cart.items.length === 0) {
+      throw new AppError(400, 'Cart is empty', 'EMPTY_CART');
+    }
+
+    if (mode === 'b2c') {
+      const evalItems = cart.items
+        .map((it) => {
+          const prod = it.productId as unknown as {
+            _id: Types.ObjectId;
+            categoryId?: Types.ObjectId;
+            brand?: string;
+            name: string;
+            sellingPricePaise: number;
+          };
+          if (!prod?._id) return null;
+          return {
+            productId: prod._id,
+            sellerId: it.sellerId,
+            categoryId: prod.categoryId,
+            brand: prod.brand,
+            name: prod.name,
+            quantity: it.quantity,
+            baseUnitPricePaise: prod.sellingPricePaise,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+      const promoEval = await evaluateCartPromotions({
+        userId: req.user!._id,
+        items: evalItems,
+        pincode: req.body.pincode,
+        couponCode: code,
+        redeemLoyaltyPoints: cart.loyaltyPointsToRedeem || 0,
+        strictCoupon: true,
+        strictLoyalty: false,
+      });
+
+      cart.couponCode = code;
+      await cart.save();
+      await PromotionEvent.create({
+        entityType: 'coupon',
+        entityId: new Types.ObjectId(promoEval.appliedCoupon!.couponId),
+        code,
+        eventType: 'apply',
+        customerId: req.user!._id,
+        discountPaise: promoEval.couponDiscountPaise,
+        pincode: req.body.pincode,
+      });
+      return ok(
+        res,
+        {
+          couponCode: code,
+          title: promoEval.appliedCoupon?.title,
+          discountPaise: promoEval.couponDiscountPaise,
+        },
+        `Coupon ${code} applied (-₹${(promoEval.couponDiscountPaise / 100).toFixed(2)})`
+      );
+    }
+
     const now = new Date();
     const coupon = await Coupon.findOne({
       code,
@@ -368,13 +514,68 @@ router.post(
       validUntil: { $gte: now },
     }).lean();
     if (!coupon) throw new AppError(400, 'Invalid or expired coupon code', 'INVALID_COUPON');
-    const cart = await Cart.findOne({ userId: req.user!._id, mode: req.body.mode });
-    if (!cart || cart.items.length === 0) {
-      throw new AppError(400, 'Cart is empty', 'EMPTY_CART');
-    }
     cart.couponCode = code;
     await cart.save();
     return ok(res, { couponCode: code, title: coupon.title }, `Coupon ${code} applied`);
+  })
+);
+
+router.post(
+  '/carts/loyalty',
+  authenticate,
+  validate(z.object({ points: z.number().int().min(0).max(100000), pincode: z.string().optional() })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const cart = await Cart.findOne({ userId: req.user!._id, mode: 'b2c' }).populate('items.productId');
+    if (!cart || cart.items.length === 0) {
+      throw new AppError(400, 'Cart is empty', 'EMPTY_CART');
+    }
+    const pts = req.body.points as number;
+    if (pts === 0) {
+      cart.loyaltyPointsToRedeem = 0;
+      await cart.save();
+      return ok(res, { loyaltyPointsToRedeem: 0 }, 'Loyalty points redemption cleared');
+    }
+    const evalItems = cart.items
+      .map((it) => {
+        const prod = it.productId as unknown as {
+          _id: Types.ObjectId;
+          categoryId?: Types.ObjectId;
+          brand?: string;
+          name: string;
+          sellingPricePaise: number;
+        };
+        if (!prod?._id) return null;
+        return {
+          productId: prod._id,
+          sellerId: it.sellerId,
+          categoryId: prod.categoryId,
+          brand: prod.brand,
+          name: prod.name,
+          quantity: it.quantity,
+          baseUnitPricePaise: prod.sellingPricePaise,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+    const promoEval = await evaluateCartPromotions({
+      userId: req.user!._id,
+      items: evalItems,
+      pincode: req.body.pincode,
+      couponCode: cart.couponCode,
+      redeemLoyaltyPoints: pts,
+      strictCoupon: false,
+      strictLoyalty: true,
+    });
+    cart.loyaltyPointsToRedeem = promoEval.loyaltyPointsRedeemed;
+    await cart.save();
+    return ok(
+      res,
+      {
+        loyaltyPointsToRedeem: promoEval.loyaltyPointsRedeemed,
+        loyaltyDiscountPaise: promoEval.loyaltyDiscountPaise,
+      },
+      `Redeeming ${promoEval.loyaltyPointsRedeemed} loyalty points (-₹${(promoEval.loyaltyDiscountPaise / 100).toFixed(2)})`
+    );
   })
 );
 
@@ -503,6 +704,7 @@ const b2cCheckoutSchema = z.object({
   deliverySlot: z.string().max(60).optional(),
   deliveryInstructions: z.string().max(300).optional(),
   couponCode: z.string().optional(),
+  redeemLoyaltyPoints: z.number().int().min(0).max(100000).optional(),
   lenderApplicationId: z.string().optional(),
   idempotencyKey: z.string().min(8).max(100),
 });
@@ -548,17 +750,8 @@ router.post(
       );
     }
 
-    let coupon: InstanceType<typeof Coupon> | null = null;
-    if (body.couponCode) {
-      const now = new Date();
-      coupon = await Coupon.findOne({
-        code: body.couponCode.toUpperCase(),
-        isActive: true,
-        validFrom: { $lte: now },
-        validUntil: { $gte: now },
-      });
-      if (!coupon) throw new AppError(400, 'Invalid or expired coupon code', 'INVALID_COUPON');
-    }
+    const effectiveCouponCode = body.couponCode ? body.couponCode.trim().toUpperCase() : undefined;
+    const requestedLoyaltyPoints = body.redeemLoyaltyPoints !== undefined ? body.redeemLoyaltyPoints : cart.loyaltyPointsToRedeem || 0;
 
     const locSvc = await checkLocationServiceability({
       pincode: address.pincode,
@@ -576,6 +769,10 @@ router.post(
     const createdOrders = [];
     const paymentActions = [];
     const reservedTracker: { sellerId: Types.ObjectId; productId: Types.ObjectId; qty: number; orderNum: string }[] = [];
+    const flashReservedTracker: { flashSaleProductId: string; qty: number }[] = [];
+    let couponRedeemedAny = false;
+    let redeemedCouponId: string | undefined;
+    let loyaltyDeducted = false;
 
     try {
       for (const [shopId, shopItems] of itemsByShop.entries()) {
@@ -596,13 +793,39 @@ router.post(
         }
 
         const orderNumber = generateRef('ORD');
+        const loadedProducts = [];
+        for (const ci of shopItems) {
+          const prod = await Product.findOne({ _id: ci.productId, sellerId: shop._id, isActive: true });
+          if (!prod) throw new AppError(404, 'Product no longer available', 'PRODUCT_UNAVAILABLE');
+          loadedProducts.push({ ci, prod });
+        }
+
+        const promoEval = await evaluateCartPromotions({
+          userId: req.user!._id,
+          items: loadedProducts.map(({ ci, prod }) => ({
+            productId: prod._id,
+            sellerId: shop._id,
+            categoryId: prod.categoryId,
+            brand: prod.brand,
+            name: prod.name,
+            quantity: ci.quantity,
+            baseUnitPricePaise: prod.sellingPricePaise,
+          })),
+          pincode: address.pincode,
+          paymentMode: body.paymentMode,
+          couponCode: !couponRedeemedAny ? effectiveCouponCode : undefined,
+          redeemLoyaltyPoints: !loyaltyDeducted ? requestedLoyaltyPoints : 0,
+          strictCoupon: !couponRedeemedAny && Boolean(effectiveCouponCode),
+          strictLoyalty: !loyaltyDeducted && requestedLoyaltyPoints > 0,
+        });
+
         let subtotalPaise = 0;
         let taxPaise = 0;
         const orderLines = [];
 
-        for (const ci of shopItems) {
-          const prod = await Product.findOne({ _id: ci.productId, sellerId: shop._id, isActive: true });
-          if (!prod) throw new AppError(404, 'Product no longer available', 'PRODUCT_UNAVAILABLE');
+        for (let idx = 0; idx < loadedProducts.length; idx++) {
+          const { ci, prod } = loadedProducts[idx];
+          const evalItem = promoEval.items[idx];
 
           await reserveInventoryAtomic({
             sellerId: shop._id,
@@ -614,7 +837,16 @@ router.post(
           });
           reservedTracker.push({ sellerId: shop._id, productId: prod._id, qty: ci.quantity, orderNum: orderNumber });
 
-          const lineBase = prod.sellingPricePaise * ci.quantity;
+          if (evalItem.flashSaleProductId) {
+            await reserveFlashSaleStockAtomic({
+              flashSaleProductId: evalItem.flashSaleProductId,
+              qty: ci.quantity,
+            });
+            flashReservedTracker.push({ flashSaleProductId: evalItem.flashSaleProductId, qty: ci.quantity });
+          }
+
+          const effectiveUnit = evalItem.effectiveUnitPricePaise;
+          const lineBase = effectiveUnit * ci.quantity;
           const lineTax = calculateGstPaise(lineBase, prod.gstBps);
           subtotalPaise += lineBase;
           taxPaise += lineTax;
@@ -627,12 +859,14 @@ router.post(
             packSize: prod.packSize,
             imageUrl: prod.images?.[0],
             quantity: ci.quantity,
-            unitPricePaise: prod.sellingPricePaise,
-            discountPaise: Math.max(0, ((prod.mrpPaise || prod.sellingPricePaise) - prod.sellingPricePaise) * ci.quantity),
+            unitPricePaise: effectiveUnit,
+            discountPaise:
+              Math.max(0, ((prod.mrpPaise || effectiveUnit) - effectiveUnit) * ci.quantity) +
+              evalItem.flashSaleDiscountTotalPaise,
             gstBps: prod.gstBps,
             taxPaise: lineTax,
             lineTotalPaise: lineBase + lineTax,
-            appliedPricingTier: 'retail',
+            appliedPricingTier: evalItem.flashSaleProductId ? 'flash_sale' : 'retail',
           });
         }
 
@@ -644,17 +878,17 @@ router.post(
           );
         }
 
-        let discountPaise = 0;
-        if (coupon && subtotalPaise >= coupon.minOrderPaise) {
-          discountPaise =
-            coupon.discountType === 'flat'
-              ? coupon.discountValue
-              : applyBps(subtotalPaise, coupon.discountValue);
-          if (coupon.maxDiscountPaise) {
-            discountPaise = Math.min(discountPaise, coupon.maxDiscountPaise);
-          }
-          discountPaise = Math.min(discountPaise, subtotalPaise);
+        const discountPaise = promoEval.rulesDiscountPaise + promoEval.couponDiscountPaise + promoEval.loyaltyDiscountPaise;
+        if (promoEval.appliedCoupon) {
+          couponRedeemedAny = true;
+          redeemedCouponId = promoEval.appliedCoupon.couponId;
         }
+        const appliedOrderRules = promoEval.appliedDiscountRules.map((r) => ({
+          ruleId: new Types.ObjectId(r.ruleId),
+          code: r.code,
+          name: r.name,
+          discountPaise: r.discountPaise,
+        }));
 
         const deliveryFeePaise =
           body.fulfillmentType === 'store_pickup' || subtotalPaise >= shop.freeDeliveryAbovePaise
@@ -670,7 +904,7 @@ router.post(
           deliveryChargesPaise: deliveryFeePaise,
         });
         const platformFeePaise = comm.platformFeePaise;
-        const totalPaise = subtotalPaise - discountPaise + taxPaise + deliveryFeePaise;
+        const totalPaise = Math.max(0, subtotalPaise - discountPaise + taxPaise + deliveryFeePaise);
         const sellerPayablePaise = comm.sellerPayablePaise;
 
         let paymentStatus: 'pending' | 'authorized' | 'paid' = 'pending';
@@ -772,7 +1006,11 @@ router.post(
           substitutionPreference: body.substitutionPreference,
           deliverySlot: body.deliverySlot || 'express_18m',
           deliveryInstructions: body.deliveryInstructions,
-          couponCode: coupon?.code,
+          couponCode: promoEval.appliedCoupon?.code,
+          appliedDiscountRules: appliedOrderRules,
+          flashSaleDiscountPaise: promoEval.flashSaleDiscountPaise,
+          loyaltyPointsRedeemed: promoEval.loyaltyPointsRedeemed,
+          loyaltyDiscountPaise: promoEval.loyaltyDiscountPaise,
           subtotalPaise,
           discountPaise,
           taxPaise,
@@ -782,6 +1020,66 @@ router.post(
           totalPaise,
           idempotencyKey: orderIdempotencyKey,
         });
+
+        if (promoEval.appliedCoupon) {
+          await Coupon.updateOne(
+            { _id: promoEval.appliedCoupon.couponId, $expr: { $lt: ['$usedCount', '$usageLimit'] } },
+            { $inc: { usedCount: 1 } }
+          );
+          await CouponRedemption.create({
+            couponId: promoEval.appliedCoupon.couponId,
+            couponCode: promoEval.appliedCoupon.code,
+            customerId: req.user!._id,
+            orderId: order._id,
+            orderNumber: order.orderNumber,
+            orderAmountPaise: order.totalPaise,
+            discountPaise: promoEval.couponDiscountPaise,
+            pincode: address.pincode,
+            status: 'applied',
+          });
+          await PromotionEvent.create({
+            entityType: 'coupon',
+            entityId: new Types.ObjectId(promoEval.appliedCoupon.couponId),
+            code: promoEval.appliedCoupon.code,
+            eventType: 'redeem',
+            customerId: req.user!._id,
+            orderId: order._id,
+            orderNumber: order.orderNumber,
+            orderValuePaise: order.totalPaise,
+            discountPaise: promoEval.couponDiscountPaise,
+            pincode: address.pincode,
+          });
+        }
+
+        for (const r of promoEval.appliedDiscountRules) {
+          await DiscountRule.updateOne(
+            { _id: r.ruleId },
+            { $inc: { usedCount: 1, totalDiscountGivenPaise: r.discountPaise } }
+          );
+          await PromotionEvent.create({
+            entityType: 'discount_rule',
+            entityId: new Types.ObjectId(r.ruleId),
+            code: r.code,
+            eventType: 'conversion',
+            customerId: req.user!._id,
+            orderId: order._id,
+            orderNumber: order.orderNumber,
+            orderValuePaise: order.totalPaise,
+            discountPaise: r.discountPaise,
+            pincode: address.pincode,
+          });
+        }
+
+        if (promoEval.loyaltyPointsRedeemed > 0 && !loyaltyDeducted) {
+          loyaltyDeducted = true;
+          await deductLoyaltyPointsAtomic({
+            customerId: req.user!._id,
+            points: promoEval.loyaltyPointsRedeemed,
+            valuePaise: promoEval.loyaltyDiscountPaise,
+            orderId: order._id,
+            orderNumber: order.orderNumber,
+          });
+        }
 
         await Delivery.create({
           deliveryRef: generateRef('DLV'),
@@ -852,17 +1150,30 @@ router.post(
           referenceId: r.orderNum,
         });
       }
+      for (const fr of flashReservedTracker) {
+        await releaseFlashSaleStockAtomic({
+          flashSaleProductId: fr.flashSaleProductId,
+          qty: fr.qty,
+        });
+      }
       throw err;
     }
 
-    if (coupon) {
-      await Coupon.updateOne({ _id: coupon._id }, { $inc: { usedCount: 1 } });
+    if (redeemedCouponId && couponRedeemedAny) {
+      await publishDomainEvent({
+        eventType: 'COUPON_REDEEMED',
+        aggregateType: 'Coupon',
+        aggregateId: redeemedCouponId,
+        payload: { customerId: String(req.user!._id) },
+        targetRoles: ['super_admin', 'admin'],
+      });
     }
     if (body.shopId) {
       cart.items = cart.items.filter((i) => String(i.sellerId) !== String(body.shopId));
     } else {
       cart.items = [];
       cart.couponCode = undefined;
+      cart.loyaltyPointsToRedeem = 0;
     }
     await cart.save();
 
@@ -1162,6 +1473,7 @@ router.post(
       },
     });
 
+    await reverseOrderPromotions(order, `Customer cancelled: ${req.body.reason}`);
     return ok(res, order, 'Order cancelled and reserved stock released');
   })
 );

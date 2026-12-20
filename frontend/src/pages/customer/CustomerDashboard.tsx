@@ -1383,18 +1383,31 @@ export function CustomerDashboard() {
 
       {/* H. OFFERS & REWARDS */}
       {activeTab === 'coupons' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <StatCard label={isHindi ? 'लॉयल्टी पॉइंट्स' : 'Loyalty Points'} value={rewardsData?.loyaltyPoints || 0} tone="blue" icon={<Award className="w-5 h-5" />} />
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+            <StatCard
+              label={isHindi ? 'लॉयल्टी पॉइंट्स' : 'Available Loyalty Points'}
+              value={`${rewardsData?.loyaltyPoints || 0} (${rewardsData?.loyaltyAccount?.tier || 'bronze'})`}
+              tone="blue"
+              icon={<Award className="w-5 h-5" />}
+            />
+            <StatCard label={isHindi ? 'जीवनकाल अर्जित पॉइंट्स' : 'Lifetime Earned Points'} value={rewardsData?.loyaltyAccount?.lifetimeEarnedPoints || 0} />
             <StatCard label={isHindi ? 'रेफ़रल कोड' : 'Referral Code'} value={rewardsData?.referralCode || 'RASHAN'} tone="amber" />
-            <StatCard label={isHindi ? 'रेफ़रल इनाम' : 'Referral Rewards'} value={formatINR(rewardsData?.referralRewardPaise || 0)} />
+            <StatCard label={isHindi ? 'रेफ़रल इनाम' : 'Referral Rewards Earned'} value={formatINR(rewardsData?.referralRewardPaise || 0)} />
           </div>
           {rewardsData?.referralCode && (
             <Card className="p-4 flex flex-wrap items-center justify-between gap-3 bg-blue-50/50 border-blue-200 text-xs">
-              <span>
-                {isHindi ? 'दोस्तों को आमंत्रित करें और हर सफल पंजीकरण पर कैशबैक अर्जित करें:' : 'Invite friends with your code to earn rewards:'}{' '}
-                <strong className="text-blue-700">{rewardsData.referralCode}</strong>
-              </span>
+              <div>
+                <p className="font-bold text-slate-900">
+                  {isHindi ? 'दोस्तों को आमंत्रित करें और पात्र ऑर्डर पूर्ण होने पर इनाम अर्जित करें:' : 'Share your referral code to earn rewards on qualifying orders:'}{' '}
+                  <strong className="text-blue-700">{rewardsData.referralCode}</strong>
+                </p>
+                {(rewardsData?.activeReferralCampaigns?.[0]) && (
+                  <p className="text-slate-600 mt-0.5">
+                    {rewardsData.activeReferralCampaigns[0].name} • Min Order {formatINR(rewardsData.activeReferralCampaigns[0].minQualifyingOrderPaise || 0)}
+                  </p>
+                )}
+              </div>
               <Button
                 size="sm"
                 variant="outline"
@@ -1407,26 +1420,84 @@ export function CustomerDashboard() {
               </Button>
             </Card>
           )}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {(rewardsData?.activeCoupons || coupons).map((c: { _id: string; code: string; title: string; description: string }) => (
-              <Card key={c._id} className="p-4 border-dashed border-2 border-blue-300 bg-blue-50/40 flex justify-between items-center gap-3">
-                <div>
-                  <div className="text-base font-black text-blue-700">{c.code}</div>
-                  <div className="text-sm font-bold text-slate-900 mt-1">{c.title}</div>
-                  <div className="text-xs text-slate-600">{c.description}</div>
+          <div>
+            <h3 className="text-sm font-extrabold text-slate-900 mb-2">
+              {isHindi ? 'उपलब्ध कूपन और ऑफ़र' : 'Available Coupons & Offers'}
+            </h3>
+            {(rewardsData?.activeCoupons || coupons).length === 0 ? (
+              <EmptyState title={isHindi ? 'कोई सक्रिय कूपन नहीं' : 'No active coupons'} description={isHindi ? 'नए कूपन उपलब्ध होने पर यहाँ दिखाई देंगे।' : 'Check back soon for new promotional offers.'} />
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {(rewardsData?.activeCoupons || coupons).map((c: { _id: string; code: string; title: string; description?: string; minOrderPaise?: number; validUntil?: string; discountType?: string; discountValue?: number }) => (
+                  <Card key={c._id} className="p-4 border-dashed border-2 border-blue-300 bg-blue-50/40 flex justify-between items-center gap-3">
+                    <div>
+                      <div className="text-base font-black text-blue-700">{c.code}</div>
+                      <div className="text-sm font-bold text-slate-900 mt-1">{c.title}</div>
+                      {c.description && <div className="text-xs text-slate-600">{c.description}</div>}
+                      <div className="text-[11px] text-slate-500 mt-1">
+                        Min {formatINR(c.minOrderPaise || 0)}
+                        {c.validUntil ? ` • Valid till ${formatDateIST(c.validUntil)}` : ''}
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(c.code);
+                        showOk(`Coupon ${c.code} copied`);
+                      }}
+                    >
+                      {isHindi ? 'कॉपी' : 'Copy'}
+                    </Button>
+                  </Card>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <Card className="p-4 space-y-2">
+              <h3 className="text-sm font-extrabold text-slate-900">
+                {isHindi ? 'लॉयल्टी पॉइंट्स लेज़र' : 'Loyalty Points Ledger'}
+              </h3>
+              {(rewardsData?.loyaltyTransactions || []).length === 0 ? (
+                <p className="text-xs text-slate-500">{isHindi ? 'अभी तक कोई लॉयल्टी लेनदेन नहीं।' : 'No loyalty points transactions yet.'}</p>
+              ) : (
+                <div className="space-y-1.5 max-h-64 overflow-y-auto text-xs">
+                  {rewardsData.loyaltyTransactions.map((lt: { _id: string; type: string; points: number; balanceAfter: number; description: string; createdAt: string }) => (
+                    <div key={lt._id} className="flex items-center justify-between p-2 rounded-lg bg-slate-50 border border-slate-100">
+                      <div>
+                        <p className="font-bold text-slate-800">{lt.description}</p>
+                        <p className="text-[10px] text-slate-500">{formatDateIST(lt.createdAt)} • Bal: {lt.balanceAfter} pts</p>
+                      </div>
+                      <span className={`font-black ${lt.points >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                        {lt.points >= 0 ? `+${lt.points}` : lt.points} pts
+                      </span>
+                    </div>
+                  ))}
                 </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(c.code);
-                    showOk(`Coupon ${c.code} copied`);
-                  }}
-                >
-                  Copy
-                </Button>
-              </Card>
-            ))}
+              )}
+            </Card>
+            <Card className="p-4 space-y-2">
+              <h3 className="text-sm font-extrabold text-slate-900">
+                {isHindi ? 'रेफ़रल इतिहास' : 'Referral History'}
+              </h3>
+              {(rewardsData?.referralTransactions || []).length === 0 ? (
+                <p className="text-xs text-slate-500">{isHindi ? 'अभी तक कोई रेफ़रल रिकॉर्ड नहीं।' : 'No referrals recorded yet.'}</p>
+              ) : (
+                <div className="space-y-1.5 max-h-64 overflow-y-auto text-xs">
+                  {rewardsData.referralTransactions.map((rt: { _id: string; referralCode: string; status: string; referrerRewardPaise: number; referredCustomerId?: { fullName?: string }; createdAt: string }) => (
+                    <div key={rt._id} className="flex items-center justify-between p-2 rounded-lg bg-slate-50 border border-slate-100">
+                      <div>
+                        <p className="font-bold text-slate-800">{rt.referredCustomerId?.fullName || 'Invited Friend'} ({rt.referralCode})</p>
+                        <p className="text-[10px] text-slate-500">{formatDateIST(rt.createdAt)} • {rt.status}</p>
+                      </div>
+                      <span className="font-black text-emerald-700">+{formatINR(rt.referrerRewardPaise || 0)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
           </div>
         </div>
       )}

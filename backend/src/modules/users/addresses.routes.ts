@@ -11,6 +11,15 @@ import { Order } from '../../models/Orders.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { generateRef } from '../../utils/crypto.js';
 import { checkLocationServiceability } from '../../services/locationService.js';
+import {
+  LoyaltyAccount,
+  LoyaltyCampaign,
+  LoyaltyTransaction,
+  ReferralCampaign,
+  ReferralCode,
+  ReferralTransaction,
+} from '../../models/CustomerPromotions.js';
+import { getOrCreateLoyaltyAccount, syncPromotionLifecycles } from '../../services/promotionEngine.js';
 
 const router = Router();
 
@@ -319,33 +328,71 @@ router.get(
   '/rewards/my',
   authenticate,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
+    await syncPromotionLifecycles();
     const now = new Date();
-    const user = await User.findById(req.user!._id).select('mobile referralCode').lean();
+    const user = await User.findById(req.user!._id).select('mobile referralCode deliveryLocation').lean();
     let referralCode = user?.referralCode;
     if (!referralCode && user) {
       referralCode = `RH${user.mobile.slice(-4)}${String(user._id).slice(-3).toUpperCase()}`;
       await User.updateOne({ _id: user._id }, { $set: { referralCode } });
     }
-    const [deliveredOrders, referralCount, activeCoupons] = await Promise.all([
-      Order.find({ buyerId: req.user!._id, status: 'delivered' }).select('totalPaise').lean(),
+    const custPin = user?.deliveryLocation?.pincode;
+    const pinFilter = custPin ? { $or: [{ targetPincodes: { $size: 0 } }, { targetPincodes: custPin }] } : {};
+
+    const [
+      loyaltyAcct,
+      loyaltyTransactions,
+      activeLoyaltyCampaigns,
+      activeReferralCampaigns,
+      referralTransactions,
+      referralCount,
+      activeCoupons,
+    ] = await Promise.all([
+      getOrCreateLoyaltyAccount(req.user!._id),
+      LoyaltyTransaction.find({ customerId: req.user!._id }).sort({ createdAt: -1 }).limit(30).lean(),
+      LoyaltyCampaign.find({ isActive: true, startsAt: { $lte: now }, endsAt: { $gt: now }, ...pinFilter }).sort({ createdAt: -1 }).lean(),
+      ReferralCampaign.find({ isActive: true, startsAt: { $lte: now }, endsAt: { $gt: now }, ...pinFilter }).sort({ createdAt: -1 }).lean(),
+      ReferralTransaction.find({ $or: [{ referrerId: req.user!._id }, { referredCustomerId: req.user!._id }] })
+        .populate('referredCustomerId', 'fullName')
+        .sort({ createdAt: -1 })
+        .limit(20)
+        .lean(),
       User.countDocuments({ referredBy: req.user!._id }),
       Coupon.find({
         isActive: true,
-        channel: { $in: ['b2c', 'both'] },
+        targetChannel: { $in: ['b2c', 'both'] },
         validFrom: { $lte: now },
         validUntil: { $gte: now },
+        $expr: { $lt: ['$usedCount', '$usageLimit'] },
+        ...pinFilter,
       })
-        .sort({ createdAt: -1 })
-        .limit(12)
+        .sort({ priority: 1, createdAt: -1 })
+        .limit(20)
         .lean(),
     ]);
-    const totalDeliveredSpendPaise = deliveredOrders.reduce((s, o) => s + (o.totalPaise || 0), 0);
-    const loyaltyPoints = Math.floor(totalDeliveredSpendPaise / 10000);
+
+    if (referralCode) {
+      await ReferralCode.updateOne(
+        { customerId: req.user!._id, code: referralCode },
+        { $setOnInsert: { customerId: req.user!._id, code: referralCode, campaignId: activeReferralCampaigns[0]?._id } },
+        { upsert: true }
+      );
+    }
+
+    const totalReferralRewardPaise = referralTransactions
+      .filter((rt) => String(rt.referrerId) === String(req.user!._id) && rt.status === 'rewarded')
+      .reduce((s, rt) => s + (rt.referrerRewardPaise || 0), 0);
+
     return ok(res, {
       referralCode: referralCode || 'RASHANVIP',
       referralCount,
-      referralRewardPaise: referralCount * 5000,
-      loyaltyPoints,
+      referralRewardPaise: totalReferralRewardPaise,
+      loyaltyPoints: loyaltyAcct.availablePoints,
+      loyaltyAccount: loyaltyAcct,
+      loyaltyTransactions,
+      activeLoyaltyCampaigns,
+      activeReferralCampaigns,
+      referralTransactions,
       activeCoupons,
     });
   })

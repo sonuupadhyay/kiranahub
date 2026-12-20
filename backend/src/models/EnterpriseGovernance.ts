@@ -253,6 +253,8 @@ export interface IPromotionCampaign extends Document {
   code: string;
   title: string;
   titleHi?: string;
+  description?: string;
+  descriptionHi?: string;
   channel: 'b2c' | 'b2b';
   campaignType: 'discount_rule' | 'flash_sale' | 'banner' | 'referral' | 'loyalty' | 'product_offer' | 'category_offer';
   discountType: 'percentage' | 'flat';
@@ -262,13 +264,20 @@ export interface IPromotionCampaign extends Document {
   usageLimit: number;
   usedCount: number;
   targetPincodes: string[];
+  targetCities?: string[];
+  customerSegment?: string;
   targetCategoryId?: Types.ObjectId;
   targetProductId?: Types.ObjectId;
   targetSellerId?: Types.ObjectId;
   bannerImageUrl?: string;
+  priority?: number;
+  stackable?: boolean;
   startsAt: Date;
   endsAt: Date;
+  lifecycleStatus?: 'draft' | 'scheduled' | 'active' | 'paused' | 'expired' | 'completed' | 'cancelled' | 'archived';
   isActive: boolean;
+  createdBy?: Types.ObjectId;
+  updatedBy?: Types.ObjectId;
 }
 
 const promotionCampaignSchema = new Schema<IPromotionCampaign>(
@@ -276,6 +285,8 @@ const promotionCampaignSchema = new Schema<IPromotionCampaign>(
     code: { type: String, required: true, unique: true, uppercase: true, trim: true },
     title: { type: String, required: true, trim: true },
     titleHi: { type: String, trim: true },
+    description: { type: String, trim: true },
+    descriptionHi: { type: String, trim: true },
     channel: { type: String, enum: ['b2c', 'b2b'], required: true, index: true },
     campaignType: {
       type: String,
@@ -289,13 +300,25 @@ const promotionCampaignSchema = new Schema<IPromotionCampaign>(
     usageLimit: { type: Number, default: 1000 },
     usedCount: { type: Number, default: 0 },
     targetPincodes: { type: [String], default: [] },
+    targetCities: { type: [String], default: [] },
+    customerSegment: { type: String, default: 'all' },
     targetCategoryId: { type: Schema.Types.ObjectId, ref: 'Category' },
     targetProductId: { type: Schema.Types.ObjectId, ref: 'Product' },
     targetSellerId: { type: Schema.Types.ObjectId },
     bannerImageUrl: String,
+    priority: { type: Number, default: 100 },
+    stackable: { type: Boolean, default: false },
     startsAt: { type: Date, default: Date.now },
     endsAt: { type: Date, required: true },
+    lifecycleStatus: {
+      type: String,
+      enum: ['draft', 'scheduled', 'active', 'paused', 'expired', 'completed', 'cancelled', 'archived'],
+      default: 'active',
+      index: true,
+    },
     isActive: { type: Boolean, default: true, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: true }
 );

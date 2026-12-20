@@ -1,10 +1,25 @@
 import mongoose, { Document, Schema, Types } from 'mongoose';
 
+export type PromotionLifecycleStatus =
+  | 'draft'
+  | 'scheduled'
+  | 'active'
+  | 'paused'
+  | 'expired'
+  | 'completed'
+  | 'cancelled'
+  | 'archived';
+
 export interface ICoupon extends Document {
   code: string;
   title: string;
+  titleHi?: string;
   description: string;
+  descriptionHi?: string;
+  internalRef?: string;
+  imageUrl?: string;
   scope: 'platform' | 'shop' | 'wholesaler';
+  promotionType?: 'coupon' | 'discount_rule' | 'flash_sale' | 'referral' | 'loyalty';
   sellerId?: Types.ObjectId;
   discountType: 'percentage' | 'flat';
   discountValue: number; // bps if percentage (1000=10%), paise if flat
@@ -12,20 +27,50 @@ export interface ICoupon extends Document {
   minOrderPaise: number;
   targetChannel?: 'b2c' | 'b2b' | 'both';
   targetPincodes?: string[];
+  targetCities?: string[];
   targetCategoryId?: Types.ObjectId;
+  applicableCategoryIds?: Types.ObjectId[];
+  applicableProductIds?: Types.ObjectId[];
+  excludedCategoryIds?: Types.ObjectId[];
+  excludedProductIds?: Types.ObjectId[];
+  applicablePaymentModes?: string[];
+  customerTargeting?: {
+    audience: 'all' | 'new' | 'existing' | 'selected_customers' | 'customer_groups' | 'pincode_customers';
+    customerIds?: Types.ObjectId[];
+    customerGroups?: string[];
+    cities?: string[];
+  };
+  firstOrderOnly?: boolean;
+  singleUse?: boolean;
+  stackable?: boolean;
+  priority?: number;
+  perCustomerLimit?: number;
   validFrom: Date;
   validUntil: Date;
   usageLimit: number;
   usedCount: number;
+  lifecycleStatus?: PromotionLifecycleStatus;
   isActive: boolean;
+  archivedAt?: Date;
+  createdBy?: Types.ObjectId;
+  updatedBy?: Types.ObjectId;
 }
 
 const couponSchema = new Schema<ICoupon>(
   {
     code: { type: String, required: true, unique: true, uppercase: true, trim: true },
     title: { type: String, required: true },
+    titleHi: String,
     description: String,
+    descriptionHi: String,
+    internalRef: String,
+    imageUrl: String,
     scope: { type: String, enum: ['platform', 'shop', 'wholesaler'], default: 'platform' },
+    promotionType: {
+      type: String,
+      enum: ['coupon', 'discount_rule', 'flash_sale', 'referral', 'loyalty'],
+      default: 'coupon',
+    },
     sellerId: Schema.Types.ObjectId,
     discountType: { type: String, enum: ['percentage', 'flat'], required: true },
     discountValue: { type: Number, required: true, min: 1 },
@@ -33,12 +78,42 @@ const couponSchema = new Schema<ICoupon>(
     minOrderPaise: { type: Number, default: 0 },
     targetChannel: { type: String, enum: ['b2c', 'b2b', 'both'], default: 'b2c' },
     targetPincodes: { type: [String], default: [] },
+    targetCities: { type: [String], default: [] },
     targetCategoryId: { type: Schema.Types.ObjectId, ref: 'Category' },
+    applicableCategoryIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Category' }], default: [] },
+    applicableProductIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Product' }], default: [] },
+    excludedCategoryIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Category' }], default: [] },
+    excludedProductIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Product' }], default: [] },
+    applicablePaymentModes: { type: [String], default: [] },
+    customerTargeting: {
+      audience: {
+        type: String,
+        enum: ['all', 'new', 'existing', 'selected_customers', 'customer_groups', 'pincode_customers'],
+        default: 'all',
+      },
+      customerIds: { type: [{ type: Schema.Types.ObjectId, ref: 'User' }], default: [] },
+      customerGroups: { type: [String], default: [] },
+      cities: { type: [String], default: [] },
+    },
+    firstOrderOnly: { type: Boolean, default: false },
+    singleUse: { type: Boolean, default: false },
+    stackable: { type: Boolean, default: false },
+    priority: { type: Number, default: 100 },
+    perCustomerLimit: { type: Number, default: 5, min: 1 },
     validFrom: { type: Date, default: Date.now },
     validUntil: { type: Date, required: true },
     usageLimit: { type: Number, default: 1000 },
     usedCount: { type: Number, default: 0 },
+    lifecycleStatus: {
+      type: String,
+      enum: ['draft', 'scheduled', 'active', 'paused', 'expired', 'completed', 'cancelled', 'archived'],
+      default: 'active',
+      index: true,
+    },
     isActive: { type: Boolean, default: true },
+    archivedAt: Date,
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: true }
 );

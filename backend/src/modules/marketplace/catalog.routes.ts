@@ -6,6 +6,14 @@ import { Category, Inventory, MasterProduct, Product, QuantityPriceSlab } from '
 import { CMSPage, Coupon, FAQ, Review } from '../../models/Platform.js';
 import { AdCampaign } from '../../models/Enterprise.js';
 import { CatalogTaxonomy, PromotionCampaign } from '../../models/EnterpriseGovernance.js';
+import {
+  DiscountRule,
+  FlashSale,
+  FlashSaleProduct,
+  PromotionalBanner,
+  PromotionEvent,
+} from '../../models/CustomerPromotions.js';
+import { syncPromotionLifecycles } from '../../services/promotionEngine.js';
 import { Order } from '../../models/Orders.js';
 import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.js';
 import { calculateDiscountPct } from '../../utils/money.js';
@@ -875,10 +883,127 @@ router.post(
 
 router.get(
   '/coupons/public',
-  asyncHandler(async (_req, res) => {
+  optionalAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    await syncPromotionLifecycles();
     const now = new Date();
-    const coupons = await Coupon.find({ isActive: true, validFrom: { $lte: now }, validUntil: { $gte: now } }).limit(20);
+    const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
+    const coupons = await Coupon.find({
+      isActive: true,
+      targetChannel: { $in: ['b2c', 'both'] },
+      validFrom: { $lte: now },
+      validUntil: { $gte: now },
+      $expr: { $lt: ['$usedCount', '$usageLimit'] },
+      ...(pincode ? { $or: [{ targetPincodes: { $size: 0 } }, { targetPincodes: pincode }] } : {}),
+    })
+      .sort({ priority: 1, createdAt: -1 })
+      .limit(20)
+      .lean();
     return ok(res, coupons);
+  })
+);
+
+router.get(
+  '/promotions/customer-eligible',
+  optionalAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    await syncPromotionLifecycles();
+    const now = new Date();
+    const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
+
+    const pinMatch = pincode ? { $or: [{ targetPincodes: { $size: 0 } }, { targetPincodes: pincode }] } : {};
+
+    const [coupons, discountRules, flashSales, banners] = await Promise.all([
+      Coupon.find({
+        isActive: true,
+        targetChannel: { $in: ['b2c', 'both'] },
+        validFrom: { $lte: now },
+        validUntil: { $gte: now },
+        $expr: { $lt: ['$usedCount', '$usageLimit'] },
+        ...pinMatch,
+      })
+        .sort({ priority: 1, createdAt: -1 })
+        .limit(25)
+        .lean(),
+      DiscountRule.find({
+        isActive: true,
+        startsAt: { $lte: now },
+        endsAt: { $gt: now },
+        ...pinMatch,
+      })
+        .sort({ priority: 1, createdAt: -1 })
+        .limit(20)
+        .lean(),
+      FlashSale.find({
+        isActive: true,
+        startsAt: { $lte: now },
+        endsAt: { $gt: now },
+        ...pinMatch,
+      })
+        .sort({ priority: 1, endsAt: 1 })
+        .limit(10)
+        .lean(),
+      PromotionalBanner.find({
+        isActive: true,
+        startsAt: { $lte: now },
+        endsAt: { $gt: now },
+        ...pinMatch,
+      })
+        .sort({ displayPriority: 1, createdAt: -1 })
+        .limit(20)
+        .lean(),
+    ]);
+
+    const flashSaleIds = flashSales.map((f) => f._id);
+    const flashProducts = flashSaleIds.length
+      ? await FlashSaleProduct.find({ flashSaleId: { $in: flashSaleIds }, isActive: true, remainingPromoQty: { $gt: 0 } })
+          .populate('productId', 'name nameI18n brand unit packSize images mrpPaise sellingPricePaise sellerId')
+          .lean()
+      : [];
+
+    return ok(res, {
+      coupons,
+      discountRules,
+      flashSales: flashSales.map((fs) => ({
+        ...fs,
+        products: flashProducts.filter((fp) => String(fp.flashSaleId) === String(fs._id)),
+      })),
+      banners,
+    });
+  })
+);
+
+router.post(
+  '/promotions/track-event',
+  optionalAuth,
+  validate(
+    z.object({
+      entityType: z.enum(['coupon', 'discount_rule', 'flash_sale', 'banner', 'referral', 'loyalty', 'notification', 'campaign']),
+      entityId: z.string().min(8),
+      eventType: z.enum(['impression', 'click']),
+      code: z.string().optional(),
+      pincode: z.string().optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const { entityType, entityId, eventType, code, pincode } = req.body;
+    if (entityType === 'banner' && mongoose.Types.ObjectId.isValid(entityId)) {
+      await PromotionalBanner.updateOne(
+        { _id: entityId },
+        { $inc: { [eventType === 'impression' ? 'impressions' : 'clicks']: 1 } }
+      );
+    }
+    if (mongoose.Types.ObjectId.isValid(entityId)) {
+      await PromotionEvent.create({
+        entityType,
+        entityId: new mongoose.Types.ObjectId(entityId),
+        eventType,
+        code,
+        customerId: req.user?._id,
+        pincode,
+      });
+    }
+    return ok(res, { recorded: true });
   })
 );
 
@@ -907,11 +1032,13 @@ router.get(
   '/homepage-feed',
   optionalAuth,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
+    await syncPromotionLifecycles();
     const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
     const shopId = req.query.shopId ? String(req.query.shopId).trim() : undefined;
     const now = new Date();
+    const pinFilter = pincode ? { $or: [{ targetPincodes: { $size: 0 } }, { targetPincodes: pincode }] } : {};
 
-    const [catalogData, adminAds, adminPromos, brandTaxonomies, subTaxonomies, activeCoupons] = await Promise.all([
+    const [catalogData, adminAds, adminPromos, promoBanners, activeFlashSales, brandTaxonomies, subTaxonomies, activeCoupons] = await Promise.all([
       queryProductsByLocation({
         query: {
           mode: 'b2c',
@@ -932,27 +1059,74 @@ router.get(
       PromotionCampaign.find({
         isActive: true,
         channel: { $in: ['b2c', 'both'] },
-        validFrom: { $lte: now },
-        validUntil: { $gte: now },
+        startsAt: { $lte: now },
+        endsAt: { $gte: now },
       })
         .sort({ createdAt: -1 })
         .limit(6)
+        .lean(),
+      PromotionalBanner.find({
+        isActive: true,
+        startsAt: { $lte: now },
+        endsAt: { $gt: now },
+        ...pinFilter,
+      })
+        .sort({ displayPriority: 1, createdAt: -1 })
+        .limit(12)
+        .lean(),
+      FlashSale.find({
+        isActive: true,
+        startsAt: { $lte: now },
+        endsAt: { $gt: now },
+        ...pinFilter,
+      })
+        .sort({ priority: 1, endsAt: 1 })
+        .limit(4)
         .lean(),
       CatalogTaxonomy.find({ kind: 'brand', isActive: true }).sort({ displayOrder: 1, name: 1 }).lean(),
       CatalogTaxonomy.find({ kind: 'subcategory', isActive: true }).sort({ displayOrder: 1, name: 1 }).lean(),
       Coupon.find({
         isActive: true,
-        channel: { $in: ['b2c', 'both'] },
+        targetChannel: { $in: ['b2c', 'both'] },
         validFrom: { $lte: now },
         validUntil: { $gte: now },
+        $expr: { $lt: ['$usedCount', '$usageLimit'] },
+        ...pinFilter,
       })
-        .sort({ createdAt: -1 })
+        .sort({ priority: 1, createdAt: -1 })
         .limit(8)
         .lean(),
     ]);
 
     const items = catalogData.items;
     const featuredProducts = items.filter((p) => p.isFeatured).slice(0, 8);
+
+    // Real Flash Sale Products with atomic remaining inventory
+    const activeFsIds = activeFlashSales.map((fs) => fs._id);
+    const fsProducts = activeFsIds.length
+      ? await FlashSaleProduct.find({ flashSaleId: { $in: activeFsIds }, isActive: true, remainingPromoQty: { $gt: 0 } })
+          .populate('productId', 'name nameI18n brand unit packSize images mrpPaise sellingPricePaise sellerId categoryId')
+          .lean()
+      : [];
+    const fsMap = new Map(activeFlashSales.map((fs) => [String(fs._id), fs]));
+    const activeFlashSaleProducts = fsProducts
+      .filter((fp) => fp.productId)
+      .map((fp) => {
+        const fs = fsMap.get(String(fp.flashSaleId));
+        return {
+          _id: String(fp._id),
+          flashSaleId: String(fp.flashSaleId),
+          flashSaleName: fs?.name,
+          flashSaleEndsAt: fs?.endsAt,
+          product: fp.productId,
+          originalPricePaise: fp.originalPricePaise,
+          promotionalPricePaise: fp.promotionalPricePaise,
+          remainingPromoQty: fp.remainingPromoQty,
+          totalPromoQty: fp.totalPromoQty,
+          perCustomerLimit: fp.perCustomerLimit,
+        };
+      });
+
     const flashSales = [...items]
       .filter((p) => (p.promotionalPricePaise && p.promotionalPricePaise < p.sellingPricePaise) || p.discountPct >= 10)
       .sort((a, b) => b.discountPct - a.discountPct)
@@ -973,6 +1147,20 @@ router.get(
     }
 
     const banners = [
+      ...promoBanners.map((b) => ({
+        id: String(b._id),
+        title: b.title,
+        titleHi: b.titleHi,
+        subtitle: b.subtitle || b.description || '',
+        subtitleHi: b.subtitleHi,
+        badge: b.linkedCouponCode || b.displayPosition.replace(/_/g, ' ').toUpperCase(),
+        imageUrl: b.desktopImageUrl,
+        mobileImageUrl: b.mobileImageUrl || b.desktopImageUrl,
+        ctaText: b.ctaText || 'Shop Now',
+        ctaTextHi: b.ctaTextHi || 'अभी खरीदें',
+        targetPath: b.ctaDestination || (b.linkedProductId ? `/product/${String(b.linkedProductId)}` : '/marketplace'),
+        displayPosition: b.displayPosition,
+      })),
       ...adminAds.map((a) => ({
         id: String(a._id),
         title: a.title,
@@ -986,7 +1174,7 @@ router.get(
         title: pr.title,
         subtitle: `${pr.discountType === 'flat' ? `₹${Math.round(pr.discountValue / 100)} OFF` : `${pr.discountValue / 100}% OFF`} • Min ₹${Math.round(pr.minOrderPaise / 100)}`,
         badge: pr.code || 'FLASH OFFER',
-        imageUrl: '',
+        imageUrl: pr.bannerImageUrl || '',
         targetPath: '/marketplace',
       })),
     ];
@@ -1002,6 +1190,8 @@ router.get(
       subcategories: subTaxonomies,
       featuredProducts,
       flashSales,
+      activeFlashSales,
+      activeFlashSaleProducts,
       recommendedProducts,
       recentlyPurchased,
       activeCoupons,

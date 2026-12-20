@@ -410,29 +410,80 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* Admin-Managed Promotional Banners & Popular Brands */}
-      {((homepageFeed?.banners?.length || 0) > 0 || (homepageFeed?.brands?.length || 0) > 0) && (
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 space-y-5">
+      {/* Admin-Managed Promotional Banners, Flash Sales & Popular Brands */}
+      {((homepageFeed?.banners?.length || 0) > 0 || (homepageFeed?.activeFlashSaleProducts?.length || 0) > 0 || (homepageFeed?.brands?.length || 0) > 0) && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6">
           {homepageFeed?.banners?.length > 0 && (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {homepageFeed.banners.slice(0, 3).map((b: { id: string; title: string; subtitle: string; badge: string; targetPath: string }) => (
+              {homepageFeed.banners.slice(0, 6).map((b: { id: string; title: string; titleHi?: string; subtitle: string; subtitleHi?: string; badge: string; imageUrl?: string; ctaText?: string; ctaTextHi?: string; targetPath: string }) => (
                 <Link
                   key={b.id}
                   to={b.targetPath || '/marketplace'}
-                  className="p-5 rounded-2xl bg-gradient-to-br from-blue-600 via-blue-700 to-indigo-800 text-white shadow-md hover:-translate-y-0.5 transition-all flex flex-col justify-between"
+                  onClick={() => {
+                    void api.post('/promotions/track-event', { entityType: 'banner', entityId: b.id, eventType: 'click', pincode }).catch(() => {});
+                  }}
+                  className="rounded-2xl overflow-hidden bg-gradient-to-br from-blue-600 via-blue-700 to-indigo-800 text-white shadow-md hover:-translate-y-0.5 transition-all flex flex-col justify-between"
                 >
-                  <div>
-                    <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#F8CB46] text-slate-950 text-[10px] font-black uppercase">
-                      {b.badge}
+                  {b.imageUrl && (
+                    <img src={b.imageUrl} alt={isHindi && b.titleHi ? b.titleHi : b.title} className="w-full h-36 object-cover" />
+                  )}
+                  <div className="p-5 flex-1 flex flex-col justify-between">
+                    <div>
+                      <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#F8CB46] text-slate-950 text-[10px] font-black uppercase">
+                        {b.badge}
+                      </span>
+                      <h3 className="text-lg font-black mt-2">{isHindi && b.titleHi ? b.titleHi : b.title}</h3>
+                      <p className="text-xs text-blue-100 mt-1">{isHindi && b.subtitleHi ? b.subtitleHi : b.subtitle}</p>
+                    </div>
+                    <span className="text-xs font-bold mt-4 inline-flex items-center gap-1 text-[#F8CB46]">
+                      {isHindi ? (b.ctaTextHi || 'ऑफ़र देखें') : (b.ctaText || 'Shop Offer')} <ArrowRight className="w-3.5 h-3.5" />
                     </span>
-                    <h3 className="text-lg font-black mt-2">{b.title}</h3>
-                    <p className="text-xs text-blue-100 mt-1">{b.subtitle}</p>
                   </div>
-                  <span className="text-xs font-bold mt-4 inline-flex items-center gap-1 text-[#F8CB46]">
-                    {isHindi ? 'ऑफ़र देखें' : 'Shop Offer'} <ArrowRight className="w-3.5 h-3.5" />
-                  </span>
                 </Link>
               ))}
+            </div>
+          )}
+
+          {(homepageFeed?.activeFlashSaleProducts?.length || 0) > 0 && (
+            <div className="p-5 rounded-3xl bg-gradient-to-r from-amber-50 via-yellow-50/70 to-blue-50 border border-amber-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="px-2.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black uppercase">
+                    ⚡ {isHindi ? 'लाइव फ़्लैश सेल' : 'LIVE FLASH SALE'}
+                  </span>
+                  <h3 className="text-lg font-black text-slate-900 mt-1">
+                    {homepageFeed.activeFlashSaleProducts[0]?.flashSaleName || (isHindi ? 'सीमित समय के ऑफ़र' : 'Limited-Time Flash Deals')}
+                  </h3>
+                </div>
+                <span className="text-xs font-bold text-rose-700">
+                  {isHindi ? 'लाइव स्टॉक शेष' : 'Live promotional inventory'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {homepageFeed.activeFlashSaleProducts.slice(0, 4).map((fp: { _id: string; originalPricePaise: number; promotionalPricePaise: number; remainingPromoQty: number; perCustomerLimit: number; product: { _id: string; name: string; nameI18n?: { en?: string; hi?: string }; brand: string; images?: string[] } }) => (
+                  <div key={fp._id} className="p-3 rounded-2xl bg-white border border-amber-200/80 shadow-xs flex flex-col justify-between gap-2">
+                    <Link to={`/product/${fp.product._id}`} className="flex items-center gap-3">
+                      <img src={fp.product.images?.[0] || getProductArt(fp.product.name)} alt={fp.product.name} className="w-14 h-14 rounded-xl object-cover shrink-0 border" />
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold text-blue-700 truncate">{fp.product.brand}</p>
+                        <p className="text-xs font-extrabold text-slate-900 truncate">{localizeField(fp.product.name, fp.product.nameI18n, language)}</p>
+                        <p className="text-[11px] font-bold text-amber-700">
+                          {isHindi ? `केवल ${fp.remainingPromoQty} शेष` : `Only ${fp.remainingPromoQty} left`} • Max {fp.perCustomerLimit}/user
+                        </p>
+                      </div>
+                    </Link>
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                      <div>
+                        <span className="text-sm font-black text-slate-900">{formatINR(fp.promotionalPricePaise)}</span>
+                        <span className="text-[11px] line-through text-slate-400 ml-1.5">{formatINR(fp.originalPricePaise)}</span>
+                      </div>
+                      <Button size="sm" onClick={() => void handleAdd(fp.product._id, 1)}>
+                        {isHindi ? 'जोड़ें' : 'Add'}
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

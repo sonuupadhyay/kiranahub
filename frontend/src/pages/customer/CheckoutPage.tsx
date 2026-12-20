@@ -125,6 +125,7 @@ export function CheckoutPage() {
         deliverySlot,
         deliveryInstructions: deliveryInstructions.trim() || undefined,
         couponCode: effectiveCoupon,
+        redeemLoyaltyPoints: cart?.loyaltyPointsRedeemed || undefined,
         lenderApplicationId: backendPaymentMode === 'lender_financing' ? lenderApplicationId : undefined,
         idempotencyKey: `b2c_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       });
@@ -525,10 +526,28 @@ export function CheckoutPage() {
                 <span>{t('customer:cart.subtotal')}</span>
                 <span className="font-bold">{formatINR(cart?.subtotalPaise || 0)}</span>
               </div>
+              {(cart?.flashSaleDiscountPaise || 0) > 0 && (
+                <div className="flex justify-between text-amber-700">
+                  <span>{isHindi ? 'फ़्लैश सेल बचत' : 'Flash Sale Savings'}</span>
+                  <span className="font-bold">-{formatINR(cart.flashSaleDiscountPaise)}</span>
+                </div>
+              )}
+              {(cart?.rulesDiscountPaise || 0) > 0 && (
+                <div className="flex justify-between text-emerald-700">
+                  <span>{isHindi ? 'ऑटोमैटिक प्रमोशन नियम' : 'Auto Promotion Rules'}</span>
+                  <span className="font-bold">-{formatINR(cart.rulesDiscountPaise)}</span>
+                </div>
+              )}
               {(cart?.couponDiscountPaise || 0) > 0 && (
                 <div className="flex justify-between text-emerald-700">
                   <span>{isHindi ? 'कूपन छूट' : 'Coupon Discount'}</span>
                   <span className="font-bold">-{formatINR(cart.couponDiscountPaise)}</span>
+                </div>
+              )}
+              {(cart?.loyaltyDiscountPaise || 0) > 0 && (
+                <div className="flex justify-between text-blue-700">
+                  <span>{isHindi ? 'लॉयल्टी पॉइंट्स छूट' : 'Loyalty Points Redeemed'}</span>
+                  <span className="font-bold">-{formatINR(cart.loyaltyDiscountPaise)}</span>
                 </div>
               )}
               <div className="flex justify-between text-slate-600">

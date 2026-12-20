@@ -14,12 +14,19 @@ export function CartPage() {
   const qc = useQueryClient();
   const { user, pincode } = useAppStore();
   const [couponInput, setCouponInput] = useState('');
+  const [loyaltyInput, setLoyaltyInput] = useState('');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
 
   const { data: cart, isLoading } = useQuery({
     queryKey: ['cart', 'b2c', Boolean(user), pincode],
     queryFn: async () => (await api.get(`/carts?mode=b2c&pincode=${pincode}`)).data.data,
+    enabled: Boolean(user),
+  });
+
+  const { data: eligiblePromos } = useQuery({
+    queryKey: ['customer-eligible-promos', Boolean(user), pincode],
+    queryFn: async () => (await api.get(`/promotions/customer-eligible?pincode=${pincode}`)).data.data,
     enabled: Boolean(user),
   });
 
@@ -47,15 +54,32 @@ export function CartPage() {
     }
   };
 
-  const applyCoupon = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const applyCouponCode = async (rawCode: string) => {
     setErr('');
     setMsg('');
-    if (!couponInput.trim()) return;
+    const clean = rawCode.trim().toUpperCase();
+    if (!clean) return;
     try {
-      const r = await api.post('/carts/coupon', { code: couponInput.trim(), mode: 'b2c' });
-      setMsg(r.data.message || `Coupon ${couponInput.trim().toUpperCase()} applied`);
+      const r = await api.post('/carts/coupon', { code: clean, mode: 'b2c', pincode });
+      setMsg(r.data.message || `Coupon ${clean} applied`);
       setCouponInput('');
+      await qc.invalidateQueries({ queryKey: ['cart'] });
+    } catch (e2) {
+      setErr(getApiError(e2));
+    }
+  };
+
+  const applyCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await applyCouponCode(couponInput);
+  };
+
+  const applyLoyaltyPoints = async (pts: number) => {
+    setErr('');
+    setMsg('');
+    try {
+      const r = await api.post('/carts/loyalty', { points: pts, pincode });
+      setMsg(r.data.message || 'Loyalty points updated');
       await qc.invalidateQueries({ queryKey: ['cart'] });
     } catch (e2) {
       setErr(getApiError(e2));
@@ -239,7 +263,61 @@ export function CartPage() {
                     </button>
                   </div>
                 )}
+                {cart?.couponError && (
+                  <div className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl">
+                    {cart.couponError}
+                  </div>
+                )}
+                {(eligiblePromos?.coupons?.length || 0) > 0 && (
+                  <div className="space-y-1 pt-1">
+                    <span className="text-[11px] font-bold text-slate-500">
+                      {isHindi ? 'उपलब्ध कूपन (लागू करने के लिए क्लिक करें):' : 'Available Coupons (click to apply):'}
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {eligiblePromos.coupons.slice(0, 6).map((c: { _id: string; code: string; discountType: string; discountValue: number; minOrderPaise: number }) => (
+                        <button
+                          key={c._id}
+                          type="button"
+                          onClick={() => void applyCouponCode(c.code)}
+                          className="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[10px] font-black text-blue-800"
+                          title={`Min order ₹${Math.round((c.minOrderPaise || 0) / 100)}`}
+                        >
+                          {c.code} • {c.discountType === 'flat' ? formatINR(c.discountValue) : `${(c.discountValue / 100).toFixed(0)}%`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </form>
+
+              {(cart?.availableLoyaltyPoints > 0 || cart?.loyaltyPointsRedeemed > 0) && (
+                <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2 text-xs">
+                  <div className="flex justify-between font-bold text-amber-900">
+                    <span>{isHindi ? 'लॉयल्टी पॉइंट्स रिडीम करें' : 'Redeem Loyalty Points'}</span>
+                    <span>{cart.availableLoyaltyPoints} pts</span>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="number"
+                      min={0}
+                      max={cart.availableLoyaltyPoints}
+                      value={loyaltyInput}
+                      onChange={(e) => setLoyaltyInput(e.target.value)}
+                      placeholder={isHindi ? 'पॉइंट्स दर्ज करें' : 'Enter points'}
+                      className="flex-1 px-2.5 py-1.5 border border-amber-200 rounded-lg bg-white text-xs"
+                    />
+                    <Button size="sm" variant="outline" onClick={() => void applyLoyaltyPoints(Number(loyaltyInput) || 0)}>
+                      {isHindi ? 'रिडीम' : 'Redeem'}
+                    </Button>
+                    {cart.loyaltyPointsRedeemed > 0 && (
+                      <Button size="sm" variant="ghost" onClick={() => void applyLoyaltyPoints(0)}>
+                        {isHindi ? 'हटाएँ' : 'Clear'}
+                      </Button>
+                    )}
+                  </div>
+                  {cart?.loyaltyError && <p className="text-[11px] text-rose-700 font-semibold">{cart.loyaltyError}</p>}
+                </div>
+              )}
 
               <div className="space-y-2 text-xs border-t border-slate-100 pt-3">
                 <div className="flex justify-between">
@@ -252,10 +330,28 @@ export function CartPage() {
                     <span className="font-bold">-{formatINR(cart.productDiscountPaise)}</span>
                   </div>
                 )}
+                {(cart?.flashSaleDiscountPaise || 0) > 0 && (
+                  <div className="flex justify-between text-amber-700">
+                    <span>{isHindi ? 'फ़्लैश सेल बचत' : 'Flash Sale Savings'}</span>
+                    <span className="font-bold">-{formatINR(cart.flashSaleDiscountPaise)}</span>
+                  </div>
+                )}
+                {(cart?.appliedDiscountRules || []).map((r: { ruleId: string; code: string; name: string; nameHi?: string; discountPaise: number }) => (
+                  <div key={r.ruleId} className="flex justify-between text-emerald-700">
+                    <span>{isHindi && r.nameHi ? r.nameHi : r.name} ({r.code})</span>
+                    <span className="font-bold">-{formatINR(r.discountPaise)}</span>
+                  </div>
+                ))}
                 {(cart?.couponDiscountPaise || 0) > 0 && (
                   <div className="flex justify-between text-emerald-700">
                     <span>{isHindi ? 'कूपन छूट' : 'Coupon Discount'}</span>
                     <span className="font-bold">-{formatINR(cart.couponDiscountPaise)}</span>
+                  </div>
+                )}
+                {(cart?.loyaltyDiscountPaise || 0) > 0 && (
+                  <div className="flex justify-between text-blue-700">
+                    <span>{isHindi ? `लॉयल्टी पॉइंट्स (${cart.loyaltyPointsRedeemed} pts)` : `Loyalty Points (${cart.loyaltyPointsRedeemed} pts)`}</span>
+                    <span className="font-bold">-{formatINR(cart.loyaltyDiscountPaise)}</span>
                   </div>
                 )}
                 <div className="flex justify-between">

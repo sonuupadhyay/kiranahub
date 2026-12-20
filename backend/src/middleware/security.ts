@@ -68,6 +68,14 @@ export const otpLimiter = rateLimit({
   message: { success: false, message: 'OTP rate limit exceeded. Wait 10 minutes.' },
 });
 
+export const couponApplyLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: env.NODE_ENV === 'test' ? 500 : 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many coupon attempts. Please wait a minute before trying again.' },
+});
+
 export function validate(schema: ZodSchema, source: 'body' | 'query' | 'params' = 'body') {
   return (req: Request, _res: Response, next: NextFunction) => {
     const result = schema.safeParse(req[source]);

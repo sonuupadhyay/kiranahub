@@ -11,6 +11,7 @@ export interface ICart extends Document {
     addedAt: Date;
   }[];
   couponCode?: string;
+  loyaltyPointsToRedeem?: number;
 }
 
 const cartSchema = new Schema<ICart>(
@@ -27,6 +28,7 @@ const cartSchema = new Schema<ICart>(
       },
     ],
     couponCode: String,
+    loyaltyPointsToRedeem: { type: Number, default: 0 },
   },
   { timestamps: true }
 );
@@ -119,6 +121,15 @@ export interface IOrder extends Document {
   deliverySlot?: string;
   deliveryInstructions?: string;
   couponCode?: string;
+  appliedDiscountRules?: {
+    ruleId: Types.ObjectId;
+    code: string;
+    name: string;
+    discountPaise: number;
+  }[];
+  flashSaleDiscountPaise?: number;
+  loyaltyPointsRedeemed?: number;
+  loyaltyDiscountPaise?: number;
   subtotalPaise: number;
   discountPaise: number;
   taxPaise: number;
@@ -309,6 +320,17 @@ const orderSchema = new Schema<IOrder>(
     deliverySlot: String,
     deliveryInstructions: String,
     couponCode: String,
+    appliedDiscountRules: [
+      {
+        ruleId: { type: Schema.Types.ObjectId, ref: 'DiscountRule' },
+        code: String,
+        name: String,
+        discountPaise: { type: Number, default: 0 },
+      },
+    ],
+    flashSaleDiscountPaise: { type: Number, default: 0 },
+    loyaltyPointsRedeemed: { type: Number, default: 0 },
+    loyaltyDiscountPaise: { type: Number, default: 0 },
     subtotalPaise: { type: Number, required: true },
     discountPaise: { type: Number, default: 0 },
     taxPaise: { type: Number, default: 0 },
