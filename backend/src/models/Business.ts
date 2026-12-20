@@ -70,7 +70,18 @@ export const PincodeServiceArea = mongoose.model<IPincodeServiceArea>('PincodeSe
 
 export interface IShop extends Document {
   ownerId: Types.ObjectId;
+  retailerCode?: string;
   name: string;
+  businessName?: string;
+  businessType?: string;
+  businessRegistrationNumber?: string;
+  gstin?: string;
+  panNumber?: string;
+  ownerEmail?: string;
+  ownerResidentialAddress?: string;
+  ownerPhotoUrl?: string;
+  shopType?: string;
+  shopPhotoUrl?: string;
   slug: string;
   description: string;
   mobile: string;
@@ -108,15 +119,83 @@ export interface IShop extends Document {
   ratingAvg: number;
   ratingCount: number;
   approvalStatus: ApprovalStatus;
+  accountStatus?: 'active' | 'inactive' | 'blocked' | 'suspended';
+  verificationStatus?: 'pending' | 'under_review' | 'verified' | 'rejected' | 'additional_docs_required';
+  blockedReason?: string;
+  rejectionReason?: string;
+  suspendedUntil?: Date;
+  lastActiveAt?: Date;
+  assignedReviewerId?: Types.ObjectId;
+  internalNotes?: string;
+  documents?: Array<{
+    docId?: string;
+    docType: string;
+    name: string;
+    url: string;
+    fileKey?: string;
+    publicId?: string;
+    storageType?: 'cloudinary' | 'local_private';
+    mimeType?: string;
+    sizeBytes?: number;
+    status: 'not_submitted' | 'submitted' | 'under_review' | 'verified' | 'rejected' | 'expired' | 'additional_info_required';
+    rejectionReason?: string;
+    internalNotes?: string;
+    version?: number;
+    previousVersions?: Array<{ url: string; fileKey?: string; uploadedAt: Date; status?: string }>;
+    verifiedBy?: Types.ObjectId;
+    verifiedAt?: Date;
+    uploadedAt: Date;
+  }>;
+  bankDetails?: {
+    accountHolderName?: string;
+    accountNumberEncrypted?: string;
+    accountNumberMasked?: string;
+    ifscCode?: string;
+    bankName?: string;
+    upiId?: string;
+  };
+  approvalHistory?: Array<{
+    action: string;
+    previousStatus?: string;
+    newStatus: string;
+    decision?: string;
+    reason?: string;
+    notes?: string;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    timestamp: Date;
+  }>;
+  statusHistory?: Array<{
+    previousStatus?: string;
+    newStatus: string;
+    reason?: string;
+    suspendedUntil?: Date;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    timestamp: Date;
+  }>;
   isFeatured: boolean;
   bannerImage?: string;
   staffIds: Types.ObjectId[];
+  createdAt?: Date;
+  updatedAt?: Date;
 }
 
 const shopSchema = new Schema<IShop>(
   {
     ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    retailerCode: { type: String, trim: true, index: true },
     name: { type: String, required: true, trim: true },
+    businessName: { type: String, trim: true },
+    businessType: { type: String, trim: true },
+    businessRegistrationNumber: { type: String, trim: true },
+    gstin: { type: String, trim: true, uppercase: true },
+    panNumber: { type: String, trim: true, uppercase: true },
+    ownerEmail: { type: String, trim: true, lowercase: true },
+    ownerResidentialAddress: { type: String, trim: true },
+    ownerPhotoUrl: String,
+    shopType: { type: String, default: 'Kirana / General Store' },
+    shopPhotoUrl: String,
     slug: { type: String, required: true, unique: true, lowercase: true },
     description: { type: String, default: '' },
     mobile: { type: String, required: true },
@@ -166,10 +245,85 @@ const shopSchema = new Schema<IShop>(
     ratingCount: { type: Number, default: 0 },
     approvalStatus: {
       type: String,
-      enum: ['pending', 'under_review', 'approved', 'rejected', 'additional_docs_required', 'suspended'],
+      enum: ['draft', 'submitted', 'pending', 'under_review', 'approved', 'rejected', 'additional_docs_required', 'suspended'],
       default: 'pending',
       index: true,
     },
+    accountStatus: {
+      type: String,
+      enum: ['active', 'inactive', 'blocked', 'suspended'],
+      default: 'active',
+      index: true,
+    },
+    verificationStatus: {
+      type: String,
+      enum: ['pending', 'under_review', 'verified', 'rejected', 'additional_docs_required'],
+      default: 'pending',
+      index: true,
+    },
+    blockedReason: String,
+    rejectionReason: String,
+    suspendedUntil: Date,
+    lastActiveAt: Date,
+    assignedReviewerId: { type: Schema.Types.ObjectId, ref: 'User' },
+    internalNotes: String,
+    documents: [
+      {
+        docId: String,
+        docType: { type: String, required: true },
+        name: { type: String, required: true },
+        url: { type: String, default: '' },
+        fileKey: String,
+        publicId: String,
+        storageType: { type: String, enum: ['cloudinary', 'local_private'], default: 'local_private' },
+        mimeType: String,
+        sizeBytes: Number,
+        status: {
+          type: String,
+          enum: ['not_submitted', 'submitted', 'under_review', 'verified', 'rejected', 'expired', 'additional_info_required'],
+          default: 'submitted',
+        },
+        rejectionReason: String,
+        internalNotes: String,
+        version: { type: Number, default: 1 },
+        previousVersions: [{ url: String, fileKey: String, uploadedAt: Date, status: String }],
+        verifiedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+        verifiedAt: Date,
+        uploadedAt: { type: Date, default: Date.now },
+      },
+    ],
+    bankDetails: {
+      accountHolderName: String,
+      accountNumberEncrypted: String,
+      accountNumberMasked: String,
+      ifscCode: String,
+      bankName: String,
+      upiId: String,
+    },
+    approvalHistory: [
+      {
+        action: String,
+        previousStatus: String,
+        newStatus: String,
+        decision: String,
+        reason: String,
+        notes: String,
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
+    statusHistory: [
+      {
+        previousStatus: String,
+        newStatus: String,
+        reason: String,
+        suspendedUntil: Date,
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
     isFeatured: { type: Boolean, default: false },
     bannerImage: String,
     staffIds: [{ type: Schema.Types.ObjectId, ref: 'User' }],

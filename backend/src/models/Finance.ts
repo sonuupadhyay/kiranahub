@@ -392,11 +392,32 @@ export interface ISettlement extends Document {
   orderIds: Types.ObjectId[];
   grossPaise: number;
   platformFeePaise: number;
+  chargesPaise?: number;
+  taxDeductionPaise?: number;
   refundDeductionPaise: number;
   netPayablePaise: number;
-  status: 'pending' | 'processing' | 'settled' | 'reconciled';
+  status: 'pending' | 'processing' | 'settled' | 'reconciled' | 'failed' | 'reversed' | 'on_hold';
   utrNumber?: string;
   settledAt?: Date;
+  holdReason?: string;
+  holdPlacedBy?: Types.ObjectId;
+  holdPlacedAt?: Date;
+  releasedAt?: Date;
+  failureReason?: string;
+  retryCount?: number;
+  periodStart?: Date;
+  periodEnd?: Date;
+  bankAccountMasked?: string;
+  payoutNotes?: string;
+  history?: Array<{
+    status: string;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    notes?: string;
+    timestamp: Date;
+  }>;
+  createdAt?: Date;
+  updatedAt?: Date;
 }
 
 const settlementSchema = new Schema<ISettlement>(
@@ -407,11 +428,37 @@ const settlementSchema = new Schema<ISettlement>(
     orderIds: [{ type: Schema.Types.ObjectId, ref: 'Order' }],
     grossPaise: { type: Number, required: true },
     platformFeePaise: { type: Number, default: 0 },
+    chargesPaise: { type: Number, default: 0 },
+    taxDeductionPaise: { type: Number, default: 0 },
     refundDeductionPaise: { type: Number, default: 0 },
     netPayablePaise: { type: Number, required: true },
-    status: { type: String, enum: ['pending', 'processing', 'settled', 'reconciled'], default: 'pending' },
+    status: {
+      type: String,
+      enum: ['pending', 'processing', 'settled', 'reconciled', 'failed', 'reversed', 'on_hold'],
+      default: 'pending',
+      index: true,
+    },
     utrNumber: String,
     settledAt: Date,
+    holdReason: String,
+    holdPlacedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    holdPlacedAt: Date,
+    releasedAt: Date,
+    failureReason: String,
+    retryCount: { type: Number, default: 0 },
+    periodStart: Date,
+    periodEnd: Date,
+    bankAccountMasked: String,
+    payoutNotes: String,
+    history: [
+      {
+        status: String,
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        notes: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
   },
   { timestamps: true }
 );

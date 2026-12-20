@@ -1,29 +1,45 @@
 import { Router } from 'express';
+import multer from 'multer';
 import { z } from 'zod';
 import { authenticate, AuthenticatedRequest, recordAudit, requireRole } from '../../middleware/auth.js';
 import { validate } from '../../middleware/security.js';
 import { Shop } from '../../models/Business.js';
 import { User, UserRole } from '../../models/User.js';
 import { Category, Inventory, MasterProduct, Product, ProductApprovalRequest, StockMovement } from '../../models/Catalog.js';
+import { AgreementTemplate, SignedAgreement } from '../../models/EnterpriseGovernance.js';
 import { Delivery, Order, PosBill } from '../../models/Orders.js';
 import {
   FinancialLedgerEntry,
+  Settlement,
   ShopkeeperCreditAccount,
   ShopkeeperCreditTransaction,
 } from '../../models/Finance.js';
 import { Coupon } from '../../models/Platform.js';
+import { savePrivateKycDocument } from '../../integrations/cloudinary.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
-import { generateRef } from '../../utils/crypto.js';
+import { encryptSensitive, generateRef } from '../../utils/crypto.js';
 import { calculateGstPaise } from '../../utils/money.js';
 import { commitReservedStockAtomic, releaseInventoryAtomic } from '../orders/b2c.routes.js';
 import { notificationAdapter } from '../../integrations/adapters.js';
+import { notificationService } from '../../services/notifications.js';
 import { publishDomainEvent } from '../../services/events.js';
 
 const router = Router();
 
+const uploadShopDoc = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+});
+
 async function getMyApprovedShop(userId: unknown) {
   const shop = await Shop.findOne({ $or: [{ ownerId: userId }, { staffIds: userId }] });
   if (!shop) throw new AppError(404, 'Shop profile not found', 'SHOP_NOT_FOUND');
+  if (shop.approvalStatus !== 'approved') {
+    throw new AppError(403, `Shop account is not approved (${shop.approvalStatus})`, 'SHOP_NOT_APPROVED');
+  }
+  if (shop.accountStatus && shop.accountStatus !== 'active') {
+    throw new AppError(403, `Shop selling access restricted (${shop.accountStatus})`, 'SHOP_RESTRICTED');
+  }
   return shop;
 }
 
@@ -34,6 +50,16 @@ router.post(
   validate(
     z.object({
       name: z.string().min(2).max(120),
+      businessName: z.string().max(150).optional(),
+      businessType: z.string().max(80).optional(),
+      businessRegistrationNumber: z.string().max(80).optional(),
+      gstin: z.string().max(20).optional(),
+      panNumber: z.string().max(20).optional(),
+      ownerEmail: z.string().email().optional().or(z.literal('')),
+      ownerResidentialAddress: z.string().max(300).optional(),
+      shopType: z.string().max(80).optional(),
+      areaName: z.string().max(120).optional(),
+      district: z.string().max(80).optional(),
       description: z.string().default(''),
       mobile: z.string().regex(/^[6-9]\d{9}$/),
       address: z.string().min(5),
@@ -41,8 +67,19 @@ router.post(
       serviceablePincodes: z.array(z.string().regex(/^\d{6}$/)).min(1),
       city: z.string().default('Bhopal'),
       state: z.string().default('Madhya Pradesh'),
+      country: z.string().default('India'),
       minOrderPaise: z.number().int().min(0).default(9900),
       creditEnabled: z.boolean().default(true),
+      isDraft: z.boolean().optional().default(false),
+      bankDetails: z
+        .object({
+          accountHolderName: z.string().optional(),
+          accountNumber: z.string().optional(),
+          ifscCode: z.string().optional(),
+          bankName: z.string().optional(),
+          upiId: z.string().optional(),
+        })
+        .optional(),
     })
   ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
@@ -50,12 +87,44 @@ router.post(
     if (existing) throw new AppError(409, 'You already have a registered shop', 'SHOP_EXISTS');
 
     const slug = `${req.body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`;
+    const initialApproval = req.body.isDraft ? 'draft' : 'pending';
+    const bankInput = req.body.bankDetails;
+    const bankDetails = bankInput
+      ? {
+          accountHolderName: bankInput.accountHolderName,
+          accountNumberEncrypted: bankInput.accountNumber ? encryptSensitive(bankInput.accountNumber) : undefined,
+          accountNumberMasked: bankInput.accountNumber
+            ? bankInput.accountNumber.replace(/.(?=.{4})/g, '*')
+            : undefined,
+          ifscCode: bankInput.ifscCode?.toUpperCase(),
+          bankName: bankInput.bankName,
+          upiId: bankInput.upiId,
+        }
+      : undefined;
+
     const shop = await Shop.create({
       ownerId: req.user!._id,
       slug,
       ...req.body,
-      approvalStatus: 'pending',
+      ownerEmail: req.body.ownerEmail || undefined,
+      bankDetails,
+      approvalStatus: initialApproval,
+      accountStatus: 'inactive',
+      verificationStatus: 'pending',
+      approvalHistory: [
+        {
+          action: req.body.isDraft ? 'DRAFT_SAVED' : 'APPLICATION_SUBMITTED',
+          newStatus: initialApproval,
+          decision: initialApproval,
+          actorId: req.user!._id,
+          actorName: req.user!.fullName,
+          notes: 'Retailer application submitted',
+          timestamp: new Date(),
+        },
+      ],
     });
+    shop.retailerCode = `RET-${String(shop._id).slice(-6).toUpperCase()}`;
+    await shop.save();
 
     if (!req.user!.roles.includes('retail_shopkeeper')) {
       req.user!.roles.push('retail_shopkeeper');
@@ -63,7 +132,7 @@ router.post(
     }
     await UserRole.findOneAndUpdate(
       { userId: req.user!._id, role: 'retail_shopkeeper' },
-      { userId: req.user!._id, role: 'retail_shopkeeper', approvalStatus: 'pending' },
+      { userId: req.user!._id, role: 'retail_shopkeeper', approvalStatus: initialApproval },
       { upsert: true, new: true }
     );
 
@@ -77,6 +146,107 @@ router.post(
     });
 
     return ok(res, shop, 'Shop registration submitted for Super Admin approval', 201);
+  })
+);
+
+router.get(
+  '/registration-status',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await Shop.findOne({ ownerId: req.user!._id }).lean();
+    if (!shop) throw new AppError(404, 'No retailer application found', 'SHOP_NOT_FOUND');
+    return ok(res, shop);
+  })
+);
+
+router.post(
+  '/documents',
+  authenticate,
+  uploadShopDoc.single('file'),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await Shop.findOne({ ownerId: req.user!._id });
+    if (!shop) throw new AppError(404, 'Shop registration not found', 'SHOP_NOT_FOUND');
+
+    const docType = String(req.body.docType || 'identity_proof');
+    const name = String(req.body.name || req.file?.originalname || `${docType}.pdf`);
+    let savedUrl = String(req.body.url || '');
+    let fileKey: string | undefined;
+    let publicId: string | undefined;
+    let storageType: 'cloudinary' | 'local_private' = 'local_private';
+    let mimeType = req.file?.mimetype || String(req.body.mimeType || 'application/pdf');
+    let sizeBytes = req.file?.size || 0;
+
+    if (req.file) {
+      const saved = await savePrivateKycDocument({
+        buffer: req.file.buffer,
+        originalName: req.file.originalname,
+        mimetype: req.file.mimetype,
+        folder: `retailers/${String(shop._id)}`,
+      });
+      savedUrl = saved.url;
+      fileKey = saved.fileKey;
+      publicId = saved.publicId;
+      storageType = saved.storageType;
+    }
+
+    if (!savedUrl && !fileKey) {
+      throw new AppError(400, 'Provide a valid document file or private reference', 'VALIDATION_ERROR');
+    }
+
+    shop.documents = shop.documents || [];
+    const existingIdx = shop.documents.findIndex((d) => d.docType === docType);
+    if (existingIdx >= 0) {
+      const prev = shop.documents[existingIdx];
+      prev.previousVersions = prev.previousVersions || [];
+      prev.previousVersions.push({
+        url: prev.url,
+        fileKey: prev.fileKey,
+        uploadedAt: prev.uploadedAt,
+        status: prev.status,
+      });
+      prev.url = savedUrl;
+      prev.fileKey = fileKey;
+      prev.publicId = publicId;
+      prev.storageType = storageType;
+      prev.name = name;
+      prev.mimeType = mimeType;
+      prev.sizeBytes = sizeBytes;
+      prev.status = 'submitted';
+      prev.version = (prev.version || 1) + 1;
+      prev.uploadedAt = new Date();
+    } else {
+      shop.documents.push({
+        docId: generateRef('DOC'),
+        docType,
+        name,
+        url: savedUrl,
+        fileKey,
+        publicId,
+        storageType,
+        mimeType,
+        sizeBytes,
+        status: 'submitted',
+        version: 1,
+        uploadedAt: new Date(),
+      });
+    }
+
+    if (shop.approvalStatus === 'draft' || shop.approvalStatus === 'additional_docs_required') {
+      shop.approvalStatus = 'submitted';
+    }
+    await shop.save();
+
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.user!.activeRole,
+      action: 'RETAILER_DOCUMENT_UPLOADED',
+      resourceType: 'Shop',
+      resourceId: String(shop._id),
+      details: { docType, name },
+      req,
+    });
+
+    return ok(res, shop.documents, 'Document uploaded securely', 201);
   })
 );
 
@@ -1050,6 +1220,73 @@ router.get(
       khataOutstandingPaise,
       creditCustomersCount: khataAccounts.length,
     });
+  })
+);
+
+router.get(
+  '/agreements',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const [assigned, templates] = await Promise.all([
+      SignedAgreement.find({ partyType: 'shop', partyId: shop._id })
+        .populate('templateId', 'code title titleHi body bodyHi agreementType version effectiveFrom expiresAt')
+        .sort({ createdAt: -1 })
+        .lean(),
+      AgreementTemplate.find({ agreementType: { $in: ['retailer', 'platform', 'commission'] }, isActive: true }).lean(),
+    ]);
+    return ok(res, { assigned, templates });
+  })
+);
+
+router.post(
+  '/agreements/:signedId/accept',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const doc = await SignedAgreement.findOne({ _id: String(req.params.signedId), partyType: 'shop', partyId: shop._id });
+    if (!doc) throw new AppError(404, 'Assigned agreement not found', 'NOT_FOUND');
+    if (doc.status === 'signed') {
+      return ok(res, doc, 'Agreement already accepted');
+    }
+    if (doc.status === 'expired' || doc.status === 'revoked') {
+      throw new AppError(400, `Cannot accept an agreement with status ${doc.status}`, 'INVALID_AGREEMENT_STATUS');
+    }
+
+    doc.status = 'signed';
+    doc.signedAt = new Date();
+    doc.acceptedIp = req.ip;
+    doc.acceptedByUserId = req.user!._id;
+    doc.auditNotes = `Digitally accepted by ${req.user!.fullName} (User ${String(req.user!._id)})`;
+    await doc.save();
+
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.user!.activeRole,
+      action: 'RETAILER_AGREEMENT_ACCEPTED',
+      resourceType: 'SignedAgreement',
+      resourceId: String(doc._id),
+      details: { shopId: String(shop._id), templateVersion: doc.templateVersion, acceptedIp: req.ip },
+      req,
+    });
+
+    await notificationService.dispatch({
+      userId: shop.ownerId,
+      event: 'AGREEMENT_ACCEPTED',
+      title: 'Agreement Digitally Accepted',
+      titleHi: 'अनुबंध डिजिटल रूप से स्वीकृत',
+      message: `Agreement v${doc.templateVersion} accepted for ${shop.name}.`,
+      messageHi: `${shop.name} के लिए अनुबंध v${doc.templateVersion} स्वीकार किया गया।`,
+    });
+
+    return ok(res, doc, 'Agreement accepted with digital evidence');
+  })
+);
+
+router.get(
+  '/payouts',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await getMyApprovedShop(req.user!._id);
+    const settlements = await Settlement.find({ sellerType: 'shop', sellerId: shop._id }).sort({ createdAt: -1 }).lean();
+    return ok(res, settlements);
   })
 );
 

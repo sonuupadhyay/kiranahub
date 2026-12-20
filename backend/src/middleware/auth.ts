@@ -45,6 +45,20 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'customers.export',
     'businesses.manage',
     'shops.manage',
+    'retailers.view',
+    'retailers.view_sensitive',
+    'retailers.approve',
+    'retailers.reject',
+    'retailers.verify_documents',
+    'retailers.manage_status',
+    'retailers.manage_products',
+    'retailers.view_inventory',
+    'retailers.view_orders',
+    'retailers.view_payouts',
+    'retailers.view_credit',
+    'retailers.manage_service_areas',
+    'retailers.manage_agreements',
+    'retailers.export',
     'wholesalers.manage',
     'delivery.manage',
     'sellers.verify',
@@ -63,6 +77,12 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'customers.view_wallet',
     'customers.manage_wallet',
     'customers.view_credit',
+    'retailers.view',
+    'retailers.view_orders',
+    'retailers.view_payouts',
+    'retailers.manage_commission',
+    'retailers.view_credit',
+    'retailers.export',
     'orders.view',
     'payments.view',
     'refunds.manage',
@@ -84,6 +104,11 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'customers.manage_addresses',
     'businesses.manage',
     'shops.manage',
+    'retailers.view',
+    'retailers.approve',
+    'retailers.reject',
+    'retailers.verify_documents',
+    'retailers.manage_agreements',
     'wholesalers.manage',
     'delivery.manage',
     'sellers.verify',
@@ -96,6 +121,8 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'customers.view_orders',
     'customers.view_complaints',
     'customers.manage_complaints',
+    'retailers.view',
+    'retailers.view_orders',
     'orders.view',
     'reviews.manage',
     'notifications.manage',
@@ -107,6 +134,12 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'customers.view_orders',
     'customers.view_payments',
     'customers.export',
+    'retailers.view',
+    'retailers.view_inventory',
+    'retailers.view_orders',
+    'retailers.view_payouts',
+    'retailers.view_credit',
+    'retailers.export',
     'orders.view',
     'payments.view',
     'credit.monitor',
@@ -224,7 +257,8 @@ export function requirePermission(...required: string[]) {
     const hasAll = required.every(
       (p) =>
         perms.includes(p) ||
-        (p.startsWith('customers.') && p !== 'customers.view_sensitive' && p !== 'customers.manage_wallet' && perms.includes('customers.manage'))
+        (p.startsWith('customers.') && p !== 'customers.view_sensitive' && p !== 'customers.manage_wallet' && perms.includes('customers.manage')) ||
+        (p.startsWith('retailers.') && p !== 'retailers.view_sensitive' && perms.includes('shops.manage'))
     );
     if (!hasAll) {
       return next(

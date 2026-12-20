@@ -574,7 +574,11 @@ router.post(
     try {
       for (const [shopId, shopItems] of itemsByShop.entries()) {
         const shop = await Shop.findById(shopId);
-        if (!shop || shop.approvalStatus !== 'approved') {
+        if (
+          !shop ||
+          shop.approvalStatus !== 'approved' ||
+          (shop.accountStatus && shop.accountStatus !== 'active')
+        ) {
           throw new AppError(400, 'One of the selected shops is currently unavailable', 'SHOP_UNAVAILABLE');
         }
         if (body.fulfillmentType !== 'store_pickup' && !shop.serviceablePincodes.includes(address.pincode)) {

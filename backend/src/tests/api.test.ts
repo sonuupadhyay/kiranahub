@@ -8,9 +8,10 @@ import { signHmac } from '../utils/crypto.js';
 import { Category, Inventory, Product } from '../models/Catalog.js';
 import { Shop, Wholesaler } from '../models/Business.js';
 import { Address, User, UserRole } from '../models/User.js';
+import { AgreementTemplate } from '../models/EnterpriseGovernance.js';
 import { AuditLog, Notification } from '../models/Platform.js';
 import { AdminStaffAssignment } from '../models/Enterprise.js';
-import { LenderApplication, ShopkeeperCreditAccount } from '../models/Finance.js';
+import { LenderApplication, Settlement, ShopkeeperCreditAccount } from '../models/Finance.js';
 import { notificationService } from '../services/notifications.js';
 
 const app = createApp();
@@ -3203,5 +3204,310 @@ describe('27. Enterprise Customer Management — Verification, Blocking, Orders,
       .set('Authorization', `Bearer ${supportToken}`)
       .send({ type: 'credit', amountPaise: 5000, reason: 'Unauthorized attempt' });
     expect(walletForbidden.status).toBe(403);
+  }, 45000);
+});
+
+describe('28. Enterprise Retailer Management — Onboarding, Docs, Products, Inventory, Orders, Payouts, Commission, Credit, Agreements & RBAC', () => {
+  it('verifies end-to-end Workflows A-G, signed document security, payout guards, strict credit separation, and RBAC masking', async () => {
+    const uniq = Date.now().toString().slice(-6);
+    const ownerMobile = `9761${uniq}`;
+
+    // Workflow A: Register retailer user -> Submit shop onboarding -> Upload KYC doc -> Verify gated BEFORE approval -> Admin reviews docs & approves -> Login succeeds
+    const otpReq = await request(app).post('/api/auth/otp/request').send({ mobile: ownerMobile, purpose: 'register' });
+    expect(otpReq.status).toBe(200);
+    const otpCode = String(otpReq.body.data.devModeHint).match(/\d{6}/)?.[0];
+    const regUserRes = await request(app).post('/api/auth/register').send({
+      fullName: `Mod6 Retailer Owner ${uniq}`,
+      mobile: ownerMobile,
+      email: `ret${uniq}@rashanhub.test`,
+      otpCode,
+      password: 'Password@123',
+      addressLine1: 'MP Nagar Zone 2 Bhopal',
+      pincode: '462011',
+    });
+    expect(regUserRes.status).toBe(201);
+    const preApprovalToken = regUserRes.body.data.accessToken as string;
+
+    const shopRegRes = await request(app)
+      .post('/api/shopkeeper/register')
+      .set('Authorization', `Bearer ${preApprovalToken}`)
+      .send({
+        name: `Mod6 Kirana Store ${uniq}`,
+        businessName: `Mod6 Retail Enterprises ${uniq}`,
+        businessType: 'Proprietorship',
+        panNumber: 'ABCDE1234F',
+        gstin: '23ABCDE1234F1Z5',
+        ownerEmail: `shop${uniq}@rashanhub.test`,
+        mobile: ownerMobile,
+        address: 'Plot 14 MP Nagar Zone 2, Bhopal',
+        pincode: '462011',
+        serviceablePincodes: ['462011', '462001'],
+        bankDetails: {
+          accountHolderName: `Mod6 Retailer Owner ${uniq}`,
+          accountNumber: '123456789012',
+          ifscCode: 'SBIN0001234',
+          bankName: 'State Bank of India',
+        },
+      });
+    expect(shopRegRes.status).toBe(201);
+    const shopId = shopRegRes.body.data._id as string;
+
+    // Upload private document into secure KYC vault
+    const uploadDocRes = await request(app)
+      .post('/api/shopkeeper/documents')
+      .set('Authorization', `Bearer ${preApprovalToken}`)
+      .field('docType', 'pan')
+      .field('name', 'retailer-pan-card.png')
+      .attach('file', Buffer.from('fake-png-content-for-pan'), { filename: 'retailer-pan-card.png', contentType: 'image/png' });
+    expect(uploadDocRes.status).toBe(201);
+
+    // Pre-approval access to protected shop endpoint must be blocked
+    const blockedBeforeApprove = await request(app)
+      .get('/api/shopkeeper/shop')
+      .set('Authorization', `Bearer ${preApprovalToken}`);
+    expect(blockedBeforeApprove.status).toBe(403);
+
+    // Appears in Admin Onboarding Requests
+    const onboardingRes = await request(app)
+      .get(`/api/admin/retailers/onboarding?search=${encodeURIComponent(uniq)}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(onboardingRes.status).toBe(200);
+    const onboardRow = onboardingRes.body.data.items.find((s: { _id: string }) => s._id === shopId);
+    expect(onboardRow).toBeTruthy();
+    expect(onboardRow.documents.length).toBeGreaterThanOrEqual(1);
+    const panDoc = onboardRow.documents[0];
+    expect(panDoc.signedUrl).toContain('/api/admin/retailers/documents/preview');
+
+    // Secure signed document preview works for authorized Admin and rejects tampered signature
+    const previewOk = await request(app)
+      .get(panDoc.signedUrl)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(previewOk.status).toBe(200);
+    const previewTampered = await request(app)
+      .get(`${panDoc.signedUrl}tampered`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(previewTampered.status).toBe(403);
+
+    // Admin verifies document & approves retailer onboarding
+    const docVerifyRes = await request(app)
+      .put(`/api/admin/retailers/${shopId}/documents/${panDoc.docId || panDoc._id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'verified', internalNotes: 'PAN legible and matches owner' });
+    expect(docVerifyRes.status).toBe(200);
+
+    const approveShopRes = await request(app)
+      .put(`/api/admin/retailers/${shopId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved', internalNotes: 'KYC & docs verified', activateImmediately: true });
+    expect(approveShopRes.status).toBe(200);
+    expect(approveShopRes.body.data.approvalStatus).toBe('approved');
+    expect(approveShopRes.body.data.accountStatus).toBe('active');
+
+    // Retailer logs in and accesses approved store APIs
+    const switchRoleRes = await request(app)
+      .post('/api/auth/switch-role')
+      .set('Authorization', `Bearer ${preApprovalToken}`)
+      .send({ role: 'retail_shopkeeper' });
+    expect(switchRoleRes.status).toBe(200);
+    const retToken = switchRoleRes.body.data.accessToken as string;
+    const shopOk = await request(app).get('/api/shopkeeper/shop').set('Authorization', `Bearer ${retToken}`);
+    expect(shopOk.status).toBe(200);
+
+    // Workflow B: Retailer adds product + Admin adjusts inventory with immutable ledger + validates service PIN codes
+    const cat = await Category.findOne({ isActive: true }).lean();
+    expect(cat).toBeTruthy();
+    const addProdRes = await request(app)
+      .post('/api/shopkeeper/products')
+      .set('Authorization', `Bearer ${retToken}`)
+      .send({
+        categoryId: String(cat!._id),
+        name: `Mod6 Premium Rice ${uniq}`,
+        brand: 'India Gate',
+        sku: `M6R-${uniq}`,
+        unit: 'kg',
+        packSize: '5 kg',
+        mrpPaise: 55000,
+        sellingPricePaise: 49900,
+        initialStock: 25,
+      });
+    expect(addProdRes.status).toBe(201);
+    const invId = addProdRes.body.data.inventory._id as string;
+
+    const adjInvRes = await request(app)
+      .post(`/api/admin/retailers/inventory/${invId}/adjust`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ deltaQty: 15, reason: 'Physical audit stock reconciliation' });
+    expect(adjInvRes.status).toBe(200);
+    expect(adjInvRes.body.data.inventory.availableStock).toBe(40);
+
+    const svcAreaRes = await request(app)
+      .put(`/api/admin/retailers/${shopId}/service-areas`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ serviceablePincodes: ['462001', '462011', '462016'], reason: 'Expanded local coverage' });
+    expect(svcAreaRes.status).toBe(200);
+    expect(svcAreaRes.body.data.serviceablePincodes).toContain('462016');
+
+    // Workflow C & D: Commission rules & Payout settlement guards (UTR required + duplicate prevented)
+    const commRuleRes = await request(app)
+      .post('/api/admin/retailers/commissions/rules')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `RETCOMM${uniq}`,
+        name: `Retailer Standard ${uniq}`,
+        feeMode: 'percentage',
+        rateBps: 350,
+        sellerId: shopId,
+      });
+    expect(commRuleRes.status).toBe(201);
+
+    const testSettlement = await Settlement.create({
+      settlementRef: `SET-M6-${uniq}`,
+      sellerType: 'shop',
+      sellerId: shopId,
+      grossPaise: 100000,
+      platformFeePaise: 3500,
+      refundDeductionPaise: 0,
+      netPayablePaise: 96500,
+      status: 'pending',
+    });
+
+    const holdPayoutRes = await request(app)
+      .put(`/api/admin/retailers/payouts/${testSettlement._id}/action`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'hold', reason: 'Bank verification hold' });
+    expect(holdPayoutRes.status).toBe(200);
+    expect(holdPayoutRes.body.data.status).toBe('on_hold');
+
+    const releaseHoldRes = await request(app)
+      .put(`/api/admin/retailers/payouts/${testSettlement._id}/action`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'release_hold', reason: 'Bank verification complete' });
+    expect(releaseHoldRes.status).toBe(200);
+    expect(releaseHoldRes.body.data.status).toBe('pending');
+
+    const noUtrFail = await request(app)
+      .put(`/api/admin/retailers/payouts/${testSettlement._id}/action`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'mark_settled' });
+    expect(noUtrFail.status).toBe(400);
+
+    const settleOk = await request(app)
+      .put(`/api/admin/retailers/payouts/${testSettlement._id}/action`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'mark_settled', utrNumber: `UTR-M6-${uniq}` });
+    expect(settleOk.status).toBe(200);
+    expect(settleOk.body.data.status).toBe('settled');
+
+    const dupSettleBlocked = await request(app)
+      .put(`/api/admin/retailers/payouts/${testSettlement._id}/action`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'mark_settled', utrNumber: `UTR-DUP-${uniq}` });
+    expect(dupSettleBlocked.status).toBe(409);
+
+    // Workflow E: Credit isolation across Khata, Supplier Credit, and Regulated Lender Credit
+    const retDetailRes = await request(app)
+      .get(`/api/admin/retailers/${shopId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(retDetailRes.status).toBe(200);
+    expect(Array.isArray(retDetailRes.body.data.credit.retailerKhata)).toBe(true);
+    expect(Array.isArray(retDetailRes.body.data.credit.supplierCredits)).toBe(true);
+    expect(Array.isArray(retDetailRes.body.data.credit.lenderCredits)).toBe(true);
+
+    // Workflow G: Assign Agreement -> Retailer accepts digitally -> Digital evidence preserved
+    const tpl = await AgreementTemplate.create({
+      code: `RETAGR${uniq}`,
+      agreementType: 'retailer',
+      title: `Retailer Partner Agreement ${uniq}`,
+      body: 'Standard platform & payout compliance agreement for Kirana partners.',
+      version: 1,
+      isActive: true,
+    });
+    const assignAgreeRes = await request(app)
+      .post('/api/admin/retailers/agreements/assign')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ templateId: String(tpl._id), shopId });
+    expect(assignAgreeRes.status).toBe(201);
+    const signedAgreeId = assignAgreeRes.body.data._id as string;
+
+    const shopAgreeList = await request(app).get('/api/shopkeeper/agreements').set('Authorization', `Bearer ${retToken}`);
+    expect(shopAgreeList.status).toBe(200);
+    expect(shopAgreeList.body.data.assigned.some((a: { _id: string }) => a._id === signedAgreeId)).toBe(true);
+
+    const acceptAgreeRes = await request(app)
+      .post(`/api/shopkeeper/agreements/${signedAgreeId}/accept`)
+      .set('Authorization', `Bearer ${retToken}`);
+    expect(acceptAgreeRes.status).toBe(200);
+    expect(acceptAgreeRes.body.data.status).toBe('signed');
+    expect(acceptAgreeRes.body.data.signedAt).toBeTruthy();
+
+    // Workflow F: Admin suspends retailer -> Customer marketplace & retailer selling restricted; products preserved; Reactivate restores
+    const suspendShopRes = await request(app)
+      .put(`/api/admin/retailers/${shopId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ accountStatus: 'suspended', reason: 'Temporary compliance hold' });
+    expect(suspendShopRes.status).toBe(200);
+    expect(suspendShopRes.body.data.accountStatus).toBe('suspended');
+
+    const custShopsAfterSuspend = await request(app).get('/api/shops?pincode=462011');
+    expect(custShopsAfterSuspend.status).toBe(200);
+    expect(custShopsAfterSuspend.body.data.some((s: { _id: string }) => s._id === shopId)).toBe(false);
+
+    const preservedProds = await request(app)
+      .get(`/api/admin/retailers/${shopId}/products`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(preservedProds.status).toBe(200);
+    expect(preservedProds.body.data.length).toBe(1);
+
+    const reactivateRes = await request(app)
+      .put(`/api/admin/retailers/${shopId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ accountStatus: 'active', reason: 'Compliance verified' });
+    expect(reactivateRes.status).toBe(200);
+    expect(reactivateRes.body.data.accountStatus).toBe('active');
+
+    const custShopsAfterReactivate = await request(app).get('/api/shops?pincode=462011');
+    expect(custShopsAfterReactivate.status).toBe(200);
+    expect(custShopsAfterReactivate.body.data.some((s: { _id: string }) => s._id === shopId)).toBe(true);
+
+    // Analytics, CSV Export & Analyst RBAC Masking check
+    const retAnalytics = await request(app)
+      .get('/api/admin/retailers/analytics?period=30d')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(retAnalytics.status).toBe(200);
+    expect(retAnalytics.body.data.kpis.totalRetailers).toBeGreaterThanOrEqual(2);
+
+    const retExport = await request(app)
+      .get('/api/admin/retailers/export')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(retExport.status).toBe(200);
+    expect(retExport.text).toContain('"Retailer ID","Shop Name","Business Name"');
+
+    const analystMobile = `9762${uniq}`;
+    const analystUser = await User.create({
+      fullName: `Analyst Staff ${uniq}`,
+      mobile: analystMobile,
+      passwordHash: (await User.findOne({ mobile: '9999000001' }).select('+passwordHash').lean())!.passwordHash,
+      roles: ['admin'],
+      activeRole: 'admin',
+      status: 'active',
+    });
+    await AdminStaffAssignment.create({ userId: analystUser._id, staffRoleCode: 'analyst', isActive: true });
+    const analystLogin = await request(app).post('/api/auth/login').send({ mobile: analystMobile, password: 'Password@123' });
+    const analystToken = analystLogin.body.data.accessToken as string;
+
+    const maskedRetailers = await request(app)
+      .get(`/api/admin/retailers?search=${encodeURIComponent(uniq)}`)
+      .set('Authorization', `Bearer ${analystToken}`);
+    expect(maskedRetailers.status).toBe(200);
+    const maskedItem = maskedRetailers.body.data.items.find((r: { _id: string }) => r._id === shopId);
+    expect(maskedItem.masked).toBe(true);
+    expect(maskedItem.mobile).not.toBe(ownerMobile);
+    expect(maskedItem.panNumber).not.toBe('ABCDE1234F');
+
+    const analystApproveForbidden = await request(app)
+      .put(`/api/admin/retailers/${shopId}/approve`)
+      .set('Authorization', `Bearer ${analystToken}`)
+      .send({ decision: 'approved' });
+    expect(analystApproveForbidden.status).toBe(403);
   }, 45000);
 });

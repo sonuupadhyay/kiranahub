@@ -74,7 +74,10 @@ router.get(
     const lat = req.query.lat ? Number(req.query.lat) : undefined;
     const lng = req.query.lng ? Number(req.query.lng) : undefined;
 
-    const filter: Record<string, unknown> = { approvalStatus: 'approved' };
+    const filter: Record<string, unknown> = {
+      approvalStatus: 'approved',
+      accountStatus: { $nin: ['blocked', 'suspended', 'inactive'] },
+    };
     if (pincode) {
       filter.serviceablePincodes = pincode;
     }
@@ -143,7 +146,11 @@ async function resolveEligibleSellerIds(
 
   const eligibleIds: unknown[] = [];
   if (sellerType === 'shop' || sellerType === 'all') {
-    const shops = await Shop.find({ approvalStatus: 'approved', serviceablePincodes: pincode })
+    const shops = await Shop.find({
+      approvalStatus: 'approved',
+      accountStatus: { $nin: ['blocked', 'suspended', 'inactive'] },
+      serviceablePincodes: pincode,
+    })
       .select('_id')
       .lean();
     eligibleIds.push(...shops.map((s) => s._id));

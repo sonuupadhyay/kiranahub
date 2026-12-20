@@ -9,7 +9,7 @@ export type RoleName =
   | 'admin'
   | 'super_admin';
 
-export type ApprovalStatus = 'pending' | 'under_review' | 'approved' | 'rejected' | 'additional_docs_required' | 'suspended';
+export type ApprovalStatus = 'draft' | 'submitted' | 'pending' | 'under_review' | 'approved' | 'rejected' | 'additional_docs_required' | 'suspended';
 
 export interface IUser extends Document {
   fullName: string;
@@ -187,7 +187,7 @@ const userRoleSchema = new Schema<IUserRole>(
     },
     approvalStatus: {
       type: String,
-      enum: ['pending', 'under_review', 'approved', 'rejected', 'additional_docs_required', 'suspended'],
+      enum: ['draft', 'submitted', 'pending', 'under_review', 'approved', 'rejected', 'additional_docs_required', 'suspended'],
       default: 'approved',
       index: true,
     },

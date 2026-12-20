@@ -61,6 +61,7 @@ import {
   Wifi,
   WifiOff,
   X,
+  XCircle,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { api } from '../services/api';
@@ -118,9 +119,26 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'cust-credit', label: 'Customer Credit', section: 'Customer Management', permission: 'customers.view_credit', icon: <BookOpen className="w-4 h-4" /> },
   { id: 'cust-complaints', label: 'Customer Complaints', section: 'Customer Management', permission: 'customers.view_complaints', icon: <MessageSquareWarning className="w-4 h-4" /> },
 
+  // Retailer Management (Placed immediately after Customer Management)
+  { id: 'ret-onboarding', label: 'Onboarding Requests', section: 'Retailer Management', permission: 'retailers.view', icon: <ClipboardCheck className="w-4 h-4" /> },
+  { id: 'ret-all', label: 'All Retailers', section: 'Retailer Management', permission: 'retailers.view', icon: <Store className="w-4 h-4" /> },
+  { id: 'ret-pending', label: 'Pending', section: 'Retailer Management', permission: 'retailers.view', icon: <Clock className="w-4 h-4" /> },
+  { id: 'ret-approved', label: 'Approved', section: 'Retailer Management', permission: 'retailers.view', icon: <CheckCircle2 className="w-4 h-4" /> },
+  { id: 'ret-rejected', label: 'Rejected', section: 'Retailer Management', permission: 'retailers.view', icon: <XCircle className="w-4 h-4" /> },
+  { id: 'ret-active', label: 'Active', section: 'Retailer Management', permission: 'retailers.view', icon: <UserCheck className="w-4 h-4" /> },
+  { id: 'ret-inactive', label: 'Inactive', section: 'Retailer Management', permission: 'retailers.view', icon: <UserX className="w-4 h-4" /> },
+  { id: 'ret-blocked', label: 'Blocked', section: 'Retailer Management', permission: 'retailers.view', icon: <Ban className="w-4 h-4" /> },
+  { id: 'ret-documents', label: 'Documents', section: 'Retailer Management', permission: 'retailers.verify_documents', icon: <FileCheck2 className="w-4 h-4" /> },
+  { id: 'ret-products', label: 'Retailer Products', section: 'Retailer Management', permission: 'retailers.manage_products', icon: <Package className="w-4 h-4" /> },
+  { id: 'ret-inventory', label: 'Inventory', section: 'Retailer Management', permission: 'retailers.view_inventory', icon: <Boxes className="w-4 h-4" /> },
+  { id: 'ret-orders', label: 'Customer Orders', section: 'Retailer Management', permission: 'retailers.view_orders', icon: <ShoppingBag className="w-4 h-4" /> },
+  { id: 'ret-payouts', label: 'Payouts', section: 'Retailer Management', permission: 'retailers.view_payouts', icon: <Wallet className="w-4 h-4" /> },
+  { id: 'ret-commission', label: 'Commission', section: 'Retailer Management', permission: 'retailers.view', icon: <Percent className="w-4 h-4" /> },
+  { id: 'ret-credit', label: 'Credit Management', section: 'Retailer Management', permission: 'retailers.view_credit', icon: <BookOpen className="w-4 h-4" /> },
+  { id: 'ret-reports', label: 'Reports', section: 'Retailer Management', permission: 'retailers.view', icon: <BarChart3 className="w-4 h-4" /> },
+
   // 2-7. Ecosystem Participants & Verifications
   { id: 'business-buyers', label: 'Business Buyer Management', section: 'Participants & KYC', permission: 'businesses.manage', icon: <Building2 className="w-4 h-4" /> },
-  { id: 'shops', label: 'Retail Shopkeeper Management', section: 'Participants & KYC', permission: 'shops.manage', icon: <Store className="w-4 h-4" /> },
   { id: 'wholesalers', label: 'Wholesaler Management', section: 'Participants & KYC', permission: 'wholesalers.manage', icon: <Warehouse className="w-4 h-4" /> },
   { id: 'delivery-partners', label: 'Delivery Partner Management', section: 'Participants & KYC', permission: 'delivery.manage', icon: <Truck className="w-4 h-4" /> },
   { id: 'seller-verification', label: 'Seller Verification', section: 'Participants & KYC', permission: 'sellers.verify', icon: <ShieldCheck className="w-4 h-4" /> },
@@ -179,6 +197,13 @@ export function hasAdminPermission(user: { activeRole?: string; adminPermissions
     permission !== 'customers.view_sensitive' &&
     permission !== 'customers.manage_wallet' &&
     perms.includes('customers.manage')
+  ) {
+    return true;
+  }
+  if (
+    permission.startsWith('retailers.') &&
+    permission !== 'retailers.view_sensitive' &&
+    perms.includes('shops.manage')
   ) {
     return true;
   }

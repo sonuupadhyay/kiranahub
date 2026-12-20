@@ -25,6 +25,7 @@ import adminKpiRoutes from './adminKpi.routes.js';
 import adminLocationsRoutes from './adminLocations.routes.js';
 import adminCatalogueRoutes from './adminCatalogue.routes.js';
 import adminCustomerRoutes from './adminCustomers.routes.js';
+import adminRetailerRoutes from './adminRetailers.routes.js';
 import adminEnterpriseRoutes from './adminEnterprise.routes.js';
 import { Category, Product } from '../../models/Catalog.js';
 import { Order, PurchaseOrder, RFQ } from '../../models/Orders.js';
@@ -67,6 +68,7 @@ router.use('/kpi', adminKpiRoutes);
 router.use('/locations', adminLocationsRoutes);
 router.use('/catalogue', adminCatalogueRoutes);
 router.use(adminCustomerRoutes);
+router.use(adminRetailerRoutes);
 router.use(adminEnterpriseRoutes);
 
 const businessOverviewQuerySchema = z.object({
