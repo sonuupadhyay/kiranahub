@@ -360,14 +360,46 @@ const paymentSchema = new Schema<IPayment>(
 
 export const Payment = mongoose.model<IPayment>('Payment', paymentSchema);
 
+export const REFUND_STATUSES = [
+  'requested',
+  'under_review',
+  'approved',
+  'processing',
+  'processed',
+  'successful',
+  'failed',
+  'rejected',
+] as const;
+
 export interface IRefund extends Document {
   refundRef: string;
   paymentId: Types.ObjectId;
   orderId: Types.ObjectId;
+  requesterId?: Types.ObjectId;
+  returnId?: Types.ObjectId;
+  idempotencyKey?: string;
+  paymentMethod?: string;
+  originalTransactionRef?: string;
   amountPaise: number;
   reason: string;
-  status: 'requested' | 'approved' | 'processed' | 'rejected';
+  status: (typeof REFUND_STATUSES)[number];
+  isManualMode?: boolean;
+  gatewayRefundId?: string;
+  gatewayStatus?: string;
+  gatewayConfirmedAt?: Date;
+  processedAt?: Date;
+  failureReason?: string;
+  rejectionReason?: string;
   processedBy?: Types.ObjectId;
+  history?: Array<{
+    status: string;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    notes?: string;
+    timestamp: Date;
+  }>;
+  createdAt?: Date;
+  updatedAt?: Date;
 }
 
 const refundSchema = new Schema<IRefund>(
@@ -375,10 +407,31 @@ const refundSchema = new Schema<IRefund>(
     refundRef: { type: String, required: true, unique: true },
     paymentId: { type: Schema.Types.ObjectId, ref: 'Payment', required: true, index: true },
     orderId: { type: Schema.Types.ObjectId, ref: 'Order', required: true, index: true },
+    requesterId: { type: Schema.Types.ObjectId, ref: 'User', index: true },
+    returnId: { type: Schema.Types.ObjectId, ref: 'OrderReturn' },
+    idempotencyKey: { type: String, sparse: true, unique: true },
+    paymentMethod: String,
+    originalTransactionRef: String,
     amountPaise: { type: Number, required: true },
     reason: { type: String, required: true },
-    status: { type: String, enum: ['requested', 'approved', 'processed', 'rejected'], default: 'requested' },
+    status: { type: String, enum: REFUND_STATUSES, default: 'requested', index: true },
+    isManualMode: { type: Boolean, default: false },
+    gatewayRefundId: String,
+    gatewayStatus: String,
+    gatewayConfirmedAt: Date,
+    processedAt: Date,
+    failureReason: String,
+    rejectionReason: String,
     processedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    history: [
+      {
+        status: { type: String, required: true },
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        notes: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
   },
   { timestamps: true }
 );

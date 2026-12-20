@@ -72,6 +72,38 @@ export const paymentGatewayAdapter = {
   verifyWebhookSignature(rawBody: string, signatureHeader: string): boolean {
     return verifyHmac(rawBody, signatureHeader);
   },
+
+  async processRefund(params: {
+    refundRef: string;
+    paymentRef: string;
+    gatewayPaymentId?: string;
+    amountPaise: number;
+    idempotencyKey: string;
+    simulateOutcome?: 'successful' | 'failed';
+  }): Promise<{
+    confirmed: boolean;
+    status: 'successful' | 'failed';
+    gatewayRefundId: string;
+    confirmationSignature?: string;
+    failureReason?: string;
+  }> {
+    const gatewayRefundId = `gw_rfnd_${generateRef('SBX')}`;
+    if (params.simulateOutcome === 'failed') {
+      return {
+        confirmed: false,
+        status: 'failed',
+        gatewayRefundId,
+        failureReason: 'Payment gateway declined refund transaction',
+      };
+    }
+    const payload = `${gatewayRefundId}|${params.refundRef}|${params.amountPaise}|${params.idempotencyKey}`;
+    return {
+      confirmed: true,
+      status: 'successful',
+      gatewayRefundId,
+      confirmationSignature: signHmac(payload),
+    };
+  },
 };
 
 /**

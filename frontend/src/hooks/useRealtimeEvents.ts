@@ -18,6 +18,8 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   ORDER_DISPATCHED: ['admin-', 'customer-', 'delivery-', 'shopkeeper-', 'wholesaler-', 'ws-', 'business-', 'buyer-', 'analytics-'],
   ORDER_DELIVERED: ['admin-', 'customer-', 'delivery-', 'shopkeeper-', 'wholesaler-', 'ws-', 'business-', 'buyer-', 'analytics-'],
   ORDER_CANCELLED: ['admin-', 'customer-', 'shopkeeper-', 'wholesaler-', 'ws-', 'business-', 'buyer-', 'analytics-'],
+  ORDER_RETURN_UPDATED: ['admin-', 'customer-', 'shopkeeper-', 'analytics-'],
+  ORDER_DISPUTE_UPDATED: ['admin-', 'customer-', 'shopkeeper-', 'analytics-'],
   PAYMENT_VERIFIED: ['admin-', 'customer-', 'business-', 'buyer-', 'shopkeeper-', 'wholesaler-', 'ws-', 'analytics-'],
   REFUND_COMPLETED: ['admin-', 'customer-', 'business-', 'buyer-', 'analytics-'],
   SELLER_APPROVED: ['admin-', 'marketplace', 'home-', 'shops', 'b2b-', 'verifications', 'ws-'],

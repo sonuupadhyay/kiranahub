@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Activity,
+  AlertTriangle,
   Award,
   Ban,
   BarChart3,
@@ -41,6 +42,7 @@ import {
   Radar,
   ReceiptIndianRupee,
   RefreshCcw,
+  RotateCcw,
   Ruler,
   Scale,
   Search,
@@ -155,6 +157,21 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'ws-credit', label: 'Credit Management', section: 'Wholesaler Management', permission: 'wholesalers.view_credit', icon: <BookOpen className="w-4 h-4" /> },
   { id: 'ws-reports', label: 'Reports', section: 'Wholesaler Management', permission: 'wholesalers.view', icon: <BarChart3 className="w-4 h-4" /> },
 
+  // B2C Order Management (Placed immediately after Wholesaler Management)
+  { id: 'b2c-orders-all', label: 'All Orders', section: 'B2C Order Management', permission: 'orders.view', icon: <ShoppingBag className="w-4 h-4" /> },
+  { id: 'b2c-orders-new', label: 'New Orders', section: 'B2C Order Management', permission: 'orders.view', icon: <Clock className="w-4 h-4" /> },
+  { id: 'b2c-orders-confirmed', label: 'Confirmed', section: 'B2C Order Management', permission: 'orders.view', icon: <CheckCircle2 className="w-4 h-4" /> },
+  { id: 'b2c-orders-accepted', label: 'Accepted', section: 'B2C Order Management', permission: 'orders.view', icon: <UserCheck className="w-4 h-4" /> },
+  { id: 'b2c-orders-processing', label: 'Processing', section: 'B2C Order Management', permission: 'orders.view', icon: <Package className="w-4 h-4" /> },
+  { id: 'b2c-orders-packed', label: 'Packed', section: 'B2C Order Management', permission: 'orders.view', icon: <Boxes className="w-4 h-4" /> },
+  { id: 'b2c-orders-ready-pickup', label: 'Ready for Pickup', section: 'B2C Order Management', permission: 'orders.view', icon: <PackageCheck className="w-4 h-4" /> },
+  { id: 'b2c-orders-out-for-delivery', label: 'Out for Delivery', section: 'B2C Order Management', permission: 'orders.view', icon: <Truck className="w-4 h-4" /> },
+  { id: 'b2c-orders-delivered', label: 'Delivered', section: 'B2C Order Management', permission: 'orders.view', icon: <CheckCircle2 className="w-4 h-4" /> },
+  { id: 'b2c-orders-cancelled', label: 'Cancelled', section: 'B2C Order Management', permission: 'orders.view', icon: <XCircle className="w-4 h-4" /> },
+  { id: 'b2c-orders-returns', label: 'Returns', section: 'B2C Order Management', permission: 'orders.view', icon: <RotateCcw className="w-4 h-4" /> },
+  { id: 'b2c-orders-refunds', label: 'Refunds', section: 'B2C Order Management', permission: 'orders.view', icon: <RefreshCcw className="w-4 h-4" /> },
+  { id: 'b2c-orders-disputes', label: 'Disputes', section: 'B2C Order Management', permission: 'orders.view', icon: <AlertTriangle className="w-4 h-4" /> },
+
   // 2-7. Ecosystem Participants & Verifications
   { id: 'business-buyers', label: 'Business Buyer Management', section: 'Participants & KYC', permission: 'businesses.manage', icon: <Building2 className="w-4 h-4" /> },
   { id: 'delivery-partners', label: 'Delivery Partner Management', section: 'Participants & KYC', permission: 'delivery.manage', icon: <Truck className="w-4 h-4" /> },
@@ -169,7 +186,6 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'product-moderation', label: 'Product Moderation', section: 'Territory & Catalog', permission: 'products.moderate', icon: <PackageCheck className="w-4 h-4" /> },
 
   // 12-15. Commerce Operations
-  { id: 'b2c-orders', label: 'B2C Orders', section: 'Orders & Trade', permission: 'orders.view', icon: <ShoppingBag className="w-4 h-4" /> },
   { id: 'b2b-orders', label: 'B2B Orders', section: 'Orders & Trade', permission: 'orders.view', icon: <FileSpreadsheet className="w-4 h-4" /> },
   { id: 'purchase-orders', label: 'Purchase Orders', section: 'Orders & Trade', permission: 'orders.view', icon: <FileCheck2 className="w-4 h-4" /> },
   { id: 'rfqs', label: 'RFQ Management', section: 'Orders & Trade', permission: 'rfqs.view', icon: <ClipboardCheck className="w-4 h-4" /> },
@@ -228,6 +244,14 @@ export function hasAdminPermission(user: { activeRole?: string; adminPermissions
     permission.startsWith('wholesalers.') &&
     permission !== 'wholesalers.view_sensitive' &&
     perms.includes('wholesalers.manage')
+  ) {
+    return true;
+  }
+  if (
+    permission.startsWith('orders.') &&
+    permission !== 'orders.view_sensitive' &&
+    permission !== 'orders.manage_refunds' &&
+    perms.includes('orders.manage')
   ) {
     return true;
   }
@@ -359,6 +383,14 @@ export function AdminLayout({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [navSearch, setNavSearch] = useState('');
 
+  const b2cOrderCountsQ = useQuery({
+    queryKey: ['admin-b2c-orders-sidebar-counts'],
+    enabled: hasAdminPermission(user, 'orders.view'),
+    queryFn: async () => ((await api.get('/admin/b2c-orders/sidebar-counts')).data.data || {}) as Record<string, number>,
+    staleTime: 15000,
+  });
+  const b2cOrderCounts = b2cOrderCountsQ.data || {};
+
   const permittedModules = useMemo(() => {
     const allowed = ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
       ...m,
@@ -469,7 +501,20 @@ export function AdminLayout({
                       }`}
                     >
                       <span className="shrink-0">{item.icon}</span>
-                      {!sidebarCollapsed && <span className="truncate">{item.translatedLabel}</span>}
+                      {!sidebarCollapsed && (
+                        <>
+                          <span className="truncate flex-1">{item.translatedLabel}</span>
+                          {item.id.startsWith('b2c-orders-') && typeof b2cOrderCounts[item.id] === 'number' && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                                active ? 'bg-blue-100 text-blue-700' : 'bg-white/15 text-blue-100'
+                              }`}
+                            >
+                              {b2cOrderCounts[item.id]}
+                            </span>
+                          )}
+                        </>
+                      )}
                     </button>
                   );
                 })}
@@ -536,7 +581,12 @@ export function AdminLayout({
                       }`}
                     >
                       {item.icon}
-                      <span>{item.translatedLabel}</span>
+                      <span className="flex-1 truncate">{item.translatedLabel}</span>
+                      {item.id.startsWith('b2c-orders-') && typeof b2cOrderCounts[item.id] === 'number' && (
+                        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-white/15 text-blue-100">
+                          {b2cOrderCounts[item.id]}
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>

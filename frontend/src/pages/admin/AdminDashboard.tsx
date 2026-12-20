@@ -21,6 +21,8 @@ import { AdminRetailerManagement, RETAILER_SIDEBAR_TABS } from './AdminRetailerM
 import { AdminRetailerDetailPage } from './AdminRetailerDetailPage';
 import { AdminWholesalerManagement, WHOLESALER_SIDEBAR_TABS } from './AdminWholesalerManagement';
 import { AdminWholesalerDetailPage } from './AdminWholesalerDetailPage';
+import { AdminB2cOrderManagement, B2C_ORDER_SIDEBAR_TABS } from './AdminB2cOrderManagement';
+import { AdminB2cOrderDetailPage } from './AdminB2cOrderDetailPage';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
 
@@ -78,8 +80,21 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   'delivery-partners': 'delivery-partners',
   verifications: 'seller-verification',
   'seller-verification': 'seller-verification',
-  orders: 'b2c-orders',
-  'b2c-orders': 'b2c-orders',
+  orders: 'b2c-orders-all',
+  'b2c-orders': 'b2c-orders-all',
+  'b2c-orders/all': 'b2c-orders-all',
+  'b2c-orders/new': 'b2c-orders-new',
+  'b2c-orders/confirmed': 'b2c-orders-confirmed',
+  'b2c-orders/accepted': 'b2c-orders-accepted',
+  'b2c-orders/processing': 'b2c-orders-processing',
+  'b2c-orders/packed': 'b2c-orders-packed',
+  'b2c-orders/ready-pickup': 'b2c-orders-ready-pickup',
+  'b2c-orders/out-for-delivery': 'b2c-orders-out-for-delivery',
+  'b2c-orders/delivered': 'b2c-orders-delivered',
+  'b2c-orders/cancelled': 'b2c-orders-cancelled',
+  'b2c-orders/returns': 'b2c-orders-returns',
+  'b2c-orders/refunds': 'b2c-orders-refunds',
+  'b2c-orders/disputes': 'b2c-orders-disputes',
   'b2b-orders': 'b2b-orders',
   'purchase-orders': 'purchase-orders',
   rfqs: 'rfqs',
@@ -122,7 +137,7 @@ const KPI_PARENT_TAB_MAP: Record<string, string> = {
   'total-wholesalers': 'ws-all',
   'active-wholesalers': 'ws-active',
   'total-products': 'product-moderation',
-  'total-b2c-orders': 'b2c-orders',
+  'total-b2c-orders': 'b2c-orders-all',
   'total-b2b-orders': 'b2b-orders',
   'total-revenue': 'commissions',
   gmv: 'payments',
@@ -157,7 +172,6 @@ const ENTITIES_TABS = new Set([
   'service-areas',
   'categories',
   'product-moderation',
-  'b2c-orders',
   'b2b-orders',
   'purchase-orders',
   'rfqs',
@@ -250,6 +264,26 @@ export function AdminDashboard() {
     wholesalerPathMatch && !reservedWholesalerPaths.has(wholesalerPathMatch[1].toLowerCase())
       ? wholesalerPathMatch[1]
       : undefined;
+  const b2cOrderPathMatch = location.pathname.match(/^\/admin\/b2c-orders\/([^/]+)$/);
+  const reservedB2cOrderPaths = new Set([
+    'all',
+    'new',
+    'confirmed',
+    'accepted',
+    'processing',
+    'packed',
+    'ready-pickup',
+    'out-for-delivery',
+    'delivered',
+    'cancelled',
+    'returns',
+    'refunds',
+    'disputes',
+  ]);
+  const matchedB2cOrderId =
+    b2cOrderPathMatch && !reservedB2cOrderPaths.has(b2cOrderPathMatch[1].toLowerCase())
+      ? b2cOrderPathMatch[1]
+      : undefined;
   const fromParam = searchParams.get('from');
   const firstPermitted = ADMIN_37_MODULES.find((m) => hasAdminPermission(user, m.permission))?.id || 'overview';
   const initialTab = matchedKpiKey
@@ -260,6 +294,8 @@ export function AdminDashboard() {
     ? fromParam || 'ret-all'
     : matchedWholesalerId
     ? fromParam || 'ws-all'
+    : matchedB2cOrderId
+    ? fromParam || 'b2c-orders-all'
     : matchedDetailType
     ? requestedTab || ENTITY_BACK_TAB[matchedDetailType]?.tab || 'overview'
     : resolveTabFromRoute(location.pathname, requestedTab, firstPermitted);
@@ -285,6 +321,11 @@ export function AdminDashboard() {
     if (matchedWholesalerId) {
       const wsTab = fromParam || 'ws-all';
       setActiveTabState((prev) => (prev === wsTab ? prev : wsTab));
+      return;
+    }
+    if (matchedB2cOrderId) {
+      const ordTab = fromParam || 'b2c-orders-all';
+      setActiveTabState((prev) => (prev === ordTab ? prev : ordTab));
       return;
     }
     if (matchedDetailType) {
@@ -329,6 +370,8 @@ export function AdminDashboard() {
           ? `retailer #${matchedRetailerId.slice(-6)}`
           : matchedWholesalerId
           ? `wholesaler #${matchedWholesalerId.slice(-6)}`
+          : matchedB2cOrderId
+          ? `order #${matchedB2cOrderId.slice(-6)}`
           : matchedDetailType
           ? `${matchedDetailType} #${matchedDetailId?.slice(-6)}`
           : matchedKpiKey
@@ -353,6 +396,8 @@ export function AdminDashboard() {
         <AdminRetailerDetailPage retailerId={matchedRetailerId} backTab={fromParam || 'ret-all'} onNotify={notify} />
       ) : matchedWholesalerId ? (
         <AdminWholesalerDetailPage wholesalerId={matchedWholesalerId} backTab={fromParam || 'ws-all'} onNotify={notify} />
+      ) : matchedB2cOrderId ? (
+        <AdminB2cOrderDetailPage orderId={matchedB2cOrderId} backTab={fromParam || 'b2c-orders-all'} onNotify={notify} />
       ) : matchedDetailType === 'customer' && matchedDetailId ? (
         <AdminCustomerDetailPage customerId={matchedDetailId} backTab={fromParam || 'cust-all'} onNotify={notify} />
       ) : matchedDetailType === 'shop' && matchedDetailId ? (
@@ -385,6 +430,8 @@ export function AdminDashboard() {
         <AdminRetailerManagement tab={activeTab} onNotify={notify} />
       ) : WHOLESALER_SIDEBAR_TABS.has(activeTab) || activeTab === 'wholesalers' ? (
         <AdminWholesalerManagement tab={activeTab} onNotify={notify} />
+      ) : B2C_ORDER_SIDEBAR_TABS.has(activeTab) || activeTab === 'b2c-orders' ? (
+        <AdminB2cOrderManagement tab={activeTab} onNotify={notify} />
       ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (
         <AdminOverview
           mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}

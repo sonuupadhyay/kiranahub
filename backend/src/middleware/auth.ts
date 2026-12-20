@@ -83,6 +83,12 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'products.moderate',
     'orders.view',
     'orders.manage',
+    'orders.view_sensitive',
+    'orders.update_status',
+    'orders.cancel',
+    'orders.manage_returns',
+    'orders.manage_disputes',
+    'orders.export',
     'rfqs.view',
     'reports.view',
   ],
@@ -107,6 +113,9 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'wholesalers.view_credit',
     'wholesalers.export',
     'orders.view',
+    'orders.view_sensitive',
+    'orders.manage_refunds',
+    'orders.export',
     'payments.view',
     'refunds.manage',
     'settlements.manage',
@@ -152,6 +161,8 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'retailers.view',
     'retailers.view_orders',
     'orders.view',
+    'orders.manage_returns',
+    'orders.manage_disputes',
     'reviews.manage',
     'notifications.manage',
     'cms.manage',
@@ -174,6 +185,7 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'wholesalers.view_credit',
     'wholesalers.export',
     'orders.view',
+    'orders.export',
     'payments.view',
     'credit.monitor',
     'reports.view',
@@ -292,7 +304,8 @@ export function requirePermission(...required: string[]) {
         perms.includes(p) ||
         (p.startsWith('customers.') && p !== 'customers.view_sensitive' && p !== 'customers.manage_wallet' && perms.includes('customers.manage')) ||
         (p.startsWith('retailers.') && p !== 'retailers.view_sensitive' && perms.includes('shops.manage')) ||
-        (p.startsWith('wholesalers.') && p !== 'wholesalers.view_sensitive' && perms.includes('wholesalers.manage'))
+        (p.startsWith('wholesalers.') && p !== 'wholesalers.view_sensitive' && perms.includes('wholesalers.manage')) ||
+        (p.startsWith('orders.') && p !== 'orders.view_sensitive' && p !== 'orders.manage_refunds' && perms.includes('orders.manage'))
     );
     if (!hasAll) {
       return next(

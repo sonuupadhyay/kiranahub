@@ -5,7 +5,7 @@ import { authenticate, AuthenticatedRequest, recordAudit } from '../../middlewar
 import { validate } from '../../middleware/security.js';
 import { withTransactionOrFallback } from '../../config/db.js';
 import { Inventory, MasterProduct, Product, StockMovement } from '../../models/Catalog.js';
-import { Cart, Delivery, Order } from '../../models/Orders.js';
+import { Cart, Delivery, Order, OrderDispute, OrderReturn } from '../../models/Orders.js';
 import { Shop, Wholesaler } from '../../models/Business.js';
 import { Address, User } from '../../models/User.js';
 import {
@@ -126,6 +126,7 @@ export async function commitReservedStockAtomic(params: {
   actorId: Types.ObjectId | string;
   referenceType: string;
   referenceId: string;
+  session?: ClientSession | null;
 }) {
   const updated = await Inventory.findOneAndUpdate(
     {
@@ -140,19 +141,24 @@ export async function commitReservedStockAtomic(params: {
         totalStock: -params.qty,
       },
     },
-    { new: true }
+    { new: true, session: params.session ?? undefined }
   );
   if (updated) {
-    await StockMovement.create({
-      inventoryId: updated._id,
-      sellerId: params.sellerId,
-      productId: params.productId,
-      type: 'sale',
-      deltaQty: -params.qty,
-      referenceType: params.referenceType,
-      referenceId: params.referenceId,
-      createdBy: params.actorId,
-    });
+    await StockMovement.create(
+      [
+        {
+          inventoryId: updated._id,
+          sellerId: params.sellerId,
+          productId: params.productId,
+          type: 'sale',
+          deltaQty: -params.qty,
+          referenceType: params.referenceType,
+          referenceId: params.referenceId,
+          createdBy: params.actorId,
+        },
+      ],
+      { session: params.session ?? undefined }
+    );
   }
 }
 
@@ -619,8 +625,10 @@ router.post(
             sku: prod.sku,
             unit: prod.unit,
             packSize: prod.packSize,
+            imageUrl: prod.images?.[0],
             quantity: ci.quantity,
             unitPricePaise: prod.sellingPricePaise,
+            discountPaise: Math.max(0, ((prod.mrpPaise || prod.sellingPricePaise) - prod.sellingPricePaise) * ci.quantity),
             gstBps: prod.gstBps,
             taxPaise: lineTax,
             lineTotalPaise: lineBase + lineTax,
@@ -948,7 +956,22 @@ router.get(
 router.post(
   '/orders/:id/return-request',
   authenticate,
-  validate(z.object({ reason: z.string().min(5).max(400), amountPaise: z.number().int().positive().optional() })),
+  validate(
+    z.object({
+      reason: z.string().min(5).max(400),
+      amountPaise: z.number().int().positive().optional(),
+      evidenceUrls: z.array(z.string()).default([]),
+      items: z
+        .array(
+          z.object({
+            productId: z.string(),
+            quantity: z.number().int().min(1),
+            reason: z.string().optional(),
+          })
+        )
+        .optional(),
+    })
+  ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const order = await Order.findOne({ _id: req.params.id, buyerId: req.user!._id });
     if (!order) throw new AppError(404, 'Order not found', 'NOT_FOUND');
@@ -956,20 +979,68 @@ router.post(
       throw new AppError(400, 'Returns/refunds can only be requested for delivered orders', 'INVALID_ORDER_STATE');
     }
     const amountPaise = Math.min(order.totalPaise, req.body.amountPaise || order.totalPaise);
+    const payment = await Payment.findOne({ orderId: order._id }).lean();
+
+    const returnItems = (req.body.items?.length ? req.body.items : order.items.map((it) => ({ productId: String(it.productId), quantity: it.quantity })))
+      .map((reqIt: { productId: string; quantity: number; reason?: string }) => {
+        const matched = order.items.find((oIt) => String(oIt.productId) === String(reqIt.productId));
+        if (!matched) return null;
+        return {
+          productId: matched.productId,
+          name: matched.name,
+          sku: matched.sku,
+          quantity: Math.min(matched.quantity, reqIt.quantity),
+          unitPricePaise: matched.unitPricePaise,
+          reason: reqIt.reason || req.body.reason,
+          conditionVerified: 'unchecked' as const,
+          restockable: false,
+        };
+      })
+      .filter(Boolean);
+
+    const orderReturn = await OrderReturn.create({
+      returnRef: generateRef('RET'),
+      orderId: order._id,
+      orderNumber: order.orderNumber,
+      customerId: req.user!._id,
+      shopId: order.sellerId,
+      items: returnItems,
+      requestedAmountPaise: amountPaise,
+      reason: req.body.reason,
+      evidenceUrls: req.body.evidenceUrls || [],
+      status: 'requested',
+      pickupStatus: 'pending',
+      stockRestored: false,
+      history: [{ status: 'requested', actorId: req.user!._id, actorName: req.user!.fullName, notes: req.body.reason, timestamp: new Date() }],
+    });
+
     const refund = await Refund.create({
       refundRef: generateRef('RFD'),
       orderId: order._id,
-      paymentId: (await Payment.findOne({ orderId: order._id }).select('_id').lean())?._id || order._id,
+      paymentId: payment?._id || order._id,
       requesterId: req.user!._id,
+      returnId: orderReturn._id,
+      idempotencyKey: `rfd_req_${String(orderReturn._id)}`,
+      paymentMethod: order.paymentMode,
+      originalTransactionRef: payment?.gatewayPaymentId || payment?.paymentRef || order.orderNumber,
       amountPaise,
       reason: req.body.reason,
       status: 'requested',
+      isManualMode: !['upi', 'card', 'netbanking', 'gateway'].includes(order.paymentMode),
+      history: [{ status: 'requested', actorId: req.user!._id, actorName: req.user!.fullName, notes: req.body.reason, timestamp: new Date() }],
     });
+    orderReturn.refundId = refund._id;
+    await orderReturn.save();
+
     order.status = 'refund_requested';
+    order.returnStatus = 'requested';
     order.statusHistory.push({
+      previousStatus: 'delivered',
       status: 'refund_requested',
       timestamp: new Date(),
       updatedBy: req.user!._id,
+      actorName: req.user!.fullName,
+      actorRole: req.user!.activeRole,
       note: req.body.reason,
     });
     await order.save();
@@ -978,9 +1049,53 @@ router.post(
       aggregateType: 'Refund',
       aggregateId: String(refund._id),
       targetRoles: ['super_admin', 'admin', 'support_manager', 'retail_shopkeeper'],
-      payload: { orderNumber: order.orderNumber, refundRef: refund.refundRef, amountPaise },
+      payload: { orderNumber: order.orderNumber, refundRef: refund.refundRef, returnRef: orderReturn.returnRef, amountPaise },
     });
-    return ok(res, { refund, order }, 'Return/refund request submitted', 201);
+    return ok(res, { refund, orderReturn, order }, 'Return/refund request submitted', 201);
+  })
+);
+
+router.post(
+  '/orders/:id/dispute',
+  authenticate,
+  validate(
+    z.object({
+      category: z.enum(['missing_items', 'damaged_goods', 'wrong_item', 'delivery_delay', 'payment_discrepancy', 'quality_issue', 'other']).default('other'),
+      description: z.string().min(10).max(1000),
+      evidence: z.array(z.object({ url: z.string().min(1), name: z.string().optional() })).default([]),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const order = await Order.findOne({ _id: req.params.id, buyerId: req.user!._id });
+    if (!order) throw new AppError(404, 'Order not found', 'NOT_FOUND');
+
+    const dispute = await OrderDispute.create({
+      disputeRef: generateRef('DSP'),
+      orderId: order._id,
+      orderNumber: order.orderNumber,
+      customerId: req.user!._id,
+      shopId: order.sellerId,
+      category: req.body.category,
+      description: req.body.description,
+      evidence: (req.body.evidence || []).map((ev: { url: string; name?: string }) => ({
+        url: ev.url,
+        name: ev.name || 'Evidence',
+        uploadedBy: req.user!._id,
+        uploadedByRole: 'customer',
+        uploadedAt: new Date(),
+      })),
+      status: 'open',
+      history: [{ status: 'open', actorId: req.user!._id, actorName: req.user!.fullName, notes: req.body.description, timestamp: new Date() }],
+    });
+
+    await publishDomainEvent({
+      eventType: 'ORDER_DISPUTE_UPDATED',
+      aggregateType: 'OrderDispute',
+      aggregateId: String(dispute._id),
+      targetRoles: ['super_admin', 'admin', 'support_manager', 'operations_manager'],
+      payload: { disputeRef: dispute.disputeRef, orderNumber: order.orderNumber, status: 'open' },
+    });
+    return ok(res, dispute, 'Order dispute submitted', 201);
   })
 );
 
@@ -1007,12 +1122,28 @@ router.post(
           session,
         });
       }
+      const prevStatus = order.status;
       order.status = 'cancelled';
       order.cancellationReason = req.body.reason;
+      order.cancellation = {
+        requestedBy: 'customer',
+        requestedById: req.user!._id,
+        requestedByName: req.user!.fullName,
+        reason: req.body.reason,
+        statusAtRequest: prevStatus,
+        approvalStatus: 'approved',
+        requestedAt: new Date(),
+        reviewedAt: new Date(),
+        reviewNotes: 'Customer self-cancellation before dispatch',
+        stockRestored: true,
+      };
       order.statusHistory.push({
+        previousStatus: prevStatus,
         status: 'cancelled',
         timestamp: new Date(),
         updatedBy: req.user!._id,
+        actorName: req.user!.fullName,
+        actorRole: req.user!.activeRole,
         note: req.body.reason,
       });
       await order.save({ session: session ?? undefined });
