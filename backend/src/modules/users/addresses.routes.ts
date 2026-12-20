@@ -365,10 +365,30 @@ router.post(
   authenticate,
   validate(
     z.object({
-      category: z.enum(['order', 'payment', 'credit', 'lending', 'seller', 'other']).default('other'),
+      category: z
+        .enum([
+          'order',
+          'payment',
+          'credit',
+          'lending',
+          'seller',
+          'other',
+          'order_issue',
+          'payment_issue',
+          'refund_issue',
+          'delivery_issue',
+          'product_quality',
+          'missing_products',
+          'damaged_products',
+          'account_issue',
+          'wallet_issue',
+          'credit_issue',
+        ])
+        .default('other'),
       subject: z.string().min(3).max(200),
       description: z.string().min(5).max(2000),
       orderId: z.string().optional(),
+      priority: z.enum(['low', 'medium', 'high', 'urgent']).optional(),
       attachments: z.array(z.string()).max(5).optional(),
     })
   ),
@@ -376,7 +396,27 @@ router.post(
     const ticket = await SupportTicket.create({
       ticketNumber: generateRef('TKT'),
       userId: req.user!._id,
+      ticketType: req.user!.activeRole === 'retail_shopkeeper' ? 'retailer' : req.user!.activeRole === 'wholesaler' ? 'wholesaler' : 'customer',
       ...req.body,
+      conversationHistory: [
+        {
+          senderId: req.user!._id,
+          senderName: req.user!.fullName,
+          senderRole: req.user!.activeRole,
+          message: req.body.description,
+          isInternal: false,
+          createdAt: new Date(),
+        },
+      ],
+      statusHistory: [
+        {
+          newStatus: 'open',
+          actorId: req.user!._id,
+          actorName: req.user!.fullName,
+          notes: 'Submitted by user',
+          timestamp: new Date(),
+        },
+      ],
     });
     return ok(res, ticket, 'Support ticket created', 201);
   })
@@ -389,9 +429,28 @@ router.post(
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const ticket = await SupportTicket.findOne({ _id: req.params.id, userId: req.user!._id });
     if (!ticket) throw new AppError(404, 'Support ticket not found', 'NOT_FOUND');
+    const prevStatus = ticket.status;
     ticket.description = `${ticket.description}\n\n[Customer Follow-up]: ${req.body.message}`;
+    ticket.conversationHistory = ticket.conversationHistory || [];
+    ticket.conversationHistory.push({
+      senderId: req.user!._id,
+      senderName: req.user!.fullName,
+      senderRole: req.user!.activeRole,
+      message: req.body.message,
+      isInternal: false,
+      createdAt: new Date(),
+    });
     if (ticket.status === 'closed' || ticket.status === 'resolved') {
       ticket.status = 'open';
+      ticket.statusHistory = ticket.statusHistory || [];
+      ticket.statusHistory.push({
+        previousStatus: prevStatus,
+        newStatus: 'open',
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
+        notes: 'Reopened by customer follow-up',
+        timestamp: new Date(),
+      });
     }
     await ticket.save();
     return ok(res, ticket, 'Follow-up added to ticket');

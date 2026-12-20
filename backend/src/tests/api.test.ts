@@ -8,7 +8,9 @@ import { signHmac } from '../utils/crypto.js';
 import { Category, Inventory, Product } from '../models/Catalog.js';
 import { Shop, Wholesaler } from '../models/Business.js';
 import { Address, User, UserRole } from '../models/User.js';
-import { Notification } from '../models/Platform.js';
+import { AuditLog, Notification } from '../models/Platform.js';
+import { AdminStaffAssignment } from '../models/Enterprise.js';
+import { LenderApplication, ShopkeeperCreditAccount } from '../models/Finance.js';
 import { notificationService } from '../services/notifications.js';
 
 const app = createApp();
@@ -2957,4 +2959,249 @@ describe('18. Enterprise Wholesaler ERP End-to-End Workflows & Isolation', () =>
     expect(settingsPutRes.status).toBe(200);
     expect(settingsPutRes.body.data.maxVariantsPerProduct).toBe(30);
   }, 30000);
+});
+
+describe('27. Enterprise Customer Management — Verification, Blocking, Orders, Wallet, Credit Separation, Complaints & RBAC', () => {
+  it('verifies end-to-end Workflows A-F, immutable wallet ledger & reversal, strict credit separation, and RBAC masking', async () => {
+    const uniq = Date.now().toString().slice(-6);
+    const mobile = `9781${uniq}`;
+    const email = `cust${uniq}@rashanhub.test`;
+
+    // Workflow A: Customer registers -> set pending_verification -> Admin reviews & approves -> notified & login succeeds
+    const otpReq = await request(app).post('/api/auth/otp/request').send({ mobile, purpose: 'register' });
+    expect(otpReq.status).toBe(200);
+    const otpCode = String(otpReq.body.data.devModeHint).match(/\d{6}/)?.[0];
+    expect(otpCode).toHaveLength(6);
+
+    const regRes = await request(app).post('/api/auth/register').send({
+      fullName: `Mod5 Customer ${uniq}`,
+      mobile,
+      email,
+      otpCode,
+      password: 'Password@123',
+      addressLine1: 'Arera Colony E-4 Bhopal',
+      pincode: '462016',
+    });
+    expect(regRes.status).toBe(201);
+    const custId = (regRes.body.data.user.id || regRes.body.data.user._id) as string;
+    expect(custId).toBeTruthy();
+
+    // Move customer to pending_verification and confirm Pending Verification filter finds them
+    await User.findByIdAndUpdate(custId, { status: 'pending_verification', verificationStatus: 'pending' });
+    const pendingListRes = await request(app)
+      .get(`/api/admin/customers?status=pending_verification&search=${encodeURIComponent(mobile)}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(pendingListRes.status).toBe(200);
+    expect(pendingListRes.body.data.items.some((u: { _id: string }) => u._id === custId)).toBe(true);
+
+    const approveRes = await request(app)
+      .put(`/api/admin/customers/${custId}/verify`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'approve', notes: 'Address & identity verified cleanly' });
+    expect(approveRes.status).toBe(200);
+    expect(approveRes.body.data.status).toBe('active');
+    expect(approveRes.body.data.verificationStatus).toBe('approved');
+
+    const custLogin1 = await request(app).post('/api/auth/login').send({ mobile, password: 'Password@123' });
+    expect(custLogin1.status).toBe(200);
+    const custToken = custLogin1.body.data.accessToken as string;
+
+    // Workflow B: Admin blocks customer -> immediate session revocation + login denied -> audit & notification -> Unblock -> login restored
+    const blockRes = await request(app)
+      .put(`/api/admin/customers/${custId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'blocked', reason: 'Repeated fraudulent refund abuse' });
+    expect(blockRes.status).toBe(200);
+    expect(blockRes.body.data.status).toBe('blocked');
+
+    const deniedMe = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${custToken}`);
+    expect(deniedMe.status).toBe(401);
+    const deniedLogin = await request(app).post('/api/auth/login').send({ mobile, password: 'Password@123' });
+    expect(deniedLogin.status).toBe(401);
+
+    const blockAudit = await AuditLog.findOne({ resourceId: custId, action: 'CUSTOMER_STATUS_BLOCKED' }).lean();
+    expect(blockAudit).toBeTruthy();
+
+    const unblockRes = await request(app)
+      .put(`/api/admin/customers/${custId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'active', reason: 'Customer verification resolved' });
+    expect(unblockRes.status).toBe(200);
+
+    const custLogin2 = await request(app).post('/api/auth/login').send({ mobile, password: 'Password@123' });
+    expect(custLogin2.status).toBe(200);
+    const freshCustToken = custLogin2.body.data.accessToken as string;
+
+    // Verify Address verify & flag flow
+    const addrDoc = await Address.findOne({ userId: custId }).lean();
+    expect(addrDoc).toBeTruthy();
+    const verifyAddrRes = await request(app)
+      .patch(`/api/admin/customer-addresses/${addrDoc!._id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ verificationStatus: 'verified' });
+    expect(verifyAddrRes.status).toBe(200);
+    expect(verifyAddrRes.body.data.verificationStatus).toBe('verified');
+
+    // Workflow C: Seeded customer detail & orders (ensures historical orders remain preserved on block)
+    const seededCust = await User.findOne({ mobile: '9826000001' }).lean();
+    expect(seededCust).toBeTruthy();
+    const detailRes = await request(app)
+      .get(`/api/admin/customers/${seededCust!._id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.body.data.ordersSummary.totalOrders).toBeGreaterThanOrEqual(1);
+
+    const custOrdersRes = await request(app)
+      .get(`/api/admin/customer-orders?customerId=${seededCust!._id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(custOrdersRes.status).toBe(200);
+    expect(custOrdersRes.body.data.items.length).toBeGreaterThanOrEqual(1);
+
+    // Workflow D: Customer Wallet Credit, Debit & Reversal (immutable ledger + duplicate reversal 409)
+    const creditRes = await request(app)
+      .post(`/api/admin/customer-wallets/${custId}/adjust`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ type: 'credit', amountPaise: 25000, reason: 'Compensation credit for delay' });
+    expect(creditRes.status).toBe(201);
+    expect(creditRes.body.data.balancePaise).toBe(25000);
+    const creditTxnId = creditRes.body.data.transaction._id as string;
+
+    const overDebitRes = await request(app)
+      .post(`/api/admin/customer-wallets/${custId}/adjust`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ type: 'debit', amountPaise: 30000, reason: 'Should fail' });
+    expect(overDebitRes.status).toBe(400);
+
+    const reverseRes = await request(app)
+      .post(`/api/admin/customer-wallets/transactions/${creditTxnId}/reverse`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Issued on wrong account' });
+    expect(reverseRes.status).toBe(200);
+    expect(reverseRes.body.data.balancePaise).toBe(0);
+
+    const dupReverseRes = await request(app)
+      .post(`/api/admin/customer-wallets/transactions/${creditTxnId}/reverse`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Duplicate attempt' });
+    expect(dupReverseRes.status).toBe(409);
+
+    // Workflow E: Strictly Separated Retailer Khata Credit vs Regulated Lender Credit
+    const shop = await Shop.findOne({}).lean();
+    expect(shop).toBeTruthy();
+    await ShopkeeperCreditAccount.create({
+      shopId: shop!._id,
+      customerId: custId,
+      creditLimitPaise: 500000,
+      outstandingPaise: 120000,
+      durationDays: 15,
+      status: 'active',
+      isCustomerVerified: true,
+    });
+    await LenderApplication.create({
+      applicationNumber: `LND-${uniq}`,
+      applicantId: custId,
+      lendingType: 'b2c_personal',
+      lenderCode: 'NBFC_PARTNER_A',
+      requestedAmountPaise: 1000000,
+      approvedLimitPaise: 800000,
+      outstandingPaise: 350000,
+      status: 'disbursed',
+      kycStatus: 'verified',
+    });
+
+    const custCreditRes = await request(app)
+      .get(`/api/admin/customers/${custId}/credit`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(custCreditRes.status).toBe(200);
+    expect(custCreditRes.body.data.retailerCredit.totalOutstandingPaise).toBe(120000);
+    expect(custCreditRes.body.data.lenderCredit.readOnly).toBe(true);
+    expect(custCreditRes.body.data.lenderCredit.totalOutstandingPaise).toBe(350000);
+
+    // Workflow F: Customer submits complaint -> Admin assigns, replies, escalates, resolves -> Customer notified
+    const createTicketRes = await request(app)
+      .post('/api/support')
+      .set('Authorization', `Bearer ${freshCustToken}`)
+      .send({
+        category: 'missing_products',
+        subject: 'Missing Atta packet in order',
+        description: 'Received 1 instead of 2 packets.',
+        priority: 'high',
+      });
+    expect(createTicketRes.status).toBe(201);
+    const ticketId = createTicketRes.body.data._id as string;
+
+    const adminUser = await User.findOne({ mobile: '9999000001' }).lean();
+    const escalateRes = await request(app)
+      .put(`/api/admin/customer-complaints/${ticketId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        status: 'escalated',
+        priority: 'urgent',
+        assignedTo: String(adminUser!._id),
+        internalNotes: 'Verified packing CCTV log',
+        escalatedReason: 'Dispatch short quantity',
+      });
+    expect(escalateRes.status).toBe(200);
+    expect(escalateRes.body.data.status).toBe('escalated');
+
+    const resolveRes = await request(app)
+      .put(`/api/admin/customer-complaints/${ticketId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        status: 'resolved',
+        replyMessage: 'Refund credited for missing item.',
+        resolutionNotes: 'Closed after refund confirmation',
+      });
+    expect(resolveRes.status).toBe(200);
+    expect(resolveRes.body.data.status).toBe('resolved');
+
+    const custNotifs = await Notification.find({ userId: custId }).lean();
+    expect(custNotifs.some((n) => n.event === 'SUPPORT_TICKET_UPDATED')).toBe(true);
+    expect(custNotifs.some((n) => n.event === 'CUSTOMER_BLOCKED')).toBe(true);
+
+    // Analytics & CSV Export
+    const custAnalytics = await request(app)
+      .get('/api/admin/customers/analytics?period=30d')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(custAnalytics.status).toBe(200);
+    expect(custAnalytics.body.data.kpis.totalCustomers).toBeGreaterThanOrEqual(2);
+    expect(Array.isArray(custAnalytics.body.data.charts.activeVsInactive)).toBe(true);
+
+    const exportRes = await request(app)
+      .get('/api/admin/customers/export')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(exportRes.status).toBe(200);
+    expect(exportRes.text).toContain('"Customer ID","Full Name","Mobile"');
+
+    // Granular RBAC Test: support_manager cannot view unmasked mobile/email or adjust wallets (403)
+    const staffMobile = `9782${uniq}`;
+    const staffUser = await User.create({
+      fullName: `Support Staff ${uniq}`,
+      mobile: staffMobile,
+      passwordHash: (await User.findOne({ mobile: '9999000001' }).select('+passwordHash').lean())!.passwordHash,
+      roles: ['admin'],
+      activeRole: 'admin',
+      status: 'active',
+    });
+    await AdminStaffAssignment.create({ userId: staffUser._id, staffRoleCode: 'support_manager', isActive: true });
+    const staffLogin = await request(app).post('/api/auth/login').send({ mobile: staffMobile, password: 'Password@123' });
+    expect(staffLogin.status).toBe(200);
+    const supportToken = staffLogin.body.data.accessToken as string;
+
+    const maskedListRes = await request(app)
+      .get(`/api/admin/customers?search=${encodeURIComponent(mobile)}`)
+      .set('Authorization', `Bearer ${supportToken}`);
+    expect(maskedListRes.status).toBe(200);
+    const maskedRow = maskedListRes.body.data.items.find((i: { _id: string }) => i._id === custId);
+    expect(maskedRow).toBeTruthy();
+    expect(maskedRow.masked).toBe(true);
+    expect(maskedRow.mobile).not.toBe(mobile);
+    expect(maskedRow.mobile.endsWith(mobile.slice(-4))).toBe(true);
+
+    const walletForbidden = await request(app)
+      .post(`/api/admin/customer-wallets/${custId}/adjust`)
+      .set('Authorization', `Bearer ${supportToken}`)
+      .send({ type: 'credit', amountPaise: 5000, reason: 'Unauthorized attempt' });
+    expect(walletForbidden.status).toBe(403);
+  }, 45000);
 });

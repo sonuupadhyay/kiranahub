@@ -353,8 +353,8 @@ router.post(
   asyncHandler(async (req, res) => {
     const { mobile, password, otpCode, otpSessionId, rememberDevice } = req.body;
     const user = await User.findOne({ mobile }).select('+passwordHash');
-    if (!user || user.status === 'deleted' || user.status === 'suspended') {
-      throw new AppError(401, 'Invalid credentials or suspended account', 'INVALID_CREDENTIALS');
+    if (!user || ['deleted', 'suspended', 'blocked', 'rejected', 'inactive'].includes(user.status)) {
+      throw new AppError(401, 'Invalid credentials or restricted account', 'INVALID_CREDENTIALS');
     }
 
     if (otpCode) {
@@ -410,7 +410,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const { mobile, password, otpCode, otpSessionId, rememberDevice } = req.body;
     const user = await User.findOne({ mobile }).select('+passwordHash');
-    if (!user || user.status === 'deleted' || user.status === 'suspended') {
+    if (!user || ['deleted', 'suspended', 'blocked', 'rejected', 'inactive'].includes(user.status)) {
       throw new AppError(401, 'Invalid credentials or suspended admin account', 'INVALID_CREDENTIALS');
     }
 

@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   Activity,
   Award,
+  Ban,
   BarChart3,
   Bell,
   BookOpen,
@@ -12,6 +13,7 @@ import {
   CheckCircle2,
   ChevronRight,
   ClipboardCheck,
+  Clock,
   Coins,
   CreditCard,
   FileCheck2,
@@ -51,6 +53,8 @@ import {
   Tag,
   TrendingUp,
   Truck,
+  UserCheck,
+  UserX,
   Users,
   Wallet,
   Warehouse,
@@ -101,8 +105,20 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'cat-analytics', label: 'Catalogue Analytics', section: 'Category and Master Catalogue', permission: 'categories.manage', icon: <BarChart3 className="w-4 h-4" /> },
   { id: 'cat-settings', label: 'Catalogue Settings', section: 'Category and Master Catalogue', permission: 'categories.manage', icon: <Settings className="w-4 h-4" /> },
 
+  // Customer Management (Placed immediately after Category and Master Catalogue)
+  { id: 'cust-all', label: 'All Customers', section: 'Customer Management', permission: 'customers.view', icon: <Users className="w-4 h-4" /> },
+  { id: 'cust-active', label: 'Active Customers', section: 'Customer Management', permission: 'customers.view', icon: <UserCheck className="w-4 h-4" /> },
+  { id: 'cust-inactive', label: 'Inactive Customers', section: 'Customer Management', permission: 'customers.view', icon: <UserX className="w-4 h-4" /> },
+  { id: 'cust-blocked', label: 'Blocked Customers', section: 'Customer Management', permission: 'customers.view', icon: <Ban className="w-4 h-4" /> },
+  { id: 'cust-pending-verification', label: 'Pending Verification', section: 'Customer Management', permission: 'customers.verify', icon: <Clock className="w-4 h-4" /> },
+  { id: 'cust-addresses', label: 'Customer Addresses', section: 'Customer Management', permission: 'customers.view', icon: <MapPin className="w-4 h-4" /> },
+  { id: 'cust-orders', label: 'Customer Orders', section: 'Customer Management', permission: 'customers.view_orders', icon: <ShoppingBag className="w-4 h-4" /> },
+  { id: 'cust-payments', label: 'Customer Payments', section: 'Customer Management', permission: 'customers.view_payments', icon: <CreditCard className="w-4 h-4" /> },
+  { id: 'cust-wallet', label: 'Customer Wallet', section: 'Customer Management', permission: 'customers.view_wallet', icon: <Wallet className="w-4 h-4" /> },
+  { id: 'cust-credit', label: 'Customer Credit', section: 'Customer Management', permission: 'customers.view_credit', icon: <BookOpen className="w-4 h-4" /> },
+  { id: 'cust-complaints', label: 'Customer Complaints', section: 'Customer Management', permission: 'customers.view_complaints', icon: <MessageSquareWarning className="w-4 h-4" /> },
+
   // 2-7. Ecosystem Participants & Verifications
-  { id: 'customers', label: 'Customer Management', section: 'Participants & KYC', permission: 'customers.manage', icon: <Users className="w-4 h-4" /> },
   { id: 'business-buyers', label: 'Business Buyer Management', section: 'Participants & KYC', permission: 'businesses.manage', icon: <Building2 className="w-4 h-4" /> },
   { id: 'shops', label: 'Retail Shopkeeper Management', section: 'Participants & KYC', permission: 'shops.manage', icon: <Store className="w-4 h-4" /> },
   { id: 'wholesalers', label: 'Wholesaler Management', section: 'Participants & KYC', permission: 'wholesalers.manage', icon: <Warehouse className="w-4 h-4" /> },
@@ -156,7 +172,17 @@ export function hasAdminPermission(user: { activeRole?: string; adminPermissions
   if (!user) return false;
   if (!permission) return true;
   if (user.activeRole === 'super_admin') return true;
-  return Boolean(user.adminPermissions?.includes(permission));
+  const perms = user.adminPermissions || [];
+  if (perms.includes(permission)) return true;
+  if (
+    permission.startsWith('customers.') &&
+    permission !== 'customers.view_sensitive' &&
+    permission !== 'customers.manage_wallet' &&
+    perms.includes('customers.manage')
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function AdminLiveNotifCluster() {

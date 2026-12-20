@@ -173,20 +173,71 @@ const notificationSchema = new Schema<INotification>(
 
 export const Notification = mongoose.model<INotification>('Notification', notificationSchema);
 
+export type SupportCategory =
+  | 'order'
+  | 'payment'
+  | 'credit'
+  | 'lending'
+  | 'seller'
+  | 'other'
+  | 'order_issue'
+  | 'payment_issue'
+  | 'refund_issue'
+  | 'delivery_issue'
+  | 'product_quality'
+  | 'missing_products'
+  | 'damaged_products'
+  | 'account_issue'
+  | 'wallet_issue'
+  | 'credit_issue';
+
+export type SupportStatus =
+  | 'open'
+  | 'pending'
+  | 'under_review'
+  | 'assigned'
+  | 'in_progress'
+  | 'escalated'
+  | 'resolved'
+  | 'rejected'
+  | 'closed';
+
 export interface ISupportTicket extends Document {
   ticketNumber: string;
   userId: Types.ObjectId;
   ticketType?: 'customer' | 'retailer' | 'wholesaler' | 'payment' | 'credit' | 'order' | 'refund';
   priority?: 'low' | 'medium' | 'high' | 'urgent';
   assignedTo?: Types.ObjectId;
-  category: 'order' | 'payment' | 'credit' | 'lending' | 'seller' | 'other';
+  assignedAt?: Date;
+  category: SupportCategory;
   subject: string;
   description: string;
   orderId?: Types.ObjectId;
-  status: 'open' | 'in_progress' | 'resolved' | 'closed';
+  status: SupportStatus;
   resolutionNotes?: string;
+  resolvedAt?: Date;
+  escalatedAt?: Date;
+  escalatedReason?: string;
   internalNotes?: string;
   attachments?: string[];
+  conversationHistory?: Array<{
+    senderId?: Types.ObjectId;
+    senderName?: string;
+    senderRole?: string;
+    message: string;
+    isInternal?: boolean;
+    createdAt: Date;
+  }>;
+  statusHistory?: Array<{
+    previousStatus?: string;
+    newStatus: string;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    notes?: string;
+    timestamp: Date;
+  }>;
+  createdAt?: Date;
+  updatedAt?: Date;
 }
 
 const supportTicketSchema = new Schema<ISupportTicket>(
@@ -200,14 +251,64 @@ const supportTicketSchema = new Schema<ISupportTicket>(
     },
     priority: { type: String, enum: ['low', 'medium', 'high', 'urgent'], default: 'medium' },
     assignedTo: { type: Schema.Types.ObjectId, ref: 'User' },
-    category: { type: String, enum: ['order', 'payment', 'credit', 'lending', 'seller', 'other'], default: 'other' },
+    assignedAt: Date,
+    category: {
+      type: String,
+      enum: [
+        'order',
+        'payment',
+        'credit',
+        'lending',
+        'seller',
+        'other',
+        'order_issue',
+        'payment_issue',
+        'refund_issue',
+        'delivery_issue',
+        'product_quality',
+        'missing_products',
+        'damaged_products',
+        'account_issue',
+        'wallet_issue',
+        'credit_issue',
+      ],
+      default: 'other',
+    },
     subject: { type: String, required: true },
     description: { type: String, required: true },
     orderId: { type: Schema.Types.ObjectId, ref: 'Order' },
-    status: { type: String, enum: ['open', 'in_progress', 'resolved', 'closed'], default: 'open' },
+    status: {
+      type: String,
+      enum: ['open', 'pending', 'under_review', 'assigned', 'in_progress', 'escalated', 'resolved', 'rejected', 'closed'],
+      default: 'open',
+      index: true,
+    },
     resolutionNotes: String,
+    resolvedAt: Date,
+    escalatedAt: Date,
+    escalatedReason: String,
     internalNotes: String,
     attachments: { type: [String], default: [] },
+    conversationHistory: [
+      {
+        senderId: { type: Schema.Types.ObjectId, ref: 'User' },
+        senderName: String,
+        senderRole: String,
+        message: { type: String, required: true },
+        isInternal: { type: Boolean, default: false },
+        createdAt: { type: Date, default: Date.now },
+      },
+    ],
+    statusHistory: [
+      {
+        previousStatus: String,
+        newStatus: { type: String, required: true },
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        notes: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
   },
   { timestamps: true }
 );

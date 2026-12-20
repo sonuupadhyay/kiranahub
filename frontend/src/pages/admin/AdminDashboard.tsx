@@ -16,12 +16,25 @@ import {
   CATALOGUE_SIDEBAR_TABS,
   mapSidebarTabToCatalogueSubTab,
 } from './AdminCatalogueManagement';
+import { AdminCustomerManagement, CUSTOMER_SIDEBAR_TABS } from './AdminCustomerManagement';
+import { AdminCustomerDetailPage } from './AdminCustomerDetailPage';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
 
 const ADMIN_PATH_ALIASES: Record<string, string> = {
   overview: 'overview',
-  customers: 'customers',
+  customers: 'cust-all',
+  'customers/all': 'cust-all',
+  'customers/active': 'cust-active',
+  'customers/inactive': 'cust-inactive',
+  'customers/blocked': 'cust-blocked',
+  'customers/pending-verification': 'cust-pending-verification',
+  'customers/addresses': 'cust-addresses',
+  'customers/orders': 'cust-orders',
+  'customers/payments': 'cust-payments',
+  'customers/wallet': 'cust-wallet',
+  'customers/credit': 'cust-credit',
+  'customers/complaints': 'cust-complaints',
   'business-buyers': 'business-buyers',
   shops: 'shops',
   wholesalers: 'wholesalers',
@@ -66,8 +79,8 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
 };
 
 const KPI_PARENT_TAB_MAP: Record<string, string> = {
-  'total-customers': 'customers',
-  'active-customers': 'customers',
+  'total-customers': 'cust-all',
+  'active-customers': 'cust-active',
   'total-retailers': 'shops',
   'active-retailers': 'shops',
   'total-wholesalers': 'wholesalers',
@@ -101,7 +114,6 @@ function resolveTabFromRoute(pathname: string, requestedTab: string | null, fall
 }
 
 const ENTITIES_TABS = new Set([
-  'customers',
   'shops',
   'delivery-partners',
   'seller-verification',
@@ -138,10 +150,30 @@ export function AdminDashboard() {
   const recordMatch = location.pathname.match(/^\/admin\/records\/([^/]+)\/([^/]+)/);
   const matchedDetailType = recordMatch?.[1];
   const matchedDetailId = recordMatch?.[2];
+  const customerPathMatch = location.pathname.match(/^\/admin\/customers\/([^/]+)$/);
+  const reservedCustomerPaths = new Set([
+    'all',
+    'active',
+    'inactive',
+    'blocked',
+    'pending-verification',
+    'addresses',
+    'orders',
+    'payments',
+    'wallet',
+    'credit',
+    'complaints',
+  ]);
+  const matchedCustomerId =
+    customerPathMatch && !reservedCustomerPaths.has(customerPathMatch[1].toLowerCase())
+      ? customerPathMatch[1]
+      : undefined;
   const fromParam = searchParams.get('from');
   const firstPermitted = ADMIN_37_MODULES.find((m) => hasAdminPermission(user, m.permission))?.id || 'overview';
   const initialTab = matchedKpiKey
     ? KPI_PARENT_TAB_MAP[matchedKpiKey] || 'overview'
+    : matchedCustomerId
+    ? fromParam || 'cust-all'
     : matchedDetailType
     ? requestedTab || ENTITY_BACK_TAB[matchedDetailType]?.tab || 'overview'
     : resolveTabFromRoute(location.pathname, requestedTab, firstPermitted);
@@ -152,6 +184,11 @@ export function AdminDashboard() {
     if (matchedKpiKey) {
       const kpiTab = KPI_PARENT_TAB_MAP[matchedKpiKey] || 'overview';
       setActiveTabState((prev) => (prev === kpiTab ? prev : kpiTab));
+      return;
+    }
+    if (matchedCustomerId) {
+      const custTab = fromParam || 'cust-all';
+      setActiveTabState((prev) => (prev === custTab ? prev : custTab));
       return;
     }
     if (matchedDetailType) {
@@ -190,7 +227,9 @@ export function AdminDashboard() {
       activeTab={activeTab}
       onTabChange={setActiveTab}
       detailBreadcrumb={
-        matchedDetailType
+        matchedCustomerId
+          ? `customer #${matchedCustomerId.slice(-6)}`
+          : matchedDetailType
           ? `${matchedDetailType} #${matchedDetailId?.slice(-6)}`
           : matchedKpiKey
           ? `KPI: ${matchedKpiKey}`
@@ -208,6 +247,10 @@ export function AdminDashboard() {
 
       {matchedKpiKey ? (
         <AdminKpiDrilldownPage kpiKey={matchedKpiKey} />
+      ) : matchedCustomerId ? (
+        <AdminCustomerDetailPage customerId={matchedCustomerId} backTab={fromParam || 'cust-all'} onNotify={notify} />
+      ) : matchedDetailType === 'customer' && matchedDetailId ? (
+        <AdminCustomerDetailPage customerId={matchedDetailId} backTab={fromParam || 'cust-all'} onNotify={notify} />
       ) : matchedDetailType && matchedDetailId ? (
         <AdminRecordDetailPage entityType={matchedDetailType} recordId={matchedDetailId} onNotify={notify} />
       ) : !isPermitted ? (
@@ -228,6 +271,8 @@ export function AdminDashboard() {
         <AdminLocationManagement tab={activeTab} onNotify={notify} />
       ) : CATALOGUE_SIDEBAR_TABS.has(activeTab) || activeTab === 'master-catalogue' || activeTab === 'catalogue-approvals' ? (
         <AdminCatalogueManagement initialTab={mapSidebarTabToCatalogueSubTab(activeTab)} onNotify={notify} />
+      ) : CUSTOMER_SIDEBAR_TABS.has(activeTab) || activeTab === 'customers' ? (
+        <AdminCustomerManagement tab={activeTab} onNotify={notify} />
       ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (
         <AdminOverview
           mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}

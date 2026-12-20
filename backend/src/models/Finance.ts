@@ -461,10 +461,17 @@ export interface IWalletTransaction extends Document {
   userId: Types.ObjectId;
   type: 'credit' | 'debit' | 'refund' | 'cashback' | 'referral';
   amountPaise: number;
+  balanceBeforePaise?: number;
   balanceAfterPaise: number;
   reference: string;
   description: string;
+  reason?: string;
+  status?: 'completed' | 'pending' | 'reversed';
+  isReversal?: boolean;
+  reversedTransactionId?: Types.ObjectId;
+  createdBy?: Types.ObjectId;
   orderId?: Types.ObjectId;
+  createdAt?: Date;
 }
 
 const walletTransactionSchema = new Schema<IWalletTransaction>(
@@ -476,9 +483,15 @@ const walletTransactionSchema = new Schema<IWalletTransaction>(
       required: true,
     },
     amountPaise: { type: Number, required: true, min: 1 },
+    balanceBeforePaise: { type: Number, default: 0 },
     balanceAfterPaise: { type: Number, required: true, default: 0 },
     reference: { type: String, required: true, unique: true },
     description: { type: String, required: true },
+    reason: String,
+    status: { type: String, enum: ['completed', 'pending', 'reversed'], default: 'completed', index: true },
+    isReversal: { type: Boolean, default: false },
+    reversedTransactionId: { type: Schema.Types.ObjectId, ref: 'WalletTransaction' },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
     orderId: { type: Schema.Types.ObjectId, ref: 'Order' },
   },
   { timestamps: true }

@@ -18,9 +18,35 @@ export interface IUser extends Document {
   passwordHash?: string;
   roles: RoleName[];
   activeRole: RoleName;
-  status: 'active' | 'suspended' | 'deletion_requested' | 'deleted';
+  status: 'active' | 'inactive' | 'blocked' | 'suspended' | 'pending_verification' | 'rejected' | 'deletion_requested' | 'deleted';
   verificationStatus?: ApprovalStatus;
+  profilePhotoUrl?: string;
   blockedReason?: string;
+  rejectionReason?: string;
+  verificationNotes?: string;
+  verificationDocs?: Array<{ name: string; url: string; mimeType?: string; uploadedAt?: Date }>;
+  verificationHistory?: Array<{
+    action: string;
+    status: string;
+    reason?: string;
+    notes?: string;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    timestamp: Date;
+  }>;
+  statusHistory?: Array<{
+    previousStatus?: string;
+    newStatus: string;
+    previousVerificationStatus?: string;
+    newVerificationStatus?: string;
+    reason?: string;
+    suspendedUntil?: Date;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    timestamp: Date;
+  }>;
+  suspendedUntil?: Date;
+  lastActiveAt?: Date;
   twoFactorEnabled?: boolean;
   wishlistProductIds: Types.ObjectId[];
   deliveryLocation?: {
@@ -66,7 +92,7 @@ const userSchema = new Schema<IUser>(
     },
     status: {
       type: String,
-      enum: ['active', 'suspended', 'deletion_requested', 'deleted'],
+      enum: ['active', 'inactive', 'blocked', 'suspended', 'pending_verification', 'rejected', 'deletion_requested', 'deleted'],
       default: 'active',
       index: true,
     },
@@ -75,7 +101,44 @@ const userSchema = new Schema<IUser>(
       enum: ['pending', 'under_review', 'approved', 'rejected', 'additional_docs_required', 'suspended'],
       default: 'approved',
     },
+    profilePhotoUrl: String,
     blockedReason: String,
+    rejectionReason: String,
+    verificationNotes: String,
+    verificationDocs: [
+      {
+        name: String,
+        url: String,
+        mimeType: String,
+        uploadedAt: { type: Date, default: Date.now },
+      },
+    ],
+    verificationHistory: [
+      {
+        action: { type: String, required: true },
+        status: { type: String, required: true },
+        reason: String,
+        notes: String,
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
+    statusHistory: [
+      {
+        previousStatus: String,
+        newStatus: { type: String, required: true },
+        previousVerificationStatus: String,
+        newVerificationStatus: String,
+        reason: String,
+        suspendedUntil: Date,
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
+    suspendedUntil: Date,
+    lastActiveAt: Date,
     twoFactorEnabled: { type: Boolean, default: false },
     wishlistProductIds: [{ type: Schema.Types.ObjectId, ref: 'Product' }],
     deliveryLocation: {
@@ -198,10 +261,17 @@ export interface IAddress extends Document {
   line1: string;
   line2?: string;
   landmark?: string;
+  areaName?: string;
   pincode: string;
   city: string;
+  district?: string;
   state: string;
+  country?: string;
   addressType: 'home' | 'office' | 'other' | 'business' | 'warehouse';
+  verificationStatus?: 'unverified' | 'verified' | 'flagged_invalid';
+  flagReason?: string;
+  verifiedBy?: Types.ObjectId;
+  verifiedAt?: Date;
   location?: {
     type: 'Point';
     coordinates: [number, number]; // [lng, lat]
@@ -218,10 +288,22 @@ const addressSchema = new Schema<IAddress>(
     line1: { type: String, required: true, trim: true },
     line2: { type: String, trim: true },
     landmark: { type: String, trim: true },
+    areaName: { type: String, trim: true },
     pincode: { type: String, required: true, trim: true, index: true },
     city: { type: String, required: true, default: 'Bhopal' },
+    district: { type: String, trim: true },
     state: { type: String, required: true, default: 'Madhya Pradesh' },
+    country: { type: String, default: 'India' },
     addressType: { type: String, enum: ['home', 'office', 'other', 'business', 'warehouse'], default: 'home' },
+    verificationStatus: {
+      type: String,
+      enum: ['unverified', 'verified', 'flagged_invalid'],
+      default: 'unverified',
+      index: true,
+    },
+    flagReason: String,
+    verifiedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    verifiedAt: Date,
     location: {
       type: { type: String, enum: ['Point'], default: 'Point' },
       coordinates: { type: [Number], default: [77.4126, 23.2599] }, // Bhopal default

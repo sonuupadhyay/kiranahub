@@ -28,6 +28,21 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
   operations_manager: [
     'dashboard.view',
     'customers.manage',
+    'customers.view',
+    'customers.view_sensitive',
+    'customers.verify',
+    'customers.approve',
+    'customers.block',
+    'customers.unblock',
+    'customers.suspend',
+    'customers.manage_addresses',
+    'customers.view_orders',
+    'customers.view_payments',
+    'customers.view_wallet',
+    'customers.view_credit',
+    'customers.view_complaints',
+    'customers.manage_complaints',
+    'customers.export',
     'businesses.manage',
     'shops.manage',
     'wholesalers.manage',
@@ -43,6 +58,11 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
   ],
   finance_manager: [
     'dashboard.view',
+    'customers.view',
+    'customers.view_payments',
+    'customers.view_wallet',
+    'customers.manage_wallet',
+    'customers.view_credit',
     'orders.view',
     'payments.view',
     'refunds.manage',
@@ -58,6 +78,10 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
   ],
   verification_officer: [
     'dashboard.view',
+    'customers.view',
+    'customers.verify',
+    'customers.approve',
+    'customers.manage_addresses',
     'businesses.manage',
     'shops.manage',
     'wholesalers.manage',
@@ -68,12 +92,26 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
   support_manager: [
     'dashboard.view',
     'customers.manage',
+    'customers.view',
+    'customers.view_orders',
+    'customers.view_complaints',
+    'customers.manage_complaints',
     'orders.view',
     'reviews.manage',
     'notifications.manage',
     'cms.manage',
   ],
-  analyst: ['dashboard.view', 'orders.view', 'payments.view', 'credit.monitor', 'reports.view'],
+  analyst: [
+    'dashboard.view',
+    'customers.view',
+    'customers.view_orders',
+    'customers.view_payments',
+    'customers.export',
+    'orders.view',
+    'payments.view',
+    'credit.monitor',
+    'reports.view',
+  ],
 };
 
 export async function resolveAdminPermissions(user: IUser): Promise<{ staffRoleCode: string | null; permissions: string[] }> {
@@ -100,7 +138,7 @@ export async function authenticate(req: AuthenticatedRequest, _res: Response, ne
 
     const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET) as AuthPayload;
     const user = await User.findById(decoded.sub);
-    if (!user || user.status === 'suspended' || user.status === 'deleted') {
+    if (!user || ['suspended', 'blocked', 'rejected', 'inactive', 'deleted'].includes(user.status)) {
       throw new AppError(401, 'Account is inactive or unavailable', 'ACCOUNT_INACTIVE');
     }
 
@@ -183,7 +221,11 @@ export function requirePermission(...required: string[]) {
     if (!req.user) return next(new AppError(401, 'Authentication required', 'UNAUTHORIZED'));
     if (req.user.roles.includes('super_admin')) return next();
     const perms = req.adminPermissions || [];
-    const hasAll = required.every((p) => perms.includes(p));
+    const hasAll = required.every(
+      (p) =>
+        perms.includes(p) ||
+        (p.startsWith('customers.') && p !== 'customers.view_sensitive' && p !== 'customers.manage_wallet' && perms.includes('customers.manage'))
+    );
     if (!hasAll) {
       return next(
         new AppError(403, `Missing required admin permission: ${required.join(', ')}`, 'PERMISSION_DENIED')
