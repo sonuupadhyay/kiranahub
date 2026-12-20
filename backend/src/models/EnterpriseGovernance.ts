@@ -110,7 +110,47 @@ export interface ICatalogTaxonomy extends Document {
   nameHi?: string;
   description?: string;
   logoUrl?: string;
+  imageUrl?: string;
   assignedCategoryIds?: Types.ObjectId[];
+  applicableSubcategoryIds?: Types.ObjectId[];
+  // Brand fields
+  manufacturerName?: string;
+  manufacturerInfo?: string;
+  countryOfOrigin?: string;
+  website?: string;
+  supportEmail?: string;
+  supportContact?: string;
+  verificationStatus?: 'pending' | 'verified' | 'rejected';
+  isFeatured?: boolean;
+  // Attribute fields
+  attributeType?: 'text' | 'number' | 'boolean' | 'dropdown' | 'multi_select' | 'date' | 'measurement' | 'color' | 'image';
+  allowedValues?: string[];
+  defaultValue?: string;
+  unit?: string;
+  isRequired?: boolean;
+  isFilterable?: boolean;
+  isSearchable?: boolean;
+  displayOnProductPage?: boolean;
+  isVariantAttribute?: boolean;
+  validationRules?: Record<string, unknown>;
+  displayOrder?: number;
+  // Unit fields
+  symbol?: string;
+  unitType?: 'weight' | 'volume' | 'count' | 'length' | 'bulk';
+  baseUnit?: string;
+  conversionFactor?: number;
+  decimalPrecision?: number;
+  // Packaging fields
+  material?: string;
+  size?: string;
+  packagingUnit?: string;
+  unitsPerPack?: number;
+  dimensions?: string;
+  grossWeight?: string;
+  netWeight?: string;
+  isRecyclable?: boolean;
+  isReturnable?: boolean;
+  depositPaise?: number;
   metadata?: Record<string, unknown>;
   isActive: boolean;
 }
@@ -123,7 +163,47 @@ const catalogTaxonomySchema = new Schema<ICatalogTaxonomy>(
     nameHi: { type: String, trim: true },
     description: { type: String, trim: true },
     logoUrl: String,
+    imageUrl: String,
     assignedCategoryIds: [{ type: Schema.Types.ObjectId, ref: 'Category' }],
+    applicableSubcategoryIds: [{ type: Schema.Types.ObjectId, ref: 'Category' }],
+    manufacturerName: String,
+    manufacturerInfo: String,
+    countryOfOrigin: String,
+    website: String,
+    supportEmail: String,
+    supportContact: String,
+    verificationStatus: { type: String, enum: ['pending', 'verified', 'rejected'], default: 'verified' },
+    isFeatured: { type: Boolean, default: false },
+    attributeType: {
+      type: String,
+      enum: ['text', 'number', 'boolean', 'dropdown', 'multi_select', 'date', 'measurement', 'color', 'image'],
+      default: 'text',
+    },
+    allowedValues: { type: [String], default: [] },
+    defaultValue: String,
+    unit: String,
+    isRequired: { type: Boolean, default: false },
+    isFilterable: { type: Boolean, default: true },
+    isSearchable: { type: Boolean, default: true },
+    displayOnProductPage: { type: Boolean, default: true },
+    isVariantAttribute: { type: Boolean, default: false },
+    validationRules: { type: Schema.Types.Mixed, default: {} },
+    displayOrder: { type: Number, default: 0 },
+    symbol: String,
+    unitType: { type: String, enum: ['weight', 'volume', 'count', 'length', 'bulk'], default: 'count' },
+    baseUnit: String,
+    conversionFactor: { type: Number, default: 1, min: 0.000001 },
+    decimalPrecision: { type: Number, default: 2, min: 0, max: 6 },
+    material: String,
+    size: String,
+    packagingUnit: String,
+    unitsPerPack: { type: Number, default: 1, min: 1 },
+    dimensions: String,
+    grossWeight: String,
+    netWeight: String,
+    isRecyclable: { type: Boolean, default: true },
+    isReturnable: { type: Boolean, default: false },
+    depositPaise: { type: Number, default: 0, min: 0 },
     metadata: { type: Schema.Types.Mixed, default: {} },
     isActive: { type: Boolean, default: true, index: true },
   },
@@ -132,6 +212,41 @@ const catalogTaxonomySchema = new Schema<ICatalogTaxonomy>(
 catalogTaxonomySchema.index({ kind: 1, code: 1 }, { unique: true });
 
 export const CatalogTaxonomy = mongoose.model<ICatalogTaxonomy>('CatalogTaxonomy', catalogTaxonomySchema);
+
+export interface ICatalogueSettings extends Document {
+  key: string;
+  autoApproveTrustedSellers: boolean;
+  requireBarcodeForMaster: boolean;
+  requireHsnForB2B: boolean;
+  allowSellerCustomImages: boolean;
+  allowInactiveParentAssignment: boolean;
+  allowMultiLevelCategories: boolean;
+  duplicateDetectionStrictness: 'strict' | 'warn' | 'off';
+  defaultTaxClass: string;
+  defaultGstBps: number;
+  maxVariantsPerProduct: number;
+  updatedBy?: Types.ObjectId;
+}
+
+const catalogueSettingsSchema = new Schema<ICatalogueSettings>(
+  {
+    key: { type: String, default: 'default', unique: true },
+    autoApproveTrustedSellers: { type: Boolean, default: false },
+    requireBarcodeForMaster: { type: Boolean, default: false },
+    requireHsnForB2B: { type: Boolean, default: true },
+    allowSellerCustomImages: { type: Boolean, default: true },
+    allowInactiveParentAssignment: { type: Boolean, default: false },
+    allowMultiLevelCategories: { type: Boolean, default: true },
+    duplicateDetectionStrictness: { type: String, enum: ['strict', 'warn', 'off'], default: 'strict' },
+    defaultTaxClass: { type: String, default: 'GST 5%' },
+    defaultGstBps: { type: Number, default: 500 },
+    maxVariantsPerProduct: { type: Number, default: 25 },
+    updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+
+export const CatalogueSettings = mongoose.model<ICatalogueSettings>('CatalogueSettings', catalogueSettingsSchema);
 
 // 3. Dedicated B2C vs B2B Promotions, Flash Sales, Banners, Referrals & Loyalty Campaigns
 export interface IPromotionCampaign extends Document {

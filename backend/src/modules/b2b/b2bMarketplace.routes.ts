@@ -5,7 +5,7 @@ import { withTransactionOrFallback } from '../../config/db.js';
 import { authenticate, AuthenticatedRequest, optionalAuth, recordAudit, requireRole } from '../../middleware/auth.js';
 import { validate } from '../../middleware/security.js';
 import { B2BCategoryConfig, BusinessProfile, Shop, Wholesaler } from '../../models/Business.js';
-import { Category, ContractPrice, Inventory, Product, QuantityPriceSlab, WholesalePriceSchedule } from '../../models/Catalog.js';
+import { Category, ContractPrice, Inventory, MasterProduct, Product, QuantityPriceSlab, WholesalePriceSchedule } from '../../models/Catalog.js';
 import { RetailerRelationship, WholesaleInvoice } from '../../models/WholesalerErp.js';
 import {
   FinancialLedgerEntry,
@@ -245,10 +245,17 @@ router.get(
       wsFilterIds = serviceableWs.map((w) => w._id);
     }
 
+    const inactiveMasterIds = await MasterProduct.distinct('_id', {
+      $or: [
+        { isActive: false },
+        { status: { $in: ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval', 'suspended', 'archived'] } },
+      ],
+    });
     const filter: Record<string, unknown> = {
       sellerType: 'wholesaler',
       isActive: true,
       moderationStatus: 'approved',
+      ...(inactiveMasterIds.length > 0 ? { masterProductId: { $nin: inactiveMasterIds } } : {}),
     };
     if (q) {
       filter.$or = [
@@ -276,6 +283,7 @@ router.get(
     const [products, total] = await Promise.all([
       Product.find(filter)
         .populate('categoryId', 'name slug')
+        .populate('masterProductId', 'name nameI18n images description attributes variants packagingType taxClass shelfLife')
         .sort({ isFeatured: -1, createdAt: -1 })
         .skip(skip)
         .limit(limit)
@@ -306,8 +314,23 @@ router.get(
           buyerId: req.user?._id,
           quantity: evalQty,
         });
+        const mp = p.masterProductId as unknown as {
+          images?: string[];
+          description?: string;
+          attributes?: Record<string, string>;
+          variants?: unknown[];
+          packagingType?: string;
+          taxClass?: string;
+          shelfLife?: string;
+        } | null;
         return {
           ...p,
+          images: p.images?.length ? p.images : mp?.images || [],
+          description: p.description || mp?.description || '',
+          packagingType: p.packagingType || mp?.packagingType,
+          taxClass: p.taxClass || mp?.taxClass,
+          attributes: p.attributes && Object.keys(p.attributes).length > 0 ? p.attributes : mp?.attributes || {},
+          masterVariants: mp?.variants || [],
           wholesaler: wsMap.get(String(p.sellerId)) || null,
           availableStock: invMap.get(String(p._id)) || 0,
           evaluatedQuantity: evalQty,
@@ -591,6 +614,12 @@ router.post(
     const product = await Product.findOne({ _id: productId, sellerType: 'wholesaler', isActive: true });
     if (!product) {
       throw new AppError(404, 'Wholesale product not found', 'PRODUCT_NOT_FOUND');
+    }
+    if (product.masterProductId) {
+      const mp = await MasterProduct.findById(product.masterProductId).select('isActive status').lean();
+      if (mp && (!mp.isActive || ['rejected', 'inactive', 'discontinued', 'suspended', 'archived'].includes(String(mp.status)))) {
+        throw new AppError(400, 'This product has been suspended or archived from the Master Catalogue', 'PRODUCT_UNAVAILABLE');
+      }
     }
     const ws = await Wholesaler.findOne({ _id: product.sellerId, approvalStatus: 'approved' });
     if (!ws) {

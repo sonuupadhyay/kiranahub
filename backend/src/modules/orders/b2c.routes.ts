@@ -4,7 +4,7 @@ import { ClientSession, Types } from 'mongoose';
 import { authenticate, AuthenticatedRequest, recordAudit } from '../../middleware/auth.js';
 import { validate } from '../../middleware/security.js';
 import { withTransactionOrFallback } from '../../config/db.js';
-import { Inventory, Product, StockMovement } from '../../models/Catalog.js';
+import { Inventory, MasterProduct, Product, StockMovement } from '../../models/Catalog.js';
 import { Cart, Delivery, Order } from '../../models/Orders.js';
 import { Shop, Wholesaler } from '../../models/Business.js';
 import { Address, User } from '../../models/User.js';
@@ -398,6 +398,12 @@ router.post(
     const product = await Product.findById(productId);
     if (!product || !product.isActive) {
       throw new AppError(404, 'Product unavailable', 'PRODUCT_UNAVAILABLE');
+    }
+    if (product.masterProductId) {
+      const mp = await MasterProduct.findById(product.masterProductId).select('isActive status').lean();
+      if (mp && (!mp.isActive || ['rejected', 'inactive', 'discontinued', 'suspended', 'archived'].includes(String(mp.status)))) {
+        throw new AppError(404, 'Product is suspended or unavailable in the Master Catalogue', 'PRODUCT_UNAVAILABLE');
+      }
     }
     if (pincode) {
       const sellerPins =

@@ -17,6 +17,7 @@ import {
   FileCheck2,
   FileSpreadsheet,
   FileText,
+  FolderTree,
   Globe,
   HelpCircle,
   KeyRound,
@@ -30,6 +31,7 @@ import {
   Menu,
   MessageSquareWarning,
   Navigation,
+  Package,
   PackageCheck,
   PanelLeftClose,
   PanelLeftOpen,
@@ -37,12 +39,14 @@ import {
   Radar,
   ReceiptIndianRupee,
   RefreshCcw,
+  Ruler,
   Scale,
   Search,
   Settings,
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
+  SlidersHorizontal,
   Store,
   Tag,
   TrendingUp,
@@ -83,6 +87,19 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'loc-zones', label: 'Delivery Zones', section: 'Location Management', permission: 'pincodes.manage', icon: <Radar className="w-4 h-4" /> },
   { id: 'loc-serviceability', label: 'Serviceable Locations', section: 'Location Management', permission: 'pincodes.manage', icon: <ShieldCheck className="w-4 h-4" /> },
   { id: 'loc-analytics', label: 'Location Performance Analytics', section: 'Location Management', permission: 'pincodes.manage', icon: <TrendingUp className="w-4 h-4" /> },
+
+  // Category and Master Catalogue (Placed immediately after Location Management)
+  { id: 'cat-categories', label: 'Category Management', section: 'Category and Master Catalogue', permission: 'categories.manage', icon: <Layers className="w-4 h-4" /> },
+  { id: 'cat-subcategories', label: 'Subcategory Management', section: 'Category and Master Catalogue', permission: 'categories.manage', icon: <FolderTree className="w-4 h-4" /> },
+  { id: 'cat-brands', label: 'Brand Management', section: 'Category and Master Catalogue', permission: 'categories.manage', icon: <Tag className="w-4 h-4" /> },
+  { id: 'cat-attributes', label: 'Product Attributes', section: 'Category and Master Catalogue', permission: 'categories.manage', icon: <SlidersHorizontal className="w-4 h-4" /> },
+  { id: 'cat-units', label: 'Unit Management', section: 'Category and Master Catalogue', permission: 'categories.manage', icon: <Ruler className="w-4 h-4" /> },
+  { id: 'cat-packaging', label: 'Packaging Type Management', section: 'Category and Master Catalogue', permission: 'categories.manage', icon: <Package className="w-4 h-4" /> },
+  { id: 'cat-master-products', label: 'Master Product Catalogue', section: 'Category and Master Catalogue', permission: 'products.moderate', icon: <Boxes className="w-4 h-4" /> },
+  { id: 'cat-approvals', label: 'Product Approval', section: 'Category and Master Catalogue', permission: 'products.moderate', icon: <ClipboardCheck className="w-4 h-4" /> },
+  { id: 'cat-status', label: 'Product Status Management', section: 'Category and Master Catalogue', permission: 'products.moderate', icon: <PackageCheck className="w-4 h-4" /> },
+  { id: 'cat-analytics', label: 'Catalogue Analytics', section: 'Category and Master Catalogue', permission: 'categories.manage', icon: <BarChart3 className="w-4 h-4" /> },
+  { id: 'cat-settings', label: 'Catalogue Settings', section: 'Category and Master Catalogue', permission: 'categories.manage', icon: <Settings className="w-4 h-4" /> },
 
   // 2-7. Ecosystem Participants & Verifications
   { id: 'customers', label: 'Customer Management', section: 'Participants & KYC', permission: 'customers.manage', icon: <Users className="w-4 h-4" /> },
@@ -142,6 +159,112 @@ export function hasAdminPermission(user: { activeRole?: string; adminPermissions
   return Boolean(user.adminPermissions?.includes(permission));
 }
 
+function AdminLiveNotifCluster() {
+  const user = useAppStore((s) => s.user);
+  const { t, isHindi } = useLanguage();
+  const queryClient = useQueryClient();
+  const { status: wsStatus, recentEvents } = useRealtimeEvents();
+  const [notifOpen, setNotifOpen] = useState(false);
+
+  const notifsQ = useQuery({
+    queryKey: ['notifications-inbox'],
+    queryFn: async () => (await api.get('/notifications')).data.data,
+    enabled: Boolean(user),
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+    refetchInterval: 60_000,
+  });
+
+  const unreadCount = (notifsQ.data?.unreadCount as number) ?? 0;
+  const notifs = ((notifsQ.data?.items as { _id: string; title: string; body: string; isRead: boolean; createdAt: string }[]) || []).slice(0, 8);
+
+  const markAllRead = async () => {
+    await api.post('/notifications/read-all');
+    queryClient.invalidateQueries({ queryKey: ['notifications-inbox'] });
+  };
+
+  return (
+    <div className="flex items-center gap-2.5 relative">
+      <LanguageSwitcher />
+      <div
+        className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${
+          wsStatus === 'connected'
+            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+            : 'bg-amber-50 text-amber-700 border-amber-200'
+        }`}
+        title={`Real-time domain event stream: ${wsStatus}. Recent events: ${recentEvents.length}`}
+      >
+        {wsStatus === 'connected' && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
+        {wsStatus === 'connected' ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+        <span>{wsStatus === 'connected' ? (isHindi ? 'लाइव इवेंट्स' : 'Live Events') : isHindi ? 'कनेक्ट हो रहा है' : 'Connecting'}</span>
+      </div>
+
+      <div className="hidden md:flex items-center gap-2 pl-2 pr-3 py-1 rounded-full bg-slate-50 border border-slate-200">
+        <span className="w-6 h-6 rounded-full bg-blue-600 text-white text-[10px] font-black flex items-center justify-center shrink-0">
+          {(user?.fullName || 'A').slice(0, 1).toUpperCase()}
+        </span>
+        <span className="text-xs font-bold text-slate-800 whitespace-nowrap">
+          {user?.fullName || t('common:roles.admin')}
+        </span>
+      </div>
+
+      <button
+        onClick={() => setNotifOpen((o) => !o)}
+        className="relative p-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700"
+        aria-label={isHindi ? 'सूचना केंद्र' : 'Notification center'}
+      >
+        <Bell className="w-4 h-4" />
+        {unreadCount > 0 && (
+          <span className="absolute -top-1 -right-1 px-1.5 min-w-[18px] h-[18px] rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+            {unreadCount}
+          </span>
+        )}
+      </button>
+
+      {notifOpen && (
+        <div className="absolute right-0 top-12 w-80 sm:w-96 bg-white rounded-2xl border border-slate-200 shadow-xl p-3 z-50">
+          <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+              {isHindi ? 'सूचना केंद्र' : 'Notification Center'}
+            </span>
+            <div className="flex items-center gap-2">
+              <button onClick={markAllRead} className="text-[11px] font-semibold text-blue-600 hover:underline">
+                {t('common:actions.markAllRead')}
+              </button>
+              <button onClick={() => setNotifOpen(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+          <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+            {recentEvents.slice(0, 3).map((ev, i) => (
+              <div key={`${ev.eventId || i}`} className="py-2 bg-blue-50/40 px-2 rounded-lg my-1">
+                <p className="text-xs font-bold text-blue-800">{ev.eventType}</p>
+                <p className="text-[11px] text-slate-600">
+                  {ev.aggregateType} #{ev.aggregateId}
+                </p>
+              </div>
+            ))}
+            {notifs.length === 0 ? (
+              <p className="py-6 text-center text-xs text-slate-500">
+                {isHindi ? 'अभी कोई सूचना नहीं है।' : 'No notifications yet.'}
+              </p>
+            ) : (
+              notifs.map((n) => (
+                <div key={n._id} className={`py-2.5 px-1 ${!n.isRead ? 'bg-slate-50' : ''}`}>
+                  <p className="text-xs font-semibold text-slate-900">{n.title}</p>
+                  <p className="text-[11px] text-slate-600 mt-0.5">{n.body}</p>
+                  <p className="text-[10px] text-slate-400 mt-1">{formatDateIST(n.createdAt)}</p>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AdminLayout({
   activeTab,
   onTabChange,
@@ -153,15 +276,13 @@ export function AdminLayout({
   detailBreadcrumb?: string;
   children: React.ReactNode;
 }) {
-  const { user, logout } = useAppStore();
+  const user = useAppStore((s) => s.user);
+  const logout = useAppStore((s) => s.logout);
   const { t, isHindi } = useLanguage();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const { status: wsStatus, recentEvents } = useRealtimeEvents();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [navSearch, setNavSearch] = useState('');
-  const [notifOpen, setNotifOpen] = useState(false);
 
   const permittedModules = useMemo(() => {
     const allowed = ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
@@ -187,21 +308,6 @@ export function AdminLayout({
     }
     return Object.entries(groups);
   }, [permittedModules]);
-
-  const notifsQ = useQuery({
-    queryKey: ['notifications-inbox'],
-    queryFn: async () => (await api.get('/notifications')).data.data,
-    enabled: Boolean(user),
-    refetchInterval: 45000,
-  });
-
-  const unreadCount = (notifsQ.data?.unreadCount as number) ?? 0;
-  const notifs = ((notifsQ.data?.items as { _id: string; title: string; body: string; isRead: boolean; createdAt: string }[]) || []).slice(0, 8);
-
-  const markAllRead = async () => {
-    await api.post('/notifications/read-all');
-    queryClient.invalidateQueries({ queryKey: ['notifications-inbox'] });
-  };
 
   const activeModule = permittedModules.find((m) => m.id === activeTab) || permittedModules[0];
 
@@ -367,7 +473,7 @@ export function AdminLayout({
 
       {/* Main Enterprise Canvas */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-16 rh-topbar-fade backdrop-blur-md border-b border-blue-100/80 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
+        <header className="h-16 rh-topbar-fade border-b border-blue-100/90 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30 shadow-[0_1px_10px_rgba(15,23,42,0.03)]">
           <div className="flex items-center gap-3 min-w-0">
             <button onClick={() => setMobileOpen(true)} className="lg:hidden p-2 rounded-lg border border-slate-200">
               <Menu className="w-5 h-5" />
@@ -406,84 +512,7 @@ export function AdminLayout({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 relative">
-            <LanguageSwitcher />
-            <div
-              className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${
-                wsStatus === 'connected'
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : 'bg-amber-50 text-amber-700 border-amber-200'
-              }`}
-              title={`Real-time domain event stream: ${wsStatus}. Recent events: ${recentEvents.length}`}
-            >
-              {wsStatus === 'connected' && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />}
-              {wsStatus === 'connected' ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-              <span>{wsStatus === 'connected' ? (isHindi ? 'लाइव इवेंट्स' : 'Live Events') : isHindi ? 'कनेक्ट हो रहा है' : 'Connecting'}</span>
-            </div>
-
-            <div className="hidden md:flex items-center gap-2 pl-2 pr-3 py-1 rounded-full bg-slate-50 border border-slate-200">
-              <span className="w-6 h-6 rounded-full bg-blue-600 text-white text-[10px] font-black flex items-center justify-center shrink-0">
-                {(user?.fullName || 'A').slice(0, 1).toUpperCase()}
-              </span>
-              <span className="text-xs font-bold text-slate-800 whitespace-nowrap">
-                {user?.fullName || t('common:roles.admin')}
-              </span>
-            </div>
-
-            <button
-              onClick={() => setNotifOpen((o) => !o)}
-              className="relative p-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700"
-              aria-label={isHindi ? 'सूचना केंद्र' : 'Notification center'}
-            >
-              <Bell className="w-4 h-4" />
-              {unreadCount > 0 && (
-                <span className="absolute -top-1 -right-1 px-1.5 min-w-[18px] h-[18px] rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
-                  {unreadCount}
-                </span>
-              )}
-            </button>
-
-            {notifOpen && (
-              <div className="absolute right-0 top-12 w-80 sm:w-96 bg-white rounded-2xl border border-slate-200 shadow-xl p-3 z-50">
-                <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                    {isHindi ? 'सूचना केंद्र' : 'Notification Center'}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button onClick={markAllRead} className="text-[11px] font-semibold text-blue-600 hover:underline">
-                      {t('common:actions.markAllRead')}
-                    </button>
-                    <button onClick={() => setNotifOpen(false)} className="text-slate-400 hover:text-slate-600">
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-                <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
-                  {recentEvents.slice(0, 3).map((ev, i) => (
-                    <div key={`${ev.eventId || i}`} className="py-2 bg-blue-50/40 px-2 rounded-lg my-1">
-                      <p className="text-xs font-bold text-blue-800">{ev.eventType}</p>
-                      <p className="text-[11px] text-slate-600">
-                        {ev.aggregateType} #{ev.aggregateId}
-                      </p>
-                    </div>
-                  ))}
-                  {notifs.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-slate-500">
-                      {isHindi ? 'अभी कोई सूचना नहीं है।' : 'No notifications yet.'}
-                    </p>
-                  ) : (
-                    notifs.map((n) => (
-                      <div key={n._id} className={`py-2.5 px-1 ${!n.isRead ? 'bg-slate-50' : ''}`}>
-                        <p className="text-xs font-semibold text-slate-900">{n.title}</p>
-                        <p className="text-[11px] text-slate-600 mt-0.5">{n.body}</p>
-                        <p className="text-[10px] text-slate-400 mt-1">{formatDateIST(n.createdAt)}</p>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
+          <AdminLiveNotifCluster />
         </header>
 
         <main className="flex-1 p-4 sm:p-6 overflow-x-hidden admin-canvas">{children}</main>

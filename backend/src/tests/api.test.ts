@@ -2744,4 +2744,217 @@ describe('18. Enterprise Wholesaler ERP End-to-End Workflows & Isolation', () =>
       .set('Authorization', `Bearer ${customerToken}`);
     expect(rbacDeny.status).toBe(403);
   }, 30000);
+
+  it('26. Enterprise Module 4 Workflows A-F: Circular/Inactive Category Guards, Brand Verify, Unit Compat, Workflow E Update Isolation, Workflow F Suspension, Duplicate Merge, Bulk Import, Analytics & Settings', async () => {
+    const uniq = Date.now().toString().slice(-6);
+
+    // 1. Category SEO + Circular Hierarchy & Inactive Parent Guards
+    const inactiveParent = await request(app)
+      .post('/api/admin/catalogue/categories')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: `InactiveParent ${uniq}`, code: `IP-${uniq}`, seoTitle: 'SEO Title', isActive: false });
+    expect(inactiveParent.status).toBe(201);
+    const inactiveParentId = inactiveParent.body.data._id;
+
+    const subUnderInactive = await request(app)
+      .post('/api/admin/catalogue/subcategories')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: `BlockedSub ${uniq}`, parentCategoryId: inactiveParentId });
+    expect(subUnderInactive.status).toBe(400);
+    expect(subUnderInactive.body.code).toBe('INACTIVE_PARENT_CATEGORY');
+
+    const rootCat = await request(app)
+      .post('/api/admin/catalogue/categories')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: `WorkflowCat ${uniq}`, code: `WC-${uniq}`, isActive: true });
+    expect(rootCat.status).toBe(201);
+    const rootCatId = rootCat.body.data._id;
+
+    const childCat = await request(app)
+      .post('/api/admin/catalogue/subcategories')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: `WorkflowSub ${uniq}`, parentCategoryId: rootCatId, isActive: true });
+    expect(childCat.status).toBe(201);
+
+    // Prevent circular parent assignment
+    const circularUpdate = await request(app)
+      .put(`/api/admin/catalogue/categories/${rootCatId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ parentCategoryId: childCat.body.data._id });
+    expect(circularUpdate.status).toBe(400);
+    expect(circularUpdate.body.code).toBe('CIRCULAR_CATEGORY_HIERARCHY');
+
+    const catDetailRes = await request(app)
+      .get(`/api/admin/catalogue/categories/${rootCatId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(catDetailRes.status).toBe(200);
+    expect(catDetailRes.body.data.subcategories.length).toBe(1);
+
+    // 2. Brand Verification, Attribute Safe Delete Guard & Unit Compatibility Check
+    const brandRes = await request(app)
+      .post('/api/admin/catalogue/brands')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        kind: 'brand',
+        code: `BRV_${uniq}`,
+        name: `VerifyBrand ${uniq}`,
+        manufacturerName: 'Bhopal Agro Foods',
+        countryOfOrigin: 'India',
+        verificationStatus: 'pending',
+        assignedCategoryIds: [rootCatId],
+      });
+    expect(brandRes.status).toBe(201);
+    const brandId = brandRes.body.data._id;
+
+    const verifyBrand = await request(app)
+      .patch(`/api/admin/catalogue/brands/${brandId}/verify`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ verificationStatus: 'verified', isFeatured: true });
+    expect(verifyBrand.status).toBe(200);
+    expect(verifyBrand.body.data.verificationStatus).toBe('verified');
+
+    const attrCreate = await request(app)
+      .post('/api/admin/catalogue/attributes')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        kind: 'attribute',
+        code: `ROAST_${uniq}`,
+        name: `RoastLevel_${uniq}`,
+        attributeType: 'dropdown',
+        allowedValues: ['Light', 'Medium', 'Dark'],
+        isFilterable: true,
+      });
+    expect(attrCreate.status).toBe(201);
+
+    const incompatUnit = await request(app)
+      .post('/api/admin/catalogue/units')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ kind: 'unit', code: `BADU_${uniq}`, name: 'BadUnit', unitType: 'volume', baseUnit: 'G', conversionFactor: 10 });
+    expect(incompatUnit.status).toBe(400);
+    expect(incompatUnit.body.code).toBe('INCOMPATIBLE_UNIT_CONVERSION');
+
+    // 3. Workflow E & F: Admin Master Update preserves seller price & stock; Admin Suspension blocks B2C & B2B cart
+    const mpCreate = await request(app)
+      .post('/api/admin/catalogue/products')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        name: `Royal Quinoa ${uniq}`,
+        sku: `M-QUINOA-${uniq}`,
+        categoryId: rootCatId,
+        subcategoryId: childCat.body.data._id,
+        brand: `VerifyBrand ${uniq}`,
+        attributes: { [`RoastLevel_${uniq}`]: 'Light' },
+        unit: 'kg',
+        packSize: '1 kg',
+        packagingType: 'Pouch',
+        suggestedMrpPaise: 25000,
+        status: 'active',
+      });
+    expect(mpCreate.status).toBe(201);
+    const mpId = mpCreate.body.data._id;
+
+    // Attribute cannot be deleted while MasterProduct uses it
+    const attrDelBlocked = await request(app)
+      .delete(`/api/admin/catalogue/attributes/${attrCreate.body.data._id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(attrDelBlocked.status).toBe(409);
+
+    const retailList = await request(app)
+      .post('/api/shopkeeper/products')
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({ masterProductId: mpId, mrpPaise: 25000, sellingPricePaise: 21500, initialStock: 33 });
+    expect(retailList.status).toBe(201);
+    const retailListingId = retailList.body.data.product._id;
+
+    const wsList = await request(app)
+      .post('/api/wholesalers/erp/products')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ masterProductId: mpId, mrpPaise: 25000, sellingPricePaise: 18500, wholesalePricePaise: 18500, moq: 4, initialStock: 120 });
+    expect(wsList.status).toBe(201);
+    const wsListingId = wsList.body.data._id;
+
+    // Workflow E: Admin edits shared name/description -> seller price & stock untouched!
+    const masterEdit = await request(app)
+      .put(`/api/admin/catalogue/products/${mpId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: `Royal Quinoa Organic ${uniq}`, description: 'Updated Master Description' });
+    expect(masterEdit.status).toBe(200);
+
+    const retailAfterEdit = await Product.findById(retailListingId).lean();
+    expect(retailAfterEdit?.name).toBe(`Royal Quinoa Organic ${uniq}`);
+    expect(retailAfterEdit?.sellingPricePaise).toBe(21500);
+    const retailInvAfter = await Inventory.findOne({ productId: retailListingId }).lean();
+    expect(retailInvAfter?.availableStock).toBe(33);
+
+    // Inspect 18-section Master Product Detail
+    const fullDetailRes = await request(app)
+      .get(`/api/admin/catalogue/products/${mpId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(fullDetailRes.status).toBe(200);
+    expect(fullDetailRes.body.data.associatedRetailers.length).toBe(1);
+    expect(fullDetailRes.body.data.associatedWholesalers.length).toBe(1);
+    expect(fullDetailRes.body.data.statusHistory.length).toBeGreaterThanOrEqual(1);
+
+    // Workflow F: Admin suspends MasterProduct -> customer & B2B cart block purchases
+    const suspendRes = await request(app)
+      .patch(`/api/admin/catalogue/products/${mpId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'suspended', reason: 'Batch recall inspection' });
+    expect(suspendRes.status).toBe(200);
+    expect(suspendRes.body.data.status).toBe('suspended');
+
+    const b2cCartBlocked = await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', productId: retailListingId, quantity: 1 });
+    expect(b2cCartBlocked.status).toBe(404);
+
+    const b2bSearchAfterSuspend = await request(app).get(`/api/b2b/products?q=Quinoa+${uniq}`);
+    expect(b2bSearchAfterSuspend.status).toBe(200);
+    expect(b2bSearchAfterSuspend.body.data.items.some((p: { _id: string }) => p._id === wsListingId)).toBe(false);
+
+    // 4. Bulk CSV Import + Duplicate Detection & Safe Merge + Settings + Analytics
+    const bulkImportRes = await request(app)
+      .post('/api/admin/catalogue/products/bulk-import')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        rows: [
+          { name: `Imported Oats ${uniq}`, sku: `IMP-OAT-1-${uniq}`, category: rootCatId, brand: `VerifyBrand ${uniq}`, unit: 'kg', packSize: '1 kg', suggestedMrpPaise: 18000 },
+          { name: `Imported Oats ${uniq}`, sku: `IMP-OAT-2-${uniq}`, category: rootCatId, brand: `VerifyBrand ${uniq}`, unit: 'kg', packSize: '1 kg', suggestedMrpPaise: 18000 },
+          { name: 'Invalid Duplicate SKU', sku: `IMP-OAT-1-${uniq}`, category: rootCatId, brand: `VerifyBrand ${uniq}`, unit: 'kg', packSize: '1 kg', suggestedMrpPaise: 18000 },
+        ],
+      });
+    expect(bulkImportRes.status).toBe(200);
+    expect(bulkImportRes.body.data.created).toBe(2);
+    expect(bulkImportRes.body.data.skipped).toBe(1);
+
+    const dupListRes = await request(app)
+      .get('/api/admin/catalogue/products/duplicates')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(dupListRes.status).toBe(200);
+    const oatGroup = dupListRes.body.data.find((g: { records: Array<{ name: string }> }) => g.records[0]?.name.includes(`Imported Oats ${uniq}`));
+    expect(oatGroup).toBeTruthy();
+    expect(oatGroup.records.length).toBe(2);
+
+    const mergeRes = await request(app)
+      .post('/api/admin/catalogue/products/merge')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sourceMasterId: oatGroup.records[1]._id, targetMasterId: oatGroup.records[0]._id, reason: 'Duplicate merge verification' });
+    expect(mergeRes.status).toBe(200);
+    expect(mergeRes.body.data.archivedSource.status).toBe('archived');
+
+    const analyticsRes = await request(app)
+      .get('/api/admin/catalogue/analytics?days=30')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(analyticsRes.status).toBe(200);
+    expect(analyticsRes.body.data.kpis.totalMasterProducts).toBeGreaterThanOrEqual(3);
+    expect(Array.isArray(analyticsRes.body.data.charts.productsByCategory)).toBe(true);
+
+    const settingsPutRes = await request(app)
+      .put('/api/admin/catalogue/settings')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ maxVariantsPerProduct: 30, duplicateDetectionStrictness: 'strict' });
+    expect(settingsPutRes.status).toBe(200);
+    expect(settingsPutRes.body.data.maxVariantsPerProduct).toBe(30);
+  }, 30000);
 });

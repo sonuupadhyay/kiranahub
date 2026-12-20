@@ -277,7 +277,7 @@ router.get(
     const inactiveMasterIds = await MasterProduct.distinct('_id', {
       $or: [
         { isActive: false },
-        { status: { $in: ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval'] } },
+        { status: { $in: ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval', 'suspended', 'archived'] } },
       ],
     });
     const baseFilter: Record<string, unknown> = {
@@ -368,7 +368,7 @@ router.get(
     const inactiveMasterIds = await MasterProduct.distinct('_id', {
       $or: [
         { isActive: false },
-        { status: { $in: ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval'] } },
+        { status: { $in: ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval', 'suspended', 'archived'] } },
       ],
     });
     const baseFilter: Record<string, unknown> = {
@@ -744,7 +744,9 @@ router.get(
     const masterDeactivated = Boolean(
       masterPop &&
         (masterPop.isActive === false ||
-          ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval'].includes(String(masterPop.status || '')))
+          ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval', 'suspended', 'archived'].includes(
+            String(masterPop.status || '')
+          ))
     );
 
     const [inv, slabs, reviews, seller] = await Promise.all([
@@ -783,7 +785,7 @@ router.get(
     const inactiveMasterIds = await MasterProduct.distinct('_id', {
       $or: [
         { isActive: false },
-        { status: { $in: ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval'] } },
+        { status: { $in: ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval', 'suspended', 'archived'] } },
       ],
     });
     const { sellerIds: relatedSellerIds } = await resolveEligibleSellerIds(product.sellerType, pincode);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Pause, Play, RotateCcw } from 'lucide-react';
@@ -106,8 +106,19 @@ function Chart3DViewport({
   const { isHindi } = useLanguage();
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const contentGroupRef = useRef<THREE.Group | null>(null);
+  const animatedMeshesRef = useRef<
+    Array<{ mesh: THREE.Object3D; targetScaleY?: number; basePos?: THREE.Vector3; popDir?: THREE.Vector3 }>
+  >([]);
+  const buildSceneRef = useRef(buildScene);
+  buildSceneRef.current = buildScene;
+  const startTimeRef = useRef(performance.now());
+  const scheduleRenderRef = useRef<() => void>(() => {});
+
+  const reducedMotion =
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const [hoverInfo, setHoverInfo] = useState<HoverInfo3D | null>(null);
-  const [autoSpin, setAutoSpin] = useState(defaultAutoRotate);
+  const [autoSpin, setAutoSpin] = useState(Boolean(defaultAutoRotate && !reducedMotion));
   const [webglUnsupported, setWebglUnsupported] = useState(false);
 
   const autoSpinRef = useRef(autoSpin);
@@ -119,25 +130,30 @@ function Chart3DViewport({
 
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'default' });
     } catch {
       setWebglUnsupported(true);
       return;
     }
 
-    const width = Math.max(240, el.clientWidth);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(width, height);
+    let lastWidth = Math.max(240, el.clientWidth);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setSize(lastWidth, height);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    el.innerHTML = '';
-    el.appendChild(renderer.domElement);
+    el.replaceChildren(renderer.domElement);
+
+    const onContextLost = (ev: Event) => {
+      ev.preventDefault();
+      setWebglUnsupported(true);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0xf8fafc);
     scene.fog = new THREE.Fog(0xf8fafc, 15, 34);
 
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
+    const camera = new THREE.PerspectiveCamera(42, lastWidth / height, 0.1, 100);
     camera.position.set(...cameraPos);
     cameraRef.current = camera;
 
@@ -151,18 +167,17 @@ function Chart3DViewport({
     controls.update();
     controlsRef.current = controls;
 
-    // 3-Point Studio Lighting + Shadows
-    const ambient = new THREE.AmbientLight(0xffffff, 0.7);
+    const ambient = new THREE.AmbientLight(0xffffff, 0.72);
     scene.add(ambient);
 
     const hemi = new THREE.HemisphereLight(0xeff6ff, 0xcbd5e1, 0.55);
     scene.add(hemi);
 
-    const dirLight = new THREE.DirectionalLight(0xffffff, 1.25);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
     dirLight.position.set(6, 11, 7);
     dirLight.castShadow = true;
-    dirLight.shadow.mapSize.width = 1024;
-    dirLight.shadow.mapSize.height = 1024;
+    dirLight.shadow.mapSize.width = 512;
+    dirLight.shadow.mapSize.height = 512;
     dirLight.shadow.camera.near = 1;
     dirLight.shadow.camera.far = 30;
     const d = 7;
@@ -177,9 +192,8 @@ function Chart3DViewport({
     rimLight.position.set(-7, 5, -6);
     scene.add(rimLight);
 
-    // Shadow Floor + Subtle Architectural Grid
     const floorGeo = new THREE.PlaneGeometry(24, 24);
-    const floorMat = new THREE.ShadowMaterial({ opacity: 0.14 });
+    const floorMat = new THREE.ShadowMaterial({ opacity: 0.12 });
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.01;
@@ -192,20 +206,15 @@ function Chart3DViewport({
 
     const contentGroup = new THREE.Group();
     scene.add(contentGroup);
+    contentGroupRef.current = contentGroup;
 
-    const animatedMeshes: Array<{
-      mesh: THREE.Object3D;
-      targetScaleY?: number;
-      basePos?: THREE.Vector3;
-      popDir?: THREE.Vector3;
-    }> = [];
-    buildScene(contentGroup, animatedMeshes);
-
-    // Raycaster Hover & Highlight
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2(-99, -99);
     let hoveredMesh: THREE.Mesh | null = null;
     let isPointerInside = false;
+    let isControlsChanging = false;
+    let rafId = 0;
+    let disposed = false;
 
     const resetEmissive = (m: THREE.Mesh | null) => {
       if (!m) return;
@@ -213,8 +222,51 @@ function Chart3DViewport({
       if (mat && mat.emissive) mat.emissive.setHex(0x000000);
     };
 
+    const animate = (now: number) => {
+      if (disposed) return;
+      rafId = 0;
+      const elapsed = reducedMotion ? 1 : Math.min(1, (now - startTimeRef.current) / 550);
+      const ease = 1 - Math.pow(1 - elapsed, 3);
+      let needsAnotherFrame = elapsed < 1;
+
+      for (const item of animatedMeshesRef.current) {
+        if (item.targetScaleY !== undefined) {
+          const targetY = Math.max(0.01, item.targetScaleY * ease);
+          if (Math.abs(item.mesh.scale.y - targetY) > 0.001) {
+            item.mesh.scale.y = targetY;
+            needsAnotherFrame = true;
+          }
+        }
+        if (item.basePos && item.popDir) {
+          const targetOffset = item.mesh === hoveredMesh ? 0.22 : 0;
+          const desired = item.basePos.clone().addScaledVector(item.popDir, targetOffset);
+          if (item.mesh.position.distanceToSquared(desired) > 0.0001) {
+            item.mesh.position.lerp(desired, 0.2);
+            needsAnotherFrame = true;
+          }
+        }
+      }
+
+      const spinning = autoSpinRef.current && !isPointerInside && !reducedMotion;
+      controls.autoRotate = spinning;
+      controls.autoRotateSpeed = 1.4;
+      const controlsMoved = controls.update();
+      renderer.render(scene, camera);
+
+      if (needsAnotherFrame || spinning || controlsMoved || isControlsChanging) {
+        rafId = requestAnimationFrame(animate);
+      }
+    };
+
+    const scheduleRender = () => {
+      if (disposed || rafId) return;
+      rafId = requestAnimationFrame(animate);
+    };
+    scheduleRenderRef.current = scheduleRender;
+
     const onPointerMove = (e: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
       pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       isPointerInside = true;
@@ -230,86 +282,109 @@ function Chart3DViewport({
           const mat = hoveredMesh.material as THREE.MeshStandardMaterial;
           if (mat && mat.emissive) mat.emissive.setHex(0x1d4ed8);
         }
+        scheduleRender();
       }
 
       if (hitMesh?.userData?.tooltip) {
-        const t = hitMesh.userData.tooltip as Omit<HoverInfo3D, 'x' | 'y'>;
+        const tip = hitMesh.userData.tooltip as Omit<HoverInfo3D, 'x' | 'y'>;
         setHoverInfo({
-          ...t,
+          ...tip,
           x: e.clientX - rect.left,
           y: e.clientY - rect.top,
         });
         renderer.domElement.style.cursor = 'pointer';
       } else {
-        setHoverInfo(null);
+        setHoverInfo((prev) => (prev === null ? null : null));
         renderer.domElement.style.cursor = 'grab';
       }
     };
 
     const onPointerLeave = () => {
       isPointerInside = false;
-      resetEmissive(hoveredMesh);
-      hoveredMesh = null;
+      if (hoveredMesh) {
+        resetEmissive(hoveredMesh);
+        hoveredMesh = null;
+        scheduleRender();
+      }
       setHoverInfo(null);
+    };
+
+    const onControlStart = () => {
+      isControlsChanging = true;
+      scheduleRender();
+    };
+    const onControlEnd = () => {
+      isControlsChanging = false;
+    };
+    const onControlChange = () => {
+      scheduleRender();
     };
 
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerleave', onPointerLeave);
+    controls.addEventListener('start', onControlStart);
+    controls.addEventListener('end', onControlEnd);
+    controls.addEventListener('change', onControlChange);
 
     const ro = new ResizeObserver(() => {
-      if (!el) return;
+      if (!el || disposed) return;
       const w = Math.max(240, el.clientWidth);
+      if (Math.abs(w - lastWidth) < 2) return;
+      lastWidth = w;
       camera.aspect = w / height;
       camera.updateProjectionMatrix();
       renderer.setSize(w, height);
+      renderer.render(scene, camera);
     });
     ro.observe(el);
 
-    const startTime = performance.now();
-    let rafId = 0;
-
-    const animate = (now: number) => {
-      rafId = requestAnimationFrame(animate);
-      const elapsed = Math.min(1, (now - startTime) / 650);
-      const ease = 1 - Math.pow(1 - elapsed, 3);
-
-      for (const item of animatedMeshes) {
-        if (item.targetScaleY !== undefined) {
-          item.mesh.scale.y = Math.max(0.01, item.targetScaleY * ease);
-        }
-        if (item.basePos && item.popDir) {
-          const targetOffset = item.mesh === hoveredMesh ? 0.22 : 0;
-          const desired = item.basePos.clone().addScaledVector(item.popDir, targetOffset);
-          item.mesh.position.lerp(desired, 0.16);
-        }
-      }
-
-      controls.autoRotate = autoSpinRef.current && !isPointerInside;
-      controls.autoRotateSpeed = 1.4;
-      controls.update();
-      renderer.render(scene, camera);
-    };
-    rafId = requestAnimationFrame(animate);
-
     return () => {
-      cancelAnimationFrame(rafId);
+      disposed = true;
+      if (rafId) cancelAnimationFrame(rafId);
       ro.disconnect();
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
+      controls.removeEventListener('start', onControlStart);
+      controls.removeEventListener('end', onControlEnd);
+      controls.removeEventListener('change', onControlChange);
       controls.dispose();
       disposeGroup(contentGroup);
       floorGeo.dispose();
       floorMat.dispose();
       renderer.dispose();
+      contentGroupRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [depsKey, height]);
+  }, [height]);
+
+  useEffect(() => {
+    const contentGroup = contentGroupRef.current;
+    if (!contentGroup) return;
+    disposeGroup(contentGroup);
+    contentGroup.clear();
+    const animatedMeshes: Array<{
+      mesh: THREE.Object3D;
+      targetScaleY?: number;
+      basePos?: THREE.Vector3;
+      popDir?: THREE.Vector3;
+    }> = [];
+    buildSceneRef.current(contentGroup, animatedMeshes);
+    animatedMeshesRef.current = animatedMeshes;
+    startTimeRef.current = performance.now();
+    scheduleRenderRef.current();
+  }, [depsKey]);
+
+  useEffect(() => {
+    scheduleRenderRef.current();
+  }, [autoSpin]);
 
   const handleResetView = () => {
     if (cameraRef.current && controlsRef.current) {
       cameraRef.current.position.set(...cameraPos);
       controlsRef.current.target.set(...targetPos);
       controlsRef.current.update();
+      scheduleRenderRef.current();
     }
   };
 
@@ -412,7 +487,7 @@ function Chart3DViewport({
   );
 }
 
-export function Bar3DChart({
+export const Bar3DChart = memo(function Bar3DChart({
   data,
   xKey,
   series,
@@ -514,9 +589,9 @@ export function Bar3DChart({
       }}
     />
   );
-}
+});
 
-export function RibbonSurface3DChart({
+export const RibbonSurface3DChart = memo(function RibbonSurface3DChart({
   data,
   xKey,
   series,
@@ -645,9 +720,9 @@ export function RibbonSurface3DChart({
       }}
     />
   );
-}
+});
 
-export function DonutPie3DChart({
+export const DonutPie3DChart = memo(function DonutPie3DChart({
   data,
   nameKey = 'status',
   valueKey = 'count',
@@ -685,7 +760,6 @@ export function DonutPie3DChart({
       cameraPos={[0, 4.4, 4.6]}
       targetPos={[0, 0.25, 0]}
       depsKey={depsKey}
-      defaultAutoRotate
       fallback2D={
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
@@ -769,4 +843,4 @@ export function DonutPie3DChart({
       }}
     />
   );
-}
+});

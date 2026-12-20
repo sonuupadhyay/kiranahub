@@ -46,7 +46,7 @@ export function useRealtimeEvents() {
 
   useEffect(() => {
     if (!accessToken) {
-      setStatus('disconnected');
+      setStatus((prev) => (prev === 'disconnected' ? prev : 'disconnected'));
       return;
     }
 
@@ -55,6 +55,22 @@ export function useRealtimeEvents() {
     let attempt = 0;
     let retryTimer: number | undefined;
     let connectTimer: number | undefined;
+    let flushTimer: number | undefined;
+    const pendingPrefixes = new Set<string>();
+
+    const flushInvalidations = () => {
+      flushTimer = undefined;
+      if (closedByUser || pendingPrefixes.size === 0) return;
+      const prefixes = Array.from(pendingPrefixes);
+      pendingPrefixes.clear();
+      queryClient.invalidateQueries({
+        predicate: (q) => {
+          const first = String(q.queryKey[0] ?? '');
+          return prefixes.some((p) => first.startsWith(p));
+        },
+        refetchType: 'active',
+      });
+    };
 
     const connect = () => {
       if (closedByUser) return;
@@ -78,7 +94,7 @@ export function useRealtimeEvents() {
           return;
         }
         attempt = 0;
-        setStatus('connected');
+        setStatus((prev) => (prev === 'connected' ? prev : 'connected'));
       };
 
       socket.onmessage = (msg) => {
@@ -86,14 +102,15 @@ export function useRealtimeEvents() {
         try {
           const evt = JSON.parse(msg.data) as RealtimeDomainEvent;
           if (!evt?.eventType || evt.eventType === 'CONNECTED') return;
-          setRecentEvents((prev) => [evt, ...prev].slice(0, 20));
-          const prefixes = EVENT_QUERY_PREFIXES[evt.eventType] || ['admin-', 'analytics-'];
-          queryClient.invalidateQueries({
-            predicate: (q) => {
-              const first = String(q.queryKey[0] ?? '');
-              return prefixes.some((p) => first.startsWith(p));
-            },
+          setRecentEvents((prev) => {
+            if (evt.eventId && prev.some((x) => x.eventId === evt.eventId)) return prev;
+            return [evt, ...prev].slice(0, 20);
           });
+          const prefixes = EVENT_QUERY_PREFIXES[evt.eventType] || ['admin-', 'analytics-'];
+          prefixes.forEach((p) => pendingPrefixes.add(p));
+          if (!flushTimer) {
+            flushTimer = window.setTimeout(flushInvalidations, 900);
+          }
         } catch {
           // ignore non-JSON frames
         }
@@ -101,13 +118,12 @@ export function useRealtimeEvents() {
 
       socket.onclose = (evt) => {
         if (closedByUser) return;
-        // Do not loop forever if backend explicitly rejected invalid/expired token or inactive account
         if (evt.code === 4001 || evt.code === 4003) {
-          setStatus('disconnected');
+          setStatus((prev) => (prev === 'disconnected' ? prev : 'disconnected'));
           return;
         }
-        setStatus('reconnecting');
-        const delay = Math.min(30000, 2000 * Math.pow(1.6, attempt++));
+        setStatus((prev) => (prev === 'reconnecting' ? prev : 'reconnecting'));
+        const delay = Math.min(30000, 3000 * Math.pow(1.6, attempt++));
         retryTimer = window.setTimeout(connect, delay);
       };
 
@@ -118,14 +134,14 @@ export function useRealtimeEvents() {
       };
     };
 
-    // Short debounce prevents React.StrictMode dev double-mount from opening and aborting a mid-handshake WS socket
-    connectTimer = window.setTimeout(connect, 180);
+    connectTimer = window.setTimeout(connect, 220);
 
     return () => {
       closedByUser = true;
       if (connectTimer) window.clearTimeout(connectTimer);
       if (retryTimer) window.clearTimeout(retryTimer);
-      if (ws && ws.readyState === WebSocket.OPEN) {
+      if (flushTimer) window.clearTimeout(flushTimer);
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
         ws.close();
       }
     };

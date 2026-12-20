@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -73,12 +73,16 @@ export function AdminOverview({
     queryKey: ['admin-dashboard', fromDate, toDate],
     queryFn: async () =>
       (await api.get('/admin/dashboard', { params: { from: fromDate || undefined, to: toDate || undefined } })).data.data,
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: false,
   });
 
   const analyticsQ = useQuery({
     queryKey: ['analytics-admin', fromDate, toDate],
     queryFn: async () =>
       (await api.get('/analytics/admin', { params: { from: fromDate || undefined, to: toDate || undefined } })).data.data,
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: false,
   });
 
   const applyPreset = (days: number | null) => {
@@ -112,46 +116,70 @@ export function AdminOverview({
   const lenderStats = dashQ.data?.lenderStats || {};
   const analytics = analyticsQ.data || {};
 
-  const revenueChartData = (analytics.revenueSeries || []).map(
-    (r: { date: string; b2cGmvPaise: number; b2bGmvPaise: number; platformRevenuePaise: number; orders: number }) => ({
-      date: r.date,
-      b2cGmvRupees: Math.round((r.b2cGmvPaise || 0) / 100),
-      b2bGmvRupees: Math.round((r.b2bGmvPaise || 0) / 100),
-      platformFeeRupees: Math.round((r.platformRevenuePaise || 0) / 100),
-      orders: r.orders || 0,
-    })
+  const revenueChartData = useMemo(
+    () =>
+      (analytics.revenueSeries || []).map(
+        (r: { date: string; b2cGmvPaise: number; b2bGmvPaise: number; platformRevenuePaise: number; orders: number }) => ({
+          date: r.date,
+          b2cGmvRupees: Math.round((r.b2cGmvPaise || 0) / 100),
+          b2bGmvRupees: Math.round((r.b2bGmvPaise || 0) / 100),
+          platformFeeRupees: Math.round((r.platformRevenuePaise || 0) / 100),
+          orders: r.orders || 0,
+        })
+      ),
+    [analytics.revenueSeries]
   );
 
-  const revenueSharePie = [
-    { channel: t('admin:overview.kpis.b2cSales'), rupees: Math.round((fin.b2cGmvPaise || 0) / 100) },
-    { channel: t('admin:overview.kpis.b2bSales'), rupees: Math.round((fin.b2bGmvPaise || 0) / 100) },
-    { channel: isHindi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee', rupees: Math.round((fin.platformRevenuePaise || 0) / 100) },
-  ].filter((x) => x.rupees > 0);
+  const revenueSharePie = useMemo(
+    () =>
+      [
+        { channel: t('admin:overview.kpis.b2cSales'), rupees: Math.round((fin.b2cGmvPaise || 0) / 100) },
+        { channel: t('admin:overview.kpis.b2bSales'), rupees: Math.round((fin.b2bGmvPaise || 0) / 100) },
+        { channel: isHindi ? 'प्लेटफ़ॉर्म शुल्क' : 'Platform Fee', rupees: Math.round((fin.platformRevenuePaise || 0) / 100) },
+      ].filter((x) => x.rupees > 0),
+    [fin.b2cGmvPaise, fin.b2bGmvPaise, fin.platformRevenuePaise, isHindi, t]
+  );
 
   const singleDayRevenue = revenueChartData.length <= 1;
 
-  const creditChartData = (analytics.creditPortfolio || []).map(
-    (c: { portfolio: string; limitPaise: number; outstandingPaise: number }) => ({
-      portfolio: localizeCatalogText(c.portfolio, language),
-      limitRupees: Math.round((c.limitPaise || 0) / 100),
-      outstandingRupees: Math.round((c.outstandingPaise || 0) / 100),
-    })
+  const creditChartData = useMemo(
+    () =>
+      (analytics.creditPortfolio || []).map(
+        (c: { portfolio: string; limitPaise: number; outstandingPaise: number }) => ({
+          portfolio: localizeCatalogText(c.portfolio, language),
+          limitRupees: Math.round((c.limitPaise || 0) / 100),
+          outstandingRupees: Math.round((c.outstandingPaise || 0) / 100),
+        })
+      ),
+    [analytics.creditPortfolio, language]
   );
 
-  const pincodeSalesData = (analytics.pincodeSales || []).map((p: { pincode: string; gmvPaise: number }) => ({
-    pincode: p.pincode,
-    gmvRupees: Math.round((p.gmvPaise || 0) / 100),
-  }));
+  const pincodeSalesData = useMemo(
+    () =>
+      (analytics.pincodeSales || []).map((p: { pincode: string; gmvPaise: number }) => ({
+        pincode: p.pincode,
+        gmvRupees: Math.round((p.gmvPaise || 0) / 100),
+      })),
+    [analytics.pincodeSales]
+  );
 
-  const categorySalesData = (analytics.categorySales || []).map((c: { category: string; gmvPaise: number }) => ({
-    category: localizeCatalogText(c.category, language),
-    rupees: Math.round((c.gmvPaise || 0) / 100),
-  }));
+  const categorySalesData = useMemo(
+    () =>
+      (analytics.categorySales || []).map((c: { category: string; gmvPaise: number }) => ({
+        category: localizeCatalogText(c.category, language),
+        rupees: Math.round((c.gmvPaise || 0) / 100),
+      })),
+    [analytics.categorySales, language]
+  );
 
-  const orderStatusData = (analytics.orderStatusDistribution || []).map((o: { status: string; count: number }) => ({
-    status: translateStatus(o.status, t),
-    count: o.count,
-  }));
+  const orderStatusData = useMemo(
+    () =>
+      (analytics.orderStatusDistribution || []).map((o: { status: string; count: number }) => ({
+        status: translateStatus(o.status, t),
+        count: o.count,
+      })),
+    [analytics.orderStatusDistribution, t]
+  );
 
   const topShopMax = Math.max(1, ...((analytics.topShops || []).map((s: { gmvPaise: number }) => s.gmvPaise) || [1]));
   const topWsMax = Math.max(1, ...((analytics.topWholesalers || []).map((w: { gmvPaise: number }) => w.gmvPaise) || [1]));
@@ -160,7 +188,7 @@ export function AdminOverview({
     if (onNavigateTab) onNavigateTab(tabId);
   };
 
-  if (dashQ.isLoading || analyticsQ.isLoading) {
+  if ((dashQ.isPending && !dashQ.data) || (analyticsQ.isPending && !analyticsQ.data)) {
     return (
       <div className="space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef } from 'react';
 
 interface MouseGradientContextValue {
   isInteractive: boolean;
@@ -8,16 +8,16 @@ const MouseGradientContext = createContext<MouseGradientContextValue>({ isIntera
 
 /**
  * Global zero-rerender pointer-easing provider.
- * Uses a single passive pointermove listener + requestAnimationFrame lerp loop (ease 0.14)
- * to smoothly animate --rh-page-x, --rh-page-y, --rh-shift-x, --rh-shift-y globally,
- * and --mouse-x / --mouse-y / data-rh-active on the hovered [data-rh-glow] container.
- * Stops RAF cleanly once settled to burn 0 CPU while idle, and auto-disables on touch / reduced-motion.
+ * Tracks pointer targets passively without triggering synchronous layout reflows (no elementFromPoint in RAF)
+ * and stops RAF cleanly once settled.
  */
 export function MouseGradientProvider({ children }: { children: React.ReactNode }) {
   const isInteractive =
     typeof window !== 'undefined' &&
     window.matchMedia('(pointer: fine)').matches &&
     !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const ctxVal = useMemo(() => ({ isInteractive }), [isInteractive]);
 
   useEffect(() => {
     if (!isInteractive) return;
@@ -27,13 +27,16 @@ export function MouseGradientProvider({ children }: { children: React.ReactNode 
     let targetClientY = window.innerHeight * 0.22;
     let curClientX = targetClientX;
     let curClientY = targetClientY;
+    let lastPageX = -1;
+    let lastPageY = -1;
     let activeEl: HTMLElement | null = null;
-    const EASE = 0.15;
+    let pendingGlowEl: HTMLElement | null = null;
+    const EASE = 0.14;
 
     const tick = () => {
       const dx = targetClientX - curClientX;
       const dy = targetClientY - curClientY;
-      const settled = Math.abs(dx) < 0.35 && Math.abs(dy) < 0.35;
+      const settled = Math.abs(dx) < 0.6 && Math.abs(dy) < 0.6;
 
       curClientX = settled ? targetClientX : curClientX + dx * EASE;
       curClientY = settled ? targetClientY : curClientY + dy * EASE;
@@ -41,27 +44,27 @@ export function MouseGradientProvider({ children }: { children: React.ReactNode 
       const root = document.documentElement;
       const vw = Math.max(1, window.innerWidth);
       const vh = Math.max(1, window.innerHeight);
-      const pctX = (curClientX / vw) * 100;
-      const pctY = (curClientY / vh) * 100;
+      const pctX = Number(((curClientX / vw) * 100).toFixed(1));
+      const pctY = Number(((curClientY / vh) * 100).toFixed(1));
 
-      root.style.setProperty('--rh-page-x', `${pctX.toFixed(2)}%`);
-      root.style.setProperty('--rh-page-y', `${pctY.toFixed(2)}%`);
-      root.style.setProperty('--rh-shift-x', `${(((pctX - 50) / 50) * 14).toFixed(2)}px`);
-      root.style.setProperty('--rh-shift-y', `${(((pctY - 50) / 50) * 10).toFixed(2)}px`);
+      // Update global backdrop vars only when pointer moves meaningfully to avoid redundant root repaints
+      if (Math.abs(pctX - lastPageX) >= 0.25 || Math.abs(pctY - lastPageY) >= 0.25) {
+        lastPageX = pctX;
+        lastPageY = pctY;
+        root.style.setProperty('--rh-page-x', `${pctX}%`);
+        root.style.setProperty('--rh-page-y', `${pctY}%`);
+        root.style.setProperty('--rh-shift-x', `${(((pctX - 50) / 50) * 12).toFixed(1)}px`);
+        root.style.setProperty('--rh-shift-y', `${(((pctY - 50) / 50) * 8).toFixed(1)}px`);
+      }
 
-      const under = document.elementFromPoint(curClientX, curClientY) as HTMLElement | null;
-      const nextEl = under?.closest<HTMLElement>('[data-rh-glow]') || null;
-
+      const nextEl = pendingGlowEl;
       if (activeEl && activeEl !== nextEl) {
         activeEl.removeAttribute('data-rh-active');
       }
-
       if (nextEl) {
         const rect = nextEl.getBoundingClientRect();
-        const relX = curClientX - rect.left;
-        const relY = curClientY - rect.top;
-        nextEl.style.setProperty('--mouse-x', `${relX.toFixed(1)}px`);
-        nextEl.style.setProperty('--mouse-y', `${relY.toFixed(1)}px`);
+        nextEl.style.setProperty('--mouse-x', `${(curClientX - rect.left).toFixed(1)}px`);
+        nextEl.style.setProperty('--mouse-y', `${(curClientY - rect.top).toFixed(1)}px`);
         if (nextEl.getAttribute('data-rh-active') !== 'true') {
           nextEl.setAttribute('data-rh-active', 'true');
         }
@@ -85,10 +88,12 @@ export function MouseGradientProvider({ children }: { children: React.ReactNode 
       if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
       targetClientX = e.clientX;
       targetClientY = e.clientY;
+      pendingGlowEl = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-rh-glow]') || null;
       scheduleTick();
     };
 
     const onPointerLeave = () => {
+      pendingGlowEl = null;
       if (activeEl) {
         activeEl.removeAttribute('data-rh-active');
         activeEl = null;
@@ -107,7 +112,7 @@ export function MouseGradientProvider({ children }: { children: React.ReactNode 
   }, [isInteractive]);
 
   return (
-    <MouseGradientContext.Provider value={{ isInteractive }}>
+    <MouseGradientContext.Provider value={ctxVal}>
       {children}
     </MouseGradientContext.Provider>
   );

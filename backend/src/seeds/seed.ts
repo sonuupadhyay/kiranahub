@@ -479,42 +479,96 @@ export async function seedDatabase(clearExisting = true) {
   }
   const catByName = new Map(categories.map((c) => [c.name, c._id]));
 
-  // 8B. Seed Master Catalogue Units, Packaging Types, Product Attributes & Top Brands
-  const { CatalogTaxonomy } = await import('../models/EnterpriseGovernance.js');
+  // 8B. Seed Master Catalogue Units, Packaging Types, Product Attributes, Top Brands & Settings
+  const { CatalogTaxonomy, CatalogueSettings } = await import('../models/EnterpriseGovernance.js');
+  const unitMeta: Record<string, { name: string; symbol: string; unitType: 'weight' | 'volume' | 'count' | 'bulk'; baseUnit: string; conversionFactor: number }> = {
+    kg: { name: 'Kilogram (kg)', symbol: 'kg', unitType: 'weight', baseUnit: 'G', conversionFactor: 1000 },
+    g: { name: 'Gram (g)', symbol: 'g', unitType: 'weight', baseUnit: 'G', conversionFactor: 1 },
+    mg: { name: 'Milligram (mg)', symbol: 'mg', unitType: 'weight', baseUnit: 'G', conversionFactor: 0.001 },
+    l: { name: 'Litre (L)', symbol: 'L', unitType: 'volume', baseUnit: 'ML', conversionFactor: 1000 },
+    ml: { name: 'Millilitre (ml)', symbol: 'ml', unitType: 'volume', baseUnit: 'ML', conversionFactor: 1 },
+    piece: { name: 'Piece', symbol: 'pc', unitType: 'count', baseUnit: 'PIECE', conversionFactor: 1 },
+    dozen: { name: 'Dozen', symbol: 'dz', unitType: 'count', baseUnit: 'PIECE', conversionFactor: 12 },
+    pack: { name: 'Pack', symbol: 'pk', unitType: 'count', baseUnit: 'PIECE', conversionFactor: 1 },
+    box: { name: 'Box', symbol: 'box', unitType: 'bulk', baseUnit: 'BOX', conversionFactor: 1 },
+    carton: { name: 'Carton', symbol: 'ctn', unitType: 'bulk', baseUnit: 'BOX', conversionFactor: 12 },
+    bag: { name: 'Bag', symbol: 'bag', unitType: 'bulk', baseUnit: 'BAG', conversionFactor: 1 },
+    bottle: { name: 'Bottle', symbol: 'btl', unitType: 'count', baseUnit: 'PIECE', conversionFactor: 1 },
+    packet: { name: 'Packet', symbol: 'pkt', unitType: 'count', baseUnit: 'PIECE', conversionFactor: 1 },
+    quintal: { name: 'Quintal (100 kg)', symbol: 'qtl', unitType: 'weight', baseUnit: 'G', conversionFactor: 100000 },
+    metric_ton: { name: 'Metric Ton (1000 kg)', symbol: 'MT', unitType: 'weight', baseUnit: 'G', conversionFactor: 1000000 },
+  };
+  const pkgMeta: Record<string, { material: string; isRecyclable: boolean; isReturnable: boolean }> = {
+    'Single Unit': { material: 'Mixed', isRecyclable: true, isReturnable: false },
+    Pouch: { material: 'Food-grade LDPE', isRecyclable: true, isReturnable: false },
+    Packet: { material: 'BOPP Film', isRecyclable: true, isReturnable: false },
+    Bottle: { material: 'PET / Glass', isRecyclable: true, isReturnable: true },
+    Jar: { material: 'HDPE / Glass', isRecyclable: true, isReturnable: true },
+    Tin: { material: 'Tinplate Steel', isRecyclable: true, isReturnable: false },
+    Bag: { material: 'PP Woven / Jute', isRecyclable: true, isReturnable: false },
+    Box: { material: 'Corrugated Kraft', isRecyclable: true, isReturnable: false },
+    Carton: { material: '3-Ply Corrugated Box', isRecyclable: true, isReturnable: false },
+    Bundle: { material: 'Shrink Wrap / Strapped', isRecyclable: true, isReturnable: false },
+    'Bulk Sack': { material: 'Heavy Duty Jute/PP', isRecyclable: true, isReturnable: true },
+    Crate: { material: 'Reusable HDPE', isRecyclable: true, isReturnable: true },
+  };
   const standardTaxonomies = [
     // Units
-    ...['kg', 'g', 'l', 'ml', 'piece', 'dozen', 'pack', 'box', 'bottle', 'packet'].map((u) => ({
+    ...Object.entries(unitMeta).map(([u, meta]) => ({
       kind: 'unit' as const,
       code: u.toUpperCase(),
-      name: u === 'kg' ? 'Kilogram (kg)' : u === 'g' ? 'Gram (g)' : u === 'l' ? 'Litre (L)' : u === 'ml' ? 'Millilitre (ml)' : u.charAt(0).toUpperCase() + u.slice(1),
+      name: meta.name,
+      symbol: meta.symbol,
+      unitType: meta.unitType,
+      baseUnit: meta.baseUnit,
+      conversionFactor: meta.conversionFactor,
+      decimalPrecision: 2,
       isActive: true,
     })),
     // Packaging Types
-    ...['Pouch', 'Bottle', 'Jar', 'Box', 'Carton', 'Packet', 'Bag', 'Tin', 'Bulk packaging'].map((p) => ({
+    ...Object.entries(pkgMeta).map(([p, meta]) => ({
       kind: 'packaging' as const,
       code: p.toUpperCase().replace(/\s+/g, '_'),
       name: p,
+      material: meta.material,
+      isRecyclable: meta.isRecyclable,
+      isReturnable: meta.isReturnable,
+      unitsPerPack: 1,
       isActive: true,
     })),
     // Product Attributes
-    ...['Weight', 'Size', 'Colour', 'Flavour', 'Material', 'Expiry Period', 'Pack Quantity', 'Product Dimensions'].map((a) => ({
+    ...['Weight', 'Net Quantity', 'Flavour', 'Ingredients', 'Shelf Life', 'Expiry Information', 'Storage Instructions', 'Dietary Information', 'Size', 'Colour', 'Material', 'Product Dimensions'].map((a, idx) => ({
       kind: 'attribute' as const,
       code: a.toUpperCase().replace(/\s+/g, '_'),
       name: a,
+      attributeType: a === 'Colour' ? ('color' as const) : a === 'Weight' || a === 'Net Quantity' ? ('measurement' as const) : ('text' as const),
+      isFilterable: true,
+      isSearchable: true,
+      displayOnProductPage: true,
+      displayOrder: idx + 1,
       assignedCategoryIds: [catByName.get('Atta & Flour'), catByName.get('Rice'), catByName.get('Dairy Products')].filter(Boolean),
       isActive: true,
     })),
     // Brands
-    ...['Aashirvaad', 'Fortune', 'India Gate', 'Tata Sampann', 'Amul', 'Sanchi', 'Daawat', 'Parle'].map((b) => ({
+    ...['Aashirvaad', 'Fortune', 'India Gate', 'Tata Sampann', 'Amul', 'Sanchi', 'Daawat', 'Parle'].map((b, idx) => ({
       kind: 'brand' as const,
       code: b.toUpperCase().replace(/\s+/g, '_'),
       name: b,
       description: `Verified RasahanHub master catalogue brand: ${b}`,
+      manufacturerName: `${b} Foods India Ltd.`,
+      countryOfOrigin: 'India',
+      verificationStatus: 'verified' as const,
+      isFeatured: idx < 4,
       assignedCategoryIds: [catByName.get('Atta & Flour'), catByName.get('Rice'), catByName.get('Edible Oil')].filter(Boolean),
       isActive: true,
     })),
   ];
   await CatalogTaxonomy.insertMany(standardTaxonomies);
+  await CatalogueSettings.findOneAndUpdate(
+    { key: 'default' },
+    { $setOnInsert: { key: 'default' } },
+    { upsert: true }
+  );
 
   // 9. 30 B2C Retail Grocery Products distributed across Bhopal Shops + MasterProduct Catalog links
   const retailCatalog: Array<[string, string, string, string, 'piece' | 'kg' | 'g' | 'l' | 'ml' | 'pack', number, number, number, boolean]> = [

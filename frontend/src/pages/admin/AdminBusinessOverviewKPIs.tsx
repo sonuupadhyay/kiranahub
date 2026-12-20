@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   Activity,
   ArrowDownRight,
@@ -95,6 +95,8 @@ export function AdminBusinessOverviewKPIs({
 
   const overviewQ = useQuery({
     queryKey: ['admin-business-overview', fromDate, toDate, activePreset, city.trim(), validPincode || '', portal],
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: false,
     queryFn: async () =>
       (
         await api.get('/admin/dashboard/business-overview', {

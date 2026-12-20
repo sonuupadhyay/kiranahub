@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { AdminLayout, ADMIN_37_MODULES, hasAdminPermission } from '../../layouts/AdminLayout';
 import { useAppStore } from '../../store/useAppStore';
@@ -11,7 +11,11 @@ import { AdminWholesalersModule } from './AdminWholesalersModule';
 import { AdminRecordDetailPage, ENTITY_BACK_TAB } from './AdminRecordDetailPage';
 import { AdminKpiDrilldownPage } from './AdminKpiDrilldownPage';
 import { AdminLocationManagement, LOCATION_TABS } from './AdminLocationManagement';
-import { AdminCatalogueManagement } from './AdminCatalogueManagement';
+import {
+  AdminCatalogueManagement,
+  CATALOGUE_SIDEBAR_TABS,
+  mapSidebarTabToCatalogueSubTab,
+} from './AdminCatalogueManagement';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
 
@@ -45,9 +49,20 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   'locations/zones': 'loc-zones',
   'locations/serviceability': 'loc-serviceability',
   'locations/analytics': 'loc-analytics',
-  'master-catalogue': 'master-catalogue',
-  'catalogue-approvals': 'catalogue-approvals',
-  catalogue: 'master-catalogue',
+  'master-catalogue': 'cat-master-products',
+  'catalogue-approvals': 'cat-approvals',
+  catalogue: 'cat-master-products',
+  'catalogue/categories': 'cat-categories',
+  'catalogue/subcategories': 'cat-subcategories',
+  'catalogue/brands': 'cat-brands',
+  'catalogue/attributes': 'cat-attributes',
+  'catalogue/units': 'cat-units',
+  'catalogue/packaging': 'cat-packaging',
+  'catalogue/products': 'cat-master-products',
+  'catalogue/approvals': 'cat-approvals',
+  'catalogue/status': 'cat-status',
+  'catalogue/analytics': 'cat-analytics',
+  'catalogue/settings': 'cat-settings',
 };
 
 const KPI_PARENT_TAB_MAP: Record<string, string> = {
@@ -123,6 +138,7 @@ export function AdminDashboard() {
   const recordMatch = location.pathname.match(/^\/admin\/records\/([^/]+)\/([^/]+)/);
   const matchedDetailType = recordMatch?.[1];
   const matchedDetailId = recordMatch?.[2];
+  const fromParam = searchParams.get('from');
   const firstPermitted = ADMIN_37_MODULES.find((m) => hasAdminPermission(user, m.permission))?.id || 'overview';
   const initialTab = matchedKpiKey
     ? KPI_PARENT_TAB_MAP[matchedKpiKey] || 'overview'
@@ -139,29 +155,32 @@ export function AdminDashboard() {
       return;
     }
     if (matchedDetailType) {
-      const parentTab = searchParams.get('from') || ENTITY_BACK_TAB[matchedDetailType]?.tab || 'overview';
+      const parentTab = fromParam || ENTITY_BACK_TAB[matchedDetailType]?.tab || 'overview';
       setActiveTabState((prev) => (prev === parentTab ? prev : parentTab));
       return;
     }
     const resolved = resolveTabFromRoute(location.pathname, requestedTab, firstPermitted);
     setActiveTabState((prev) => (prev === resolved ? prev : resolved));
-  }, [location.pathname, requestedTab, firstPermitted, matchedDetailType, matchedKpiKey, searchParams]);
+  }, [location.pathname, requestedTab, firstPermitted, matchedDetailType, matchedKpiKey, fromParam]);
 
-  const setActiveTab = (tabId: string, queryExtras?: Record<string, string>) => {
-    setActiveTabState(tabId);
-    const nextParams: Record<string, string> = { tab: tabId, ...(queryExtras || {}) };
-    if (location.pathname !== '/admin') {
-      const qs = new URLSearchParams(nextParams).toString();
-      navigate(`/admin?${qs}`, { replace: true });
-    } else {
-      setSearchParams(nextParams, { replace: true });
-    }
-  };
+  const setActiveTab = useCallback(
+    (tabId: string, queryExtras?: Record<string, string>) => {
+      setActiveTabState(tabId);
+      const nextParams: Record<string, string> = { tab: tabId, ...(queryExtras || {}) };
+      if (location.pathname !== '/admin') {
+        const qs = new URLSearchParams(nextParams).toString();
+        navigate(`/admin?${qs}`, { replace: true });
+      } else {
+        setSearchParams(nextParams, { replace: true });
+      }
+    },
+    [location.pathname, navigate, setSearchParams]
+  );
 
-  const notify = (m: string) => {
+  const notify = useCallback((m: string) => {
     setToast(m);
     window.setTimeout(() => setToast(''), 4000);
-  };
+  }, []);
 
   const activeSpec = ADMIN_37_MODULES.find((m) => m.id === activeTab);
   const isPermitted = hasAdminPermission(user, activeSpec?.permission);
@@ -207,6 +226,8 @@ export function AdminDashboard() {
         </Card>
       ) : LOCATION_TABS.has(activeTab) ? (
         <AdminLocationManagement tab={activeTab} onNotify={notify} />
+      ) : CATALOGUE_SIDEBAR_TABS.has(activeTab) || activeTab === 'master-catalogue' || activeTab === 'catalogue-approvals' ? (
+        <AdminCatalogueManagement initialTab={mapSidebarTabToCatalogueSubTab(activeTab)} onNotify={notify} />
       ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (
         <AdminOverview
           mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}
@@ -216,10 +237,6 @@ export function AdminDashboard() {
         <AdminBusinessBuyersModule onNotify={notify} />
       ) : activeTab === 'wholesalers' ? (
         <AdminWholesalersModule onNotify={notify} />
-      ) : activeTab === 'master-catalogue' ? (
-        <AdminCatalogueManagement initialTab="master-products" onNotify={notify} />
-      ) : activeTab === 'catalogue-approvals' ? (
-        <AdminCatalogueManagement initialTab="approvals" onNotify={notify} />
       ) : activeTab === 'categories' ? (
         <div className="space-y-5">
           <AdminCatalogueManagement initialTab="categories" onNotify={notify} />
