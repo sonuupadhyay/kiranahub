@@ -137,9 +137,26 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'ret-credit', label: 'Credit Management', section: 'Retailer Management', permission: 'retailers.view_credit', icon: <BookOpen className="w-4 h-4" /> },
   { id: 'ret-reports', label: 'Reports', section: 'Retailer Management', permission: 'retailers.view', icon: <BarChart3 className="w-4 h-4" /> },
 
+  // Wholesaler Management (Placed immediately after Retailer Management)
+  { id: 'ws-onboarding', label: 'Onboarding', section: 'Wholesaler Management', permission: 'wholesalers.view', icon: <ClipboardCheck className="w-4 h-4" /> },
+  { id: 'ws-all', label: 'All Wholesalers', section: 'Wholesaler Management', permission: 'wholesalers.view', icon: <Warehouse className="w-4 h-4" /> },
+  { id: 'ws-pending', label: 'Pending Approval', section: 'Wholesaler Management', permission: 'wholesalers.view', icon: <Clock className="w-4 h-4" /> },
+  { id: 'ws-approved', label: 'Approved', section: 'Wholesaler Management', permission: 'wholesalers.view', icon: <CheckCircle2 className="w-4 h-4" /> },
+  { id: 'ws-rejected', label: 'Rejected', section: 'Wholesaler Management', permission: 'wholesalers.view', icon: <XCircle className="w-4 h-4" /> },
+  { id: 'ws-active', label: 'Active', section: 'Wholesaler Management', permission: 'wholesalers.view', icon: <UserCheck className="w-4 h-4" /> },
+  { id: 'ws-inactive', label: 'Inactive', section: 'Wholesaler Management', permission: 'wholesalers.view', icon: <UserX className="w-4 h-4" /> },
+  { id: 'ws-blocked', label: 'Blocked', section: 'Wholesaler Management', permission: 'wholesalers.view', icon: <Ban className="w-4 h-4" /> },
+  { id: 'ws-documents', label: 'Documents', section: 'Wholesaler Management', permission: 'wholesalers.verify_documents', icon: <FileCheck2 className="w-4 h-4" /> },
+  { id: 'ws-products', label: 'Product Catalogue', section: 'Wholesaler Management', permission: 'wholesalers.manage_products', icon: <Package className="w-4 h-4" /> },
+  { id: 'ws-inventory', label: 'Inventory', section: 'Wholesaler Management', permission: 'wholesalers.manage_inventory', icon: <Boxes className="w-4 h-4" /> },
+  { id: 'ws-orders', label: 'B2B Orders', section: 'Wholesaler Management', permission: 'wholesalers.view_orders', icon: <ShoppingBag className="w-4 h-4" /> },
+  { id: 'ws-commission', label: 'Commission', section: 'Wholesaler Management', permission: 'wholesalers.view', icon: <Percent className="w-4 h-4" /> },
+  { id: 'ws-payouts', label: 'Payout', section: 'Wholesaler Management', permission: 'wholesalers.view_payout', icon: <Wallet className="w-4 h-4" /> },
+  { id: 'ws-credit', label: 'Credit Management', section: 'Wholesaler Management', permission: 'wholesalers.view_credit', icon: <BookOpen className="w-4 h-4" /> },
+  { id: 'ws-reports', label: 'Reports', section: 'Wholesaler Management', permission: 'wholesalers.view', icon: <BarChart3 className="w-4 h-4" /> },
+
   // 2-7. Ecosystem Participants & Verifications
   { id: 'business-buyers', label: 'Business Buyer Management', section: 'Participants & KYC', permission: 'businesses.manage', icon: <Building2 className="w-4 h-4" /> },
-  { id: 'wholesalers', label: 'Wholesaler Management', section: 'Participants & KYC', permission: 'wholesalers.manage', icon: <Warehouse className="w-4 h-4" /> },
   { id: 'delivery-partners', label: 'Delivery Partner Management', section: 'Participants & KYC', permission: 'delivery.manage', icon: <Truck className="w-4 h-4" /> },
   { id: 'seller-verification', label: 'Seller Verification', section: 'Participants & KYC', permission: 'sellers.verify', icon: <ShieldCheck className="w-4 h-4" /> },
 
@@ -204,6 +221,13 @@ export function hasAdminPermission(user: { activeRole?: string; adminPermissions
     permission.startsWith('retailers.') &&
     permission !== 'retailers.view_sensitive' &&
     perms.includes('shops.manage')
+  ) {
+    return true;
+  }
+  if (
+    permission.startsWith('wholesalers.') &&
+    permission !== 'wholesalers.view_sensitive' &&
+    perms.includes('wholesalers.manage')
   ) {
     return true;
   }

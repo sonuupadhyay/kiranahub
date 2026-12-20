@@ -7,7 +7,6 @@ import { Card } from '../../components/ui/Primitives';
 import { AdminOverview } from './AdminOverview';
 import { AdminEntitiesAndOrders } from './AdminEntitiesAndOrders';
 import { AdminBusinessBuyersModule, AdminB2BCategoriesPanel } from './AdminBusinessBuyersModule';
-import { AdminWholesalersModule } from './AdminWholesalersModule';
 import { AdminRecordDetailPage, ENTITY_BACK_TAB } from './AdminRecordDetailPage';
 import { AdminKpiDrilldownPage } from './AdminKpiDrilldownPage';
 import { AdminLocationManagement, LOCATION_TABS } from './AdminLocationManagement';
@@ -20,6 +19,8 @@ import { AdminCustomerManagement, CUSTOMER_SIDEBAR_TABS } from './AdminCustomerM
 import { AdminCustomerDetailPage } from './AdminCustomerDetailPage';
 import { AdminRetailerManagement, RETAILER_SIDEBAR_TABS } from './AdminRetailerManagement';
 import { AdminRetailerDetailPage } from './AdminRetailerDetailPage';
+import { AdminWholesalerManagement, WHOLESALER_SIDEBAR_TABS } from './AdminWholesalerManagement';
+import { AdminWholesalerDetailPage } from './AdminWholesalerDetailPage';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
 
@@ -56,7 +57,23 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   'retailers/commission': 'ret-commission',
   'retailers/credit': 'ret-credit',
   'retailers/reports': 'ret-reports',
-  wholesalers: 'wholesalers',
+  wholesalers: 'ws-all',
+  'wholesalers/onboarding': 'ws-onboarding',
+  'wholesalers/all': 'ws-all',
+  'wholesalers/pending': 'ws-pending',
+  'wholesalers/approved': 'ws-approved',
+  'wholesalers/rejected': 'ws-rejected',
+  'wholesalers/active': 'ws-active',
+  'wholesalers/inactive': 'ws-inactive',
+  'wholesalers/blocked': 'ws-blocked',
+  'wholesalers/documents': 'ws-documents',
+  'wholesalers/products': 'ws-products',
+  'wholesalers/inventory': 'ws-inventory',
+  'wholesalers/orders': 'ws-orders',
+  'wholesalers/commission': 'ws-commission',
+  'wholesalers/payouts': 'ws-payouts',
+  'wholesalers/credit': 'ws-credit',
+  'wholesalers/reports': 'ws-reports',
   delivery: 'delivery-partners',
   'delivery-partners': 'delivery-partners',
   verifications: 'seller-verification',
@@ -102,8 +119,8 @@ const KPI_PARENT_TAB_MAP: Record<string, string> = {
   'active-customers': 'cust-active',
   'total-retailers': 'ret-all',
   'active-retailers': 'ret-active',
-  'total-wholesalers': 'wholesalers',
-  'active-wholesalers': 'wholesalers',
+  'total-wholesalers': 'ws-all',
+  'active-wholesalers': 'ws-active',
   'total-products': 'product-moderation',
   'total-b2c-orders': 'b2c-orders',
   'total-b2b-orders': 'b2b-orders',
@@ -210,6 +227,29 @@ export function AdminDashboard() {
     retailerPathMatch && !reservedRetailerPaths.has(retailerPathMatch[1].toLowerCase())
       ? retailerPathMatch[1]
       : undefined;
+  const wholesalerPathMatch = location.pathname.match(/^\/admin\/wholesalers\/([^/]+)$/);
+  const reservedWholesalerPaths = new Set([
+    'onboarding',
+    'all',
+    'pending',
+    'approved',
+    'rejected',
+    'active',
+    'inactive',
+    'blocked',
+    'documents',
+    'products',
+    'inventory',
+    'orders',
+    'commission',
+    'payouts',
+    'credit',
+    'reports',
+  ]);
+  const matchedWholesalerId =
+    wholesalerPathMatch && !reservedWholesalerPaths.has(wholesalerPathMatch[1].toLowerCase())
+      ? wholesalerPathMatch[1]
+      : undefined;
   const fromParam = searchParams.get('from');
   const firstPermitted = ADMIN_37_MODULES.find((m) => hasAdminPermission(user, m.permission))?.id || 'overview';
   const initialTab = matchedKpiKey
@@ -218,6 +258,8 @@ export function AdminDashboard() {
     ? fromParam || 'cust-all'
     : matchedRetailerId
     ? fromParam || 'ret-all'
+    : matchedWholesalerId
+    ? fromParam || 'ws-all'
     : matchedDetailType
     ? requestedTab || ENTITY_BACK_TAB[matchedDetailType]?.tab || 'overview'
     : resolveTabFromRoute(location.pathname, requestedTab, firstPermitted);
@@ -238,6 +280,11 @@ export function AdminDashboard() {
     if (matchedRetailerId) {
       const retTab = fromParam || 'ret-all';
       setActiveTabState((prev) => (prev === retTab ? prev : retTab));
+      return;
+    }
+    if (matchedWholesalerId) {
+      const wsTab = fromParam || 'ws-all';
+      setActiveTabState((prev) => (prev === wsTab ? prev : wsTab));
       return;
     }
     if (matchedDetailType) {
@@ -280,6 +327,8 @@ export function AdminDashboard() {
           ? `customer #${matchedCustomerId.slice(-6)}`
           : matchedRetailerId
           ? `retailer #${matchedRetailerId.slice(-6)}`
+          : matchedWholesalerId
+          ? `wholesaler #${matchedWholesalerId.slice(-6)}`
           : matchedDetailType
           ? `${matchedDetailType} #${matchedDetailId?.slice(-6)}`
           : matchedKpiKey
@@ -302,10 +351,14 @@ export function AdminDashboard() {
         <AdminCustomerDetailPage customerId={matchedCustomerId} backTab={fromParam || 'cust-all'} onNotify={notify} />
       ) : matchedRetailerId ? (
         <AdminRetailerDetailPage retailerId={matchedRetailerId} backTab={fromParam || 'ret-all'} onNotify={notify} />
+      ) : matchedWholesalerId ? (
+        <AdminWholesalerDetailPage wholesalerId={matchedWholesalerId} backTab={fromParam || 'ws-all'} onNotify={notify} />
       ) : matchedDetailType === 'customer' && matchedDetailId ? (
         <AdminCustomerDetailPage customerId={matchedDetailId} backTab={fromParam || 'cust-all'} onNotify={notify} />
       ) : matchedDetailType === 'shop' && matchedDetailId ? (
         <AdminRetailerDetailPage retailerId={matchedDetailId} backTab={fromParam || 'ret-all'} onNotify={notify} />
+      ) : matchedDetailType === 'wholesaler' && matchedDetailId ? (
+        <AdminWholesalerDetailPage wholesalerId={matchedDetailId} backTab={fromParam || 'ws-all'} onNotify={notify} />
       ) : matchedDetailType && matchedDetailId ? (
         <AdminRecordDetailPage entityType={matchedDetailType} recordId={matchedDetailId} onNotify={notify} />
       ) : !isPermitted ? (
@@ -330,6 +383,8 @@ export function AdminDashboard() {
         <AdminCustomerManagement tab={activeTab} onNotify={notify} />
       ) : RETAILER_SIDEBAR_TABS.has(activeTab) || activeTab === 'shops' ? (
         <AdminRetailerManagement tab={activeTab} onNotify={notify} />
+      ) : WHOLESALER_SIDEBAR_TABS.has(activeTab) || activeTab === 'wholesalers' ? (
+        <AdminWholesalerManagement tab={activeTab} onNotify={notify} />
       ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (
         <AdminOverview
           mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}
@@ -337,8 +392,6 @@ export function AdminDashboard() {
         />
       ) : activeTab === 'business-buyers' ? (
         <AdminBusinessBuyersModule onNotify={notify} />
-      ) : activeTab === 'wholesalers' ? (
-        <AdminWholesalersModule onNotify={notify} />
       ) : activeTab === 'categories' ? (
         <div className="space-y-5">
           <AdminCatalogueManagement initialTab="categories" onNotify={notify} />

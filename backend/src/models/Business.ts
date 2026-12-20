@@ -519,6 +519,9 @@ export interface IWholesaler extends Document {
   wholesalerCode?: string;
   ownerId: Types.ObjectId;
   companyName: string;
+  businessName?: string;
+  businessRegistrationNumber?: string;
+  companyLogoUrl?: string;
   slug: string;
   category: string;
   businessType?: string;
@@ -589,12 +592,50 @@ export interface IWholesaler extends Document {
   ratingAvg: number;
   ratingCount: number;
   approvalStatus: ApprovalStatus;
+  accountStatus?: 'active' | 'inactive' | 'blocked' | 'suspended';
+  verificationStatus?: 'pending' | 'under_review' | 'verified' | 'rejected' | 'additional_docs_required';
+  blockedReason?: string;
+  suspendedUntil?: Date;
+  lastActiveAt?: Date;
+  assignedReviewerId?: Types.ObjectId;
+  internalNotes?: string;
   verificationNotes?: string;
   requestedDocuments?: string[];
   rejectionReason?: string;
   suspensionReason?: string;
   ownerDetails?: IWholesalerOwnerDetails;
-  documents: IBusinessDocument[];
+  documents: Array<
+    IBusinessDocument & {
+      docId?: string;
+      status?: 'not_submitted' | 'submitted' | 'under_review' | 'verified' | 'rejected' | 'expired' | 'additional_info_required';
+      rejectionReason?: string;
+      internalNotes?: string;
+      version?: number;
+      previousVersions?: Array<{ url: string; fileKey?: string; uploadedAt: Date; status?: string }>;
+      verifiedBy?: Types.ObjectId;
+      verifiedAt?: Date;
+    }
+  >;
+  approvalHistory?: Array<{
+    action: string;
+    previousStatus?: string;
+    newStatus: string;
+    decision?: string;
+    reason?: string;
+    notes?: string;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    timestamp: Date;
+  }>;
+  statusHistory?: Array<{
+    previousStatus?: string;
+    newStatus: string;
+    reason?: string;
+    suspendedUntil?: Date;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    timestamp: Date;
+  }>;
   termsAcceptedAt?: Date;
   privacyAcceptedAt?: Date;
   submittedAt?: Date;
@@ -612,6 +653,9 @@ const wholesalerSchema = new Schema<IWholesaler>(
     wholesalerCode: { type: String, unique: true, sparse: true, trim: true, uppercase: true },
     ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     companyName: { type: String, required: true, trim: true },
+    businessName: { type: String, trim: true },
+    businessRegistrationNumber: { type: String, trim: true },
+    companyLogoUrl: String,
     slug: { type: String, required: true, unique: true, lowercase: true },
     category: { type: String, required: true, default: 'Grocery Wholesaler' },
     businessType: { type: String, default: 'Grocery Wholesaler', trim: true },
@@ -685,10 +729,27 @@ const wholesalerSchema = new Schema<IWholesaler>(
     ratingCount: { type: Number, default: 0 },
     approvalStatus: {
       type: String,
-      enum: ['pending', 'under_review', 'approved', 'rejected', 'additional_docs_required', 'suspended'],
+      enum: ['draft', 'submitted', 'pending', 'under_review', 'approved', 'rejected', 'additional_docs_required', 'suspended'],
       default: 'pending',
       index: true,
     },
+    accountStatus: {
+      type: String,
+      enum: ['active', 'inactive', 'blocked', 'suspended'],
+      default: 'active',
+      index: true,
+    },
+    verificationStatus: {
+      type: String,
+      enum: ['pending', 'under_review', 'verified', 'rejected', 'additional_docs_required'],
+      default: 'pending',
+      index: true,
+    },
+    blockedReason: String,
+    suspendedUntil: Date,
+    lastActiveAt: Date,
+    assignedReviewerId: { type: Schema.Types.ObjectId, ref: 'User' },
+    internalNotes: String,
     verificationNotes: String,
     requestedDocuments: { type: [String], default: [] },
     rejectionReason: String,
@@ -707,6 +768,7 @@ const wholesalerSchema = new Schema<IWholesaler>(
     },
     documents: [
       {
+        docId: String,
         name: String,
         url: String,
         fileKey: String,
@@ -715,7 +777,42 @@ const wholesalerSchema = new Schema<IWholesaler>(
         docType: String,
         mimeType: String,
         sizeBytes: Number,
+        status: {
+          type: String,
+          enum: ['not_submitted', 'submitted', 'under_review', 'verified', 'rejected', 'expired', 'additional_info_required'],
+          default: 'submitted',
+        },
+        rejectionReason: String,
+        internalNotes: String,
+        version: { type: Number, default: 1 },
+        previousVersions: [{ url: String, fileKey: String, uploadedAt: Date, status: String }],
+        verifiedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+        verifiedAt: Date,
         uploadedAt: { type: Date, default: Date.now },
+      },
+    ],
+    approvalHistory: [
+      {
+        action: String,
+        previousStatus: String,
+        newStatus: String,
+        decision: String,
+        reason: String,
+        notes: String,
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
+    statusHistory: [
+      {
+        previousStatus: String,
+        newStatus: String,
+        reason: String,
+        suspendedUntil: Date,
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        timestamp: { type: Date, default: Date.now },
       },
     ],
     termsAcceptedAt: Date,

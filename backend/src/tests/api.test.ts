@@ -6,12 +6,12 @@ import { connectDB } from '../config/db.js';
 import { seedDatabase } from '../seeds/seed.js';
 import { signHmac } from '../utils/crypto.js';
 import { Category, Inventory, Product } from '../models/Catalog.js';
-import { Shop, Wholesaler } from '../models/Business.js';
+import { Shop, Wholesaler, WholesalerWarehouse } from '../models/Business.js';
 import { Address, User, UserRole } from '../models/User.js';
 import { AgreementTemplate } from '../models/EnterpriseGovernance.js';
 import { AuditLog, Notification } from '../models/Platform.js';
 import { AdminStaffAssignment } from '../models/Enterprise.js';
-import { LenderApplication, Settlement, ShopkeeperCreditAccount } from '../models/Finance.js';
+import { LenderApplication, Settlement, ShopkeeperCreditAccount, SupplierCreditAccount } from '../models/Finance.js';
 import { notificationService } from '../services/notifications.js';
 
 const app = createApp();
@@ -3506,6 +3506,390 @@ describe('28. Enterprise Retailer Management — Onboarding, Docs, Products, Inv
 
     const analystApproveForbidden = await request(app)
       .put(`/api/admin/retailers/${shopId}/approve`)
+      .set('Authorization', `Bearer ${analystToken}`)
+      .send({ decision: 'approved' });
+    expect(analystApproveForbidden.status).toBe(403);
+  }, 45000);
+});
+
+describe('29. Module 7 Wholesaler Management End-to-End Integration', () => {
+  it('verifies wholesaler onboarding, signed doc preview, product moderation, inventory ledger, warehouses, PIN visibility, payouts, credit, suspension, analytics, CSV export & analyst RBAC masking', async () => {
+    const uniq = `${Date.now().toString().slice(-6)}`;
+    const wsMobile = `9829${uniq}`;
+    const pngBuffer = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+
+    const uploadSlot = async (docType: string) => {
+      const upRes = await request(app)
+        .post('/api/wholesalers/upload-kyc')
+        .field('docType', docType)
+        .attach('file', pngBuffer, `${docType}.png`);
+      expect(upRes.status).toBe(201);
+      return {
+        docType,
+        name: upRes.body.data.name,
+        url: upRes.body.data.url,
+        fileKey: upRes.body.data.fileKey,
+        storageType: upRes.body.data.storageType,
+        mimeType: upRes.body.data.mimeType,
+        sizeBytes: upRes.body.data.sizeBytes,
+        previewUrl: upRes.body.data.previewUrl,
+      };
+    };
+
+    const panProof = await uploadSlot('panProof');
+    const businessCertificate = await uploadSlot('businessCertificate');
+    const companyPhoto = await uploadSlot('companyPhoto');
+    const fssaiCertificate = await uploadSlot('fssaiCertificate');
+
+    // Workflow A: Wholesaler registers -> gated (403) before approval -> appears in Admin Onboarding
+    const regRes = await request(app)
+      .post('/api/wholesalers/register')
+      .send({
+        companyName: `Mod7 Agro Wholesalers ${uniq}`,
+        businessType: 'Grocery Wholesaler',
+        registrationType: 'Partnership',
+        panNumber: 'AABCM7788F',
+        email: `mod7-${uniq}@rashanhub.in`,
+        mobile: wsMobile,
+        password: 'Password@123',
+        address: 'Plot 45, Karond Mandi',
+        pincode: '462001',
+        district: 'Bhopal',
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+        country: 'India',
+        ownerName: `Vikram Jain ${uniq}`,
+        ownerMobile: wsMobile,
+        ownerAddress: 'Arera Colony E-5',
+        ownerPincode: '462016',
+        ownerDistrict: 'Bhopal',
+        ownerCity: 'Bhopal',
+        ownerState: 'Madhya Pradesh',
+        fssaiNumber: '11424010007788',
+        fssaiExpiryDate: '2029-12-31',
+        documents: [panProof, businessCertificate, companyPhoto, fssaiCertificate],
+        wholesaleCategories: ['Rice & Grains', 'Grocery'],
+        serviceablePincodes: ['462001'],
+        deliveryAvailable: true,
+        dispatchTimeHours: 12,
+        minOrderPaise: 250000,
+        description: 'Enterprise Module 7 E2E wholesale distributor.',
+        termsAccepted: true,
+        privacyAccepted: true,
+      });
+    expect(regRes.status).toBe(201);
+    const wholesalerId = regRes.body.data.wholesalerId as string;
+
+    const preLogin = await request(app)
+      .post('/api/wholesalers/login')
+      .send({ mobile: wsMobile, password: 'Password@123' });
+    expect(preLogin.status).toBe(403);
+
+    const onbRes = await request(app)
+      .get(`/api/admin/wholesalers/onboarding?search=${encodeURIComponent(uniq)}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(onbRes.status).toBe(200);
+    expect(onbRes.body.data.items.some((w: { _id: string }) => w._id === wholesalerId)).toBe(true);
+
+    // Fetch 18-section detail & verify HMAC-signed document preview + tampered rejection
+    const detailRes = await request(app)
+      .get(`/api/admin/wholesalers/${wholesalerId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(detailRes.status).toBe(200);
+    const panDoc = detailRes.body.data.profile.documents.find((d: { docType: string }) => d.docType === 'panProof');
+    expect(panDoc?.signedUrl).toContain('/api/admin/wholesalers/documents/preview');
+
+    const previewOk = await request(app).get(panDoc.signedUrl).set('Authorization', `Bearer ${adminToken}`);
+    expect(previewOk.status).toBe(200);
+    const previewTampered = await request(app).get(`${panDoc.signedUrl}tampered`).set('Authorization', `Bearer ${adminToken}`);
+    expect(previewTampered.status).toBe(403);
+
+    // Admin verifies document & approves wholesaler onboarding
+    const docVerifyRes = await request(app)
+      .put(`/api/admin/wholesalers/${wholesalerId}/documents/${panDoc.docId || panDoc._id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'verified', internalNotes: 'PAN matches partnership firm certificate' });
+    expect(docVerifyRes.status).toBe(200);
+
+    const approveWsRes = await request(app)
+      .put(`/api/admin/wholesalers/${wholesalerId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved', internalNotes: 'All KYC docs verified', activateImmediately: true });
+    expect(approveWsRes.status).toBe(200);
+    expect(approveWsRes.body.data.approvalStatus).toBe('approved');
+    expect(approveWsRes.body.data.accountStatus).toBe('active');
+
+    // Wholesaler logs in and accesses approved /api/wholesalers/erp/dashboard
+    const wsLoginRes = await request(app)
+      .post('/api/wholesalers/login')
+      .send({ mobile: wsMobile, password: 'Password@123' });
+    expect(wsLoginRes.status).toBe(200);
+    const newWsToken = wsLoginRes.body.data.accessToken as string;
+
+    const wsDashRes = await request(app)
+      .get('/api/wholesalers/erp/dashboard?range=30d')
+      .set('Authorization', `Bearer ${newWsToken}`);
+    expect(wsDashRes.status).toBe(200);
+
+    // Workflow B & F: Wholesaler adds product -> Admin moderates, adjusts inventory ledger, adds warehouse & service PINs
+    const cat = await Category.findOne({ isActive: true }).lean();
+    expect(cat).toBeTruthy();
+    const addProdRes = await request(app)
+      .post('/api/wholesalers/erp/products')
+      .set('Authorization', `Bearer ${newWsToken}`)
+      .send({
+        categoryId: String(cat!._id),
+        name: `Mod7 Wholesale Wheat ${uniq}`,
+        brand: 'Sharbati Gold',
+        sku: `M7W-${uniq}`,
+        unit: 'carton',
+        packSize: '50 KG Bag',
+        mrpPaise: 240000,
+        wholesalePricePaise: 195000,
+        moq: 2,
+        initialStock: 50,
+        status: 'active',
+      });
+    expect(addProdRes.status).toBe(201);
+    const wsProdId = addProdRes.body.data._id as string;
+    const invListRes = await request(app)
+      .get(`/api/admin/wholesalers/${wholesalerId}/inventory`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(invListRes.status).toBe(200);
+    const wsInvId = invListRes.body.data[0]._id as string;
+
+    const modProdRes = await request(app)
+      .patch(`/api/admin/wholesalers/products/${wsProdId}/moderation`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ moderationStatus: 'approved', isActive: true, reason: 'Verified wholesale SKU' });
+    expect(modProdRes.status).toBe(200);
+
+    const adjInvRes = await request(app)
+      .post(`/api/admin/wholesalers/inventory/${wsInvId}/adjust`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ deltaQty: 25, reason: 'Warehouse physical stock reconciliation' });
+    expect(adjInvRes.status).toBe(200);
+    expect(adjInvRes.body.data.inventory.availableStock).toBe(75);
+    expect(adjInvRes.body.data.movement.deltaQty).toBe(25);
+
+    const addWhRes = await request(app)
+      .post(`/api/admin/wholesalers/${wholesalerId}/warehouses`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `WH${uniq}`,
+        name: 'Arera Hub Warehouse',
+        address: 'Sector 4 Logistics Park, Bhopal',
+        pincode: '462016',
+        serviceablePincodes: ['462016'],
+        capacityUnits: 5000,
+        isPrimary: true,
+      });
+    expect(addWhRes.status).toBe(201);
+    const whDoc = await WholesalerWarehouse.findById(addWhRes.body.data._id).lean();
+    expect(whDoc?.serviceablePincodes).toContain('462016');
+
+    const svcAreaRes = await request(app)
+      .put(`/api/admin/wholesalers/${wholesalerId}/service-areas`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ serviceablePincodes: ['462001', '462011', '462016'], reason: 'Verified regional hub coverage' });
+    expect(svcAreaRes.status).toBe(200);
+    expect(svcAreaRes.body.data.serviceablePincodes).toContain('462016');
+
+    // Business buyer searches B2B products by newly added pincode 462016 -> finds wholesaler product
+    const b2bDiscoverRes = await request(app)
+      .get(`/api/b2b/products?pincode=462016&search=${encodeURIComponent(uniq)}`)
+      .set('Authorization', `Bearer ${buyerToken}`);
+    expect(b2bDiscoverRes.status).toBe(200);
+    expect(b2bDiscoverRes.body.data.items.some((p: { _id: string }) => p._id === wsProdId)).toBe(true);
+
+    // Workflow C & D: Commission rules & Payout settlement guards (UTR required + duplicate prevented)
+    const commRuleRes = await request(app)
+      .post('/api/admin/wholesalers/commissions/rules')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `WSCOMM${uniq}`,
+        name: `Wholesaler Tier ${uniq}`,
+        feeMode: 'percentage',
+        rateBps: 250,
+        sellerId: wholesalerId,
+      });
+    expect(commRuleRes.status).toBe(201);
+
+    const wsSettlement = await Settlement.create({
+      settlementRef: `SET-M7-${uniq}`,
+      sellerType: 'wholesaler',
+      sellerId: wholesalerId,
+      grossPaise: 200000,
+      platformFeePaise: 5000,
+      refundDeductionPaise: 0,
+      netPayablePaise: 195000,
+      status: 'pending',
+    });
+
+    const holdPayoutRes = await request(app)
+      .put(`/api/admin/wholesalers/payouts/${wsSettlement._id}/action`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'hold', reason: 'Awaiting GST invoice match' });
+    expect(holdPayoutRes.status).toBe(200);
+    expect(holdPayoutRes.body.data.status).toBe('on_hold');
+
+    const releasePayoutRes = await request(app)
+      .put(`/api/admin/wholesalers/payouts/${wsSettlement._id}/action`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'release_hold', reason: 'Invoice matched' });
+    expect(releasePayoutRes.status).toBe(200);
+    expect(releasePayoutRes.body.data.status).toBe('pending');
+
+    const missingUtrRes = await request(app)
+      .put(`/api/admin/wholesalers/payouts/${wsSettlement._id}/action`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'mark_settled' });
+    expect(missingUtrRes.status).toBe(400);
+
+    const settleOkRes = await request(app)
+      .put(`/api/admin/wholesalers/payouts/${wsSettlement._id}/action`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'mark_settled', utrNumber: `UTR-M7-${uniq}` });
+    expect(settleOkRes.status).toBe(200);
+    expect(settleOkRes.body.data.status).toBe('settled');
+
+    const dupSettleRes = await request(app)
+      .put(`/api/admin/wholesalers/payouts/${wsSettlement._id}/action`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'mark_settled', utrNumber: `UTR-DUP-${uniq}` });
+    expect(dupSettleRes.status).toBe(409);
+
+    // Workflow E: Supplier Credit isolation check
+    const buyerUser = await User.findOne({ mobile: '9828000001' }).lean();
+    if (buyerUser) {
+      await SupplierCreditAccount.create({
+        wholesalerId,
+        buyerId: buyerUser._id,
+        creditLimitPaise: 500000,
+        outstandingPaise: 120000,
+        creditDays: 30,
+        status: 'active',
+      });
+    }
+    const creditsRes = await request(app)
+      .get('/api/admin/wholesalers/credits')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(creditsRes.status).toBe(200);
+    expect(creditsRes.body.data.summary.totalLimitPaise).toBeGreaterThanOrEqual(500000);
+
+    const wsCreditRes = await request(app)
+      .get(`/api/admin/wholesalers/${wholesalerId}/credit`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(wsCreditRes.status).toBe(200);
+    expect(wsCreditRes.body.data.accounts.length).toBeGreaterThanOrEqual(1);
+
+    // Agreements: Admin assigns template -> Wholesaler digitally signs -> Visible in Admin detail
+    const tpl = await AgreementTemplate.create({
+      code: `WSAGR${uniq}`,
+      agreementType: 'wholesaler',
+      title: `Wholesaler Supply Agreement ${uniq}`,
+      body: 'B2B supply SLA, settlement, and KYC terms.',
+      version: 1,
+      isActive: true,
+    });
+    const assignAgreeRes = await request(app)
+      .post('/api/admin/wholesalers/agreements/assign')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ templateId: String(tpl._id), wholesalerId });
+    expect(assignAgreeRes.status).toBe(201);
+
+    const signAgreeRes = await request(app)
+      .post(`/api/wholesalers/agreements/${tpl._id}/sign`)
+      .set('Authorization', `Bearer ${newWsToken}`);
+    expect(signAgreeRes.status).toBe(201);
+    expect(signAgreeRes.body.data.status).toBe('signed');
+
+    const adminAgreeRes = await request(app)
+      .get(`/api/admin/wholesalers/${wholesalerId}/agreements`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(adminAgreeRes.status).toBe(200);
+    expect(adminAgreeRes.body.data.some((a: { status: string }) => a.status === 'signed')).toBe(true);
+
+    // Workflow G: Admin suspends wholesaler -> B2B discovery hides product & ERP returns 403 -> Reactivate restores
+    const suspendWsRes = await request(app)
+      .put(`/api/admin/wholesalers/${wholesalerId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ accountStatus: 'suspended', reason: 'Temporary quality audit hold' });
+    expect(suspendWsRes.status).toBe(200);
+    expect(suspendWsRes.body.data.accountStatus).toBe('suspended');
+
+    const b2bAfterSuspend = await request(app)
+      .get(`/api/b2b/products?pincode=462016&search=${encodeURIComponent(uniq)}`)
+      .set('Authorization', `Bearer ${buyerToken}`);
+    expect(b2bAfterSuspend.status).toBe(200);
+    expect(b2bAfterSuspend.body.data.items.some((p: { _id: string }) => p._id === wsProdId)).toBe(false);
+
+    const erpBlocked = await request(app)
+      .get('/api/wholesalers/erp/dashboard?range=30d')
+      .set('Authorization', `Bearer ${newWsToken}`);
+    expect(erpBlocked.status).toBe(403);
+    expect(['ROLE_NOT_APPROVED', 'WHOLESALER_RESTRICTED']).toContain(erpBlocked.body.code);
+
+    const preservedProds = await request(app)
+      .get(`/api/admin/wholesalers/${wholesalerId}/products`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(preservedProds.status).toBe(200);
+    expect(preservedProds.body.data.length).toBe(1);
+
+    const reactivateWsRes = await request(app)
+      .put(`/api/admin/wholesalers/${wholesalerId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ accountStatus: 'active', reason: 'Audit cleared' });
+    expect(reactivateWsRes.status).toBe(200);
+    expect(reactivateWsRes.body.data.accountStatus).toBe('active');
+
+    const b2bAfterReactivate = await request(app)
+      .get(`/api/b2b/products?pincode=462016&search=${encodeURIComponent(uniq)}`)
+      .set('Authorization', `Bearer ${buyerToken}`);
+    expect(b2bAfterReactivate.status).toBe(200);
+    expect(b2bAfterReactivate.body.data.items.some((p: { _id: string }) => p._id === wsProdId)).toBe(true);
+
+    // Analytics, CSV Export & Analyst RBAC Masking check
+    const wsAnalytics = await request(app)
+      .get('/api/admin/wholesalers/analytics?period=30d')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(wsAnalytics.status).toBe(200);
+    expect(wsAnalytics.body.data.kpis.totalWholesalers).toBeGreaterThanOrEqual(2);
+
+    const wsExport = await request(app)
+      .get('/api/admin/wholesalers/export')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(wsExport.status).toBe(200);
+    expect(wsExport.text).toContain('"Wholesaler ID","Company Name","Owner Name"');
+    expect(wsExport.text).toContain(`Mod7 Agro Wholesalers ${uniq}`);
+
+    const analystMobile = `9763${uniq}`;
+    const analystUser = await User.create({
+      fullName: `WS Analyst ${uniq}`,
+      mobile: analystMobile,
+      passwordHash: (await User.findOne({ mobile: '9999000001' }).select('+passwordHash').lean())!.passwordHash,
+      roles: ['admin'],
+      activeRole: 'admin',
+      status: 'active',
+    });
+    await AdminStaffAssignment.create({ userId: analystUser._id, staffRoleCode: 'analyst', isActive: true });
+    const analystLogin = await request(app).post('/api/auth/login').send({ mobile: analystMobile, password: 'Password@123' });
+    const analystToken = analystLogin.body.data.accessToken as string;
+
+    const maskedWsList = await request(app)
+      .get(`/api/admin/wholesalers?search=${encodeURIComponent(uniq)}`)
+      .set('Authorization', `Bearer ${analystToken}`);
+    expect(maskedWsList.status).toBe(200);
+    const maskedItem = maskedWsList.body.data.items.find((w: { _id: string }) => w._id === wholesalerId);
+    expect(maskedItem.masked).toBe(true);
+    expect(maskedItem.mobile).not.toBe(wsMobile);
+    expect(maskedItem.panNumber).not.toBe('AABCM7788F');
+
+    const analystApproveForbidden = await request(app)
+      .put(`/api/admin/wholesalers/${wholesalerId}/approve`)
       .set('Authorization', `Bearer ${analystToken}`)
       .send({ decision: 'approved' });
     expect(analystApproveForbidden.status).toBe(403);

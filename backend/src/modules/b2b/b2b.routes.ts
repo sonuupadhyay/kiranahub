@@ -84,7 +84,10 @@ router.get(
   asyncHandler(async (req, res) => {
     const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
     const category = req.query.category ? String(req.query.category).trim() : undefined;
-    const filter: Record<string, unknown> = { approvalStatus: 'approved' };
+    const filter: Record<string, unknown> = {
+      approvalStatus: 'approved',
+      accountStatus: { $nin: ['blocked', 'suspended', 'inactive'] },
+    };
     if (pincode) filter.serviceablePincodes = pincode;
     if (category) filter.category = category;
     const list = await Wholesaler.find(filter).sort({ isFeatured: -1, ratingAvg: -1 }).lean();
@@ -145,7 +148,11 @@ router.get(
     const products = await Product.find(prodFilter).sort({ createdAt: -1 }).limit(q ? 40 : 16).lean();
 
     const wholesalerIds = [...new Set(products.map((p) => String(p.sellerId)))];
-    const wsQuery: Record<string, unknown> = { _id: { $in: wholesalerIds }, approvalStatus: 'approved' };
+    const wsQuery: Record<string, unknown> = {
+      _id: { $in: wholesalerIds },
+      approvalStatus: 'approved',
+      accountStatus: { $nin: ['blocked', 'suspended', 'inactive'] },
+    };
     if (pincode) {
       wsQuery.serviceablePincodes = pincode;
     }

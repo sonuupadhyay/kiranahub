@@ -234,16 +234,14 @@ router.get(
     const pincode = req.query.pincode ? String(req.query.pincode).trim() : '';
     const requestedQtyRaw = req.query.qty ? Number(req.query.qty) : 0;
 
-    let wsFilterIds: Types.ObjectId[] | null = null;
-    if (pincode) {
-      const serviceableWs = await Wholesaler.find({
-        approvalStatus: 'approved',
-        serviceablePincodes: pincode,
-      })
-        .select('_id')
-        .lean();
-      wsFilterIds = serviceableWs.map((w) => w._id);
-    }
+    const serviceableWs = await Wholesaler.find({
+      approvalStatus: 'approved',
+      accountStatus: { $nin: ['blocked', 'suspended', 'inactive'] },
+      ...(pincode ? { serviceablePincodes: pincode } : {}),
+    })
+      .select('_id')
+      .lean();
+    const wsFilterIds: Types.ObjectId[] = serviceableWs.map((w) => w._id);
 
     const inactiveMasterIds = await MasterProduct.distinct('_id', {
       $or: [
@@ -621,7 +619,11 @@ router.post(
         throw new AppError(400, 'This product has been suspended or archived from the Master Catalogue', 'PRODUCT_UNAVAILABLE');
       }
     }
-    const ws = await Wholesaler.findOne({ _id: product.sellerId, approvalStatus: 'approved' });
+    const ws = await Wholesaler.findOne({
+      _id: product.sellerId,
+      approvalStatus: 'approved',
+      accountStatus: { $nin: ['blocked', 'suspended', 'inactive'] },
+    });
     if (!ws) {
       throw new AppError(400, 'Wholesaler is currently inactive', 'WHOLESALER_INACTIVE');
     }
@@ -805,7 +807,11 @@ router.post(
       await withTransactionOrFallback(async (session) => {
         for (const [wholesalerIdStr, groupItems] of itemsByWholesaler.entries()) {
           const wholesaler = await Wholesaler.findById(wholesalerIdStr);
-          if (!wholesaler || wholesaler.approvalStatus !== 'approved') {
+          if (
+            !wholesaler ||
+            wholesaler.approvalStatus !== 'approved' ||
+            (wholesaler.accountStatus && wholesaler.accountStatus !== 'active')
+          ) {
             throw new AppError(400, 'Selected wholesaler is currently unavailable', 'WHOLESALER_UNAVAILABLE');
           }
           const rel = await RetailerRelationship.findOne({

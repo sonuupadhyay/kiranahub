@@ -60,6 +60,22 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'retailers.manage_agreements',
     'retailers.export',
     'wholesalers.manage',
+    'wholesalers.view',
+    'wholesalers.view_sensitive',
+    'wholesalers.approve',
+    'wholesalers.reject',
+    'wholesalers.verify_documents',
+    'wholesalers.manage_status',
+    'wholesalers.manage_products',
+    'wholesalers.manage_inventory',
+    'wholesalers.view_orders',
+    'wholesalers.manage_commission',
+    'wholesalers.view_payout',
+    'wholesalers.manage_payout',
+    'wholesalers.view_credit',
+    'wholesalers.manage_service_areas',
+    'wholesalers.manage_agreements',
+    'wholesalers.export',
     'delivery.manage',
     'sellers.verify',
     'pincodes.manage',
@@ -83,6 +99,13 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'retailers.manage_commission',
     'retailers.view_credit',
     'retailers.export',
+    'wholesalers.view',
+    'wholesalers.view_orders',
+    'wholesalers.manage_commission',
+    'wholesalers.view_payout',
+    'wholesalers.manage_payout',
+    'wholesalers.view_credit',
+    'wholesalers.export',
     'orders.view',
     'payments.view',
     'refunds.manage',
@@ -110,6 +133,11 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'retailers.verify_documents',
     'retailers.manage_agreements',
     'wholesalers.manage',
+    'wholesalers.view',
+    'wholesalers.approve',
+    'wholesalers.reject',
+    'wholesalers.verify_documents',
+    'wholesalers.manage_agreements',
     'delivery.manage',
     'sellers.verify',
     'products.moderate',
@@ -140,6 +168,11 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'retailers.view_payouts',
     'retailers.view_credit',
     'retailers.export',
+    'wholesalers.view',
+    'wholesalers.view_orders',
+    'wholesalers.view_payout',
+    'wholesalers.view_credit',
+    'wholesalers.export',
     'orders.view',
     'payments.view',
     'credit.monitor',
@@ -258,7 +291,8 @@ export function requirePermission(...required: string[]) {
       (p) =>
         perms.includes(p) ||
         (p.startsWith('customers.') && p !== 'customers.view_sensitive' && p !== 'customers.manage_wallet' && perms.includes('customers.manage')) ||
-        (p.startsWith('retailers.') && p !== 'retailers.view_sensitive' && perms.includes('shops.manage'))
+        (p.startsWith('retailers.') && p !== 'retailers.view_sensitive' && perms.includes('shops.manage')) ||
+        (p.startsWith('wholesalers.') && p !== 'wholesalers.view_sensitive' && perms.includes('wholesalers.manage'))
     );
     if (!hasAll) {
       return next(

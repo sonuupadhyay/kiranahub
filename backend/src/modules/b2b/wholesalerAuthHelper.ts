@@ -44,6 +44,13 @@ export async function resolveApprovedWholesalerActor(
       'WHOLESALER_ACCOUNT_NOT_APPROVED'
     );
   }
+  if (wholesaler.accountStatus && wholesaler.accountStatus !== 'active') {
+    throw new AppError(
+      403,
+      `Wholesaler selling access is currently restricted (${wholesaler.accountStatus}).`,
+      'WHOLESALER_RESTRICTED'
+    );
+  }
 
   const isOwner = String(wholesaler.ownerId) === String(user._id);
   if (isOwner) {
