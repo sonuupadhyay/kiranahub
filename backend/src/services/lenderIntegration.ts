@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { LenderApiLog, LenderProduct, LenderWebhookEvent } from '../models/CreditManagement.js';
+import { LegalAgreement } from '../models/LegalAgreementManagement.js';
 import { LenderApplication, LenderConfig, LenderTransaction } from '../models/Finance.js';
 import {
   LenderAgreement,
@@ -489,6 +490,26 @@ export async function approveAndActivateProduction(params: {
     }).lean();
     if (!activeAgreement) {
       throw new AppError(400, 'Gate 2 failed: An approved & non-expired Lender Agreement is required before production activation.', 'AGREEMENT_REQUIRED');
+    }
+    const blockingLegalAg = await LegalAgreement.findOne({
+      agreementType: 'lender',
+      lenderCode: code,
+      status: { $in: ['pending_acceptance', 'issued', 'expired', 'rejected', 'terminated'] },
+    }).lean();
+    const activeLegalAg = blockingLegalAg
+      ? await LegalAgreement.findOne({
+          agreementType: 'lender',
+          lenderCode: code,
+          status: { $in: ['accepted', 'active'] },
+          $or: [{ expiryDate: { $exists: false } }, { expiryDate: { $gte: new Date() } }],
+        }).lean()
+      : null;
+    if (blockingLegalAg && !activeLegalAg) {
+      throw new AppError(
+        400,
+        `Gate 2 failed: Legal Agreement ${blockingLegalAg.agreementRef} is ${blockingLegalAg.status} and must be active before production activation.`,
+        'LEGAL_AGREEMENT_INCOMPLETE'
+      );
     }
     if (settings.requireSandboxTestsBeforeProduction && !profile.sandboxTestedPassed) {
       throw new AppError(400, 'Gate 3 failed: At least one sandbox API test must pass before activating production.', 'SANDBOX_TEST_REQUIRED');

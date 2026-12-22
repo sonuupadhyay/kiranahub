@@ -26,6 +26,7 @@ import { Button, Card, StatCard, StatusPill, Badge } from '../../components/ui/P
 import { formatDateIST, formatINR, getProductArt, getProductFallbackSvg, toPaiseInput } from '../../utils/format';
 import { useLanguage } from '../../hooks/useLanguage';
 import { translatePaymentMode } from '../../i18n/helpers';
+import { AssignedAgreementsPanel } from '../../components/AssignedAgreementsPanel';
 
 export type BusinessBuyerTab =
   | 'overview'
@@ -1193,6 +1194,7 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
               );
             })}
           </div>
+          <AssignedAgreementsPanel onNotify={showOk} />
         </Card>
       )}
 

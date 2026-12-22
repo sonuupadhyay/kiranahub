@@ -903,6 +903,23 @@ export function AdminLegalManagement({
                                 <BellRing className="w-3 h-3" />
                               </Button>
                             )}
+                          {['issued', 'pending_acceptance'].includes(ag.status) && can('agreements.issue') && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                runAction(
+                                  () =>
+                                    api.post(`/admin/legal-management/agreements/${ag._id}/cancel-issue`, {
+                                      reason: 'Withdrawn for legal revision',
+                                    }),
+                                  'Issuance withdrawn to draft'
+                                )
+                              }
+                            >
+                              {isHindi ? 'जारी रद्द करें' : 'Withdraw'}
+                            </Button>
+                          )}
                           {can('agreements.manage_versions') && (
                             <Button
                               size="sm"

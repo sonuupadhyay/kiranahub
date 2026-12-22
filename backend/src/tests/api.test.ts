@@ -7384,6 +7384,21 @@ describe('41. Module 19 Legal & Agreement Management — Templates, Placeholders
       .post(`/api/admin/legal-management/agreements/${expAgId}/issue`)
       .set('Authorization', `Bearer ${adminToken}`);
 
+    // Cancel issuance (withdraw) -> returns to draft, then re-issue cleanly
+    const withdrawRes = await request(app)
+      .post(`/api/admin/legal-management/agreements/${expAgId}/cancel-issue`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Testing withdrawal prior to acceptance' });
+    expect(withdrawRes.status).toBe(200);
+    expect(withdrawRes.body.data.agreement.status).toBe('draft');
+    await request(app)
+      .post(`/api/admin/legal-management/agreements/${expAgId}/decision`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved' });
+    await request(app)
+      .post(`/api/admin/legal-management/agreements/${expAgId}/issue`)
+      .set('Authorization', `Bearer ${adminToken}`);
+
     await LegalAgreement.findByIdAndUpdate(expAgId, { $set: { expiryDate: new Date(Date.now() - 3600000) } });
 
     const expAccept = await request(app)

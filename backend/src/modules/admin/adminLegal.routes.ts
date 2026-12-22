@@ -757,6 +757,45 @@ router.post(
 );
 
 router.post(
+  '/agreements/:id/cancel-issue',
+  requirePermission('agreements.issue'),
+  validate(z.object({ reason: z.string().trim().min(3).max(300).optional() })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const id = String(req.params.id || '');
+    if (!Types.ObjectId.isValid(id)) throw new AppError(400, 'Invalid agreement id', 'INVALID_ID');
+    const ag = await LegalAgreement.findById(id);
+    if (!ag) throw new AppError(404, 'Agreement not found', 'NOT_FOUND');
+    if (!['issued', 'pending_acceptance'].includes(ag.status)) {
+      throw new AppError(400, `Cannot cancel issuance from status "${ag.status}"`, 'INVALID_TRANSITION');
+    }
+
+    const prev = ag.status;
+    ag.status = 'draft';
+    ag.issuedAt = undefined;
+    await ag.save();
+
+    await LegalAgreementVersion.updateMany(
+      { agreementId: ag._id, versionNumber: ag.version },
+      { status: 'draft' }
+    );
+    await recordAgreementAudit({
+      agreementId: ag._id,
+      agreementRef: ag.agreementRef,
+      actorId: req.user!._id,
+      actorName: req.user?.fullName,
+      actorRole: req.adminStaffRoleCode,
+      action: 'AGREEMENT_ISSUANCE_WITHDRAWN',
+      previousState: prev,
+      newState: 'draft',
+      reason: req.body?.reason || 'Issuance withdrawn before recipient acceptance',
+      ipAddress: req.ip,
+    });
+
+    return ok(res, { agreement: ag }, 'Agreement issuance cancelled cleanly');
+  })
+);
+
+router.post(
   '/agreements/:id/terminate',
   requirePermission('agreements.terminate'),
   validate(z.object({ reason: z.string().trim().min(5).max(300) })),
