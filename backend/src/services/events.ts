@@ -106,7 +106,8 @@ export type DomainEventType =
   | 'SUPPORT_TICKET_REPLIED'
   | 'SUPPORT_TICKET_ESCALATED'
   | 'SUPPORT_TICKET_RESOLVED'
-  | 'SUPPORT_DISPUTE_UPDATED';
+  | 'SUPPORT_DISPUTE_UPDATED'
+  | 'SYSTEM_SETTING_UPDATED';
 
 interface AuthedSocket {
   ws: WebSocket;

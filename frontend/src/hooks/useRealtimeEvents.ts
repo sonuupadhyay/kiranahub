@@ -97,6 +97,7 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   SUPPORT_TICKET_ESCALATED: ['admin-support-mgmt', 'admin-sup-sidebar-counts', 'support-tickets'],
   SUPPORT_TICKET_RESOLVED: ['admin-support-mgmt', 'admin-sup-sidebar-counts', 'support-tickets', 'ws-support'],
   SUPPORT_DISPUTE_UPDATED: ['admin-support-mgmt', 'admin-sup-sidebar-counts', 'portal-my-disputes'],
+  SYSTEM_SETTING_UPDATED: ['admin-sys-settings', 'admin-settings'],
   NOTIFICATION_DISPATCHED: ['notifications', 'admin-notif', 'ws-notifications'],
   USER_REGISTERED: ['admin-', 'analytics-'],
   PRODUCT_MODERATED: ['admin-', 'marketplace', 'home-', 'products', 'ws-'],

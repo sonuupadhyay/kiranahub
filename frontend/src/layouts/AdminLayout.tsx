@@ -467,6 +467,21 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'sup-reports', label: 'Support Reports', section: 'Support and Dispute Management', permission: 'support.view', icon: <BarChart3 className="w-4 h-4" /> },
   { id: 'sup-audit-logs', label: 'Dispute Audit Logs', section: 'Support and Dispute Management', permission: 'support.view', icon: <FileText className="w-4 h-4" /> },
   { id: 'sup-settings', label: 'Support Settings', section: 'Support and Dispute Management', permission: 'support.manage_sla', icon: <Settings className="w-4 h-4" /> },
+
+  // Module 22: System Settings (Placed immediately after Module 21: Support and Dispute Management)
+  { id: 'sys-profile', label: 'Admin Profile', section: 'System Settings', permission: 'dashboard.view', icon: <UserCheck className="w-4 h-4" /> },
+  { id: 'sys-general', label: 'General Settings', section: 'System Settings', permission: 'settings.manage', icon: <Settings className="w-4 h-4" /> },
+  { id: 'sys-branding', label: 'Branding', section: 'System Settings', permission: 'settings.manage', icon: <Sparkles className="w-4 h-4" /> },
+  { id: 'sys-currency', label: 'Currency', section: 'System Settings', permission: 'settings.manage', icon: <Coins className="w-4 h-4" /> },
+  { id: 'sys-tax', label: 'Tax', section: 'System Settings', permission: 'settings.manage', icon: <Percent className="w-4 h-4" /> },
+  { id: 'sys-payment-gateways', label: 'Payment Gateways', section: 'System Settings', permission: 'settings.manage', icon: <CreditCard className="w-4 h-4" /> },
+  { id: 'sys-api-integrations', label: 'API Integrations', section: 'System Settings', permission: 'settings.manage', icon: <Zap className="w-4 h-4" /> },
+  { id: 'sys-pincodes', label: 'PIN Codes', section: 'System Settings', permission: 'pincodes.manage', icon: <MapPin className="w-4 h-4" /> },
+  { id: 'sys-cities', label: 'Cities', section: 'System Settings', permission: 'pincodes.manage', icon: <Building2 className="w-4 h-4" /> },
+  { id: 'sys-security', label: 'Security', section: 'System Settings', permission: 'settings.manage', icon: <ShieldCheck className="w-4 h-4" /> },
+  { id: 'sys-audit-logs', label: 'Audit Logs', section: 'System Settings', permission: 'audit.view', icon: <Activity className="w-4 h-4" /> },
+  { id: 'sys-backup', label: 'Backup Settings', section: 'System Settings', permission: 'settings.manage', icon: <Layers className="w-4 h-4" /> },
+  { id: 'sys-notifications', label: 'Notification Settings', section: 'System Settings', permission: 'settings.manage', icon: <Bell className="w-4 h-4" /> },
 ];
 
 export function hasAdminPermission(

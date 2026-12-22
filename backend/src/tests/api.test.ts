@@ -7785,3 +7785,218 @@ describe('42. Module 21 Support & Dispute Management — Tickets, Internal Note 
     expect(Buffer.from(pdfRes.body).toString('utf8', 0, 8)).toContain('%PDF-1.4');
   }, 60000);
 });
+
+describe('43. Module 22 System Settings & Final 13-Point End-to-End Admin Verification', () => {
+  it('manages all 13 System Settings sections with encrypted secrets and verifies all 13 centralized Admin platform workflows', async () => {
+    const uniq = String(Date.now()).slice(-6);
+
+    // ─── PART A: MODULE 22 SYSTEM SETTINGS (All 13 Submenus) ─────────────────
+    // 1. Unauthorized user blocked (403)
+    const custDenied = await request(app)
+      .get('/api/admin/system-settings/config/all')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(custDenied.status).toBe(403);
+
+    // 2. Admin Profile
+    const profRes = await request(app)
+      .get('/api/admin/system-settings/profile')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(profRes.status).toBe(200);
+
+    // 3. Configure General, Branding, Currency, Tax, Security, Backup & Notification Settings
+    for (const [sec, body] of [
+      ['general', { platformName: `RasahanHub ${uniq}`, supportEmail: 'ops@rashanhub.in', timezone: 'Asia/Kolkata' }],
+      ['branding', { brandDisplayName: 'RasahanHub Enterprise', primaryColorHex: '#1D4ED8' }],
+      ['currency', { currencyCode: 'INR', currencySymbol: '₹', localeFormat: 'en-IN' }],
+      ['tax', { gstEnabled: true, defaultGstBps: 500, requireHsnOnB2B: true }],
+      ['security', { otpExpirySeconds: 300, maxFailedLoginAttempts: 5, minPasswordLength: 8 }],
+      ['backup', { autoBackupEnabled: true, retentionDays: 90, encryptBackupsAtRest: true }],
+      ['notifications', { inAppEnabled: true, emailEnabled: true, smsEnabled: true }],
+    ] as Array<[string, Record<string, unknown>]>) {
+      const r = await request(app)
+        .put(`/api/admin/system-settings/config/${sec}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send(body);
+      expect(r.status).toBe(200);
+    }
+
+    // 4. Payment Gateways & API Integrations: Encrypt secrets & mask responses cleanly
+    const gwSave = await request(app)
+      .put('/api/admin/system-settings/config/payment_gateways')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        activeMode: 'sandbox',
+        razorpayKeyId: 'rzp_test_9988',
+        razorpayKeySecret: 'super_secret_gw_key_9988',
+        webhookSecret: 'whsec_test_1234',
+      });
+    expect(gwSave.status).toBe(200);
+    expect(gwSave.body.data.config.razorpayKeySecretConfigured).toBe(true);
+    expect(String(gwSave.body.data.config.razorpayKeySecret)).not.toContain('super_secret_gw_key');
+
+    const apiIntSave = await request(app)
+      .put('/api/admin/system-settings/config/api_integrations')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ smsProvider: 'msg91', smsApiKey: 'msg91_secret_5544' });
+    expect(apiIntSave.status).toBe(200);
+    expect(apiIntSave.body.data.config.smsApiKeyConfigured).toBe(true);
+    expect(String(apiIntSave.body.data.config.smsApiKey)).not.toContain('msg91_secret');
+
+    const pingRes = await request(app)
+      .post('/api/admin/system-settings/integrations/ping')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(pingRes.status).toBe(200);
+    expect(pingRes.body.data.database).toBe('connected');
+
+    // 5. PIN Codes, Cities, Audit Logs & Verified Backup Snapshot
+    const [pinRes, cityRes, bkpRes, auditRes] = await Promise.all([
+      request(app).get('/api/admin/locations/pincodes').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/locations/cities').set('Authorization', `Bearer ${adminToken}`),
+      request(app).post('/api/admin/system-settings/backup/trigger').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/system-settings/audit-logs').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect(pinRes.status).toBe(200);
+    expect(cityRes.status).toBe(200);
+    expect(bkpRes.status).toBe(201);
+    expect(bkpRes.body.data.snapshot.status).toBe('metadata_verified');
+    expect(auditRes.status).toBe(200);
+
+    // ─── PART B: FINAL ADMIN TESTING (All 13 Required Centralized Workflows) ───
+    // 1. Customer registration & visibility in Admin
+    const newCustMobile = `9691${uniq}`;
+    const otpReq = await request(app).post('/api/auth/otp/request').send({ mobile: newCustMobile, purpose: 'register' });
+    expect(otpReq.status).toBe(200);
+    const otpCode = otpReq.body.data.devModeHint.match(/\d{6}/)?.[0];
+    const custReg = await request(app).post('/api/auth/register').send({
+      fullName: `Final Cust ${uniq}`,
+      mobile: newCustMobile,
+      otpCode,
+      password: 'Password@123',
+      addressLine1: '101 MP Nagar Bhopal',
+      pincode: '462001',
+    });
+    expect(custReg.status).toBe(201);
+    const newCustToken = custReg.body.data.accessToken as string;
+    const custListRes = await request(app)
+      .get(`/api/admin/customers?search=${newCustMobile}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(custListRes.status).toBe(200);
+    expect(custListRes.body.data.items.some((u: { mobile: string }) => u.mobile === newCustMobile)).toBe(true);
+
+    // 2. Retailer registration & Admin approval
+    const retMobile = `9692${uniq}`;
+    const retReg = await request(app)
+      .post('/api/shopkeeper/register')
+      .set('Authorization', `Bearer ${newCustToken}`)
+      .send({
+        name: `Final Kirana ${uniq}`,
+        businessName: `Final Kirana Store ${uniq}`,
+        mobile: retMobile,
+        address: 'Shop 45 Arera Colony Bhopal',
+        pincode: '462001',
+        serviceablePincodes: ['462001'],
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+      });
+    expect(retReg.status).toBe(201);
+    const newShopId = retReg.body.data._id as string;
+    const retApprove = await request(app)
+      .put(`/api/admin/retailers/${newShopId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved', activateImmediately: true });
+    expect(retApprove.status).toBe(200);
+    const retList = await request(app).get('/api/admin/retailers').set('Authorization', `Bearer ${adminToken}`);
+    expect(retList.status).toBe(200);
+    expect(retList.body.data.items.some((s: { _id: string; approvalStatus: string }) => s._id === newShopId && s.approvalStatus === 'approved')).toBe(true);
+
+    // 3. Wholesaler visibility & approval status in Admin
+    const wsList = await request(app).get('/api/admin/wholesalers').set('Authorization', `Bearer ${adminToken}`);
+    expect(wsList.status).toBe(200);
+    expect(wsList.body.data.items.length).toBeGreaterThanOrEqual(1);
+
+    // 4. Category & Product creation in Admin Master Catalogue
+    const catCreate = await request(app)
+      .post('/api/admin/catalogue/categories')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: `Final Category ${uniq}`, displayOrder: 99 });
+    expect(catCreate.status).toBe(201);
+    const newCatId = catCreate.body.data._id as string;
+
+    const prodCreate = await request(app)
+      .post('/api/admin/catalogue/products')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        name: `Final Basmati Product ${uniq}`,
+        sku: `FIN-SKU-${uniq}`,
+        categoryId: newCatId,
+        brand: 'Rasahan Gold',
+        suggestedMrpPaise: 15000,
+      });
+    expect(prodCreate.status).toBe(201);
+
+    // 5..12. B2C Orders, B2B Orders, Commission, Payouts, Customer Credit, Wholesaler Credit, Lender Apps, Reports
+    const [b2cRes, b2bRes, commRes, payRes, custCredRes, wsCredRes, lndCredRes, lndMgmtRes, repDashRes, repCsvRes] =
+      await Promise.all([
+        request(app).get('/api/admin/b2c-orders').set('Authorization', `Bearer ${adminToken}`),
+        request(app).get('/api/admin/b2b-orders').set('Authorization', `Bearer ${adminToken}`),
+        request(app).get('/api/admin/commission-management/dashboard').set('Authorization', `Bearer ${adminToken}`),
+        request(app).get('/api/admin/finance-management/payouts').set('Authorization', `Bearer ${adminToken}`),
+        request(app).get('/api/admin/credit-management/customer-retailer/accounts').set('Authorization', `Bearer ${adminToken}`),
+        request(app).get('/api/admin/credit-management/retailer-wholesaler/accounts').set('Authorization', `Bearer ${adminToken}`),
+        request(app).get('/api/admin/credit-management/lender/applications').set('Authorization', `Bearer ${adminToken}`),
+        request(app).get('/api/admin/lender-management/dashboard').set('Authorization', `Bearer ${adminToken}`),
+        request(app).get('/api/admin/reports-management/dashboard').set('Authorization', `Bearer ${adminToken}`),
+        request(app)
+          .post('/api/admin/reports-management/export')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ reportKey: 'fin_gmv', format: 'csv', language: 'en' }),
+      ]);
+    expect(b2cRes.status).toBe(200);
+    expect(b2bRes.status).toBe(200);
+    expect(commRes.status).toBe(200);
+    expect(payRes.status).toBe(200);
+    expect(custCredRes.status).toBe(200);
+    expect(wsCredRes.status).toBe(200);
+    expect(lndCredRes.status).toBe(200);
+    expect(lndMgmtRes.status).toBe(200);
+    expect(repDashRes.status).toBe(200);
+    expect(repCsvRes.status).toBe(201);
+
+    // 13. Strict Role & Permission Enforcement across staff boundaries
+    const limitedRole = `limited_viewer_${uniq}`;
+    const limitedMobile = `9693${uniq}`;
+    await request(app)
+      .post('/api/admin/rbac-management/roles')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: `Limited Viewer ${uniq}`, code: limitedRole, permissions: ['dashboard.view', 'audit.view'] });
+    await request(app)
+      .post('/api/admin/rbac-management/staff')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        fullName: `Limited Staff ${uniq}`,
+        email: `limited.${uniq}@rasahanhub.in`,
+        mobile: limitedMobile,
+        department: 'Audit',
+        designation: 'Auditor',
+        staffRoleCode: limitedRole,
+        accountStatus: 'active',
+        password: 'StaffPassword@123',
+      });
+    const limLogin = await request(app)
+      .post('/api/auth/admin/login')
+      .send({ mobile: limitedMobile, password: 'StaffPassword@123' });
+    expect(limLogin.status).toBe(200);
+    const limToken = limLogin.body.data.accessToken as string;
+
+    const limAuditOk = await request(app)
+      .get('/api/admin/system-settings/audit-logs')
+      .set('Authorization', `Bearer ${limToken}`);
+    expect(limAuditOk.status).toBe(200);
+
+    const limSettingsDenied = await request(app)
+      .put('/api/admin/system-settings/config/general')
+      .set('Authorization', `Bearer ${limToken}`)
+      .send({ platformName: 'Unauthorized Tamper' });
+    expect(limSettingsDenied.status).toBe(403);
+  }, 60000);
+});

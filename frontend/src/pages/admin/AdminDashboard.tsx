@@ -36,6 +36,7 @@ import { AdminRbacManagement, RBAC_SIDEBAR_TABS } from './AdminRbacManagement';
 import { AdminCmsManagement, CMS_SIDEBAR_TABS } from './AdminCmsManagement';
 import { AdminLegalManagement, LEGAL_SIDEBAR_TABS } from './AdminLegalManagement';
 import { AdminSupportManagement, SUPPORT_SIDEBAR_TABS } from './AdminSupportManagement';
+import { AdminSystemSettings, SYSTEM_SETTINGS_TABS } from './AdminSystemSettings';
 import { useSyncPermissionsOnMount } from '../../utils/rbac';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
@@ -337,6 +338,19 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   'support-management/reports': 'sup-reports',
   'support-management/audit-logs': 'sup-audit-logs',
   'support-management/settings': 'sup-settings',
+  'system-settings/profile': 'sys-profile',
+  'system-settings/general': 'sys-general',
+  'system-settings/branding': 'sys-branding',
+  'system-settings/currency': 'sys-currency',
+  'system-settings/tax': 'sys-tax',
+  'system-settings/payment-gateways': 'sys-payment-gateways',
+  'system-settings/api-integrations': 'sys-api-integrations',
+  'system-settings/pincodes': 'sys-pincodes',
+  'system-settings/cities': 'sys-cities',
+  'system-settings/security': 'sys-security',
+  'system-settings/audit-logs': 'sys-audit-logs',
+  'system-settings/backup': 'sys-backup',
+  'system-settings/notifications': 'sys-notifications',
 };
 
 const KPI_PARENT_TAB_MAP: Record<string, string> = {
@@ -696,6 +710,8 @@ export function AdminDashboard() {
         <AdminLegalManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : SUPPORT_SIDEBAR_TABS.has(activeTab) ? (
         <AdminSupportManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
+      ) : SYSTEM_SETTINGS_TABS.has(activeTab) ? (
+        <AdminSystemSettings tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (
         <AdminOverview
           mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}
