@@ -28,6 +28,7 @@ import deliveryRoutes from './modules/delivery/delivery.routes.js';
 import adminRoutes from './modules/admin/admin.routes.js';
 import analyticsRoutes from './modules/analytics/analytics.routes.js';
 import uploadRoutes from './modules/uploads/uploads.routes.js';
+import portalAgreementsRoutes from './modules/agreements/portalAgreements.routes.js';
 import { FAVICON_ICO_BUFFER } from './assets/faviconData.js';
 
 export function createApp() {
@@ -169,6 +170,7 @@ export function createApp() {
   app.use('/api/delivery', deliveryRoutes);
   app.use('/api/admin', adminRoutes);
   app.use('/api/analytics', analyticsRoutes);
+  app.use('/api/agreements', portalAgreementsRoutes);
   app.use('/api/uploads', uploadRoutes);
 
   app.use((_req, res) => {

@@ -331,12 +331,18 @@ export interface IAgreementTemplate extends Document {
   agreementType: 'retailer' | 'wholesaler' | 'lender' | 'platform' | 'commission';
   title: string;
   titleHi?: string;
+  description?: string;
   body: string;
   bodyHi?: string;
   version: number;
+  requiredFields?: string[];
+  signatoryInfo?: string;
+  acceptanceRequirements?: string;
   effectiveFrom: Date;
   expiresAt?: Date;
   isActive: boolean;
+  isArchived?: boolean;
+  createdByName?: string;
 }
 
 const agreementTemplateSchema = new Schema<IAgreementTemplate>(
@@ -345,12 +351,18 @@ const agreementTemplateSchema = new Schema<IAgreementTemplate>(
     agreementType: { type: String, enum: ['retailer', 'wholesaler', 'lender', 'platform', 'commission'], required: true, index: true },
     title: { type: String, required: true },
     titleHi: String,
+    description: String,
     body: { type: String, required: true },
     bodyHi: String,
     version: { type: Number, default: 1 },
+    requiredFields: { type: [String], default: [] },
+    signatoryInfo: String,
+    acceptanceRequirements: String,
     effectiveFrom: { type: Date, default: Date.now },
     expiresAt: Date,
     isActive: { type: Boolean, default: true, index: true },
+    isArchived: { type: Boolean, default: false, index: true },
+    createdByName: String,
   },
   { timestamps: true }
 );

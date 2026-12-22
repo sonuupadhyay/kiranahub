@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { api, getApiError } from '../../services/api';
+import { AssignedAgreementsPanel } from '../../components/AssignedAgreementsPanel';
 import { useAppStore } from '../../store/useAppStore';
 import { DashboardShell, NavTab } from '../../layouts/DashboardShell';
 import { Badge, Button, Card, EmptyState, StatCard, StatusPill } from '../../components/ui/Primitives';
@@ -1828,6 +1829,8 @@ export function CustomerDashboard() {
                 </Button>
               </div>
             </div>
+
+            <AssignedAgreementsPanel onNotify={(m) => showOk(m)} />
 
             <div className="pt-4 border-t border-slate-100 space-y-2 text-xs">
               <div className="flex items-center justify-between">

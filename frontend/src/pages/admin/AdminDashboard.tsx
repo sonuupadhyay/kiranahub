@@ -34,6 +34,7 @@ import { AdminLenderManagement, LENDER_SIDEBAR_TABS } from './AdminLenderManagem
 import { AdminReportsManagement, REPORTS_SIDEBAR_TABS } from './AdminReportsManagement';
 import { AdminRbacManagement, RBAC_SIDEBAR_TABS } from './AdminRbacManagement';
 import { AdminCmsManagement, CMS_SIDEBAR_TABS } from './AdminCmsManagement';
+import { AdminLegalManagement, LEGAL_SIDEBAR_TABS } from './AdminLegalManagement';
 import { useSyncPermissionsOnMount } from '../../utils/rbac';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
@@ -297,6 +298,21 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   'cms-management/versions': 'cms-versions',
   'cms-management/media': 'cms-media',
   'cms-management/settings': 'cms-settings',
+  'legal-management': 'legal-dashboard',
+  'legal-management/dashboard': 'legal-dashboard',
+  'legal-management/retailer': 'legal-retailer',
+  'legal-management/wholesaler': 'legal-wholesaler',
+  'legal-management/lender': 'legal-lender',
+  'legal-management/platform': 'legal-platform',
+  'legal-management/commission': 'legal-commission',
+  'legal-management/templates': 'legal-templates',
+  'legal-management/signed': 'legal-signed',
+  'legal-management/pending': 'legal-pending',
+  'legal-management/expiry': 'legal-expiry',
+  'legal-management/versions': 'legal-versions',
+  'legal-management/acceptances': 'legal-acceptances',
+  'legal-management/audit-logs': 'legal-audit-logs',
+  'legal-management/settings': 'legal-settings',
 };
 
 const KPI_PARENT_TAB_MAP: Record<string, string> = {
@@ -652,6 +668,8 @@ export function AdminDashboard() {
         <AdminRbacManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : CMS_SIDEBAR_TABS.has(activeTab) ? (
         <AdminCmsManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
+      ) : LEGAL_SIDEBAR_TABS.has(activeTab) ? (
+        <AdminLegalManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (
         <AdminOverview
           mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}

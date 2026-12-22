@@ -381,6 +381,22 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'cms-media', label: 'Media Library', section: 'CMS Management', permission: 'cms.manage_media', icon: <Image className="w-4 h-4" /> },
   { id: 'cms-settings', label: 'CMS Settings', section: 'CMS Management', permission: 'cms.manage_settings', icon: <Settings className="w-4 h-4" /> },
 
+  // Module 19: Legal and Agreement Management (Placed immediately after Module 18: CMS Management)
+  { id: 'legal-dashboard', label: 'Legal Dashboard', section: 'Legal and Agreement Management', permission: 'agreements.view', icon: <Scale className="w-4 h-4" /> },
+  { id: 'legal-retailer', label: 'Retailer Agreements', section: 'Legal and Agreement Management', permission: 'agreements.view', icon: <Store className="w-4 h-4" /> },
+  { id: 'legal-wholesaler', label: 'Wholesaler Agreements', section: 'Legal and Agreement Management', permission: 'agreements.view', icon: <Warehouse className="w-4 h-4" /> },
+  { id: 'legal-lender', label: 'Lender Agreements', section: 'Legal and Agreement Management', permission: 'agreements.view', icon: <Landmark className="w-4 h-4" /> },
+  { id: 'legal-platform', label: 'Platform Agreements', section: 'Legal and Agreement Management', permission: 'agreements.view', icon: <Globe className="w-4 h-4" /> },
+  { id: 'legal-commission', label: 'Commission Agreements', section: 'Legal and Agreement Management', permission: 'agreements.view', icon: <Percent className="w-4 h-4" /> },
+  { id: 'legal-templates', label: 'Agreement Templates', section: 'Legal and Agreement Management', permission: 'agreements.view', icon: <FileText className="w-4 h-4" /> },
+  { id: 'legal-signed', label: 'Signed Agreements', section: 'Legal and Agreement Management', permission: 'agreements.view', icon: <FileCheck2 className="w-4 h-4" /> },
+  { id: 'legal-pending', label: 'Pending Agreements', section: 'Legal and Agreement Management', permission: 'agreements.view', icon: <Clock className="w-4 h-4" /> },
+  { id: 'legal-expiry', label: 'Agreement Expiry', section: 'Legal and Agreement Management', permission: 'agreements.view', icon: <AlertTriangle className="w-4 h-4" /> },
+  { id: 'legal-versions', label: 'Agreement Version History', section: 'Legal and Agreement Management', permission: 'agreements.view', icon: <Layers className="w-4 h-4" /> },
+  { id: 'legal-acceptances', label: 'Digital Acceptance Records', section: 'Legal and Agreement Management', permission: 'agreements.acceptance.view', icon: <ShieldCheck className="w-4 h-4" /> },
+  { id: 'legal-audit-logs', label: 'Agreement Audit Logs', section: 'Legal and Agreement Management', permission: 'agreements.view', icon: <Activity className="w-4 h-4" /> },
+  { id: 'legal-settings', label: 'Legal Settings', section: 'Legal and Agreement Management', permission: 'agreements.manage_settings', icon: <Settings className="w-4 h-4" /> },
+
   // 2-7. Ecosystem Participants & Verifications
   { id: 'business-buyers', label: 'Business Buyer Management', section: 'Participants & KYC', permission: 'businesses.manage', icon: <Building2 className="w-4 h-4" /> },
   { id: 'delivery-partners', label: 'Delivery Partner Management', section: 'Participants & KYC', permission: 'delivery.manage', icon: <Truck className="w-4 h-4" /> },
@@ -624,7 +640,13 @@ export function AdminLayout({
     queryFn: async () => ((await api.get('/admin/cms-management/sidebar-counts')).data.data || {}) as Record<string, number>,
     staleTime: 15000,
   });
-  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}), ...(commCountsQ.data || {}), ...(finCountsQ.data || {}), ...(credCountsQ.data || {}), ...(lndCountsQ.data || {}), ...(repCountsQ.data || {}), ...(rbacCountsQ.data || {}), ...(cmsCountsQ.data || {}) };
+  const legalCountsQ = useQuery({
+    queryKey: ['admin-legal-sidebar-counts'],
+    enabled: hasAdminPermission(user, 'agreements.view'),
+    queryFn: async () => ((await api.get('/admin/legal-management/sidebar-counts')).data.data || {}) as Record<string, number>,
+    staleTime: 15000,
+  });
+  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}), ...(commCountsQ.data || {}), ...(finCountsQ.data || {}), ...(credCountsQ.data || {}), ...(lndCountsQ.data || {}), ...(repCountsQ.data || {}), ...(rbacCountsQ.data || {}), ...(cmsCountsQ.data || {}), ...(legalCountsQ.data || {}) };
 
   const permittedModules = useMemo(() => {
     const allowed = ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
@@ -737,7 +759,7 @@ export function AdminLayout({
                       {!sidebarCollapsed && (
                         <>
                           <span className="truncate flex-1">{item.translatedLabel}</span>
-                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-') || item.id.startsWith('comm-') || item.id.startsWith('fin-') || item.id.startsWith('cred-') || item.id.startsWith('lnd-') || item.id.startsWith('rep-') || item.id.startsWith('rbac-') || item.id.startsWith('cms-')) && typeof b2cOrderCounts[item.id] === 'number' && (
+                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-') || item.id.startsWith('comm-') || item.id.startsWith('fin-') || item.id.startsWith('cred-') || item.id.startsWith('lnd-') || item.id.startsWith('rep-') || item.id.startsWith('rbac-') || item.id.startsWith('cms-') || item.id.startsWith('legal-')) && typeof b2cOrderCounts[item.id] === 'number' && (
                             <span
                               className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${active ? 'bg-blue-100 text-blue-700' : 'bg-white/15 text-blue-100'
                                 }`}

@@ -7,6 +7,7 @@ import { Badge, Button, Card, StatusPill } from '../../../components/ui/Primitiv
 import { ServiceablePincodeInput } from '../../../components/ui/ServiceablePincodeInput';
 import { formatDateIST } from '../../../utils/format';
 import { useLanguage } from '../../../hooks/useLanguage';
+import { AssignedAgreementsPanel } from '../../../components/AssignedAgreementsPanel';
 
 export function WholesalerOnboardingProfileModule({
   mode,
@@ -519,6 +520,8 @@ export function WholesalerOnboardingProfileModule({
           </div>
         </form>
       </Card>
+
+      <AssignedAgreementsPanel onNotify={notify} />
     </div>
   );
 }

@@ -50,6 +50,7 @@ import {
 import { LenderAgreement, LenderCredentialVault, LenderProfile } from '../models/LenderManagement.js';
 import { ReportExportJob } from '../models/ReportManagement.js';
 import { CMSScheduledPublication } from '../models/CmsManagement.js';
+import { LegalAgreement } from '../models/LegalAgreementManagement.js';
 import { notificationService } from '../services/notifications.js';
 
 const app = createApp();
@@ -7080,5 +7081,341 @@ describe('37. Module 15 Lender Management — Secure Third-Party Lender Integrat
       .put('/api/admin/cms-management/settings')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ requireApprovalBeforePublish: false });
+  }, 60000);
+});
+
+describe('41. Module 19 Legal & Agreement Management — Templates, Placeholders, Immutability, Acceptance, IDOR, Expiry & PDF', () => {
+  it('enforces RBAC, validates placeholders, preserves immutable snapshots across template/version updates, records digital acceptances safely, blocks IDOR & expired acceptances, and exports exact-version PDF', async () => {
+    const uniq = String(Date.now()).slice(-6);
+
+    // 1. Unauthorized customer cannot access admin legal endpoints
+    const unauth = await request(app)
+      .get('/api/admin/legal-management/dashboard')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(unauth.status).toBe(403);
+
+    // 2. Custom RBAC Staff Role: legal drafter (has create/edit/approve, lacks issue/terminate/settings)
+    const drafterRole = `legal_drafter_${uniq}`;
+    const drafterMobile = `9781${uniq}`;
+    await request(app)
+      .post('/api/admin/rbac-management/roles')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        name: `Legal Drafter ${uniq}`,
+        code: drafterRole,
+        permissions: ['dashboard.view', 'agreements.view', 'agreements.create', 'agreements.edit', 'agreements.approve', 'agreements.manage_templates'],
+      });
+    await request(app)
+      .post('/api/admin/rbac-management/staff')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        fullName: `Legal Drafter ${uniq}`,
+        email: `legal.${uniq}@rasahanhub.in`,
+        mobile: drafterMobile,
+        department: 'Legal',
+        designation: 'Counsel',
+        staffRoleCode: drafterRole,
+        accountStatus: 'active',
+        password: 'StaffPassword@123',
+      });
+    const drafterLogin = await request(app)
+      .post('/api/auth/admin/login')
+      .send({ mobile: drafterMobile, password: 'StaffPassword@123' });
+    expect(drafterLogin.status).toBe(200);
+    const drafterToken = drafterLogin.body.data.accessToken as string;
+
+    // Drafter cannot change legal settings
+    const setDenied = await request(app)
+      .put('/api/admin/legal-management/settings')
+      .set('Authorization', `Bearer ${drafterToken}`)
+      .send({ preventSelfApproval: false });
+    expect(setDenied.status).toBe(403);
+
+    // Enforce strict approval & prevent self-approval
+    await request(app)
+      .put('/api/admin/legal-management/settings')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ requireApprovalBeforeIssue: true, preventSelfApproval: true });
+
+    // 3. Reject unsupported template placeholder injection
+    const badTpl = await request(app)
+      .post('/api/admin/legal-management/templates')
+      .set('Authorization', `Bearer ${drafterToken}`)
+      .send({
+        code: `BAD_TPL_${uniq}`,
+        agreementType: 'retailer',
+        title: 'Invalid Placeholder Template',
+        body: 'Party {{partner_name}} tries {{arbitrary_unknown_field}} injection.',
+      });
+    expect(badTpl.status).toBe(400);
+
+    // 4. Create valid reusable template v1
+    const tplCode = `RET_SLA_${uniq}`;
+    const tplRes = await request(app)
+      .post('/api/admin/legal-management/templates')
+      .set('Authorization', `Bearer ${drafterToken}`)
+      .send({
+        code: tplCode,
+        agreementType: 'retailer',
+        title: `Retailer Partner Terms ${uniq}`,
+        body: 'CONTRACT {{agreement_id}} {{agreement_version}} for {{business_name}} ({{partner_name}}). Term: {{effective_date}} to {{expiry_date}}. Terms: {{commission_terms}}.',
+        requiredFields: ['partner_name', 'business_name'],
+      });
+    expect(tplRes.status).toBe(201);
+    const tplId = tplRes.body.data.template._id as string;
+
+    // 5. Find seeded Shop, Wholesaler, Lender for multi-type agreement verification
+    const shop = await Shop.findOne().lean();
+    const wholesaler = await Wholesaler.findOne().lean();
+    const lender = await LenderProfile.findOne().lean();
+    expect(shop).toBeTruthy();
+    expect(wholesaler).toBeTruthy();
+
+    // Create Retailer Agreement from template v1
+    const createRetAg = await request(app)
+      .post('/api/admin/legal-management/agreements')
+      .set('Authorization', `Bearer ${drafterToken}`)
+      .send({
+        agreementType: 'retailer',
+        title: `Retailer Operating Agreement ${uniq}`,
+        templateId: tplId,
+        partnerType: 'shop',
+        partnerId: String(shop!._id),
+        effectiveDate: new Date(Date.now() - 86400000).toISOString().slice(0, 10),
+        expiryDate: new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10),
+      });
+    expect(createRetAg.status).toBe(201);
+    const retAgId = createRetAg.body.data.agreement._id as string;
+    const retSnapshotV1 = createRetAg.body.data.agreement.immutableSnapshot as string;
+    const retHashV1 = createRetAg.body.data.agreement.contentHash as string;
+    expect(retSnapshotV1).not.toContain('{{');
+
+    // Create Wholesaler, Lender (if seeded), Platform & Commission agreements
+    const createWsAg = await request(app)
+      .post('/api/admin/legal-management/agreements')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        agreementType: 'wholesaler',
+        title: `Wholesaler Supply SLA ${uniq}`,
+        partnerType: 'wholesaler',
+        partnerId: String(wholesaler!._id),
+        draftContent: 'Wholesaler {{business_name}} agreement {{agreement_id}} {{agreement_version}}',
+      });
+    expect(createWsAg.status).toBe(201);
+
+    if (lender) {
+      const createLndAg = await request(app)
+        .post('/api/admin/legal-management/agreements')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          agreementType: 'lender',
+          title: `Lender Facility Addendum ${uniq}`,
+          partnerType: 'lender',
+          lenderCode: lender.lenderCode,
+          draftContent: 'Lender {{business_name}} compliance schedule {{agreement_id}}.',
+        });
+      expect(createLndAg.status).toBe(201);
+    }
+
+    const createPlatAg = await request(app)
+      .post('/api/admin/legal-management/agreements')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        agreementType: 'platform',
+        title: `Marketplace Privacy & Platform Terms ${uniq}`,
+        partnerType: 'platform',
+        draftContent: 'Platform-wide legal charter {{agreement_id}} effective {{effective_date}}.',
+      });
+    expect(createPlatAg.status).toBe(201);
+
+    const createCommAg = await request(app)
+      .post('/api/admin/legal-management/agreements')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        agreementType: 'commission',
+        title: `Grocery Commission Schedule ${uniq}`,
+        partnerType: 'shop',
+        partnerId: String(shop!._id),
+        commissionTerms: { calculationMethod: 'percentage', rateBps: 250, linkedRuleCode: 'B2C_DEFAULT' },
+        draftContent: 'Commission schedule {{commission_terms}} for {{business_name}}.',
+      });
+    expect(createCommAg.status).toBe(201);
+
+    // 6. Template update must NOT mutate existing agreement's snapshot or hash
+    const tplV2 = await request(app)
+      .post('/api/admin/legal-management/templates')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: tplCode,
+        agreementType: 'retailer',
+        title: `Retailer Partner Terms v2 ${uniq}`,
+        body: 'COMPLETELY DIFFERENT TEMPLATE V2 {{agreement_id}}',
+      });
+    expect(tplV2.status).toBe(201);
+    const agAfterTplUpdate = await request(app)
+      .get(`/api/admin/legal-management/agreements/${retAgId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(agAfterTplUpdate.body.data.agreement.immutableSnapshot).toBe(retSnapshotV1);
+    expect(agAfterTplUpdate.body.data.agreement.contentHash).toBe(retHashV1);
+
+    // 7. Workflow & Self-approval check
+    await request(app)
+      .post(`/api/admin/legal-management/agreements/${retAgId}/submit-review`)
+      .set('Authorization', `Bearer ${drafterToken}`);
+
+    // Creator (drafter) cannot self-approve
+    const selfApp = await request(app)
+      .post(`/api/admin/legal-management/agreements/${retAgId}/decision`)
+      .set('Authorization', `Bearer ${drafterToken}`)
+      .send({ decision: 'approved' });
+    expect(selfApp.status).toBe(403);
+
+    // Super Admin approves; drafter cannot issue (lacks agreements.issue)
+    const adminApp = await request(app)
+      .post(`/api/admin/legal-management/agreements/${retAgId}/decision`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved' });
+    expect(adminApp.status).toBe(200);
+
+    const issueDenied = await request(app)
+      .post(`/api/admin/legal-management/agreements/${retAgId}/issue`)
+      .set('Authorization', `Bearer ${drafterToken}`);
+    expect(issueDenied.status).toBe(403);
+
+    const issueOk = await request(app)
+      .post(`/api/admin/legal-management/agreements/${retAgId}/issue`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(issueOk.status).toBe(200);
+    expect(issueOk.body.data.agreement.status).toBe('pending_acceptance');
+
+    // 8. Recipient Portal Acceptance + Cross-partner IDOR block + Declaration check + Duplicate lock
+    const myRes = await request(app)
+      .get('/api/agreements/my')
+      .set('Authorization', `Bearer ${shopkeeperToken}`);
+    expect(myRes.status).toBe(200);
+    expect(myRes.body.data.items.some((x: { _id: string }) => x._id === retAgId)).toBe(true);
+
+    // Wholesaler cannot access or accept Shopkeeper's agreement (IDOR protection)
+    const idorRead = await request(app)
+      .get(`/api/agreements/my/${retAgId}`)
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(idorRead.status).toBe(403);
+
+    const noDeclRes = await request(app)
+      .post(`/api/agreements/my/${retAgId}/respond`)
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({ decision: 'accepted', declarationChecked: false });
+    expect(noDeclRes.status).toBe(400);
+
+    const acceptOk = await request(app)
+      .post(`/api/agreements/my/${retAgId}/respond`)
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({ decision: 'accepted', declarationChecked: true });
+    expect(acceptOk.status).toBe(201);
+    expect(acceptOk.body.data.acceptance.verificationMethod).toBe('checkbox_authenticated_session');
+    expect(acceptOk.body.data.acceptance.contentHash).toBe(retHashV1);
+    expect(acceptOk.body.data.agreement.status).toBe('active');
+
+    // Duplicate acceptance on same exact version is blocked
+    const dupAcc = await request(app)
+      .post(`/api/agreements/my/${retAgId}/respond`)
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({ decision: 'accepted', declarationChecked: true });
+    expect(dupAcc.status).toBe(409);
+
+    // Exact-version PDF export produces valid %PDF-1.4 payload
+    const pdfRes = await request(app)
+      .get(`/api/admin/legal-management/agreements/${retAgId}/pdf?version=1`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .buffer(true);
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers['content-type']).toContain('application/pdf');
+    expect(Buffer.from(pdfRes.body).toString('utf8', 0, 8)).toContain('%PDF-1.4');
+
+    // 9. Silent edit of active agreement blocked; new version + compare + restore draft works cleanly
+    const silentEdit = await request(app)
+      .patch(`/api/admin/legal-management/agreements/${retAgId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ draftContent: 'Silent overwrite attempt' });
+    expect(silentEdit.status).toBe(400);
+
+    const newVer = await request(app)
+      .post(`/api/admin/legal-management/agreements/${retAgId}/new-version`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        changeSummary: 'Added festival settlement addendum',
+        draftContent: 'REVISED CONTRACT {{agreement_id}} {{agreement_version}} for {{business_name}}.',
+      });
+    expect(newVer.status).toBe(200);
+    expect(newVer.body.data.agreement.version).toBe(2);
+
+    const cmpVer = await request(app)
+      .get(`/api/admin/legal-management/agreements/${retAgId}/versions/compare?v1=1&v2=2`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(cmpVer.status).toBe(200);
+    expect(cmpVer.body.data.v1.resolvedSnapshot).toBe(retSnapshotV1);
+
+    const restoreV1 = await request(app)
+      .post(`/api/admin/legal-management/agreements/${retAgId}/versions/1/restore`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(restoreV1.status).toBe(200);
+    expect(restoreV1.body.data.agreement.version).toBe(3);
+    expect(restoreV1.body.data.agreement.status).toBe('draft');
+
+    // 10. Expiry enforcement: cannot accept an expired agreement & renewal workflow works
+    const expAgRes = await request(app)
+      .post('/api/admin/legal-management/agreements')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        agreementType: 'wholesaler',
+        title: `Expiring Wholesaler Addendum ${uniq}`,
+        partnerType: 'wholesaler',
+        partnerId: String(wholesaler!._id),
+        effectiveDate: new Date(Date.now() - 10 * 86400000).toISOString().slice(0, 10),
+        expiryDate: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10),
+        draftContent: 'Expiring contract {{agreement_id}}',
+      });
+    const expAgId = expAgRes.body.data.agreement._id as string;
+    await request(app)
+      .post(`/api/admin/legal-management/agreements/${expAgId}/decision`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved' });
+    await request(app)
+      .post(`/api/admin/legal-management/agreements/${expAgId}/issue`)
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    await LegalAgreement.findByIdAndUpdate(expAgId, { $set: { expiryDate: new Date(Date.now() - 3600000) } });
+
+    const expAccept = await request(app)
+      .post(`/api/agreements/my/${expAgId}/respond`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ decision: 'accepted', declarationChecked: true });
+    expect(expAccept.status).toBe(400);
+
+    const renewRes = await request(app)
+      .post(`/api/admin/legal-management/agreements/${expAgId}/new-version`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        changeSummary: 'Renewed for 12 months',
+        expiryDate: new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10),
+      });
+    expect(renewRes.status).toBe(200);
+    expect(renewRes.body.data.agreement.version).toBe(2);
+
+    // 11. Dashboard KPIs, Sidebar Counts, Acceptance Registry & Audit Logs all respond cleanly
+    const [dashRes, countsRes, accListRes, auditRes] = await Promise.all([
+      request(app).get('/api/admin/legal-management/dashboard').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/legal-management/sidebar-counts').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/legal-management/acceptances').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/legal-management/audit-logs').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect(dashRes.status).toBe(200);
+    expect(dashRes.body.data.kpis.totalAgreements).toBeGreaterThanOrEqual(6);
+    expect(countsRes.status).toBe(200);
+    expect(countsRes.body.data['legal-dashboard']).toBeGreaterThanOrEqual(6);
+    expect(accListRes.status).toBe(200);
+    expect(accListRes.body.data.items.length).toBeGreaterThanOrEqual(1);
+    expect(auditRes.status).toBe(200);
+    expect(auditRes.body.data.items.length).toBeGreaterThanOrEqual(6);
   }, 60000);
 });

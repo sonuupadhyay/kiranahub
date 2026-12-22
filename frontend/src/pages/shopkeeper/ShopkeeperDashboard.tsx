@@ -22,6 +22,7 @@ import { formatDateIST, formatINR, toPaiseInput } from '../../utils/format';
 import { RoleAnalyticsPanel } from '../../components/RoleAnalyticsPanel';
 import { useLanguage } from '../../hooks/useLanguage';
 import { localizeField } from '../../i18n/helpers';
+import { AssignedAgreementsPanel } from '../../components/AssignedAgreementsPanel';
 
 export function ShopkeeperDashboard() {
   const { t, isHindi } = useLanguage();
@@ -766,22 +767,25 @@ export function ShopkeeperDashboard() {
       )}
 
       {activeTab === 'settings' && shop && (
-        <Card className="p-6 space-y-4">
-          <h2 className="text-lg font-extrabold">{t('shopkeeper:tabs.profile')} — {shop.name}</h2>
-          <p className="text-xs text-slate-600">{t('common:pincode.serviceableTitle')}: {shop.serviceablePincodes?.join(', ')}</p>
-          <div className="flex gap-3">
-            <Button
-              onClick={async () => {
-                await api.patch('/shopkeeper/shop', { isOpen: !shop.isOpen });
-                qc.invalidateQueries({ queryKey: ['shopkeeper-shop'] });
-              }}
-            >
-              {isHindi
-                ? `स्टोर स्थिति बदलें (वर्तमान: ${shop.isOpen ? 'खुला' : 'बंद'})`
-                : `Toggle Store Status (Currently ${shop.isOpen ? 'OPEN' : 'CLOSED'})`}
-            </Button>
-          </div>
-        </Card>
+        <div className="space-y-5">
+          <Card className="p-6 space-y-4">
+            <h2 className="text-lg font-extrabold">{t('shopkeeper:tabs.profile')} — {shop.name}</h2>
+            <p className="text-xs text-slate-600">{t('common:pincode.serviceableTitle')}: {shop.serviceablePincodes?.join(', ')}</p>
+            <div className="flex gap-3">
+              <Button
+                onClick={async () => {
+                  await api.patch('/shopkeeper/shop', { isOpen: !shop.isOpen });
+                  qc.invalidateQueries({ queryKey: ['shopkeeper-shop'] });
+                }}
+              >
+                {isHindi
+                  ? `स्टोर स्थिति बदलें (वर्तमान: ${shop.isOpen ? 'खुला' : 'बंद'})`
+                  : `Toggle Store Status (Currently ${shop.isOpen ? 'OPEN' : 'CLOSED'})`}
+              </Button>
+            </div>
+          </Card>
+          <AssignedAgreementsPanel onNotify={setMsg} />
+        </div>
       )}
     </DashboardShell>
   );

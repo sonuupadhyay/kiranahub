@@ -302,6 +302,8 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'cms.manage',
     'cms.manage_media',
     'cms.manage_versions',
+    'agreements.view',
+    'agreements.export',
   ],
   customer_support: [
     'dashboard.view',
@@ -407,6 +409,8 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'cms.manage',
     'cms.manage_media',
     'cms.manage_versions',
+    'agreements.view',
+    'agreements.export',
   ],
   staff_manager: [
     'dashboard.view',
