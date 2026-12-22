@@ -30,6 +30,7 @@ import { AdminB2bPromotions, B2B_PROMO_SIDEBAR_TABS } from './AdminB2bPromotions
 import { AdminCommissionManagement, COMMISSION_SIDEBAR_TABS } from './AdminCommissionManagement';
 import { AdminFinanceManagement, FINANCE_SIDEBAR_TABS } from './AdminFinanceManagement';
 import { AdminCreditManagement, CREDIT_SIDEBAR_TABS } from './AdminCreditManagement';
+import { AdminLenderManagement, LENDER_SIDEBAR_TABS } from './AdminLenderManagement';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
 
@@ -194,6 +195,23 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   'credit-management/adjustments': 'cred-adjustments',
   'credit-management/reports': 'cred-reports',
   'credit-management/settings': 'cred-settings',
+  'lender-management': 'lnd-dashboard',
+  'lender-management/dashboard': 'lnd-dashboard',
+  'lender-management/onboarding': 'lnd-onboarding',
+  'lender-management/directory': 'lnd-directory',
+  'lender-management/profiles': 'lnd-profiles',
+  'lender-management/api-config': 'lnd-api-config',
+  'lender-management/credentials': 'lnd-credentials',
+  'lender-management/sandbox': 'lnd-sandbox',
+  'lender-management/production': 'lnd-production',
+  'lender-management/webhooks': 'lnd-webhooks',
+  'lender-management/api-logs': 'lnd-api-logs',
+  'lender-management/health': 'lnd-health',
+  'lender-management/products': 'lnd-products',
+  'lender-management/agreements': 'lnd-agreements',
+  'lender-management/events': 'lnd-events',
+  'lender-management/reports': 'lnd-reports',
+  'lender-management/settings': 'lnd-settings',
   'purchase-orders': 'purchase-orders',
   rfqs: 'rfqs',
   payments: 'payments',
@@ -571,6 +589,8 @@ export function AdminDashboard() {
         <AdminFinanceManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : CREDIT_SIDEBAR_TABS.has(activeTab) || activeTab === 'credit-management' ? (
         <AdminCreditManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
+      ) : LENDER_SIDEBAR_TABS.has(activeTab) ? (
+        <AdminLenderManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (
         <AdminOverview
           mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}

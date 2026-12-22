@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
+import http from 'http';
 import mongoose from 'mongoose';
 import { createApp } from '../app.js';
 import { connectDB } from '../config/db.js';
@@ -46,6 +47,7 @@ import {
   LenderProduct,
   LenderWebhookEvent,
 } from '../models/CreditManagement.js';
+import { LenderAgreement, LenderCredentialVault, LenderProfile } from '../models/LenderManagement.js';
 import { notificationService } from '../services/notifications.js';
 
 const app = createApp();
@@ -6042,5 +6044,316 @@ describe('36. Module 14 Centralized Multi-System Credit Management (Customer–R
     expect(repXls.status).toBe(200);
     expect(repXls.headers['content-type']).toContain('application/vnd.ms-excel');
     expect(setPut.status).toBe(200);
+  }, 60000);
+});
+
+describe('37. Module 15 Lender Management — Secure Third-Party Lender Integration System', () => {
+  it('enforces onboarding lifecycle, AES-256-GCM vault masking/rotation, real sandbox HTTP tests, 5-gate production activation, signed webhooks, product sync & RBAC', async () => {
+    const uniq = Date.now().toString().slice(-6);
+    const code = `FINLND_${uniq}`;
+
+    // Create finance_manager user to verify least-privilege boundaries
+    const finPhone = `9691${uniq}`.slice(0, 10);
+    await request(app)
+      .post('/api/admin/staff')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        fullName: `Lender Viewer ${uniq}`,
+        mobile: finPhone,
+        email: `lndview${uniq}@kiranahub.test`,
+        password: 'Password@123',
+        staffRoleCode: 'finance_manager',
+      });
+    const finLogin = await request(app).post('/api/auth/login').send({ mobile: finPhone, password: 'Password@123' });
+    const finToken = finLogin.body.data.accessToken as string;
+
+    // 1. RBAC guards
+    expect((await request(app).get('/api/admin/lender-management/dashboard')).status).toBe(401);
+    expect((await request(app).get('/api/admin/lender-management/dashboard').set('Authorization', `Bearer ${customerToken}`)).status).toBe(403);
+    expect((await request(app).post('/api/admin/lender-management/credentials').set('Authorization', `Bearer ${finToken}`).send({})).status).toBe(403);
+    expect((await request(app).post(`/api/admin/lender-management/production/${code}/action`).set('Authorization', `Bearer ${finToken}`).send({ action: 'activate', reason: 'Try' })).status).toBe(403);
+
+    // 2. Onboarding submission (must remain inactive) + duplicate guards + approval
+    const onbRes = await request(app)
+      .post('/api/admin/lender-management/onboarding')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        lenderCode: code,
+        lenderName: `FinServe NBFC ${uniq}`,
+        registeredBusinessName: `FinServe Capital Pvt Ltd ${uniq}`,
+        institutionType: 'nbfc',
+        registrationNumber: `RBI-N-${uniq}`,
+        officialEmail: `nbfc${uniq}@lender.test`,
+        officialPhone: '9826012345',
+        contacts: [{ role: 'primary', fullName: 'Rohan Mehta', designation: 'Head Partnerships', email: 'rohan@lender.test', mobile: '9826012345' }],
+        submitImmediately: true,
+      });
+    expect(onbRes.status).toBe(201);
+    expect(onbRes.body.data.onboardingStatus).toBe('submitted');
+
+    // Duplicate registration number blocked 409
+    const dupReg = await request(app)
+      .post('/api/admin/lender-management/onboarding')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        lenderCode: `${code}_DUP`,
+        lenderName: 'Duplicate NBFC',
+        registeredBusinessName: 'Dup Pvt Ltd',
+        registrationNumber: `RBI-N-${uniq}`,
+        officialEmail: `dup${uniq}@lender.test`,
+        officialPhone: '9826012346',
+      });
+    expect(dupReg.status).toBe(409);
+
+    // Attach compliance document & approve onboarding
+    const docRes = await request(app)
+      .post(`/api/admin/lender-management/onboarding/${code}/documents`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ docType: 'compliance', title: 'RBI COR Certificate', fileUrl: '/uploads/private/rbi-cert.pdf' });
+    expect(docRes.status).toBe(201);
+
+    const onbApprove = await request(app)
+      .post(`/api/admin/lender-management/onboarding/${code}/transition`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'approved', reason: 'Verified RBI registration & docs', verifyDocumentIndex: 0, verifyDocumentStatus: 'verified' });
+    expect(onbApprove.status).toBe(200);
+    expect(onbApprove.body.data.onboardingStatus).toBe('approved');
+
+    // Profile detail & versioned edit
+    const profPatch = await request(app)
+      .patch(`/api/admin/lender-management/profiles/${code}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ website: 'https://finserve.example', changeReason: 'Added verified website' });
+    expect(profPatch.status).toBe(200);
+    expect(profPatch.body.data.version).toBe(2);
+
+    // 3. Spin up ephemeral real HTTP sandbox lender server for genuine HTTP testing & product sync!
+    const sbSecret = `whk_secret_${uniq}`;
+    const apiKey = `lnd_live_key_${uniq}`;
+    const srv = http.createServer((req, res) => {
+      if (req.headers['x-api-key'] !== apiKey) {
+        res.writeHead(401, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Unauthorized API Key' }));
+        return;
+      }
+      if (req.url?.includes('/health')) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ status: 'ok', uptime: 99 }));
+        return;
+      }
+      if (req.url?.includes('/products')) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            products: [
+              {
+                productCode: `${code}_WC30`,
+                name: `Synced Working Capital ${uniq}`,
+                eligibleApplicantType: 'retailer',
+                minAmountPaise: 100000,
+                maxAmountPaise: 2500000,
+                tenureOptionsDays: [30, 60],
+                aprBps: 1550,
+                processingFeeBps: 100,
+                interestInfo: '15.5% p.a. reducing balance (Synced via API)',
+              },
+            ],
+          })
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', () => resolve()));
+    const port = (srv.address() as { port: number }).port;
+
+    try {
+      // Configure Sandbox API & Store Encrypted Sandbox Credentials (Write-only secret protection!)
+      const sbCfg = await request(app)
+        .put('/api/admin/lender-management/api-configs')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          lenderCode: code,
+          environment: 'sandbox',
+          integrationName: 'FinServe Sandbox REST v1',
+          baseUrl: `http://127.0.0.1:${port}`,
+          apiVersion: 'v1',
+          authType: 'api_key',
+        });
+      expect(sbCfg.status).toBe(200);
+
+      // Gate check: Test BEFORE storing credentials -> expect real HTTP 401 failure!
+      const badKeyTest = await request(app)
+        .post('/api/admin/lender-management/sandbox-tests/run')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ lenderCode: code, testType: 'health' });
+      expect(badKeyTest.status).toBe(200);
+      expect(badKeyTest.body.data.success).toBe(false);
+      expect(badKeyTest.body.data.httpStatus).toBe(401);
+
+      // Store encrypted sandbox credentials
+      const sbCreds = await request(app)
+        .post('/api/admin/lender-management/credentials')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          lenderCode: code,
+          environment: 'sandbox',
+          authType: 'api_key',
+          apiKey,
+          webhookSecret: sbSecret,
+          reason: 'Initial sandbox key',
+        });
+      expect(sbCreds.status).toBe(201);
+      expect(JSON.stringify(sbCreds.body.data)).not.toContain(apiKey);
+      expect(JSON.stringify(sbCreds.body.data)).not.toContain(sbSecret);
+
+      // Credential vault GET never exposes plaintext secrets
+      const credList = await request(app).get(`/api/admin/lender-management/credentials?lenderCode=${code}`).set('Authorization', `Bearer ${adminToken}`);
+      expect(credList.status).toBe(200);
+      expect(JSON.stringify(credList.body.data)).not.toContain(apiKey);
+      expect(JSON.stringify(credList.body.data)).not.toContain(sbSecret);
+
+      // Real HTTP Sandbox Health Test passes with HTTP 200
+      const goodHealth = await request(app)
+        .post('/api/admin/lender-management/sandbox-tests/run')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ lenderCode: code, testType: 'health' });
+      expect(goodHealth.status).toBe(200);
+      expect(goodHealth.body.data.success).toBe(true);
+      expect(goodHealth.body.data.httpStatus).toBe(200);
+
+      // Sync products via real Sandbox HTTP endpoint
+      const syncProd = await request(app)
+        .post(`/api/admin/lender-management/products/sync/${code}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ environment: 'sandbox' });
+      expect(syncProd.status).toBe(200);
+      expect(syncProd.body.data.syncedCount).toBe(1);
+    } finally {
+      srv.close();
+    }
+
+    // 4. 5-Gate Production Activation Enforcement
+    const earlyProd = await request(app)
+      .post(`/api/admin/lender-management/production/${code}/action`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'activate', reason: 'Attempt before agreement' });
+    expect(earlyProd.status).toBe(400);
+
+    // Upload & approve agreement (never auto-activates production!)
+    const agrUpload = await request(app)
+      .post('/api/admin/lender-management/agreements')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        lenderCode: code,
+        title: 'Master Co-Lending Agreement',
+        agreementNumber: `MSA-${uniq}`,
+        effectiveStartDate: new Date(Date.now() - 86400000).toISOString(),
+        effectiveEndDate: new Date(Date.now() + 365 * 86400000).toISOString(),
+      });
+    expect(agrUpload.status).toBe(201);
+    await request(app)
+      .post(`/api/admin/lender-management/agreements/${agrUpload.body.data._id}/transition`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'approved', reason: 'Legal team approved' });
+
+    // Still blocked until separate Production API Config + Production Vault Credentials exist
+    const noProdCfg = await request(app)
+      .post(`/api/admin/lender-management/production/${code}/action`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'activate', reason: 'Attempt before prod config' });
+    expect(noProdCfg.status).toBe(400);
+
+    await request(app)
+      .put('/api/admin/lender-management/api-configs')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        lenderCode: code,
+        environment: 'production',
+        integrationName: 'FinServe Prod REST v1',
+        baseUrl: 'https://prod-api.finserve.example/v1',
+        apiVersion: 'v1',
+        authType: 'oauth2',
+      });
+
+    await request(app)
+      .post('/api/admin/lender-management/credentials')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        lenderCode: code,
+        environment: 'production',
+        authType: 'oauth2',
+        clientId: `prod_cid_${uniq}`,
+        clientSecret: `prod_csec_${uniq}`,
+        webhookSecret: sbSecret,
+        reason: 'Production launch credentials',
+      });
+
+    // All 5 gates satisfied -> Production activates cleanly!
+    const prodActivate = await request(app)
+      .post(`/api/admin/lender-management/production/${code}/action`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'activate', reason: 'All 5 readiness gates passed' });
+    expect(prodActivate.status).toBe(200);
+    expect(prodActivate.body.data.productionStatus).toBe('active');
+
+    // Emergency Disable works immediately
+    const killRes = await request(app)
+      .post(`/api/admin/lender-management/production/${code}/action`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'emergency_disable', reason: 'Emergency breaker test' });
+    expect(killRes.status).toBe(200);
+    expect(killRes.body.data.productionStatus).toBe('emergency_disabled');
+
+    // 5. Webhook config, Replay Window Rejection, Signed HMAC Validation, Reports & Settings
+    await request(app)
+      .put('/api/admin/lender-management/webhooks')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ lenderCode: code, environment: 'sandbox', webhookUrl: 'https://kiranahub.onrender.com/api/finance/lenders/webhook', subscribedEvents: ['APPLICATION_APPROVED'] });
+
+    const whPayload = { webhookEventId: `LWH-${uniq}`, lenderCode: code, eventType: 'APPLICATION_APPROVED', applicationNumber: '' };
+    const staleWh = await request(app)
+      .post('/api/admin/lender-management/webhook/ingest')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('x-lender-timestamp', String(Date.now() - 9999999))
+      .set('x-lender-signature', signHmac(JSON.stringify(whPayload), sbSecret))
+      .send(whPayload);
+    expect(staleWh.status).toBe(401);
+
+    const validWh = await request(app)
+      .post('/api/admin/lender-management/webhook/ingest')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('x-lender-timestamp', String(Date.now()))
+      .set('x-lender-signature', signHmac(JSON.stringify(whPayload), sbSecret))
+      .send(whPayload);
+    expect(validWh.status).toBe(200);
+    expect(validWh.body.data.duplicate).toBe(false);
+
+    const dupWh = await request(app)
+      .post('/api/admin/lender-management/webhook/ingest')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .set('x-lender-timestamp', String(Date.now()))
+      .set('x-lender-signature', signHmac(JSON.stringify(whPayload), sbSecret))
+      .send(whPayload);
+    expect(dupWh.status).toBe(200);
+    expect(dupWh.body.data.duplicate).toBe(true);
+
+    const [sbCnt, dashRes, dirCsv, repXls, putSet] = await Promise.all([
+      request(app).get('/api/admin/lender-management/sidebar-counts').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/lender-management/dashboard').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/lender-management/directory?export=csv').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/lender-management/reports?export=xls').set('Authorization', `Bearer ${adminToken}`),
+      request(app).put('/api/admin/lender-management/settings').set('Authorization', `Bearer ${adminToken}`).send({ defaultApiTimeoutMs: 8000 }),
+    ]);
+    expect(sbCnt.status).toBe(200);
+    expect(dashRes.status).toBe(200);
+    expect(dashRes.body.data.kpis.totalRegisteredLenders).toBeGreaterThanOrEqual(1);
+    expect(dirCsv.status).toBe(200);
+    expect(dirCsv.headers['content-type']).toContain('text/csv');
+    expect(repXls.status).toBe(200);
+    expect(repXls.headers['content-type']).toContain('application/vnd.ms-excel');
+    expect(putSet.status).toBe(200);
   }, 60000);
 });

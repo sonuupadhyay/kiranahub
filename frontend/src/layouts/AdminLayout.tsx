@@ -309,6 +309,24 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'cred-reports', label: 'Credit Reports', section: 'Credit Management', permission: 'credit.view', icon: <FileSpreadsheet className="w-4 h-4" /> },
   { id: 'cred-settings', label: 'Credit Settings', section: 'Credit Management', permission: 'credit.settings', icon: <Settings className="w-4 h-4" /> },
 
+  // Module 15: Lender Management (Placed immediately after Module 14: Credit Management)
+  { id: 'lnd-dashboard', label: 'Lender Dashboard', section: 'Lender Management', permission: 'lenders.view', icon: <Landmark className="w-4 h-4" /> },
+  { id: 'lnd-onboarding', label: 'Lender Onboarding', section: 'Lender Management', permission: 'lenders.view', icon: <ClipboardCheck className="w-4 h-4" /> },
+  { id: 'lnd-directory', label: 'Lender Directory', section: 'Lender Management', permission: 'lenders.view', icon: <Building2 className="w-4 h-4" /> },
+  { id: 'lnd-profiles', label: 'Lender Profiles', section: 'Lender Management', permission: 'lenders.view', icon: <FileText className="w-4 h-4" /> },
+  { id: 'lnd-api-config', label: 'API Configuration', section: 'Lender Management', permission: 'lenders.view', icon: <SlidersHorizontal className="w-4 h-4" /> },
+  { id: 'lnd-credentials', label: 'API Credentials', section: 'Lender Management', permission: 'lenders.view', icon: <KeyRound className="w-4 h-4" /> },
+  { id: 'lnd-sandbox', label: 'Sandbox Testing', section: 'Lender Management', permission: 'lenders.view', icon: <Activity className="w-4 h-4" /> },
+  { id: 'lnd-production', label: 'Production Configuration', section: 'Lender Management', permission: 'lenders.view', icon: <ShieldCheck className="w-4 h-4" /> },
+  { id: 'lnd-webhooks', label: 'Webhook Configuration', section: 'Lender Management', permission: 'lenders.view', icon: <Zap className="w-4 h-4" /> },
+  { id: 'lnd-api-logs', label: 'API Logs', section: 'Lender Management', permission: 'lenders.view', icon: <ReceiptIndianRupee className="w-4 h-4" /> },
+  { id: 'lnd-health', label: 'Integration Health', section: 'Lender Management', permission: 'lenders.view', icon: <Radar className="w-4 h-4" /> },
+  { id: 'lnd-products', label: 'Lender Products', section: 'Lender Management', permission: 'lenders.view', icon: <Boxes className="w-4 h-4" /> },
+  { id: 'lnd-agreements', label: 'Lender Agreements', section: 'Lender Management', permission: 'lenders.view', icon: <FileCheck2 className="w-4 h-4" /> },
+  { id: 'lnd-events', label: 'Integration Events', section: 'Lender Management', permission: 'lenders.view', icon: <Clock className="w-4 h-4" /> },
+  { id: 'lnd-reports', label: 'Lender Reports', section: 'Lender Management', permission: 'lenders.view', icon: <FileSpreadsheet className="w-4 h-4" /> },
+  { id: 'lnd-settings', label: 'Lender Settings', section: 'Lender Management', permission: 'lenders.settings', icon: <Settings className="w-4 h-4" /> },
+
   // 2-7. Ecosystem Participants & Verifications
   { id: 'business-buyers', label: 'Business Buyer Management', section: 'Participants & KYC', permission: 'businesses.manage', icon: <Building2 className="w-4 h-4" /> },
   { id: 'delivery-partners', label: 'Delivery Partner Management', section: 'Participants & KYC', permission: 'delivery.manage', icon: <Truck className="w-4 h-4" /> },
@@ -425,6 +443,15 @@ export function hasAdminPermission(user: { activeRole?: string; adminPermissions
     permission !== 'credit.approve_adjustment' &&
     permission !== 'credit.settings' &&
     perms.includes('credit.manage')
+  ) {
+    return true;
+  }
+  if (
+    permission.startsWith('lenders.') &&
+    permission !== 'lenders.approve_production' &&
+    permission !== 'lenders.manage_credentials' &&
+    permission !== 'lenders.settings' &&
+    perms.includes('lenders.manage')
   ) {
     return true;
   }
@@ -597,7 +624,13 @@ export function AdminLayout({
     queryFn: async () => ((await api.get('/admin/credit-management/sidebar-counts')).data.data || {}) as Record<string, number>,
     staleTime: 15000,
   });
-  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}), ...(commCountsQ.data || {}), ...(finCountsQ.data || {}), ...(credCountsQ.data || {}) };
+  const lndCountsQ = useQuery({
+    queryKey: ['admin-lnd-sidebar-counts'],
+    enabled: hasAdminPermission(user, 'lenders.view'),
+    queryFn: async () => ((await api.get('/admin/lender-management/sidebar-counts')).data.data || {}) as Record<string, number>,
+    staleTime: 15000,
+  });
+  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}), ...(commCountsQ.data || {}), ...(finCountsQ.data || {}), ...(credCountsQ.data || {}), ...(lndCountsQ.data || {}) };
 
   const permittedModules = useMemo(() => {
     const allowed = ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
@@ -710,7 +743,7 @@ export function AdminLayout({
                       {!sidebarCollapsed && (
                         <>
                           <span className="truncate flex-1">{item.translatedLabel}</span>
-                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-') || item.id.startsWith('comm-') || item.id.startsWith('fin-') || item.id.startsWith('cred-')) && typeof b2cOrderCounts[item.id] === 'number' && (
+                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-') || item.id.startsWith('comm-') || item.id.startsWith('fin-') || item.id.startsWith('cred-') || item.id.startsWith('lnd-')) && typeof b2cOrderCounts[item.id] === 'number' && (
                             <span
                               className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${active ? 'bg-blue-100 text-blue-700' : 'bg-white/15 text-blue-100'
                                 }`}
