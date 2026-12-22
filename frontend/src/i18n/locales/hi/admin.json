@@ -24,6 +24,7 @@
     "Lender Management": "ऋणदाता (Lender) प्रबंधन",
     "Reports and Analytics": "रिपोर्ट और एनालिटिक्स",
     "Roles and Permissions": "भूमिकाएँ व अनुमतियाँ (RBAC)",
+    "CMS Management": "CMS सामग्री प्रबंधन",
     "Participants & KYC": "प्रतिभागी और KYC",
     "Territory & Catalog": "क्षेत्र और कैटलॉग",
     "Orders & Trade": "ऑर्डर और व्यापार",
@@ -273,6 +274,24 @@
     "rbac-security-settings": "सुरक्षा सेटिंग्स",
     "rbac-role-history": "भूमिका असाइनमेंट इतिहास",
     "rbac-audit-logs": "अनुमति ऑडिट लॉग्स",
+    "cms-dashboard": "CMS डैशबोर्ड",
+    "cms-about-us": "हमारे बारे में (About Us)",
+    "cms-contact-us": "संपर्क पृष्ठ (Contact Us)",
+    "cms-faqs": "FAQ प्रबंधन",
+    "cms-terms": "नियम और शर्तें",
+    "cms-privacy": "गोपनीयता नीति",
+    "cms-refund-policy": "रिफंड नीति",
+    "cms-cancellation-policy": "रद्दीकरण नीति",
+    "cms-customer-credit-info": "ग्राहक क्रेडिट जानकारी",
+    "cms-retailer-terms": "रिटेलर नियम व शर्तें",
+    "cms-wholesaler-terms": "होलसेलर नियम व शर्तें",
+    "cms-lender-disclosures": "ऋणदाता प्रकटीकरण",
+    "cms-drafts": "ड्राफ़्ट (Drafts)",
+    "cms-published": "प्रकाशित सामग्री",
+    "cms-scheduled": "निर्धारित प्रकाशन",
+    "cms-versions": "सामग्री संस्करण इतिहास",
+    "cms-media": "मीडिया लाइब्रेरी",
+    "cms-settings": "CMS सेटिंग्स",
     "customers": "ग्राहक प्रबंधन",
     "business-buyers": "बिज़नेस खरीदार प्रबंधन",
     "shops": "रिटेल दुकानदार प्रबंधन",
@@ -2753,6 +2772,62 @@
       "accessReqApproved": "एक्सेस अनुरोध स्वीकृत हुआ और अनुमति दी गई।",
       "accessReqRejected": "एक्सेस अनुरोध अस्वीकृत हुआ।",
       "securitySaved": "RBAC सुरक्षा सेटिंग्स सहेजी गईं।"
+    }
+  },
+  "cmsMgmt": {
+    "dashboard": {
+      "subtitle": "प्रकाशित पृष्ठ, ड्राफ़्ट, स्वीकृति कतार, निर्धारित कार्य व SEO मेटाडेटा प्रबंधित करें",
+      "allPagesTable": "सभी CMS सामग्री पृष्ठ"
+    },
+    "kpis": {
+      "total": "कुल सामग्री पृष्ठ",
+      "published": "प्रकाशित पृष्ठ",
+      "drafts": "ड्राफ़्ट पृष्ठ",
+      "scheduled": "निर्धारित पृष्ठ",
+      "unpublished": "अप्रकाशित पृष्ठ",
+      "recentUpdated": "हाल ही में अपडेट (7 दिन)",
+      "pendingApproval": "स्वीकृति लंबित",
+      "versions": "सामग्री संस्करण"
+    },
+    "faqs": {
+      "subtitle": "ग्राहक, रिटेलर, होलसेलर व क्रेडिट श्रेणियों के FAQ प्रबंधित करें"
+    },
+    "seo": {
+      "title": "SEO, मेटाडेटा और तिथियाँ"
+    },
+    "approval": {
+      "pendingBanner": "प्रकाशन से पहले यह संशोधन संपादकीय समीक्षा के लिए लंबित है।"
+    },
+    "actions": {
+      "refresh": "रीफ़्रेश",
+      "newPage": "नया पृष्ठ बनाएँ",
+      "preview": "पूर्वावलोकन",
+      "saveDraft": "ड्राफ़्ट सहेजें",
+      "submitApproval": "स्वीकृति हेतु भेजें",
+      "schedule": "शेड्यूल करें",
+      "publish": "प्रकाशित करें",
+      "unpublish": "अप्रकाशित करें",
+      "confirmPublish": "लाइव प्रकाशन की पुष्टि करें"
+    },
+    "labels": {
+      "lastSaved": "अंतिम सहेजा गया",
+      "missingHi": "हिंदी अनुवाद अभी जोड़ा नहीं गया है",
+      "policyDiscrepancy": "बैकएंड नीति संरेखण चेतावनी",
+      "publishConfirmDesc": "प्रकाशित करने पर HTML सुरक्षित होगा, नया संस्करण दर्ज होगा और /page/{{slug}} सार्वजनिक पोर्टल पर दिखाई देगा।"
+    },
+    "messages": {
+      "pageCreated": "नया CMS ड्राफ़्ट पृष्ठ बनाया गया।",
+      "draftSaved": "बिना प्रकाशित किए ड्राफ़्ट सुरक्षित सहेजा गया।",
+      "submittedApproval": "ड्राफ़्ट संपादकीय स्वीकृति के लिए भेजा गया।",
+      "approved": "सामग्री स्वीकृत हुई व प्रकाशन हेतु तैयार है।",
+      "rejected": "सुधार टिप्पणियों के साथ ड्राफ़्ट वापस किया गया।",
+      "published": "सामग्री लाइव प्रकाशित हुई और संस्करण इतिहास सुरक्षित रहा।",
+      "unpublished": "सामग्री को सार्वजनिक दृश्यता से हटाया गया।",
+      "scheduled": "निर्धारित प्रकाशन सहेजा गया।",
+      "faqSaved": "FAQ सहेजा गया।",
+      "faqsPublished": "सभी सक्रिय FAQ प्रकाशित किए गए।",
+      "mediaUploaded": "सत्यापित मीडिया फ़ाइल अपलोड हुई।",
+      "settingsSaved": "CMS वर्कफ़्लो सेटिंग्स सहेजी गईं।"
     }
   }
 }

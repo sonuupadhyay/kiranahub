@@ -295,6 +295,13 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'reports.financial',
     'reports.analytics',
     'reports.export',
+    'cms.view',
+    'cms.create',
+    'cms.edit',
+    'cms.export',
+    'cms.manage',
+    'cms.manage_media',
+    'cms.manage_versions',
   ],
   customer_support: [
     'dashboard.view',
@@ -393,6 +400,13 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'reports.financial',
     'reports.analytics',
     'reports.export',
+    'cms.view',
+    'cms.create',
+    'cms.edit',
+    'cms.export',
+    'cms.manage',
+    'cms.manage_media',
+    'cms.manage_versions',
   ],
   staff_manager: [
     'dashboard.view',
@@ -554,6 +568,11 @@ export function requirePermission(...required: string[]) {
           (p.startsWith('locations.') && perms.includes('pincodes.manage')) ||
           (p.startsWith('catalogue.') && perms.includes('categories.manage')) ||
           (p.startsWith('governance.') && perms.includes('cms.manage')) ||
+          (p.startsWith('cms.') &&
+            p !== 'cms.approve' &&
+            p !== 'cms.delete' &&
+            p !== 'cms.manage_settings' &&
+            perms.includes('cms.manage')) ||
           (p.startsWith('rbac.') && p !== 'rbac.delete' && p !== 'rbac.manage_security' && perms.includes('staff.manage')))
     );
     if (!hasAll) {

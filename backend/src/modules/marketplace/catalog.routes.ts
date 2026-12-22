@@ -1,5 +1,7 @@
 import { Router } from 'express';
+import fs from 'fs';
 import mongoose from 'mongoose';
+import path from 'path';
 import { z } from 'zod';
 import { PincodeServiceArea, Shop, Wholesaler } from '../../models/Business.js';
 import { Category, Inventory, MasterProduct, Product, QuantityPriceSlab } from '../../models/Catalog.js';
@@ -14,6 +16,12 @@ import {
   PromotionEvent,
 } from '../../models/CustomerPromotions.js';
 import { syncPromotionLifecycles } from '../../services/promotionEngine.js';
+import {
+  CMS_MEDIA_STORAGE_DIR,
+  ensureDefaultCmsPagesAndSettings,
+  processDueScheduledPublications,
+  sanitizeCmsHtml,
+} from '../../services/cmsService.js';
 import { Order } from '../../models/Orders.js';
 import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.js';
 import { calculateDiscountPct } from '../../utils/money.js';
@@ -1020,11 +1028,47 @@ router.get(
 );
 
 router.get(
+  '/cms/media/:key',
+  asyncHandler(async (req, res) => {
+    const safeKey = path.basename(String(req.params.key || '')).replace(/[^a-zA-Z0-9._-]/g, '');
+    if (!safeKey || safeKey !== req.params.key) {
+      throw new AppError(400, 'Invalid media key', 'INVALID_MEDIA_KEY');
+    }
+    const fullPath = path.join(CMS_MEDIA_STORAGE_DIR, safeKey);
+    if (!fs.existsSync(fullPath)) {
+      throw new AppError(404, 'Media asset not found', 'NOT_FOUND');
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.sendFile(fullPath);
+  })
+);
+
+router.get(
   '/cms/:slug',
   asyncHandler(async (req, res) => {
-    const page = await CMSPage.findOne({ slug: String(req.params.slug).toLowerCase(), isPublished: true });
+    await ensureDefaultCmsPagesAndSettings();
+    await processDueScheduledPublications();
+    const slug = String(req.params.slug).toLowerCase();
+    const page = await CMSPage.findOne({
+      slug,
+      isPublished: true,
+      status: { $nin: ['draft', 'pending_review', 'unpublished', 'archived'] },
+    }).lean();
     if (!page) throw new AppError(404, 'Page not found', 'NOT_FOUND');
-    return ok(res, page);
+    if (page.effectiveDate && new Date(page.effectiveDate).getTime() > Date.now() + 60000) {
+      throw new AppError(404, 'Published content is not yet effective', 'NOT_EFFECTIVE');
+    }
+
+    return ok(res, {
+      ...page,
+      sanitizedHtml: page.sanitizedHtml || sanitizeCmsHtml(page.content),
+      sanitizedHtmlHi: page.sanitizedHtmlHi || sanitizeCmsHtml(page.contentI18n?.hi || ''),
+      translationStatus: {
+        en: Boolean(page.content || page.sanitizedHtml),
+        hi: Boolean(page.contentI18n?.hi || page.sanitizedHtmlHi),
+      },
+    });
   })
 );
 
@@ -1201,9 +1245,27 @@ router.get(
 
 router.get(
   '/faqs',
-  asyncHandler(async (_req, res) => {
-    const faqs = await FAQ.find({ isPublished: true }).sort({ displayOrder: 1 });
-    return ok(res, faqs);
+  asyncHandler(async (req, res) => {
+    const q: Record<string, unknown> = {
+      isPublished: true,
+      isActive: { $ne: false },
+      status: { $ne: 'archived' },
+    };
+    if (req.query.audience && req.query.audience !== 'all') {
+      q.$or = [{ audience: 'all' }, { audience: String(req.query.audience) }, { audience: { $exists: false } }];
+    }
+    if (req.query.category && req.query.category !== 'all') {
+      q.category = String(req.query.category);
+    }
+    const faqs = await FAQ.find(q).sort({ displayOrder: 1 }).lean();
+    return ok(
+      res,
+      faqs.map((f) => ({
+        ...f,
+        answerHtml: f.answerHtml || sanitizeCmsHtml(f.answer),
+        answerHtmlHi: f.answerHtmlHi || sanitizeCmsHtml(f.answerI18n?.hi || ''),
+      }))
+    );
   })
 );
 

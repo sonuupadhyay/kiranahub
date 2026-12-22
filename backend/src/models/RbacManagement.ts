@@ -270,8 +270,25 @@ export const RBAC_MODULE_MATRIX: RbacModuleMatrixDef[] = [
     },
   },
   {
+    moduleKey: 'cms',
+    name: 'CMS Management',
+    nameHi: 'CMS सामग्री प्रबंधन',
+    section: 'CMS Management',
+    permissions: {
+      view: 'cms.view',
+      create: 'cms.create',
+      edit: 'cms.edit',
+      delete: 'cms.delete',
+      approve: 'cms.approve',
+      reject: 'cms.unpublish',
+      export: 'cms.export',
+      manage_finance: 'cms.manage_settings',
+    },
+    sensitivePermissions: ['cms.publish', 'cms.manage_media', 'cms.manage_versions'],
+  },
+  {
     moduleKey: 'governance',
-    name: 'Governance, CMS & Settings',
+    name: 'Governance & System Settings',
     nameHi: 'शासन, CMS व सिस्टम सेटिंग्स',
     section: 'Governance & System',
     permissions: {

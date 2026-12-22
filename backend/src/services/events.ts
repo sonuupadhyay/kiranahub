@@ -89,7 +89,11 @@ export type DomainEventType =
   | 'RBAC_PERMISSIONS_UPDATED'
   | 'STAFF_STATUS_CHANGED'
   | 'ACCESS_REQUEST_UPDATED'
-  | 'RBAC_ROLE_UPDATED';
+  | 'RBAC_ROLE_UPDATED'
+  | 'CMS_PAGE_PUBLISHED'
+  | 'CMS_PAGE_UNPUBLISHED'
+  | 'CMS_DRAFT_SAVED'
+  | 'CMS_FAQ_PUBLISHED';
 
 interface AuthedSocket {
   ws: WebSocket;

@@ -415,15 +415,57 @@ const auditLogSchema = new Schema<IAuditLog>(
 
 export const AuditLog = mongoose.model<IAuditLog>('AuditLog', auditLogSchema);
 
+export type CmsLifecycleStatus =
+  | 'draft'
+  | 'pending_review'
+  | 'approved'
+  | 'published'
+  | 'unpublished'
+  | 'archived';
+
 export interface ICMSPage extends Document {
   slug: string;
   title: string;
   titleI18n?: { en?: string; hi?: string };
   content: string;
   contentI18n?: { en?: string; hi?: string };
+  sanitizedHtml?: string;
+  sanitizedHtmlHi?: string;
+  shortDescription?: string;
+  shortDescriptionI18n?: { en?: string; hi?: string };
   sectionType: 'legal' | 'info';
-  status?: 'draft' | 'published';
+  category?: 'company' | 'legal' | 'policy' | 'credit' | 'seller' | 'lender' | 'general';
+  audience?: 'all' | 'customer' | 'retailer' | 'wholesaler' | 'business_buyer' | 'lender';
+  structuredData?: Record<string, unknown>;
+  seo?: {
+    seoTitle?: string;
+    seoTitleHi?: string;
+    metaDescription?: string;
+    metaDescriptionHi?: string;
+    canonicalUrl?: string;
+    ogTitle?: string;
+    ogDescription?: string;
+    ogImageUrl?: string;
+    noIndex?: boolean;
+  };
+  status?: CmsLifecycleStatus;
   version?: number;
+  effectiveDate?: Date;
+  reviewDate?: Date;
+  lastSavedAt?: Date;
+  publishedAt?: Date;
+  publishedBy?: Types.ObjectId;
+  publishedByName?: string;
+  unpublishedAt?: Date;
+  unpublishedBy?: Types.ObjectId;
+  unpublishedByName?: string;
+  unpublishReason?: string;
+  approvedAt?: Date;
+  approvedBy?: Types.ObjectId;
+  approvedByName?: string;
+  rejectionReason?: string;
+  scheduledAt?: Date;
+  policyMismatchFlags?: string[];
   history?: {
     version: number;
     title: string;
@@ -434,19 +476,71 @@ export interface ICMSPage extends Document {
     savedBy?: Types.ObjectId;
   }[];
   isPublished: boolean;
+  createdBy?: Types.ObjectId;
+  createdByName?: string;
   updatedBy?: Types.ObjectId;
+  updatedByName?: string;
 }
 
 const cmsPageSchema = new Schema<ICMSPage>(
   {
-    slug: { type: String, required: true, unique: true, lowercase: true },
-    title: { type: String, required: true },
+    slug: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    title: { type: String, required: true, trim: true },
     titleI18n: { en: String, hi: String },
     content: { type: String, required: true },
     contentI18n: { en: String, hi: String },
+    sanitizedHtml: String,
+    sanitizedHtmlHi: String,
+    shortDescription: String,
+    shortDescriptionI18n: { en: String, hi: String },
     sectionType: { type: String, enum: ['legal', 'info'], default: 'info' },
-    status: { type: String, enum: ['draft', 'published'], default: 'published' },
+    category: {
+      type: String,
+      enum: ['company', 'legal', 'policy', 'credit', 'seller', 'lender', 'general'],
+      default: 'general',
+      index: true,
+    },
+    audience: {
+      type: String,
+      enum: ['all', 'customer', 'retailer', 'wholesaler', 'business_buyer', 'lender'],
+      default: 'all',
+      index: true,
+    },
+    structuredData: { type: Schema.Types.Mixed, default: {} },
+    seo: {
+      seoTitle: String,
+      seoTitleHi: String,
+      metaDescription: String,
+      metaDescriptionHi: String,
+      canonicalUrl: String,
+      ogTitle: String,
+      ogDescription: String,
+      ogImageUrl: String,
+      noIndex: { type: Boolean, default: false },
+    },
+    status: {
+      type: String,
+      enum: ['draft', 'pending_review', 'approved', 'published', 'unpublished', 'archived'],
+      default: 'published',
+      index: true,
+    },
     version: { type: Number, default: 1 },
+    effectiveDate: Date,
+    reviewDate: Date,
+    lastSavedAt: Date,
+    publishedAt: Date,
+    publishedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    publishedByName: String,
+    unpublishedAt: Date,
+    unpublishedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    unpublishedByName: String,
+    unpublishReason: String,
+    approvedAt: Date,
+    approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    approvedByName: String,
+    rejectionReason: String,
+    scheduledAt: { type: Date, index: true },
+    policyMismatchFlags: { type: [String], default: [] },
     history: [
       {
         version: Number,
@@ -458,8 +552,11 @@ const cmsPageSchema = new Schema<ICMSPage>(
         savedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       },
     ],
-    isPublished: { type: Boolean, default: true },
+    isPublished: { type: Boolean, default: true, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    createdByName: String,
     updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    updatedByName: String,
   },
   { timestamps: true }
 );
@@ -471,20 +568,39 @@ export interface IFAQ extends Document {
   questionI18n?: { en?: string; hi?: string };
   answer: string;
   answerI18n?: { en?: string; hi?: string };
+  answerHtml?: string;
+  answerHtmlHi?: string;
   category: string;
+  audience?: 'all' | 'customer' | 'retailer' | 'wholesaler' | 'business_buyer';
   displayOrder: number;
+  status?: 'draft' | 'published' | 'archived';
+  isActive?: boolean;
   isPublished: boolean;
+  updatedBy?: Types.ObjectId;
+  publishedAt?: Date;
 }
 
 const faqSchema = new Schema<IFAQ>(
   {
-    question: { type: String, required: true },
+    question: { type: String, required: true, trim: true },
     questionI18n: { en: String, hi: String },
     answer: { type: String, required: true },
     answerI18n: { en: String, hi: String },
-    category: { type: String, default: 'General' },
-    displayOrder: { type: Number, default: 0 },
-    isPublished: { type: Boolean, default: true },
+    answerHtml: String,
+    answerHtmlHi: String,
+    category: { type: String, default: 'General', index: true },
+    audience: {
+      type: String,
+      enum: ['all', 'customer', 'retailer', 'wholesaler', 'business_buyer'],
+      default: 'all',
+      index: true,
+    },
+    displayOrder: { type: Number, default: 0, index: true },
+    status: { type: String, enum: ['draft', 'published', 'archived'], default: 'published', index: true },
+    isActive: { type: Boolean, default: true, index: true },
+    isPublished: { type: Boolean, default: true, index: true },
+    updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    publishedAt: Date,
   },
   { timestamps: true }
 );

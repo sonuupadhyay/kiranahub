@@ -10,8 +10,10 @@ import {
 } from '../models/Enterprise.js';
 import { User, UserRole } from '../models/User.js';
 import { B2BCategoryConfig, BUSINESS_CATEGORIES, WHOLESALER_CATEGORIES } from '../models/Business.js';
+import { ensureDefaultCmsPagesAndSettings } from '../services/cmsService.js';
 
 export async function ensureEnterpriseDefaults() {
+  await ensureDefaultCmsPagesAndSettings();
   const existingRoles = await AdminStaffRole.countDocuments();
   if (existingRoles === 0) {
     await AdminStaffRole.insertMany([

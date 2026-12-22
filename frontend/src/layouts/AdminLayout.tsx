@@ -361,6 +361,26 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'rbac-role-history', label: 'Role Assignment History', section: 'Roles and Permissions', permission: 'rbac.view', icon: <FileSpreadsheet className="w-4 h-4" /> },
   { id: 'rbac-audit-logs', label: 'Permission Audit Logs', section: 'Roles and Permissions', permission: 'rbac.view', icon: <ShieldAlert className="w-4 h-4" /> },
 
+  // Module 18: CMS Management (Placed immediately after Module 17: Roles and Permissions)
+  { id: 'cms-dashboard', label: 'CMS Dashboard', section: 'CMS Management', permission: 'cms.view', icon: <FileText className="w-4 h-4" /> },
+  { id: 'cms-about-us', label: 'About Us', section: 'CMS Management', permission: 'cms.view', icon: <Globe className="w-4 h-4" /> },
+  { id: 'cms-contact-us', label: 'Contact Us', section: 'CMS Management', permission: 'cms.view', icon: <Send className="w-4 h-4" /> },
+  { id: 'cms-faqs', label: 'FAQ Management', section: 'CMS Management', permission: 'cms.view', icon: <HelpCircle className="w-4 h-4" /> },
+  { id: 'cms-terms', label: 'Terms and Conditions', section: 'CMS Management', permission: 'cms.view', icon: <FileCheck2 className="w-4 h-4" /> },
+  { id: 'cms-privacy', label: 'Privacy Policy', section: 'CMS Management', permission: 'cms.view', icon: <ShieldCheck className="w-4 h-4" /> },
+  { id: 'cms-refund-policy', label: 'Refund Policy', section: 'CMS Management', permission: 'cms.view', icon: <RotateCcw className="w-4 h-4" /> },
+  { id: 'cms-cancellation-policy', label: 'Cancellation Policy', section: 'CMS Management', permission: 'cms.view', icon: <XCircle className="w-4 h-4" /> },
+  { id: 'cms-customer-credit-info', label: 'Customer Credit Information', section: 'CMS Management', permission: 'cms.view', icon: <CreditCard className="w-4 h-4" /> },
+  { id: 'cms-retailer-terms', label: 'Retailer Terms', section: 'CMS Management', permission: 'cms.view', icon: <Store className="w-4 h-4" /> },
+  { id: 'cms-wholesaler-terms', label: 'Wholesaler Terms', section: 'CMS Management', permission: 'cms.view', icon: <Warehouse className="w-4 h-4" /> },
+  { id: 'cms-lender-disclosures', label: 'Lender Disclosures', section: 'CMS Management', permission: 'cms.view', icon: <Landmark className="w-4 h-4" /> },
+  { id: 'cms-drafts', label: 'Drafts', section: 'CMS Management', permission: 'cms.view', icon: <BookOpen className="w-4 h-4" /> },
+  { id: 'cms-published', label: 'Published Content', section: 'CMS Management', permission: 'cms.view', icon: <CheckCircle2 className="w-4 h-4" /> },
+  { id: 'cms-scheduled', label: 'Scheduled Publishing', section: 'CMS Management', permission: 'cms.view', icon: <Clock className="w-4 h-4" /> },
+  { id: 'cms-versions', label: 'Content Version History', section: 'CMS Management', permission: 'cms.view', icon: <Layers className="w-4 h-4" /> },
+  { id: 'cms-media', label: 'Media Library', section: 'CMS Management', permission: 'cms.manage_media', icon: <Image className="w-4 h-4" /> },
+  { id: 'cms-settings', label: 'CMS Settings', section: 'CMS Management', permission: 'cms.manage_settings', icon: <Settings className="w-4 h-4" /> },
+
   // 2-7. Ecosystem Participants & Verifications
   { id: 'business-buyers', label: 'Business Buyer Management', section: 'Participants & KYC', permission: 'businesses.manage', icon: <Building2 className="w-4 h-4" /> },
   { id: 'delivery-partners', label: 'Delivery Partner Management', section: 'Participants & KYC', permission: 'delivery.manage', icon: <Truck className="w-4 h-4" /> },
@@ -598,7 +618,13 @@ export function AdminLayout({
     queryFn: async () => ((await api.get('/admin/rbac-management/sidebar-counts')).data.data || {}) as Record<string, number>,
     staleTime: 15000,
   });
-  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}), ...(commCountsQ.data || {}), ...(finCountsQ.data || {}), ...(credCountsQ.data || {}), ...(lndCountsQ.data || {}), ...(repCountsQ.data || {}), ...(rbacCountsQ.data || {}) };
+  const cmsCountsQ = useQuery({
+    queryKey: ['admin-cms-sidebar-counts'],
+    enabled: hasAdminPermission(user, 'cms.view'),
+    queryFn: async () => ((await api.get('/admin/cms-management/sidebar-counts')).data.data || {}) as Record<string, number>,
+    staleTime: 15000,
+  });
+  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}), ...(commCountsQ.data || {}), ...(finCountsQ.data || {}), ...(credCountsQ.data || {}), ...(lndCountsQ.data || {}), ...(repCountsQ.data || {}), ...(rbacCountsQ.data || {}), ...(cmsCountsQ.data || {}) };
 
   const permittedModules = useMemo(() => {
     const allowed = ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
@@ -711,7 +737,7 @@ export function AdminLayout({
                       {!sidebarCollapsed && (
                         <>
                           <span className="truncate flex-1">{item.translatedLabel}</span>
-                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-') || item.id.startsWith('comm-') || item.id.startsWith('fin-') || item.id.startsWith('cred-') || item.id.startsWith('lnd-') || item.id.startsWith('rep-') || item.id.startsWith('rbac-')) && typeof b2cOrderCounts[item.id] === 'number' && (
+                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-') || item.id.startsWith('comm-') || item.id.startsWith('fin-') || item.id.startsWith('cred-') || item.id.startsWith('lnd-') || item.id.startsWith('rep-') || item.id.startsWith('rbac-') || item.id.startsWith('cms-')) && typeof b2cOrderCounts[item.id] === 'number' && (
                             <span
                               className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${active ? 'bg-blue-100 text-blue-700' : 'bg-white/15 text-blue-100'
                                 }`}

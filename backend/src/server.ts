@@ -4,6 +4,7 @@ import { logger } from './config/logger.js';
 import { createApp } from './app.js';
 import { attachWebSocketServer } from './services/events.js';
 import { ensureEnterpriseDefaults } from './seeds/ensureDefaults.js';
+import { processDueScheduledPublications } from './services/cmsService.js';
 
 async function bootstrap() {
   await connectDB();
@@ -14,8 +15,13 @@ async function bootstrap() {
   });
   attachWebSocketServer(server);
 
+  const cmsSchedulerTimer = setInterval(() => {
+    processDueScheduledPublications().catch((err) => logger.warn({ err }, 'CMS scheduled publish tick failed'));
+  }, 60_000);
+
   const shutdown = (signal: string) => {
     logger.info({ signal }, 'Shutting down server gracefully');
+    clearInterval(cmsSchedulerTimer);
     server.close(() => {
       process.exit(0);
     });

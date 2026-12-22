@@ -394,6 +394,11 @@ function AppPortalRouter() {
                   <Route path="/terms" element={<CmsPageView defaultSlug="terms" />} />
                   <Route path="/privacy" element={<CmsPageView defaultSlug="privacy" />} />
                   <Route path="/refund-policy" element={<CmsPageView defaultSlug="refund-policy" />} />
+                  <Route path="/cancellation-policy" element={<CmsPageView defaultSlug="cancellation-policy" />} />
+                  <Route path="/customer-credit-info" element={<CmsPageView defaultSlug="customer-credit-info" />} />
+                  <Route path="/retailer-terms" element={<CmsPageView defaultSlug="retailer-terms" />} />
+                  <Route path="/wholesaler-terms" element={<CmsPageView defaultSlug="wholesaler-terms" />} />
+                  <Route path="/lender-disclosures" element={<CmsPageView defaultSlug="lender-disclosures" />} />
                   <Route path="/faq" element={<FaqPage />} />
                   <Route path="/cart" element={<CartPage />} />
                   <Route path="/checkout" element={<ProtectedRoute><CheckoutPage /></ProtectedRoute>} />

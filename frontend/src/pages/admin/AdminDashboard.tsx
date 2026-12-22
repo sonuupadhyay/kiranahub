@@ -33,6 +33,7 @@ import { AdminCreditManagement, CREDIT_SIDEBAR_TABS } from './AdminCreditManagem
 import { AdminLenderManagement, LENDER_SIDEBAR_TABS } from './AdminLenderManagement';
 import { AdminReportsManagement, REPORTS_SIDEBAR_TABS } from './AdminReportsManagement';
 import { AdminRbacManagement, RBAC_SIDEBAR_TABS } from './AdminRbacManagement';
+import { AdminCmsManagement, CMS_SIDEBAR_TABS } from './AdminCmsManagement';
 import { useSyncPermissionsOnMount } from '../../utils/rbac';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
@@ -277,6 +278,25 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   'catalogue/status': 'cat-status',
   'catalogue/analytics': 'cat-analytics',
   'catalogue/settings': 'cat-settings',
+  'cms-management': 'cms-dashboard',
+  'cms-management/dashboard': 'cms-dashboard',
+  'cms-management/about-us': 'cms-about-us',
+  'cms-management/contact-us': 'cms-contact-us',
+  'cms-management/faqs': 'cms-faqs',
+  'cms-management/terms': 'cms-terms',
+  'cms-management/privacy': 'cms-privacy',
+  'cms-management/refund-policy': 'cms-refund-policy',
+  'cms-management/cancellation-policy': 'cms-cancellation-policy',
+  'cms-management/customer-credit-info': 'cms-customer-credit-info',
+  'cms-management/retailer-terms': 'cms-retailer-terms',
+  'cms-management/wholesaler-terms': 'cms-wholesaler-terms',
+  'cms-management/lender-disclosures': 'cms-lender-disclosures',
+  'cms-management/drafts': 'cms-drafts',
+  'cms-management/published': 'cms-published',
+  'cms-management/scheduled': 'cms-scheduled',
+  'cms-management/versions': 'cms-versions',
+  'cms-management/media': 'cms-media',
+  'cms-management/settings': 'cms-settings',
 };
 
 const KPI_PARENT_TAB_MAP: Record<string, string> = {
@@ -630,6 +650,8 @@ export function AdminDashboard() {
         <AdminReportsManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : RBAC_SIDEBAR_TABS.has(activeTab) ? (
         <AdminRbacManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
+      ) : CMS_SIDEBAR_TABS.has(activeTab) ? (
+        <AdminCmsManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (
         <AdminOverview
           mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}

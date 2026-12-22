@@ -83,6 +83,11 @@ export function Footer() {
             <li><Link to="/page/terms" className="hover:text-blue-700 font-medium">{t('common:footer.terms')}</Link></li>
             <li><Link to="/page/privacy" className="hover:text-blue-700 font-medium">{t('common:footer.privacy')}</Link></li>
             <li><Link to="/page/refund-policy" className="hover:text-blue-700 font-medium">{t('common:footer.refundPolicy')}</Link></li>
+            <li><Link to="/page/cancellation-policy" className="hover:text-blue-700 font-medium">{isHindi ? 'ऑर्डर रद्दीकरण नीति' : 'Cancellation Policy'}</Link></li>
+            <li><Link to="/page/customer-credit-info" className="hover:text-blue-700 font-medium">{isHindi ? 'ग्राहक क्रेडिट जानकारी' : 'Customer Credit Information'}</Link></li>
+            <li><Link to="/page/retailer-terms" className="hover:text-blue-700 font-medium">{isHindi ? 'रिटेलर नियम व शर्तें' : 'Retailer Terms'}</Link></li>
+            <li><Link to="/page/wholesaler-terms" className="hover:text-blue-700 font-medium">{isHindi ? 'होलसेलर नियम व शर्तें' : 'Wholesaler Terms'}</Link></li>
+            <li><Link to="/page/lender-disclosures" className="hover:text-blue-700 font-medium">{isHindi ? 'ऋणदाता प्रकटीकरण' : 'Lender Disclosures'}</Link></li>
             <li><Link to="/page/shipping-policy" className="hover:text-blue-700 font-medium">{isHindi ? 'शिपिंग और डिलीवरी नीति' : 'Shipping & Delivery Policy'}</Link></li>
             <li><Link to="/page/credit-terms" className="hover:text-blue-700 font-medium">{t('common:footer.kfsDisclosures')}</Link></li>
             <li><Link to="/page/grievance-redressal" className="hover:text-blue-700 font-medium">{isHindi ? 'शिकायत निवारण' : 'Grievance Redressal'}</Link></li>

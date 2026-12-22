@@ -24,6 +24,7 @@
     "Lender Management": "Lender Management",
     "Reports and Analytics": "Reports and Analytics",
     "Roles and Permissions": "Roles and Permissions",
+    "CMS Management": "CMS Management",
     "Participants & KYC": "Participants & KYC",
     "Territory & Catalog": "Territory & Catalog",
     "Orders & Trade": "Orders & Trade",
@@ -273,6 +274,24 @@
     "rbac-security-settings": "Security Settings",
     "rbac-role-history": "Role Assignment History",
     "rbac-audit-logs": "Permission Audit Logs",
+    "cms-dashboard": "CMS Dashboard",
+    "cms-about-us": "About Us",
+    "cms-contact-us": "Contact Us",
+    "cms-faqs": "FAQ Management",
+    "cms-terms": "Terms and Conditions",
+    "cms-privacy": "Privacy Policy",
+    "cms-refund-policy": "Refund Policy",
+    "cms-cancellation-policy": "Cancellation Policy",
+    "cms-customer-credit-info": "Customer Credit Information",
+    "cms-retailer-terms": "Retailer Terms",
+    "cms-wholesaler-terms": "Wholesaler Terms",
+    "cms-lender-disclosures": "Lender Disclosures",
+    "cms-drafts": "Drafts",
+    "cms-published": "Published Content",
+    "cms-scheduled": "Scheduled Publishing",
+    "cms-versions": "Content Version History",
+    "cms-media": "Media Library",
+    "cms-settings": "CMS Settings",
     "customers": "Customer Management",
     "business-buyers": "Business Buyer Management",
     "shops": "Retail Shopkeeper Management",
@@ -2753,6 +2772,62 @@
       "accessReqApproved": "Access request approved and permission granted.",
       "accessReqRejected": "Access request rejected and audited.",
       "securitySaved": "RBAC security settings saved."
+    }
+  },
+  "cmsMgmt": {
+    "dashboard": {
+      "subtitle": "Manage published pages, drafts, approval queues, scheduled jobs & SEO metadata",
+      "allPagesTable": "All Managed CMS Content Pages"
+    },
+    "kpis": {
+      "total": "Total Content Pages",
+      "published": "Published Pages",
+      "drafts": "Draft Pages",
+      "scheduled": "Scheduled Pages",
+      "unpublished": "Unpublished Pages",
+      "recentUpdated": "Recently Updated (7d)",
+      "pendingApproval": "Pending Approval",
+      "versions": "Content Versions"
+    },
+    "faqs": {
+      "subtitle": "Manage audience-targeted customer, retailer, wholesaler & credit FAQs"
+    },
+    "seo": {
+      "title": "SEO, Metadata & Dates"
+    },
+    "approval": {
+      "pendingBanner": "This revision is pending editorial review before publication."
+    },
+    "actions": {
+      "refresh": "Refresh",
+      "newPage": "Create New Page",
+      "preview": "Preview",
+      "saveDraft": "Save Draft",
+      "submitApproval": "Submit for Approval",
+      "schedule": "Schedule",
+      "publish": "Publish",
+      "unpublish": "Unpublish",
+      "confirmPublish": "Confirm Live Publication"
+    },
+    "labels": {
+      "lastSaved": "Last Saved",
+      "missingHi": "Hindi translation not added",
+      "policyDiscrepancy": "Backend Policy Alignment Warning",
+      "publishConfirmDesc": "Publishing will sanitize HTML, record a new historical version, and immediately expose /page/{{slug}} on public portals."
+    },
+    "messages": {
+      "pageCreated": "CMS draft page created.",
+      "draftSaved": "Draft saved cleanly without publishing.",
+      "submittedApproval": "Submitted draft for editorial approval.",
+      "approved": "Content approved and ready for publication.",
+      "rejected": "Content returned to draft with rejection notes.",
+      "published": "Content published live and version history preserved.",
+      "unpublished": "Content removed from public visibility.",
+      "scheduled": "Scheduled publication saved.",
+      "faqSaved": "FAQ saved.",
+      "faqsPublished": "All active FAQs published.",
+      "mediaUploaded": "Verified media asset uploaded.",
+      "settingsSaved": "CMS workflow settings saved."
     }
   }
 }

@@ -98,6 +98,15 @@ export function hasPermission(user: AuthUser | null | undefined, permission?: st
   if (permission.startsWith('catalogue.') && perms.includes('categories.manage')) return true;
   if (permission.startsWith('governance.') && perms.includes('cms.manage')) return true;
   if (
+    permission.startsWith('cms.') &&
+    permission !== 'cms.approve' &&
+    permission !== 'cms.delete' &&
+    permission !== 'cms.manage_settings' &&
+    perms.includes('cms.manage')
+  ) {
+    return true;
+  }
+  if (
     permission.startsWith('rbac.') &&
     permission !== 'rbac.delete' &&
     permission !== 'rbac.manage_security' &&

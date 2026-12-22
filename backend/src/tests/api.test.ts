@@ -49,6 +49,7 @@ import {
 } from '../models/CreditManagement.js';
 import { LenderAgreement, LenderCredentialVault, LenderProfile } from '../models/LenderManagement.js';
 import { ReportExportJob } from '../models/ReportManagement.js';
+import { CMSScheduledPublication } from '../models/CmsManagement.js';
 import { notificationService } from '../services/notifications.js';
 
 const app = createApp();
@@ -6826,5 +6827,258 @@ describe('37. Module 15 Lender Management — Secure Third-Party Lender Integrat
     expect(auditRes.body.data.items.some((a: { action: string }) => a.action === 'ACCESS_DENIED')).toBe(true);
     expect(secRes.status).toBe(200);
     expect(secRes.body.data.settings.sessionExpirationHours).toBe(12);
+  }, 60000);
+
+  it('40. Module 18 CMS Management — Rich-Text Sanitization, Workflow, Approval, Publish/Unpublish, Scheduling, Versioning, Media Library & Public Integration', async () => {
+    const uniq = String(Date.now()).slice(-6);
+    const customSlug = `delivery-sla-${uniq}`;
+
+    // 1. Sidebar Counts, Dashboard & Core Seeded Pages Check
+    const [sbRes, dashRes, retTermsRes, wsTermsRes, lndDisRes] = await Promise.all([
+      request(app).get('/api/admin/cms-management/sidebar-counts').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/cms-management/dashboard').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/cms/retailer-terms'),
+      request(app).get('/api/cms/wholesaler-terms'),
+      request(app).get('/api/cms/lender-disclosures'),
+    ]);
+    expect(sbRes.status).toBe(200);
+    expect(sbRes.body.data['cms-dashboard']).toBeGreaterThanOrEqual(10);
+    expect(dashRes.status).toBe(200);
+    expect(dashRes.body.data.kpis.publishedPages).toBeGreaterThanOrEqual(10);
+    expect(retTermsRes.status).toBe(200);
+    expect(wsTermsRes.status).toBe(200);
+    expect(lndDisRes.status).toBe(200);
+
+    // 2. RBAC Enforcement: Editor Role can create/edit draft, CANNOT approve, publish, or change settings
+    const editorRoleCode = `cms_editor_${uniq}`;
+    const editorMobile = `9795${uniq}`;
+    await request(app)
+      .post('/api/admin/rbac-management/roles')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        name: `CMS Editor ${uniq}`,
+        code: editorRoleCode,
+        permissions: ['dashboard.view', 'cms.view', 'cms.create', 'cms.edit', 'cms.manage_media'],
+      });
+    await request(app)
+      .post('/api/admin/rbac-management/staff')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        fullName: `CMS Editor ${uniq}`,
+        email: `cmseditor.${uniq}@rasahanhub.in`,
+        mobile: editorMobile,
+        department: 'Content',
+        designation: 'Editor',
+        staffRoleCode: editorRoleCode,
+        accountStatus: 'active',
+        password: 'StaffPassword@123',
+      });
+    const editorLogin = await request(app)
+      .post('/api/auth/admin/login')
+      .send({ mobile: editorMobile, password: 'StaffPassword@123' });
+    expect(editorLogin.status).toBe(200);
+    const editorToken = editorLogin.body.data.accessToken as string;
+
+    // 3. Create Draft with XSS Injection Attempt -> Sanitized Cleanly & Draft NEVER Exposed Publicly
+    const xssPayload =
+      '<h2>Delivery Policy</h2><p>Fast local delivery <strong>v1</strong>.</p><script>alert("xss")</script><img src="javascript:alert(1)" onerror="alert(2)" />';
+    const createDraft = await request(app)
+      .post('/api/admin/cms-management/pages')
+      .set('Authorization', `Bearer ${editorToken}`)
+      .send({
+        slug: customSlug,
+        title: `Delivery SLA ${uniq}`,
+        titleHi: `डिलीवरी SLA ${uniq}`,
+        contentHtml: xssPayload,
+        contentHtmlHi: '<p>तेज़ डिलीवरी नीति।</p>',
+        category: 'policy',
+        audience: 'customer',
+        sectionType: 'legal',
+        seo: { seoTitle: `SEO SLA ${uniq}`, metaDescription: 'Real-time SLA page', noIndex: false },
+      });
+    expect(createDraft.status).toBe(201);
+    expect(createDraft.body.data.page.isPublished).toBe(false);
+    expect(createDraft.body.data.page.sanitizedHtml).not.toContain('<script');
+    expect(createDraft.body.data.page.sanitizedHtml).not.toContain('javascript:');
+    expect(createDraft.body.data.page.sanitizedHtml).toContain('<h2>Delivery Policy</h2>');
+
+    // Public API MUST return 404 for unpublished drafts!
+    const publicDraftCheck = await request(app).get(`/api/cms/${customSlug}`);
+    expect(publicDraftCheck.status).toBe(404);
+
+    // Editor cannot publish or approve or modify settings (403)
+    const pubDenied = await request(app)
+      .post(`/api/admin/cms-management/pages/${customSlug}/publish`)
+      .set('Authorization', `Bearer ${editorToken}`);
+    expect(pubDenied.status).toBe(403);
+    const setDenied = await request(app)
+      .put('/api/admin/cms-management/settings')
+      .set('Authorization', `Bearer ${editorToken}`)
+      .send({ requireApprovalBeforePublish: false });
+    expect(setDenied.status).toBe(403);
+
+    // Enable mandatory approval workflow
+    await request(app)
+      .put('/api/admin/cms-management/settings')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ requireApprovalBeforePublish: true, preventSelfApproval: true });
+
+    // Submit for approval by Editor
+    const submitRes = await request(app)
+      .post(`/api/admin/cms-management/pages/${customSlug}/submit-approval`)
+      .set('Authorization', `Bearer ${editorToken}`);
+    expect(submitRes.status).toBe(200);
+    expect(submitRes.body.data.page.status).toBe('pending_review');
+
+    // Publishing before approval blocked (400)
+    const pubEarly = await request(app)
+      .post(`/api/admin/cms-management/pages/${customSlug}/publish`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(pubEarly.status).toBe(400);
+
+    // 4. Media Upload Magic-Byte Validation & Reference Protection
+    const fakePng = Buffer.from('<html><script>alert(1)</script></html>', 'utf8');
+    const maliciousUpload = await request(app)
+      .post('/api/admin/cms-management/media/upload')
+      .set('Authorization', `Bearer ${editorToken}`)
+      .attach('file', fakePng, 'malicious.png');
+    expect(maliciousUpload.status).toBe(400);
+
+    const realPng = Buffer.from(
+      '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+      'hex'
+    );
+    const validUpload = await request(app)
+      .post('/api/admin/cms-management/media/upload')
+      .set('Authorization', `Bearer ${editorToken}`)
+      .field('altText', `Banner ${uniq}`)
+      .attach('file', realPng, 'banner.png');
+    expect(validUpload.status).toBe(201);
+    const mediaAsset = validUpload.body.data.asset;
+    const mediaUrl = mediaAsset.url as string;
+
+    if (mediaAsset.storageType === 'local') {
+      const mediaServe = await request(app).get(mediaUrl);
+      expect(mediaServe.status).toBe(200);
+    } else {
+      expect(mediaUrl.startsWith('https://')).toBe(true);
+    }
+
+    // Save updated draft referencing media URL
+    await request(app)
+      .put(`/api/admin/cms-management/pages/${customSlug}`)
+      .set('Authorization', `Bearer ${editorToken}`)
+      .send({
+        title: `Delivery SLA ${uniq}`,
+        titleHi: `डिलीवरी SLA ${uniq}`,
+        contentHtml: `<p>Updated content v2</p><img src="${mediaUrl}" alt="Banner" />`,
+        contentHtmlHi: '<p>अद्यतन सामग्री v2</p>',
+      });
+    await request(app)
+      .post(`/api/admin/cms-management/pages/${customSlug}/submit-approval`)
+      .set('Authorization', `Bearer ${editorToken}`);
+
+    // Super Admin approves & publishes
+    const approveRes = await request(app)
+      .post(`/api/admin/cms-management/pages/${customSlug}/approval-decision`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved', notes: 'Verified clean SLA content' });
+    expect(approveRes.status).toBe(200);
+
+    const publishRes = await request(app)
+      .post(`/api/admin/cms-management/pages/${customSlug}/publish`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(publishRes.status).toBe(200);
+    expect(publishRes.body.data.page.isPublished).toBe(true);
+
+    // Now visible dynamically on public endpoint with both EN and HI!
+    const publicLive = await request(app).get(`/api/cms/${customSlug}`);
+    expect(publicLive.status).toBe(200);
+    expect(publicLive.body.data.sanitizedHtml).toContain(mediaUrl);
+    expect(publicLive.body.data.translationStatus.hi).toBe(true);
+
+    // Deleting referenced media while published MUST fail (409)
+    const delMediaInUse = await request(app)
+      .delete(`/api/admin/cms-management/media/${mediaAsset._id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(delMediaInUse.status).toBe(409);
+
+    // 5. Version History Compare & Safe Restore + Unpublish + Delete Media + Scheduled Publish
+    const verRes = await request(app)
+      .get(`/api/admin/cms-management/versions?slug=${customSlug}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(verRes.status).toBe(200);
+    expect(verRes.body.data.items.length).toBeGreaterThanOrEqual(2);
+
+    const cmpRes = await request(app)
+      .get(`/api/admin/cms-management/pages/${customSlug}/versions/compare?v1=1&v2=2`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(cmpRes.status).toBe(200);
+
+    const unpubRes = await request(app)
+      .post(`/api/admin/cms-management/pages/${customSlug}/unpublish`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'End of promo window' });
+    expect(unpubRes.status).toBe(200);
+    const afterUnpub = await request(app).get(`/api/cms/${customSlug}`);
+    expect(afterUnpub.status).toBe(404);
+
+    // Now unused media deletes cleanly
+    const delMediaOk = await request(app)
+      .delete(`/api/admin/cms-management/media/${mediaAsset._id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(delMediaOk.status).toBe(200);
+
+    // Restore v1 as draft cleanly
+    const restoreRes = await request(app)
+      .post(`/api/admin/cms-management/pages/${customSlug}/versions/1/restore`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(restoreRes.status).toBe(200);
+    expect(restoreRes.body.data.page.status).toBe('draft');
+
+    // Scheduled publication create + due processing
+    const futureSched = await request(app)
+      .post(`/api/admin/cms-management/pages/${customSlug}/schedule`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ scheduledAt: new Date(Date.now() + 3600000).toISOString() });
+    expect(futureSched.status).toBe(201);
+    const jobId = futureSched.body.data.job._id as string;
+    await CMSScheduledPublication.findByIdAndUpdate(jobId, { $set: { scheduledAt: new Date(Date.now() - 5000) } });
+
+    const procRes = await request(app)
+      .post('/api/admin/cms-management/scheduled/process-due')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(procRes.status).toBe(200);
+    expect(procRes.body.data.processed.some((x: { slug: string; status: string }) => x.slug === customSlug && x.status === 'executed')).toBe(true);
+
+    // 6. FAQ Management + Public Audience Filtering + Audit Log Verification
+    const faqRes = await request(app)
+      .post('/api/admin/cms-management/faqs')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        question: `Retailer FAQ ${uniq}?`,
+        questionHi: `रिटेलर प्रश्न ${uniq}?`,
+        answerHtml: '<p>Retailer payout settles daily via UTR.</p>',
+        category: 'Payouts',
+        audience: 'retailer',
+        displayOrder: 5,
+        isPublished: true,
+      });
+    expect(faqRes.status).toBe(201);
+    const pubFaqs = await request(app).get('/api/faqs?audience=retailer');
+    expect(pubFaqs.status).toBe(200);
+    expect(pubFaqs.body.data.some((f: { question: string }) => f.question.includes(uniq))).toBe(true);
+
+    const cmsAudRes = await request(app)
+      .get(`/api/admin/cms-management/audit-logs?slug=${customSlug}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(cmsAudRes.status).toBe(200);
+    expect(cmsAudRes.body.data.items.length).toBeGreaterThanOrEqual(4);
+
+    // Restore default CMS approval setting so other flows remain unaffected
+    await request(app)
+      .put('/api/admin/cms-management/settings')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ requireApprovalBeforePublish: false });
   }, 60000);
 });
