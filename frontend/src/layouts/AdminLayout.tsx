@@ -485,23 +485,23 @@ export function AdminLayout({
   };
 
   return (
-    <div className="min-h-screen rh-admin-canvas-bg flex text-slate-900">
+    <div className="min-h-screen w-full overflow-x-clip rh-admin-canvas-bg flex text-slate-900">
       {/* Desktop Collapsible Royal-Blue Enterprise Sidebar */}
       <aside
         data-rh-glow="sidebar"
-        className={`hidden lg:flex flex-col lg:sticky lg:top-0 lg:h-screen lg:max-h-screen lg:self-start overflow-hidden rh-sidebar-blue-fade text-white border-r border-blue-900/30 shrink-0 transition-all duration-200 shadow-xl shadow-blue-950/15 ${
-          sidebarCollapsed ? 'w-20' : 'w-72'
+        className={`hidden lg:flex flex-col lg:sticky lg:top-0 lg:left-0 lg:h-screen lg:max-h-screen lg:self-start overflow-x-hidden overflow-y-hidden rh-sidebar-blue-fade text-white border-r border-blue-900/30 shrink-0 transition-all duration-200 shadow-xl shadow-blue-950/15 ${
+          sidebarCollapsed ? 'w-20' : 'w-[19rem]'
         }`}
       >
-        <div className="h-16 px-3.5 border-b border-white/15 flex items-center justify-between gap-2 shrink-0">
+        <div className="h-16 px-3.5 border-b border-white/15 flex items-center justify-between gap-2 shrink-0 min-w-0">
           {!sidebarCollapsed && (
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="bg-white rounded-xl px-2.5 py-1 shadow-sm shrink-0 flex items-center">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <div className="bg-white rounded-xl px-2 py-1 shadow-sm shrink-0 flex items-center">
                 <img src="/images/rashanhub-logo.png" alt="RashanHub" className="h-7 w-auto object-contain" />
               </div>
-              <div className="min-w-0 leading-tight">
-                <p className="font-extrabold text-xs text-white tracking-tight truncate">{t('admin:brand.title')}</p>
-                <p className="text-[10px] uppercase tracking-wider text-blue-200 font-semibold truncate">{t('admin:brand.subtitle')}</p>
+              <div className="min-w-0 flex-1 leading-tight">
+                <p className="font-extrabold text-xs text-white tracking-tight leading-snug break-words">{t('admin:brand.title')}</p>
+                <p className="text-[10px] uppercase tracking-wider text-blue-200 font-semibold leading-tight break-words">{t('admin:brand.subtitle')}</p>
               </div>
             </div>
           )}
@@ -536,11 +536,11 @@ export function AdminLayout({
           </div>
         )}
 
-        <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 py-3 space-y-5 admin-sidebar-scroll">
+        <nav className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-2.5 py-3 space-y-5 admin-sidebar-scroll">
           {sections.map(([section, items]) => (
-            <div key={section}>
+            <div key={section} className="min-w-0">
               {!sidebarCollapsed && (
-                <p className="px-2.5 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-blue-200/80">{section}</p>
+                <p className="px-2.5 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-blue-200/85 leading-snug break-words">{section}</p>
               )}
               <div className="space-y-0.5">
                 {items.map((item) => {
@@ -550,7 +550,7 @@ export function AdminLayout({
                       key={item.id}
                       onClick={() => onTabChange(item.id)}
                       title={item.translatedLabel}
-                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs transition-all duration-200 text-left ${
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs transition-all duration-200 text-left min-w-0 ${
                         active
                           ? 'bg-gradient-to-r from-white via-white to-blue-50 text-blue-700 shadow-md shadow-blue-950/20 font-bold border-l-2 border-[#F8CB46]'
                           : 'text-blue-50/90 hover:bg-gradient-to-r hover:from-white/15 hover:to-white/5 hover:text-white font-medium'
@@ -559,7 +559,7 @@ export function AdminLayout({
                       <span className="shrink-0">{item.icon}</span>
                       {!sidebarCollapsed && (
                         <>
-                          <span className="truncate flex-1">{item.translatedLabel}</span>
+                          <span className="flex-1 min-w-0 leading-snug break-words">{item.translatedLabel}</span>
                           {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-')) && typeof b2cOrderCounts[item.id] === 'number' && (
                             <span
                               className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
@@ -579,29 +579,31 @@ export function AdminLayout({
           ))}
         </nav>
 
-        <div className="p-3 border-t border-white/15 text-xs space-y-2 bg-blue-950/25 shrink-0">
+        <div className="p-3 border-t border-white/15 text-xs space-y-2 bg-blue-950/25 shrink-0 min-w-0">
           {!sidebarCollapsed && (
-            <div className="px-2.5 py-2 rounded-xl bg-white/10 border border-white/15">
-              <p className="font-bold text-white truncate">{user?.fullName}</p>
-              <p className="text-[11px] text-amber-300 uppercase font-bold">
+            <div className="px-2.5 py-2 rounded-xl bg-white/10 border border-white/15 min-w-0">
+              <p className="font-bold text-white leading-snug break-words">{user?.fullName}</p>
+              <p className="text-[11px] text-amber-300 uppercase font-bold leading-tight break-words">
                 {translateRole(user?.adminStaffRole || user?.activeRole || 'admin', t)}
               </p>
             </div>
           )}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             {!sidebarCollapsed && (
               <Link
                 to="/marketplace"
-                className="flex-1 text-center py-1.5 px-2 rounded-xl bg-white/15 border border-white/20 hover:bg-white/25 text-white font-semibold text-[11px]"
+                className="flex-1 text-center py-1.5 px-2 rounded-xl bg-white/15 border border-white/20 hover:bg-white/25 text-white font-semibold text-[11px] whitespace-nowrap"
               >
                 {isHindi ? 'स्टोरफ्रंट ↗' : 'Marketplace ↗'}
               </Link>
             )}
             <button
               onClick={handleLogout}
-              className="flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl bg-rose-500/25 border border-rose-300/30 hover:bg-rose-500/40 text-white font-semibold text-[11px] w-full"
+              className={`flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl bg-rose-500/25 border border-rose-300/30 hover:bg-rose-500/40 text-white font-semibold text-[11px] whitespace-nowrap ${
+                sidebarCollapsed ? 'w-full' : 'flex-1'
+              }`}
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
               {!sidebarCollapsed && t('common:nav.logout')}
             </button>
           </div>
@@ -619,10 +621,10 @@ export function AdminLayout({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="flex-1 overflow-y-auto p-3 space-y-4">
+            <nav className="flex-1 overflow-y-auto overflow-x-hidden p-3 space-y-4">
               {sections.map(([section, items]) => (
-                <div key={section}>
-                  <p className="px-2 mb-1 text-[10px] font-bold uppercase tracking-widest text-blue-200/80">{section}</p>
+                <div key={section} className="min-w-0">
+                  <p className="px-2 mb-1 text-[10px] font-bold uppercase tracking-widest text-blue-200/85 leading-snug break-words">{section}</p>
                   {items.map((item) => (
                     <button
                       key={item.id}
@@ -630,16 +632,16 @@ export function AdminLayout({
                         onTabChange(item.id);
                         setMobileOpen(false);
                       }}
-                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-left ${
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-left min-w-0 ${
                         activeTab === item.id
                           ? 'bg-white text-blue-700 font-bold shadow-sm'
                           : 'text-blue-50 hover:bg-white/15'
                       }`}
                     >
-                      {item.icon}
-                      <span className="flex-1 truncate">{item.translatedLabel}</span>
+                      <span className="shrink-0">{item.icon}</span>
+                      <span className="flex-1 min-w-0 leading-snug break-words">{item.translatedLabel}</span>
                       {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-')) && typeof b2cOrderCounts[item.id] === 'number' && (
-                        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-white/15 text-blue-100">
+                        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 bg-white/15 text-blue-100">
                           {b2cOrderCounts[item.id]}
                         </span>
                       )}
@@ -653,7 +655,7 @@ export function AdminLayout({
       )}
 
       {/* Main Enterprise Canvas */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 max-w-full flex flex-col">
         <header className="h-16 rh-topbar-fade border-b border-blue-100/90 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30 shadow-[0_1px_10px_rgba(15,23,42,0.03)]">
           <div className="flex items-center gap-3 min-w-0">
             <button onClick={() => setMobileOpen(true)} className="lg:hidden p-2 rounded-lg border border-slate-200">
