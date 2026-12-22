@@ -264,33 +264,73 @@ export type SupportCategory =
   | 'damaged_products'
   | 'account_issue'
   | 'wallet_issue'
-  | 'credit_issue';
+  | 'credit_issue'
+  | 'registration_login'
+  | 'product_listing'
+  | 'inventory'
+  | 'commission'
+  | 'payout'
+  | 'technical';
 
 export type SupportStatus =
+  | 'new'
   | 'open'
   | 'pending'
   | 'under_review'
   | 'assigned'
   | 'in_progress'
+  | 'waiting_for_customer'
+  | 'waiting_for_internal'
   | 'escalated'
   | 'resolved'
   | 'rejected'
-  | 'closed';
+  | 'closed'
+  | 'reopened';
 
 export interface ISupportTicket extends Document {
   ticketNumber: string;
   userId: Types.ObjectId;
   ticketType?: 'customer' | 'retailer' | 'wholesaler' | 'payment' | 'credit' | 'order' | 'refund';
-  priority?: 'low' | 'medium' | 'high' | 'urgent';
+  portalSource?: 'customer' | 'retailer' | 'wholesaler' | 'business_buyer' | 'admin';
+  priority?: 'low' | 'medium' | 'high' | 'critical' | 'urgent';
+  priorityReason?: string;
+  priorityHistory?: Array<{
+    previousPriority?: string;
+    newPriority: string;
+    reason?: string;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    timestamp: Date;
+  }>;
+  department?: string;
   assignedTo?: Types.ObjectId;
+  assignedToName?: string;
+  assignedTeam?: string;
   assignedAt?: Date;
   category: SupportCategory;
   subject: string;
   description: string;
   orderId?: Types.ObjectId;
+  relatedOrderNumber?: string;
+  relatedTransactionRef?: string;
+  linkedEntityType?: string;
+  linkedEntityId?: Types.ObjectId;
+  linkedEntityRef?: string;
+  preferredContactMethod?: 'in_app' | 'email' | 'sms' | 'phone';
+  city?: string;
+  pincode?: string;
   status: SupportStatus;
   resolutionNotes?: string;
   resolvedAt?: Date;
+  resolvedBy?: Types.ObjectId;
+  resolvedByName?: string;
+  closedAt?: Date;
+  firstResponseAt?: Date;
+  firstResponseDeadline?: Date;
+  slaDeadline?: Date;
+  slaStatus?: 'within_sla' | 'approaching_deadline' | 'overdue' | 'resolved_within_sla' | 'resolved_outside_sla';
+  escalationLevel?: number;
+  escalatedToTeam?: string;
   escalatedAt?: Date;
   escalatedReason?: string;
   internalNotes?: string;
@@ -323,9 +363,29 @@ const supportTicketSchema = new Schema<ISupportTicket>(
       type: String,
       enum: ['customer', 'retailer', 'wholesaler', 'payment', 'credit', 'order', 'refund'],
       default: 'customer',
+      index: true,
     },
-    priority: { type: String, enum: ['low', 'medium', 'high', 'urgent'], default: 'medium' },
-    assignedTo: { type: Schema.Types.ObjectId, ref: 'User' },
+    portalSource: {
+      type: String,
+      enum: ['customer', 'retailer', 'wholesaler', 'business_buyer', 'admin'],
+      default: 'customer',
+    },
+    priority: { type: String, enum: ['low', 'medium', 'high', 'critical', 'urgent'], default: 'medium', index: true },
+    priorityReason: String,
+    priorityHistory: [
+      {
+        previousPriority: String,
+        newPriority: String,
+        reason: String,
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
+    department: { type: String, default: 'Customer Support', index: true },
+    assignedTo: { type: Schema.Types.ObjectId, ref: 'User', index: true },
+    assignedToName: String,
+    assignedTeam: String,
     assignedAt: Date,
     category: {
       type: String,
@@ -346,20 +406,63 @@ const supportTicketSchema = new Schema<ISupportTicket>(
         'account_issue',
         'wallet_issue',
         'credit_issue',
+        'registration_login',
+        'product_listing',
+        'inventory',
+        'commission',
+        'payout',
+        'technical',
       ],
       default: 'other',
+      index: true,
     },
     subject: { type: String, required: true },
     description: { type: String, required: true },
-    orderId: { type: Schema.Types.ObjectId, ref: 'Order' },
+    orderId: { type: Schema.Types.ObjectId, ref: 'Order', index: true },
+    relatedOrderNumber: { type: String, index: true },
+    relatedTransactionRef: { type: String, index: true },
+    linkedEntityType: String,
+    linkedEntityId: Schema.Types.ObjectId,
+    linkedEntityRef: String,
+    preferredContactMethod: { type: String, enum: ['in_app', 'email', 'sms', 'phone'], default: 'in_app' },
+    city: String,
+    pincode: String,
     status: {
       type: String,
-      enum: ['open', 'pending', 'under_review', 'assigned', 'in_progress', 'escalated', 'resolved', 'rejected', 'closed'],
+      enum: [
+        'new',
+        'open',
+        'pending',
+        'under_review',
+        'assigned',
+        'in_progress',
+        'waiting_for_customer',
+        'waiting_for_internal',
+        'escalated',
+        'resolved',
+        'rejected',
+        'closed',
+        'reopened',
+      ],
       default: 'open',
       index: true,
     },
     resolutionNotes: String,
     resolvedAt: Date,
+    resolvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    resolvedByName: String,
+    closedAt: Date,
+    firstResponseAt: Date,
+    firstResponseDeadline: { type: Date, index: true },
+    slaDeadline: { type: Date, index: true },
+    slaStatus: {
+      type: String,
+      enum: ['within_sla', 'approaching_deadline', 'overdue', 'resolved_within_sla', 'resolved_outside_sla'],
+      default: 'within_sla',
+      index: true,
+    },
+    escalationLevel: { type: Number, default: 0 },
+    escalatedToTeam: String,
     escalatedAt: Date,
     escalatedReason: String,
     internalNotes: String,

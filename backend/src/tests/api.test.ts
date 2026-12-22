@@ -11,7 +11,7 @@ import { DeliveryPartner, Shop, Wholesaler, WholesalerWarehouse } from '../model
 import { B2BDispute, B2BReturn, Order, OrderDispute, OrderReturn } from '../models/Orders.js';
 import { Address, User, UserRole } from '../models/User.js';
 import { AgreementTemplate } from '../models/EnterpriseGovernance.js';
-import { AuditLog, Coupon, Notification } from '../models/Platform.js';
+import { AuditLog, Coupon, Notification, SupportTicket } from '../models/Platform.js';
 import {
   CouponRedemption,
   FlashSaleProduct,
@@ -7432,5 +7432,356 @@ describe('41. Module 19 Legal & Agreement Management — Templates, Placeholders
     expect(accListRes.body.data.items.length).toBeGreaterThanOrEqual(1);
     expect(auditRes.status).toBe(200);
     expect(auditRes.body.data.items.length).toBeGreaterThanOrEqual(6);
+  }, 60000);
+});
+
+describe('42. Module 21 Support & Dispute Management — Tickets, Internal Note Privacy, Attachments, Assignment, SLA Escalation, Isolated Disputes & Exports', () => {
+  it('creates multi-portal tickets, protects internal notes & private attachments, enforces active staff assignment & status transitions, validates SLA escalations & maker-checker disputes, and exports reports', async () => {
+    const uniq = String(Date.now()).slice(-6);
+
+    // 1. Unauthorized customer blocked from Admin Support endpoints (403)
+    const unauth = await request(app)
+      .get('/api/admin/support-management/dashboard')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(unauth.status).toBe(403);
+
+    // 2. Customer, Retailer & Wholesaler create support tickets cleanly
+    const custTicketRes = await request(app)
+      .post('/api/support')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        category: 'order_issue',
+        subject: `Missing rice bag in delivery ${uniq}`,
+        description: 'Received 1 bag instead of 2 bags.',
+        priority: 'critical', // server policy downgrades customer non-payment critical request to medium cleanly
+      });
+    expect(custTicketRes.status).toBe(201);
+    const custTktId = custTicketRes.body.data._id as string;
+    expect(custTicketRes.body.data.priority).toBe('medium');
+
+    const retTicketRes = await request(app)
+      .post('/api/support')
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({
+        category: 'commission',
+        subject: `Retailer payout reconciliation ${uniq}`,
+        description: 'Checking commission ledger payout item.',
+      });
+    expect(retTicketRes.status).toBe(201);
+
+    const wsTicketRes = await request(app)
+      .post('/api/support')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        category: 'payment_issue',
+        subject: `Wholesaler NEFT clearance ${uniq}`,
+        description: 'B2B order payout query.',
+      });
+    expect(wsTicketRes.status).toBe(201);
+
+    // Cross-user IDOR access blocked cleanly (403)
+    const idorRead = await request(app)
+      .get(`/api/support/${custTktId}`)
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(idorRead.status).toBe(403);
+
+    // 3. Private Attachments: Executable spoofed as .pdf blocked (400), valid %PDF-1.4 saved & ownership-gated
+    const spoofedExe = Buffer.from('MZ\x90\x00FAKE_EXECUTABLE_PAYLOAD');
+    const badAttach = await request(app)
+      .post(`/api/support/${custTktId}/attachments`)
+      .set('Authorization', `Bearer ${customerToken}`)
+      .attach('file', spoofedExe, { filename: 'receipt.pdf', contentType: 'application/pdf' });
+    expect(badAttach.status).toBe(400);
+
+    const validPdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
+    const okAttach = await request(app)
+      .post(`/api/support/${custTktId}/attachments`)
+      .set('Authorization', `Bearer ${customerToken}`)
+      .attach('file', validPdf, { filename: 'invoice-proof.pdf', contentType: 'application/pdf' });
+    expect(okAttach.status).toBe(201);
+    const attId = okAttach.body.data.attachment._id as string;
+
+    const ownerDl = await request(app)
+      .get(`/api/support/attachments/${attId}/download`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(ownerDl.status).toBe(200);
+    expect(Buffer.from(ownerDl.body).toString('utf8', 0, 8)).toContain('%PDF-1.4');
+
+    const crossDl = await request(app)
+      .get(`/api/support/attachments/${attId}/download`)
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(crossDl.status).toBe(403);
+
+    // 4. RBAC Support Agent & Inactive Staff Assignment Protection
+    const agentRole = `sup_agent_${uniq}`;
+    const agentMobile = `9771${uniq}`;
+    const inactiveMobile = `9772${uniq}`;
+    await request(app)
+      .post('/api/admin/rbac-management/roles')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        name: `Support Agent ${uniq}`,
+        code: agentRole,
+        permissions: [
+          'dashboard.view',
+          'support.view',
+          'support.assign',
+          'support.reply',
+          'support.internal_note',
+          'support.change_priority',
+          'support.change_status',
+          'support.escalate',
+          'support.resolve',
+          'disputes.view',
+          'disputes.create',
+          'disputes.resolve',
+        ],
+      });
+    const activeStaffRes = await request(app)
+      .post('/api/admin/rbac-management/staff')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        fullName: `Support Agent ${uniq}`,
+        email: `supagent.${uniq}@rasahanhub.in`,
+        mobile: agentMobile,
+        department: 'Customer Support',
+        designation: 'Agent',
+        staffRoleCode: agentRole,
+        accountStatus: 'active',
+        password: 'StaffPassword@123',
+      });
+    expect(activeStaffRes.status).toBe(201);
+    const agentUserId = activeStaffRes.body.data.staff.userId as string;
+
+    const inactiveStaffRes = await request(app)
+      .post('/api/admin/rbac-management/staff')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        fullName: `Inactive Agent ${uniq}`,
+        email: `inact.${uniq}@rasahanhub.in`,
+        mobile: inactiveMobile,
+        department: 'Customer Support',
+        designation: 'Agent',
+        staffRoleCode: agentRole,
+        accountStatus: 'inactive',
+        password: 'StaffPassword@123',
+      });
+    expect(inactiveStaffRes.status).toBe(201);
+    const inactiveUserId = inactiveStaffRes.body.data.staff.userId as string;
+
+    const agentLogin = await request(app)
+      .post('/api/auth/admin/login')
+      .send({ mobile: agentMobile, password: 'StaffPassword@123' });
+    expect(agentLogin.status).toBe(200);
+    const agentToken = agentLogin.body.data.accessToken as string;
+
+    // Cannot assign to inactive staff (400)
+    const inactiveAssign = await request(app)
+      .post(`/api/admin/support-management/tickets/${custTktId}/assign`)
+      .set('Authorization', `Bearer ${agentToken}`)
+      .send({ assignedTo: inactiveUserId, department: 'Customer Support' });
+    expect(inactiveAssign.status).toBe(400);
+
+    // Assign to active agent succeeds; reassigning without support.reassign fails (403)
+    const okAssign = await request(app)
+      .post(`/api/admin/support-management/tickets/${custTktId}/assign`)
+      .set('Authorization', `Bearer ${agentToken}`)
+      .send({ assignedTo: agentUserId, department: 'Customer Support' });
+    expect(okAssign.status).toBe(200);
+    expect(okAssign.body.data.ticket.status).toBe('assigned');
+
+    const reassignDenied = await request(app)
+      .post(`/api/admin/support-management/tickets/${custTktId}/assign`)
+      .set('Authorization', `Bearer ${agentToken}`)
+      .send({ assignedTo: agentUserId, department: 'Dispute Resolution' });
+    expect(reassignDenied.status).toBe(403);
+
+    // 5. Public Reply vs Private Internal Note Strict Privacy
+    const pubReply = await request(app)
+      .post(`/api/admin/support-management/tickets/${custTktId}/reply`)
+      .set('Authorization', `Bearer ${agentToken}`)
+      .send({ message: 'We are dispatching your replacement rice bag shortly.' });
+    expect(pubReply.status).toBe(201);
+
+    const privNote = await request(app)
+      .post(`/api/admin/support-management/tickets/${custTktId}/internal-note`)
+      .set('Authorization', `Bearer ${agentToken}`)
+      .send({ note: 'INTERNAL_SECRET_DISPATCH_CHECK: driver GPS mismatch detected' });
+    expect(privNote.status).toBe(201);
+
+    // Customer portal MUST see public reply, NEVER internal notes or internal secret
+    const custRead = await request(app)
+      .get(`/api/support/${custTktId}`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(custRead.status).toBe(200);
+    expect(custRead.body.data.internalNotes).toBeUndefined();
+    const rawCustPayload = JSON.stringify(custRead.body.data);
+    expect(rawCustPayload).toContain('dispatching your replacement rice bag');
+    expect(rawCustPayload).not.toContain('INTERNAL_SECRET_DISPATCH_CHECK');
+
+    // 6. Priority Change, Invalid Transition Check, Resolve, Close & Reopen + Auto SLA Escalation
+    const prioRes = await request(app)
+      .post(`/api/admin/support-management/tickets/${custTktId}/priority`)
+      .set('Authorization', `Bearer ${agentToken}`)
+      .send({ priority: 'high', reason: 'Verified missing item on delivery' });
+    expect(prioRes.status).toBe(200);
+
+    // Resolve ticket cleanly
+    const resTkt = await request(app)
+      .post(`/api/admin/support-management/tickets/${custTktId}/status`)
+      .set('Authorization', `Bearer ${agentToken}`)
+      .send({ status: 'resolved', resolutionNotes: 'Replacement bag delivered cleanly.' });
+    expect(resTkt.status).toBe(200);
+
+    // Invalid transition: resolved -> waiting_for_customer is blocked (400)
+    const badTrans = await request(app)
+      .post(`/api/admin/support-management/tickets/${custTktId}/status`)
+      .set('Authorization', `Bearer ${agentToken}`)
+      .send({ status: 'waiting_for_customer' });
+    expect(badTrans.status).toBe(400);
+
+    // Super admin closes; Customer reopens within reopen window
+    await request(app)
+      .post(`/api/admin/support-management/tickets/${custTktId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'closed', notes: 'Closing confirmed case' });
+
+    const customerReopen = await request(app)
+      .post(`/api/support/${custTktId}/reply`)
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ message: 'Still awaiting final bill receipt.' });
+    expect(customerReopen.status).toBe(200);
+    expect(customerReopen.body.data.status).toBe('reopened');
+
+    // Test Auto SLA escalation on overdue ticket
+    const retTktId = retTicketRes.body.data._id as string;
+    await SupportTicket.findByIdAndUpdate(retTktId, { $set: { slaDeadline: new Date(Date.now() - 3600000) } });
+    const slaExec = await request(app)
+      .post('/api/admin/support-management/sla/run-escalations')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(slaExec.status).toBe(200);
+    expect(slaExec.body.data.escalatedCount).toBeGreaterThanOrEqual(1);
+
+    // 7. Payment, Isolated Credit (System A/B/C), Order & Refund Disputes + Maker-Checker Prevention
+    const samplePay = await Payment.findOne().lean();
+    const sampleOrder = await Order.findOne().lean();
+    const sampleRefund = await Refund.findOne().lean();
+
+    const payDispute = await request(app)
+      .post('/api/support/disputes')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        disputeKind: 'payment',
+        subType: 'payment_deducted_not_confirmed',
+        transactionRef: samplePay?.paymentRef || `PAY-TEST-${uniq}`,
+        disputedAmountRupees: 450,
+        description: 'UPI debited but awaiting order verification.',
+      });
+    expect(payDispute.status).toBe(201);
+    const payDspId = payDispute.body.data.dispute._id as string;
+
+    // Duplicate active dispute for same paymentRef blocked cleanly (409)
+    const dupPayDispute = await request(app)
+      .post('/api/support/disputes')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        disputeKind: 'payment',
+        subType: 'duplicate_payment',
+        transactionRef: samplePay?.paymentRef || `PAY-TEST-${uniq}`,
+        disputedAmountRupees: 450,
+        description: 'Duplicate dispute attempt.',
+      });
+    expect(dupPayDispute.status).toBe(409);
+
+    const credDisputeA = await request(app)
+      .post('/api/support/disputes')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        disputeKind: 'credit',
+        creditSystem: 'customer_retailer',
+        subType: 'repayment_not_reflected',
+        disputedAmountRupees: 200,
+        description: 'Checking Khata ledger entry.',
+      });
+    expect(credDisputeA.status).toBe(201);
+
+    const credDisputeB = await request(app)
+      .post('/api/support/disputes')
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({
+        disputeKind: 'credit',
+        creditSystem: 'retailer_wholesaler',
+        subType: 'incorrect_outstanding',
+        disputedAmountRupees: 1500,
+        description: 'Checking B2B supplier credit account.',
+      });
+    expect(credDisputeB.status).toBe(201);
+
+    const ordDispute = await request(app)
+      .post('/api/support/disputes')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        disputeKind: 'order',
+        subType: 'missing_item',
+        orderNumber: sampleOrder?.orderNumber,
+        disputedQty: 1,
+        disputedAmountRupees: 120,
+        description: 'Item missing in order.',
+      });
+    expect(ordDispute.status).toBe(201);
+
+    const rfdDispute = await request(app)
+      .post('/api/support/disputes')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        disputeKind: 'refund',
+        subType: 'refund_processing_delay',
+        refundNumber: sampleRefund?.refundRef || `RFD-${uniq}`,
+        disputedAmountRupees: 150,
+        description: 'Tracking refund gateway payout.',
+      });
+    expect(rfdDispute.status).toBe(201);
+
+    // Propose resolution by agent -> agent lacks disputes.approve (403); super admin approves (200)
+    const propRes = await request(app)
+      .post(`/api/admin/support-management/disputes/${payDspId}/propose-resolution`)
+      .set('Authorization', `Bearer ${agentToken}`)
+      .send({
+        outcome: 'payment_verified',
+        summary: 'Verified authoritative Payment record cleanly.',
+      });
+    expect(propRes.status).toBe(200);
+    expect(propRes.body.data.dispute.status).toBe('resolution_proposed');
+
+    const appDenied = await request(app)
+      .post(`/api/admin/support-management/disputes/${payDspId}/decision`)
+      .set('Authorization', `Bearer ${agentToken}`)
+      .send({ decision: 'approved' });
+    expect(appDenied.status).toBe(403);
+
+    const appOk = await request(app)
+      .post(`/api/admin/support-management/disputes/${payDspId}/decision`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved', linkedActionRef: 'FIN_RECON_VERIFIED' });
+    expect(appOk.status).toBe(200);
+    expect(appOk.body.data.dispute.status).toBe('resolved');
+
+    // 8. Dashboard, 22 Sidebar Counts, Audit Logs & CSV/XLSX/PDF Reports Export
+    const [dashRes, countsRes, auditRes, csvRes, pdfRes] = await Promise.all([
+      request(app).get('/api/admin/support-management/dashboard').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/support-management/sidebar-counts').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/support-management/audit-logs').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/support-management/reports/export?format=csv').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/support-management/reports/export?format=pdf').set('Authorization', `Bearer ${adminToken}`).buffer(true),
+    ]);
+    expect(dashRes.status).toBe(200);
+    expect(dashRes.body.data.kpis.totalTickets).toBeGreaterThanOrEqual(3);
+    expect(countsRes.status).toBe(200);
+    expect(Object.keys(countsRes.body.data).length).toBe(22);
+    expect(auditRes.status).toBe(200);
+    expect(auditRes.body.data.items.length).toBeGreaterThanOrEqual(5);
+    expect(csvRes.status).toBe(200);
+    expect(pdfRes.status).toBe(200);
+    expect(Buffer.from(pdfRes.body).toString('utf8', 0, 8)).toContain('%PDF-1.4');
   }, 60000);
 });

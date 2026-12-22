@@ -23,8 +23,10 @@ import {
   FolderTree,
   Gift,
   Globe,
+  Headphones,
   HelpCircle,
   Image,
+  Inbox,
   KeyRound,
   Landmark,
   Layers,
@@ -437,10 +439,34 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'cms', label: 'CMS Management', section: 'Governance & System', permission: 'cms.manage', icon: <FileText className="w-4 h-4" /> },
   { id: 'faqs', label: 'FAQ Management', section: 'Governance & System', permission: 'cms.manage', icon: <HelpCircle className="w-4 h-4" /> },
   { id: 'policies', label: 'Policy Management', section: 'Governance & System', permission: 'cms.manage', icon: <ShieldAlert className="w-4 h-4" /> },
-  { id: 'notifications', label: 'Notification Management', section: 'Governance & System', permission: 'notifications.manage', icon: <Bell className="w-4 h-4" /> },
   { id: 'staff-roles', label: 'Staff & Role Management', section: 'Governance & System', permission: 'staff.manage', icon: <KeyRound className="w-4 h-4" /> },
   { id: 'audit-logs', label: 'Audit Logs', section: 'Governance & System', permission: 'audit.view', icon: <Activity className="w-4 h-4" /> },
   { id: 'settings', label: 'System Settings', section: 'Governance & System', permission: 'settings.manage', icon: <Settings className="w-4 h-4" /> },
+  { id: 'notifications', label: 'Notification Management', section: 'Governance & System', permission: 'notifications.manage', icon: <Bell className="w-4 h-4" /> },
+
+  // Module 21: Support and Dispute Management (Placed immediately after Notification Management)
+  { id: 'sup-dashboard', label: 'Support Dashboard', section: 'Support and Dispute Management', permission: 'support.view', icon: <Headphones className="w-4 h-4" /> },
+  { id: 'sup-customer', label: 'Customer Tickets', section: 'Support and Dispute Management', permission: 'support.view', icon: <Users className="w-4 h-4" /> },
+  { id: 'sup-retailer', label: 'Retailer Tickets', section: 'Support and Dispute Management', permission: 'support.view', icon: <Store className="w-4 h-4" /> },
+  { id: 'sup-wholesaler', label: 'Wholesaler Tickets', section: 'Support and Dispute Management', permission: 'support.view', icon: <Warehouse className="w-4 h-4" /> },
+  { id: 'sup-dispute-payment', label: 'Payment Disputes', section: 'Support and Dispute Management', permission: 'disputes.view', icon: <CreditCard className="w-4 h-4" /> },
+  { id: 'sup-dispute-credit', label: 'Credit Disputes', section: 'Support and Dispute Management', permission: 'disputes.view', icon: <BookOpen className="w-4 h-4" /> },
+  { id: 'sup-dispute-order', label: 'Order Disputes', section: 'Support and Dispute Management', permission: 'disputes.view', icon: <ShoppingBag className="w-4 h-4" /> },
+  { id: 'sup-dispute-refund', label: 'Refund Disputes', section: 'Support and Dispute Management', permission: 'disputes.view', icon: <RefreshCcw className="w-4 h-4" /> },
+  { id: 'sup-all', label: 'All Tickets', section: 'Support and Dispute Management', permission: 'support.view', icon: <Inbox className="w-4 h-4" /> },
+  { id: 'sup-mine', label: 'Assigned to Me', section: 'Support and Dispute Management', permission: 'support.view', icon: <UserCheck className="w-4 h-4" /> },
+  { id: 'sup-unassigned', label: 'Unassigned Tickets', section: 'Support and Dispute Management', permission: 'support.view', icon: <Clock className="w-4 h-4" /> },
+  { id: 'sup-pending', label: 'Pending Tickets', section: 'Support and Dispute Management', permission: 'support.view', icon: <Clock className="w-4 h-4" /> },
+  { id: 'sup-in-progress', label: 'In Progress', section: 'Support and Dispute Management', permission: 'support.view', icon: <Activity className="w-4 h-4" /> },
+  { id: 'sup-escalated', label: 'Escalated Tickets', section: 'Support and Dispute Management', permission: 'support.view', icon: <AlertTriangle className="w-4 h-4" /> },
+  { id: 'sup-resolved', label: 'Resolved Tickets', section: 'Support and Dispute Management', permission: 'support.view', icon: <CheckCircle2 className="w-4 h-4" /> },
+  { id: 'sup-closed', label: 'Closed Tickets', section: 'Support and Dispute Management', permission: 'support.view', icon: <XCircle className="w-4 h-4" /> },
+  { id: 'sup-categories', label: 'Ticket Categories', section: 'Support and Dispute Management', permission: 'support.view', icon: <FolderTree className="w-4 h-4" /> },
+  { id: 'sup-assignment', label: 'Staff Assignment', section: 'Support and Dispute Management', permission: 'support.assign', icon: <Users className="w-4 h-4" /> },
+  { id: 'sup-sla', label: 'SLA and Escalation Management', section: 'Support and Dispute Management', permission: 'support.manage_sla', icon: <ShieldAlert className="w-4 h-4" /> },
+  { id: 'sup-reports', label: 'Support Reports', section: 'Support and Dispute Management', permission: 'support.view', icon: <BarChart3 className="w-4 h-4" /> },
+  { id: 'sup-audit-logs', label: 'Dispute Audit Logs', section: 'Support and Dispute Management', permission: 'support.view', icon: <FileText className="w-4 h-4" /> },
+  { id: 'sup-settings', label: 'Support Settings', section: 'Support and Dispute Management', permission: 'support.manage_sla', icon: <Settings className="w-4 h-4" /> },
 ];
 
 export function hasAdminPermission(
@@ -646,7 +672,13 @@ export function AdminLayout({
     queryFn: async () => ((await api.get('/admin/legal-management/sidebar-counts')).data.data || {}) as Record<string, number>,
     staleTime: 15000,
   });
-  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}), ...(commCountsQ.data || {}), ...(finCountsQ.data || {}), ...(credCountsQ.data || {}), ...(lndCountsQ.data || {}), ...(repCountsQ.data || {}), ...(rbacCountsQ.data || {}), ...(cmsCountsQ.data || {}), ...(legalCountsQ.data || {}) };
+  const supCountsQ = useQuery({
+    queryKey: ['admin-sup-sidebar-counts'],
+    enabled: hasAdminPermission(user, 'support.view'),
+    queryFn: async () => ((await api.get('/admin/support-management/sidebar-counts')).data.data || {}) as Record<string, number>,
+    staleTime: 15000,
+  });
+  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}), ...(commCountsQ.data || {}), ...(finCountsQ.data || {}), ...(credCountsQ.data || {}), ...(lndCountsQ.data || {}), ...(repCountsQ.data || {}), ...(rbacCountsQ.data || {}), ...(cmsCountsQ.data || {}), ...(legalCountsQ.data || {}), ...(supCountsQ.data || {}) };
 
   const permittedModules = useMemo(() => {
     const allowed = ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
@@ -759,7 +791,7 @@ export function AdminLayout({
                       {!sidebarCollapsed && (
                         <>
                           <span className="truncate flex-1">{item.translatedLabel}</span>
-                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-') || item.id.startsWith('comm-') || item.id.startsWith('fin-') || item.id.startsWith('cred-') || item.id.startsWith('lnd-') || item.id.startsWith('rep-') || item.id.startsWith('rbac-') || item.id.startsWith('cms-') || item.id.startsWith('legal-')) && typeof b2cOrderCounts[item.id] === 'number' && (
+                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-') || item.id.startsWith('comm-') || item.id.startsWith('fin-') || item.id.startsWith('cred-') || item.id.startsWith('lnd-') || item.id.startsWith('rep-') || item.id.startsWith('rbac-') || item.id.startsWith('cms-') || item.id.startsWith('legal-') || item.id.startsWith('sup-')) && typeof b2cOrderCounts[item.id] === 'number' && (
                             <span
                               className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${active ? 'bg-blue-100 text-blue-700' : 'bg-white/15 text-blue-100'
                                 }`}

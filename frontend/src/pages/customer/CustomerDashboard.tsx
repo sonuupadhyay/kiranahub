@@ -34,6 +34,7 @@ import {
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { api, getApiError } from '../../services/api';
 import { AssignedAgreementsPanel } from '../../components/AssignedAgreementsPanel';
+import { PortalSupportDisputePanel } from '../../components/PortalSupportDisputePanel';
 import { useAppStore } from '../../store/useAppStore';
 import { DashboardShell, NavTab } from '../../layouts/DashboardShell';
 import { Badge, Button, Card, EmptyState, StatCard, StatusPill } from '../../components/ui/Primitives';
@@ -101,8 +102,6 @@ export function CustomerDashboard() {
     lng: 77.4126,
     isDefault: false,
   });
-  const [ticketForm, setTicketForm] = useState({ category: 'order', subject: '', description: '', attachmentUrl: '' });
-  const [ticketReply, setTicketReply] = useState<Record<string, string>>({});
   const [khataReqForm, setKhataReqForm] = useState({ shopId: '', requestedRupees: '2000', durationDays: '15' });
   const [loanForm, setLoanForm] = useState({ requestedRupees: '2500', tenureDays: '30', consent: false, kyc: false });
   const [repayInputs, setRepayInputs] = useState<Record<string, string>>({});
@@ -201,11 +200,6 @@ export function CustomerDashboard() {
   const { data: coupons = [] } = useQuery({
     queryKey: ['public-coupons'],
     queryFn: async () => (await api.get('/coupons/public')).data.data,
-  });
-  const { data: tickets = [] } = useQuery({
-    queryKey: ['support-tickets'],
-    queryFn: async () => (await api.get('/support')).data.data,
-    enabled: Boolean(user),
   });
   const { data: sessions = [] } = useQuery({
     queryKey: ['auth-sessions'],
@@ -1562,78 +1556,9 @@ export function CustomerDashboard() {
         </Card>
       )}
 
-      {/* I. SUPPORT */}
+      {/* I. SUPPORT & DISPUTES */}
       {activeTab === 'support' && (
-        <div className="space-y-4">
-          <Card className="p-5">
-            <h2 className="text-base font-extrabold mb-3">{isHindi ? 'सहायता टिकट / शिकायत दर्ज करें' : 'Raise Support Ticket / Grievance'}</h2>
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                await api.post('/support', {
-                  category: ticketForm.category,
-                  subject: ticketForm.subject,
-                  description: ticketForm.description,
-                  attachments: ticketForm.attachmentUrl ? [ticketForm.attachmentUrl] : undefined,
-                });
-                setTicketForm({ category: 'order', subject: '', description: '', attachmentUrl: '' });
-                showOk(isHindi ? 'सहायता टिकट बनाया गया' : 'Support ticket created');
-                await qc.invalidateQueries({ queryKey: ['support-tickets'] });
-              }}
-              className="space-y-3"
-            >
-              <select
-                value={ticketForm.category}
-                onChange={(e) => setTicketForm({ ...ticketForm, category: e.target.value })}
-                className="w-full px-3 py-2 border rounded-xl text-sm bg-white"
-              >
-                <option value="order">Order Issue</option>
-                <option value="payment">Payment / Refund</option>
-                <option value="credit">Retailer Credit / Khata</option>
-                <option value="lending">Lender Credit</option>
-                <option value="other">Other</option>
-              </select>
-              <input required placeholder="Subject" value={ticketForm.subject} onChange={(e) => setTicketForm({ ...ticketForm, subject: e.target.value })} className="w-full px-3 py-2 border rounded-xl text-sm" />
-              <textarea required placeholder="Describe issue..." value={ticketForm.description} onChange={(e) => setTicketForm({ ...ticketForm, description: e.target.value })} className="w-full px-3 py-2 border rounded-xl text-sm" />
-              <input placeholder="Supporting Document / Screenshot URL (optional)" value={ticketForm.attachmentUrl} onChange={(e) => setTicketForm({ ...ticketForm, attachmentUrl: e.target.value })} className="w-full px-3 py-2 border rounded-xl text-sm" />
-              <Button type="submit">{isHindi ? 'टिकट सबमिट करें' : 'Submit Ticket'}</Button>
-            </form>
-          </Card>
-          {tickets.map((tk: { _id: string; ticketNumber: string; subject: string; description: string; resolutionNotes?: string; status: string }) => (
-            <Card key={tk._id} className="p-4 space-y-2 text-xs">
-              <div className="flex justify-between items-center">
-                <div className="font-bold text-sm"><strong>{tk.ticketNumber}</strong> — {tk.subject}</div>
-                <StatusPill status={tk.status} />
-              </div>
-              <p className="text-slate-600 whitespace-pre-line">{tk.description}</p>
-              {tk.resolutionNotes && (
-                <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900">
-                  <strong>Support Response:</strong> {tk.resolutionNotes}
-                </div>
-              )}
-              <div className="flex gap-2 pt-1">
-                <input
-                  value={ticketReply[tk._id] || ''}
-                  onChange={(e) => setTicketReply({ ...ticketReply, [tk._id]: e.target.value })}
-                  placeholder={isHindi ? 'अतिरिक्त जानकारी जोड़ें...' : 'Add follow-up message...'}
-                  className="flex-1 px-3 py-1.5 border rounded-xl"
-                />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={async () => {
-                    if (!ticketReply[tk._id]?.trim()) return;
-                    await api.post(`/support/${tk._id}/reply`, { message: ticketReply[tk._id] });
-                    setTicketReply({ ...ticketReply, [tk._id]: '' });
-                    await qc.invalidateQueries({ queryKey: ['support-tickets'] });
-                  }}
-                >
-                  Reply
-                </Button>
-              </div>
-            </Card>
-          ))}
-        </div>
+        <PortalSupportDisputePanel portalRole="customer" onNotify={showOk} />
       )}
 
       {/* C. MY ADDRESSES (ADD, EDIT, DEFAULT, TYPE, MAP COORDINATES) */}

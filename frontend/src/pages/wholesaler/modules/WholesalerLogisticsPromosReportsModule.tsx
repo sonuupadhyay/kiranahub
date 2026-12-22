@@ -7,6 +7,7 @@ import { Badge, Button, Card, StatusPill } from '../../../components/ui/Primitiv
 import { LanguageSwitcher } from '../../../components/LanguageSwitcher';
 import { formatDateIST, formatINR, toPaiseInput } from '../../../utils/format';
 import { useLanguage } from '../../../hooks/useLanguage';
+import { PortalSupportDisputePanel } from '../../../components/PortalSupportDisputePanel';
 
 export function WholesalerLogisticsPromosReportsModule({
   mode,
@@ -31,9 +32,6 @@ export function WholesalerLogisticsPromosReportsModule({
 
   // Staff state
   const [staffForm, setStaffForm] = useState({ fullName: '', mobile: '', email: '', password: '', roleName: 'Operations Manager', permissions: ['view', 'manage_orders'] });
-
-  // Support ticket state
-  const [ticketForm, setTicketForm] = useState({ category: 'seller', priority: 'medium', subject: '', description: '' });
 
   const { data: deliveries = [] } = useQuery({
     queryKey: ['ws-deliveries'],
@@ -80,11 +78,6 @@ export function WholesalerLogisticsPromosReportsModule({
     queryKey: ['ws-notifications'],
     queryFn: async () => (await api.get('/wholesalers/notifications')).data.data,
     enabled: mode === 'notifications',
-  });
-  const { data: tickets = [] } = useQuery({
-    queryKey: ['ws-support'],
-    queryFn: async () => (await api.get('/wholesalers/support')).data.data,
-    enabled: mode === 'support',
   });
   const { data: secData } = useQuery({
     queryKey: ['ws-security-sessions'],
@@ -471,47 +464,7 @@ export function WholesalerLogisticsPromosReportsModule({
   }
 
   if (mode === 'support') {
-    return (
-      <div className="space-y-5">
-        <Card className="p-5 space-y-3 text-xs">
-          <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
-            <HelpCircle className="w-5 h-5 text-blue-600" />
-            {isHindi ? 'नया सहायता टिकट खोलें' : 'Raise Wholesaler Support Ticket'}
-          </h2>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              await api.post('/wholesalers/support', ticketForm);
-              setTicketForm({ category: 'seller', priority: 'medium', subject: '', description: '' });
-              await qc.invalidateQueries({ queryKey: ['ws-support'] });
-              notify(isHindi ? 'सहायता टिकट सबमिट किया गया' : 'Support ticket created');
-            }}
-            className="grid sm:grid-cols-2 gap-3"
-          >
-            <input required placeholder={isHindi ? 'विषय' : 'Subject'} value={ticketForm.subject} onChange={(e) => setTicketForm({ ...ticketForm, subject: e.target.value })} className="h-9 px-3 border rounded-xl" />
-            <select value={ticketForm.priority} onChange={(e) => setTicketForm({ ...ticketForm, priority: e.target.value })} className="h-9 px-3 border rounded-xl bg-white">
-              <option value="low">Low</option>
-              <option value="medium">Medium</option>
-              <option value="high">High</option>
-              <option value="urgent">Urgent</option>
-            </select>
-            <textarea required rows={3} placeholder={isHindi ? 'समस्या का विवरण लिखें...' : 'Describe issue or payout/order reference...'} value={ticketForm.description} onChange={(e) => setTicketForm({ ...ticketForm, description: e.target.value })} className="p-3 border rounded-xl sm:col-span-2" />
-            <Button size="sm" type="submit">{isHindi ? 'टिकट सबमिट करें' : 'Submit Ticket'}</Button>
-          </form>
-        </Card>
-        <div className="space-y-2.5">
-          {tickets.map((t: { _id: string; ticketNumber: string; subject: string; description: string; status: string; createdAt: string }) => (
-            <Card key={t._id} className="p-4 flex justify-between items-center text-xs">
-              <div>
-                <b className="font-mono text-blue-700">{t.ticketNumber}</b> · <b>{t.subject}</b>
-                <p className="text-slate-600">{t.description}</p>
-              </div>
-              <StatusPill status={t.status} />
-            </Card>
-          ))}
-        </div>
-      </div>
-    );
+    return <PortalSupportDisputePanel portalRole="wholesaler" onNotify={notify} />;
   }
 
   // SETTINGS: Language, Legal Agreements & Security / Login History

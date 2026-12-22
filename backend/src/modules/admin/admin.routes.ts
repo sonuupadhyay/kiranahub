@@ -39,6 +39,7 @@ import adminReportsRoutes from './adminReports.routes.js';
 import adminRbacRoutes from './adminRbac.routes.js';
 import adminCmsRoutes from './adminCms.routes.js';
 import adminLegalRoutes from './adminLegal.routes.js';
+import adminSupportRoutes from './adminSupport.routes.js';
 import adminEnterpriseRoutes from './adminEnterprise.routes.js';
 import { Category, Product } from '../../models/Catalog.js';
 import { Order, PurchaseOrder, RFQ } from '../../models/Orders.js';
@@ -103,6 +104,7 @@ router.use('/reports-management', adminReportsRoutes);
 router.use('/rbac-management', adminRbacRoutes);
 router.use('/cms-management', adminCmsRoutes);
 router.use('/legal-management', adminLegalRoutes);
+router.use('/support-management', adminSupportRoutes);
 router.use(adminEnterpriseRoutes);
 
 const businessOverviewQuerySchema = z.object({

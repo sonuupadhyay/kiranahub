@@ -5,6 +5,7 @@ import {
   BarChart3,
   BookOpenCheck,
   Boxes,
+  HelpCircle,
   Home,
   Package,
   Plus,
@@ -23,6 +24,7 @@ import { RoleAnalyticsPanel } from '../../components/RoleAnalyticsPanel';
 import { useLanguage } from '../../hooks/useLanguage';
 import { localizeField } from '../../i18n/helpers';
 import { AssignedAgreementsPanel } from '../../components/AssignedAgreementsPanel';
+import { PortalSupportDisputePanel } from '../../components/PortalSupportDisputePanel';
 
 export function ShopkeeperDashboard() {
   const { t, isHindi } = useLanguage();
@@ -130,6 +132,7 @@ export function ShopkeeperDashboard() {
     { id: 'orders', label: t('shopkeeper:tabs.orders'), icon: <Package className="w-4 h-4" />, badge: orders.filter((o: { status: string }) => o.status === 'pending').length },
     { id: 'products', label: t('shopkeeper:tabs.products'), icon: <Tag className="w-4 h-4" /> },
     { id: 'inventory', label: t('shopkeeper:tabs.inventory'), icon: <Boxes className="w-4 h-4" />, badge: alerts?.lowStock?.length },
+    { id: 'support', label: isHindi ? 'सहायता और विवाद' : 'Support & Disputes', icon: <HelpCircle className="w-4 h-4" /> },
     { id: 'settings', label: t('shopkeeper:tabs.profile'), icon: <Settings className="w-4 h-4" /> },
   ];
 
@@ -764,6 +767,10 @@ export function ShopkeeperDashboard() {
             </Card>
           ))}
         </div>
+      )}
+
+      {activeTab === 'support' && (
+        <PortalSupportDisputePanel portalRole="retailer" onNotify={setMsg} />
       )}
 
       {activeTab === 'settings' && shop && (

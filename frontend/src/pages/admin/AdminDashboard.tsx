@@ -35,6 +35,7 @@ import { AdminReportsManagement, REPORTS_SIDEBAR_TABS } from './AdminReportsMana
 import { AdminRbacManagement, RBAC_SIDEBAR_TABS } from './AdminRbacManagement';
 import { AdminCmsManagement, CMS_SIDEBAR_TABS } from './AdminCmsManagement';
 import { AdminLegalManagement, LEGAL_SIDEBAR_TABS } from './AdminLegalManagement';
+import { AdminSupportManagement, SUPPORT_SIDEBAR_TABS } from './AdminSupportManagement';
 import { useSyncPermissionsOnMount } from '../../utils/rbac';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
@@ -313,6 +314,29 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   'legal-management/acceptances': 'legal-acceptances',
   'legal-management/audit-logs': 'legal-audit-logs',
   'legal-management/settings': 'legal-settings',
+  'support-management': 'sup-dashboard',
+  'support-management/dashboard': 'sup-dashboard',
+  'support-management/customer': 'sup-customer',
+  'support-management/retailer': 'sup-retailer',
+  'support-management/wholesaler': 'sup-wholesaler',
+  'support-management/disputes/payment': 'sup-dispute-payment',
+  'support-management/disputes/credit': 'sup-dispute-credit',
+  'support-management/disputes/order': 'sup-dispute-order',
+  'support-management/disputes/refund': 'sup-dispute-refund',
+  'support-management/all': 'sup-all',
+  'support-management/mine': 'sup-mine',
+  'support-management/unassigned': 'sup-unassigned',
+  'support-management/pending': 'sup-pending',
+  'support-management/in-progress': 'sup-in-progress',
+  'support-management/escalated': 'sup-escalated',
+  'support-management/resolved': 'sup-resolved',
+  'support-management/closed': 'sup-closed',
+  'support-management/categories': 'sup-categories',
+  'support-management/assignment': 'sup-assignment',
+  'support-management/sla': 'sup-sla',
+  'support-management/reports': 'sup-reports',
+  'support-management/audit-logs': 'sup-audit-logs',
+  'support-management/settings': 'sup-settings',
 };
 
 const KPI_PARENT_TAB_MAP: Record<string, string> = {
@@ -670,6 +694,8 @@ export function AdminDashboard() {
         <AdminCmsManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : LEGAL_SIDEBAR_TABS.has(activeTab) ? (
         <AdminLegalManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
+      ) : SUPPORT_SIDEBAR_TABS.has(activeTab) ? (
+        <AdminSupportManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (
         <AdminOverview
           mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}

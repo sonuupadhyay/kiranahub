@@ -8,6 +8,7 @@ import {
   CreditCard,
   FileCheck2,
   FileText,
+  HelpCircle,
   Landmark,
   LayoutDashboard,
   Package,
@@ -27,6 +28,7 @@ import { formatDateIST, formatINR, getProductArt, getProductFallbackSvg, toPaise
 import { useLanguage } from '../../hooks/useLanguage';
 import { translatePaymentMode } from '../../i18n/helpers';
 import { AssignedAgreementsPanel } from '../../components/AssignedAgreementsPanel';
+import { PortalSupportDisputePanel } from '../../components/PortalSupportDisputePanel';
 
 export type BusinessBuyerTab =
   | 'overview'
@@ -250,6 +252,7 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
     { id: 'returns', label: t('businessBuyer:tabs.returns'), icon: <RotateCcw className="w-4 h-4" /> },
     { id: 'lender', label: t('businessBuyer:tabs.lender'), icon: <Landmark className="w-4 h-4" /> },
     { id: 'kyc', label: t('businessBuyer:tabs.profile'), icon: <Building2 className="w-4 h-4" /> },
+    { id: 'support', label: isHindi ? 'सहायता और विवाद' : 'Support & Disputes', icon: <HelpCircle className="w-4 h-4" /> },
     { id: 'notifications', label: t('businessBuyer:tabs.notifications'), icon: <Bell className="w-4 h-4" /> },
   ];
 
@@ -1196,6 +1199,10 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
           </div>
           <AssignedAgreementsPanel onNotify={showOk} />
         </Card>
+      )}
+
+      {activeTab === 'support' && (
+        <PortalSupportDisputePanel portalRole="business_buyer" onNotify={showOk} />
       )}
 
       {/* 15. NOTIFICATIONS */}
