@@ -107,6 +107,13 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
     queryFn: async () => (await api.get('/b2b/cart', { params: { pincode: effectiveCheckoutPincode } })).data.data,
     enabled: Boolean(user),
   });
+  const b2bPromosQ = useQuery({
+    queryKey: ['b2b-eligible-promos', user?.id, effectiveCheckoutPincode],
+    queryFn: async () =>
+      (await api.get('/b2b/promotions/retailer-eligible', { params: { pincode: effectiveCheckoutPincode, portal: 'retailer' } })).data.data,
+    enabled: Boolean(user),
+  });
+  const [couponDraft, setCouponDraft] = useState('');
   const productsQ = useQuery({
     queryKey: ['b2b-dashboard-products', storePincode, prodSearch],
     queryFn: async () =>
@@ -203,6 +210,29 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
   const showErr = (error: unknown) => {
     setMsg('');
     setErrMsg(typeof error === 'string' ? error : getApiError(error));
+  };
+
+  const handleApplyB2BCoupon = async (codeOverride?: string) => {
+    const code = (codeOverride ?? couponDraft).trim().toUpperCase();
+    if (!code) return;
+    try {
+      await api.post('/b2b/cart/coupon', { couponCode: code, pincode: effectiveCheckoutPincode });
+      setCouponDraft('');
+      await qc.invalidateQueries({ queryKey: ['b2b-cart'] });
+      showOk(isHindi ? `थोक कूपन ${code} लागू किया गया` : `Wholesale coupon ${code} applied`);
+    } catch (e) {
+      showErr(e);
+    }
+  };
+
+  const handleRemoveB2BCoupon = async () => {
+    try {
+      await api.delete('/b2b/cart/coupon', { params: { pincode: effectiveCheckoutPincode } });
+      await qc.invalidateQueries({ queryKey: ['b2b-cart'] });
+      showOk(isHindi ? 'थोक कूपन हटाया गया' : 'Wholesale coupon removed');
+    } catch (e) {
+      showErr(e);
+    }
   };
 
   const tabs = [
@@ -512,10 +542,12 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                     lineTotalWithGstPaise: number;
                     nextSlab?: { minQty: number; pricePaise: number; qtyNeeded: number };
                   }[];
+                  discountPaise?: number;
                   subtotalPaise: number;
                   gstPaise: number;
                   deliveryFeePaise: number;
                   totalPaise: number;
+                  b2bPromotions?: { appliedPromotions?: { kind: string; code: string; name: string; discountPaise: number }[] };
                 }) => (
                   <Card key={grp.wholesaler._id} className="p-5 space-y-3 border-slate-200">
                     <div className="flex flex-wrap justify-between items-center border-b pb-3 gap-2">
@@ -582,15 +614,68 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                       ))}
                     </div>
 
-                    <div className="flex flex-wrap justify-end gap-4 text-xs pt-2 text-slate-600">
-                      <span>Subtotal: <strong>{formatINR(grp.subtotalPaise)}</strong></span>
-                      <span>GST: <strong>{formatINR(grp.gstPaise)}</strong></span>
-                      <span>Delivery: <strong>{formatINR(grp.deliveryFeePaise)}</strong></span>
-                      <span className="text-slate-900">Supplier Total: <strong>{formatINR(grp.totalPaise)}</strong></span>
+                    <div className="flex flex-wrap justify-between items-center gap-3 text-xs pt-2 text-slate-600">
+                      <div className="flex flex-wrap gap-1.5">
+                        {(grp.b2bPromotions?.appliedPromotions || []).map((ap, i) => (
+                          <span key={i} className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
+                            {ap.code}: -{formatINR(ap.discountPaise)}
+                          </span>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap gap-4">
+                        <span>Subtotal: <strong>{formatINR(grp.subtotalPaise)}</strong></span>
+                        {(grp.discountPaise || 0) > 0 && (
+                          <span className="text-emerald-700">B2B Discount: <strong>-{formatINR(grp.discountPaise || 0)}</strong></span>
+                        )}
+                        <span>GST: <strong>{formatINR(grp.gstPaise)}</strong></span>
+                        <span>Delivery: <strong>{formatINR(grp.deliveryFeePaise)}</strong></span>
+                        <span className="text-slate-900">Supplier Total: <strong>{formatINR(grp.totalPaise)}</strong></span>
+                      </div>
                     </div>
                   </Card>
                 )
               )}
+
+              <Card className="p-4 space-y-3 border-blue-200/80 bg-blue-50/40 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-extrabold text-slate-900">
+                    {isHindi ? 'थोक कूपन और B2B प्रमोशन' : 'Wholesale Coupon & B2B Offers'}
+                  </div>
+                  {cartQ.data?.appliedCouponCode && (
+                    <div className="flex items-center gap-2">
+                      <Badge tone="green">{cartQ.data.appliedCouponCode}</Badge>
+                      <button type="button" onClick={handleRemoveB2BCoupon} className="text-rose-700 font-bold underline">
+                        {isHindi ? 'हटाएँ' : 'Remove'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    value={couponDraft}
+                    onChange={(e) => setCouponDraft(e.target.value.toUpperCase())}
+                    placeholder={isHindi ? 'थोक कूपन कोड दर्ज करें (जैसे B2BSAVE10)' : 'Enter wholesale coupon code'}
+                    className="flex-1 min-w-[200px] px-3 py-1.5 rounded-xl border bg-white uppercase font-mono font-bold"
+                  />
+                  <Button size="sm" variant="outline" onClick={() => void handleApplyB2BCoupon()}>
+                    {isHindi ? 'कूपन लागू करें' : 'Apply Coupon'}
+                  </Button>
+                </div>
+                {(b2bPromosQ.data?.coupons || []).length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {(b2bPromosQ.data.coupons as { _id: string; code: string; name: string }[]).slice(0, 4).map((cp) => (
+                      <button
+                        key={cp._id}
+                        type="button"
+                        onClick={() => void handleApplyB2BCoupon(cp.code)}
+                        className="px-2.5 py-1 rounded-full bg-white border border-blue-200 hover:border-blue-500 text-blue-800 font-bold"
+                      >
+                        + {cp.code} ({cp.name})
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </Card>
 
               <Card className="p-5 space-y-4">
                 {savedAddresses.length > 0 && (
@@ -616,6 +701,11 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                   <div>
                     <div className="text-xs text-slate-500">Grand Payable Across {supplierGroups.length} Order(s)</div>
                     <div className="text-2xl font-black text-slate-900">{formatINR(cartSummary.grandTotalPaise)}</div>
+                    {(cartSummary.discountPaise || 0) > 0 && (
+                      <div className="text-xs text-blue-700 font-bold">
+                        {isHindi ? 'B2B प्रमोशनल छूट:' : 'B2B Promotional Savings:'} -{formatINR(cartSummary.discountPaise || 0)}
+                      </div>
+                    )}
                     <div className="text-xs text-emerald-700 font-bold">
                       Total Bulk Savings vs MRP: {formatINR(cartSummary.totalSavingsVsMrpPaise)}
                     </div>

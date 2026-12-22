@@ -53,7 +53,11 @@ export type DomainEventType =
   | 'BANNER_UPDATED'
   | 'REFERRAL_REWARDED'
   | 'LOYALTY_UPDATED'
-  | 'PROMO_NOTIFICATION_SENT';
+  | 'PROMO_NOTIFICATION_SENT'
+  | 'B2B_PROMOTION_UPDATED'
+  | 'B2B_COUPON_REDEEMED'
+  | 'B2B_FLASH_SALE_UPDATED'
+  | 'B2B_BANNER_UPDATED';
 
 interface AuthedSocket {
   ws: WebSocket;

@@ -8,6 +8,18 @@ import { BusinessProfile, DeliveryPartner, Shop } from '../../models/Business.js
 import { ContractPrice, Inventory, Product } from '../../models/Catalog.js';
 import { PromotionCampaign } from '../../models/EnterpriseGovernance.js';
 import {
+  B2BCategoryOffer,
+  B2BFlashSale,
+  B2BFlashSaleProduct,
+  B2BProductPromotion,
+  B2BPromotionalBanner,
+  B2BPromotionUsage,
+  BulkDiscountRule,
+  RetailerSpecificOffer,
+  WholesaleCoupon,
+} from '../../models/B2BPromotions.js';
+import { syncB2BPromotionLifecycles } from '../../services/b2bPromotionEngine.js';
+import {
   FinancialLedgerEntry,
   Payment,
   Refund,
@@ -1118,6 +1130,104 @@ router.patch(
     );
     if (!promo) throw new AppError(404, 'Promotion not found', 'NOT_FOUND');
     return ok(res, promo, 'Promotion updated');
+  })
+);
+
+router.get(
+  '/erp/b2b-promotions',
+  authenticate,
+  requireRole('wholesaler'),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    await syncB2BPromotionLifecycles();
+    const actor = await resolveApprovedWholesalerActor(req, 'view');
+    const wsId = actor.wholesaler._id;
+    const now = new Date();
+
+    const [coupons, bulkDiscounts, retailerOffers, productPromos, categoryOffers, flashSales, banners, usages, promoOrders] = await Promise.all([
+      WholesaleCoupon.find({
+        lifecycleStatus: { $ne: 'archived' },
+        $or: [{ wholesalerScope: 'all' }, { targetWholesalerIds: wsId }],
+      })
+        .sort({ createdAt: -1 })
+        .lean(),
+      BulkDiscountRule.find({
+        lifecycleStatus: { $ne: 'archived' },
+        $or: [{ eligibleWholesalerIds: { $size: 0 } }, { eligibleWholesalerIds: wsId }],
+      })
+        .populate('productId', 'name sku unit')
+        .populate('categoryId', 'name')
+        .sort({ createdAt: -1 })
+        .lean(),
+      RetailerSpecificOffer.find({
+        lifecycleStatus: { $ne: 'archived' },
+        $or: [{ wholesalerIds: { $size: 0 } }, { wholesalerIds: wsId }],
+      })
+        .sort({ createdAt: -1 })
+        .lean(),
+      B2BProductPromotion.find({
+        lifecycleStatus: { $ne: 'archived' },
+        wholesalerId: wsId,
+      })
+        .populate('productId', 'name sku unit wholesalePricePaise')
+        .sort({ createdAt: -1 })
+        .lean(),
+      B2BCategoryOffer.find({
+        lifecycleStatus: { $ne: 'archived' },
+        $or: [{ wholesalerIds: { $size: 0 } }, { wholesalerIds: wsId }],
+      })
+        .populate('categoryIds', 'name')
+        .sort({ createdAt: -1 })
+        .lean(),
+      B2BFlashSale.find({
+        lifecycleStatus: { $ne: 'archived' },
+        $or: [{ wholesalerId: { $exists: false } }, { wholesalerId: null }, { wholesalerId: wsId }],
+      })
+        .sort({ createdAt: -1 })
+        .lean(),
+      B2BPromotionalBanner.find({
+        isActive: true,
+        targetPortal: { $in: ['wholesaler', 'both'] },
+        startsAt: { $lte: now },
+        endsAt: { $gt: now },
+      })
+        .sort({ displayPriority: 1 })
+        .lean(),
+      B2BPromotionUsage.find({ wholesalerId: wsId, status: 'applied' }).sort({ createdAt: -1 }).limit(50).lean(),
+      Order.find({
+        sellerType: 'wholesaler',
+        sellerId: wsId,
+        orderType: 'b2b',
+        $or: [{ discountPaise: { $gt: 0 } }, { couponCode: { $exists: true, $ne: null } }],
+      })
+        .populate('buyerId', 'fullName')
+        .select('orderNumber status subtotalPaise discountPaise totalPaise couponCode b2bPromotions createdAt')
+        .sort({ createdAt: -1 })
+        .limit(30)
+        .lean(),
+    ]);
+
+    const fsIds = flashSales.map((f) => f._id);
+    const fsProds = fsIds.length
+      ? await B2BFlashSaleProduct.find({ flashSaleId: { $in: fsIds }, wholesalerId: wsId })
+          .populate('productId', 'name sku unit')
+          .lean()
+      : [];
+
+    return ok(res, {
+      coupons,
+      bulkDiscounts,
+      retailerOffers,
+      productPromotions: productPromos,
+      categoryOffers,
+      flashSales: flashSales.map((f) => ({
+        ...f,
+        products: fsProds.filter((fp) => String(fp.flashSaleId) === String(f._id)),
+      })),
+      banners,
+      usages,
+      promoOrders,
+      readOnlyNotice: 'Admin-managed B2B campaigns apply automatically on eligible purchase orders and cannot be edited by wholesalers.',
+    });
   })
 );
 

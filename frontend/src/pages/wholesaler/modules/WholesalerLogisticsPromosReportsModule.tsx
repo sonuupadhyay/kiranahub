@@ -50,6 +50,11 @@ export function WholesalerLogisticsPromosReportsModule({
     queryFn: async () => (await api.get('/wholesalers/erp/promotions')).data.data,
     enabled: mode === 'promotions',
   });
+  const { data: adminB2bPromos } = useQuery({
+    queryKey: ['ws-admin-b2b-promos'],
+    queryFn: async () => (await api.get('/wholesalers/erp/b2b-promotions')).data.data,
+    enabled: mode === 'promotions',
+  });
   const { data: reportData } = useQuery({
     queryKey: ['ws-erp-report', reportType, repFilters],
     queryFn: async () =>
@@ -155,8 +160,70 @@ export function WholesalerLogisticsPromosReportsModule({
   }
 
   if (mode === 'promotions') {
+    const adminCoupons = (adminB2bPromos?.coupons || []) as { _id: string; code: string; name: string; discountType: string; discountValue: number; usedCount: number; endsAt: string }[];
+    const adminProdPromos = (adminB2bPromos?.productPromotions || []) as { _id: string; code: string; name: string; promotionalPricePaise: number; remainingPromoStock: number; soldPromoQty: number; productId?: { name?: string } }[];
+    const adminFlash = (adminB2bPromos?.flashSales || []) as { _id: string; code: string; name: string; endsAt: string }[];
+    const adminBanners = (adminB2bPromos?.banners || []) as { _id: string; title: string; desktopImageUrl: string; ctaDestination: string; targetPortal: string }[];
+
     return (
       <div className="space-y-5">
+        {adminBanners.length > 0 && (
+          <div className="grid sm:grid-cols-2 gap-3">
+            {adminBanners.map((bn) => (
+              <Card key={bn._id} className="overflow-hidden border-blue-200">
+                <img src={bn.desktopImageUrl} alt={bn.title} className="w-full h-28 object-cover" />
+                <div className="p-3 flex items-center justify-between gap-2 text-xs">
+                  <span className="font-black text-slate-900">{bn.title}</span>
+                  <Badge tone="blue">{bn.targetPortal}</Badge>
+                </div>
+              </Card>
+            ))}
+          </div>
+        )}
+
+        <Card className="p-5 space-y-3 border-indigo-200/80 bg-indigo-50/30">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
+              <Tag className="w-5 h-5 text-indigo-600" />
+              {isHindi ? 'एडमिन-नियंत्रित B2B प्रमोशन व प्रदर्शन' : 'Admin-Managed B2B Promotions & Campaign Performance'}
+            </h2>
+            <Badge tone="blue">{isHindi ? 'रीड-ओनली (सुपर एडमिन नियंत्रित)' : 'Read-Only (Super Admin Managed)'}</Badge>
+          </div>
+          {adminB2bPromos?.readOnlyNotice && (
+            <p className="text-xs text-slate-600">{adminB2bPromos.readOnlyNotice}</p>
+          )}
+          <div className="grid sm:grid-cols-3 gap-3 text-xs">
+            <div className="p-3 rounded-xl bg-white border">
+              <p className="text-slate-500 font-bold">{isHindi ? 'सक्रिय थोक कूपन' : 'Eligible Wholesale Coupons'}</p>
+              <p className="text-lg font-black text-slate-900">{adminCoupons.length}</p>
+            </div>
+            <div className="p-3 rounded-xl bg-white border">
+              <p className="text-slate-500 font-bold">{isHindi ? 'सक्रिय उत्पाद प्रोमो / फ़्लैश सेल' : 'Product Promos / Flash Sales'}</p>
+              <p className="text-lg font-black text-slate-900">{adminProdPromos.length} / {adminFlash.length}</p>
+            </div>
+            <div className="p-3 rounded-xl bg-white border">
+              <p className="text-slate-500 font-bold">{isHindi ? 'प्रमोशन से थोक आय' : 'Promotional B2B Revenue'}</p>
+              <p className="text-lg font-black text-emerald-700">{formatINR(adminB2bPromos?.summary?.totalPromoRevenuePaise || 0)}</p>
+            </div>
+          </div>
+          {(adminCoupons.length > 0 || adminProdPromos.length > 0) && (
+            <div className="space-y-1.5 text-xs pt-1">
+              {adminCoupons.map((c) => (
+                <div key={c._id} className="p-2.5 rounded-xl bg-white border flex justify-between items-center">
+                  <div><Badge tone="blue">{c.code}</Badge> <b className="ml-2">{c.name}</b></div>
+                  <span className="text-slate-600">{isHindi ? 'उपयोग:' : 'Used:'} {c.usedCount}</span>
+                </div>
+              ))}
+              {adminProdPromos.map((pp) => (
+                <div key={pp._id} className="p-2.5 rounded-xl bg-white border flex justify-between items-center">
+                  <div><Badge tone="green">{pp.code}</Badge> <b className="ml-2">{pp.productId?.name || pp.name}</b> · {formatINR(pp.promotionalPricePaise)}</div>
+                  <span className="text-slate-600">{isHindi ? 'बिका/शेष:' : 'Sold/Rem:'} {pp.soldPromoQty}/{pp.remainingPromoStock}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+
         <Card className="p-5 space-y-4">
           <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
             <Tag className="w-5 h-5 text-blue-600" />

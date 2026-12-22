@@ -17,6 +17,13 @@ import {
   LoyaltyAccount,
   ReferralTransaction,
 } from '../models/CustomerPromotions.js';
+import {
+  B2BFlashSaleProduct,
+  B2BPromotionUsage,
+  B2BPromotionalBanner,
+  WholesaleCoupon,
+  WholesaleCouponRedemption,
+} from '../models/B2BPromotions.js';
 import { AdminStaffAssignment } from '../models/Enterprise.js';
 import { LenderApplication, Payment, Refund, Settlement, ShopkeeperCreditAccount, SupplierCreditAccount } from '../models/Finance.js';
 import { notificationService } from '../services/notifications.js';
@@ -4840,5 +4847,320 @@ describe('31. Module 9 B2B Order Management End-to-End Integration', () => {
     expect(redCount).toBe(1);
     const createdCoupon = await Coupon.findOne({ code: validCouponCode }).lean();
     expect(createdCoupon!.usedCount).toBe(1);
+  }, 45000);
+});
+
+describe('33. Module 11 Retailer / Wholesaler B2B Promotions End-to-End Integration', () => {
+  it('enforces RBAC, sidebar counts, 19 KPIs, non-overlapping slabs, atomic B2B flash & coupon checkout, cancellation reversal, wholesaler read-only view & analytics export', async () => {
+    const uniq = Date.now().toString().slice(-6);
+    const startsAt = new Date(Date.now() - 3600000).toISOString();
+    const endsAt = new Date(Date.now() + 7 * 86400000).toISOString();
+
+    // 1. Strict RBAC: Buyer, Wholesaler, and Customer blocked from Admin B2B Promotions APIs
+    for (const tok of [buyerToken, wholesalerToken, customerToken]) {
+      const denied = await request(app)
+        .get('/api/admin/b2b-promotions/sidebar-counts')
+        .set('Authorization', `Bearer ${tok}`);
+      expect(denied.status).toBe(403);
+    }
+
+    // 2. Sidebar counts (all 14 submenus) & Lookups & 19 KPIs
+    const [sbRes, lkRes, dbRes] = await Promise.all([
+      request(app).get('/api/admin/b2b-promotions/sidebar-counts').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/b2b-promotions/lookups').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/b2b-promotions/dashboard').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect(sbRes.status).toBe(200);
+    expect(Object.keys(sbRes.body.data).filter((k) => k.startsWith('b2b-promo-')).length).toBe(14);
+    expect(lkRes.status).toBe(200);
+    expect(dbRes.status).toBe(200);
+    expect(Object.keys(dbRes.body.data.kpis).length).toBeGreaterThanOrEqual(19);
+
+    // Find seeded approved Wholesaler & its active wholesale product & buyer's serviceable address
+    const ws = await Wholesaler.findOne({ approvalStatus: 'approved', accountStatus: 'active' }).lean();
+    expect(ws).toBeTruthy();
+    const wsProd = await Product.findOne({ sellerType: 'wholesaler', sellerId: ws!._id, isActive: true }).lean();
+    expect(wsProd).toBeTruthy();
+    const cat = await Category.findOne({ isActive: true }).lean();
+    expect(cat).toBeTruthy();
+    const targetPin = ws!.serviceablePincodes?.[0] || '462001';
+    const buyerUser = await User.findOne({ mobile: '9828000001' }).lean();
+    expect(buyerUser).toBeTruthy();
+    const buyerAddr = await Address.findOneAndUpdate(
+      { userId: buyerUser!._id },
+      { $set: { pincode: targetPin, line1: 'MP Nagar Zone 2 Wholesale Hub', city: 'Bhopal', state: 'Madhya Pradesh', isDefault: true } },
+      { new: true }
+    );
+    expect(buyerAddr).toBeTruthy();
+    await Inventory.updateOne(
+      { productId: wsProd!._id },
+      { $set: { availableStock: 50, totalStock: 50, reservedStock: 0 } }
+    );
+    const baseWsPrice = wsProd!.wholesalePricePaise ?? wsProd!.sellingPricePaise;
+    const promoFlashPrice = Math.max(1000, Math.round(baseWsPrice * 0.75));
+    const promoProdPrice = Math.max(1000, Math.round(baseWsPrice * 0.85));
+
+    // 3. Bulk Purchase Slabs validation (overlapping slabs rejected 400; valid slabs saved 201)
+    const overlapRes = await request(app)
+      .post('/api/admin/b2b-promotions/bulk-discounts')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `BADSLAB${uniq}`,
+        name: 'Overlapping Test Slab',
+        scope: 'product',
+        productId: String(wsProd!._id),
+        slabs: [
+          { minQty: 2, maxQty: 10, discountType: 'percentage', discountValue: 500 },
+          { minQty: 8, maxQty: 20, discountType: 'percentage', discountValue: 1000 },
+        ],
+        startsAt,
+        endsAt,
+      });
+    expect(overlapRes.status).toBe(400);
+    expect(overlapRes.body.code).toBe('OVERLAPPING_SLABS');
+
+    const bulkRes = await request(app)
+      .post('/api/admin/b2b-promotions/bulk-discounts')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `BULKSLAB${uniq}`,
+        name: 'Bulk Grain Slab Offer',
+        scope: 'product',
+        productId: String(wsProd!._id),
+        slabs: [
+          { minQty: 2, maxQty: 4, discountType: 'percentage', discountValue: 500 },
+          { minQty: 5, discountType: 'percentage', discountValue: 1000 },
+        ],
+        startsAt,
+        endsAt,
+      });
+    expect(bulkRes.status).toBe(201);
+
+    // 4. Create Wholesale Coupon, Retailer Offer, Product Promotion, Category Offer, Flash Sale, and Banner
+    const couponCode = `WSAVE${uniq}`;
+    const cpnRes = await request(app)
+      .post('/api/admin/b2b-promotions/coupons')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: couponCode,
+        name: 'Wholesale Launch 10%',
+        couponType: 'wholesale_order',
+        discountType: 'percentage',
+        discountValue: 1000,
+        maxDiscountPaise: 50000,
+        minPurchasePaise: 500,
+        usageLimit: 10,
+        perRetailerLimit: 3,
+        wholesalerScope: 'selected',
+        targetWholesalerIds: [String(ws!._id)],
+        targetPincodes: [targetPin],
+        stackable: true,
+        startsAt,
+        endsAt,
+      });
+    expect(cpnRes.status).toBe(201);
+
+    const roRes = await request(app)
+      .post('/api/admin/b2b-promotions/retailer-offers')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `RET${uniq}`,
+        name: 'VIP Kirana 5% Rebate',
+        retailerIds: [String(buyerUser!._id)],
+        wholesalerIds: [String(ws!._id)],
+        discountType: 'percentage',
+        discountValue: 500,
+        minPurchasePaise: 500,
+        stackable: true,
+        startsAt,
+        endsAt,
+      });
+    expect(roRes.status).toBe(201);
+
+    const ppRes = await request(app)
+      .post('/api/admin/b2b-promotions/product-promotions')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `PPROD${uniq}`,
+        name: 'Wholesaler Hero SKU Promo',
+        productId: String(wsProd!._id),
+        wholesalerId: String(ws!._id),
+        discountType: 'fixed_price',
+        promotionalPricePaise: promoProdPrice,
+        minPurchaseQty: 1,
+        maxPurchaseQty: 50,
+        totalPromoStock: 10,
+        stackable: true,
+        startsAt,
+        endsAt,
+      });
+    expect(ppRes.status).toBe(201);
+
+    const catRes = await request(app)
+      .post('/api/admin/b2b-promotions/category-offers')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `B2BCAT${uniq}`,
+        name: 'Category Bulk Rebate',
+        categoryIds: [String(wsProd!.categoryId || cat!._id)],
+        wholesalerIds: [String(ws!._id)],
+        discountType: 'percentage',
+        discountValue: 300,
+        minPurchasePaise: 500,
+        stackable: true,
+        startsAt,
+        endsAt,
+      });
+    expect(catRes.status).toBe(201);
+
+    const fsRes = await request(app)
+      .post('/api/admin/b2b-promotions/flash-sales')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `B2BFS${uniq}`,
+        name: '24H Mill Direct Flash Deal',
+        wholesalerId: String(ws!._id),
+        targetPincodes: [targetPin],
+        startsAt,
+        endsAt,
+        products: [
+          {
+            productId: String(wsProd!._id),
+            promotionalWholesalePricePaise: promoFlashPrice,
+            totalPromoQty: 3,
+            perRetailerLimit: 2,
+          },
+        ],
+      });
+    expect(fsRes.status).toBe(201);
+
+    const bnRes = await request(app)
+      .post('/api/admin/b2b-promotions/banners')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `B2BBN${uniq}`,
+        title: 'Monsoon Wholesale Bonanza',
+        desktopImageUrl: 'https://res.cloudinary.com/demo/image/upload/sample.jpg',
+        ctaText: 'Order Now',
+        ctaDestination: '/b2b',
+        targetPortal: 'both',
+        targetPincodes: [targetPin],
+        startsAt,
+        endsAt,
+      });
+    expect(bnRes.status).toBe(201);
+    const bannerId = bnRes.body.data._id as string;
+
+    // Allow coupon stacking with Flash Sale in settings for combined checkout test
+    const putSet = await request(app)
+      .put('/api/admin/b2b-promotions/settings')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ allowFlashSaleWithCoupon: true, maxCombinedB2BDiscountPct: 60 });
+    expect(putSet.status).toBe(200);
+
+    // 5. Retailer Eligible Endpoint + Banner Click Tracking + Wholesaler Read-Only Endpoint
+    const eligRes = await request(app)
+      .get(`/api/b2b/promotions/retailer-eligible?pincode=${targetPin}&portal=retailer`)
+      .set('Authorization', `Bearer ${buyerToken}`);
+    expect(eligRes.status).toBe(200);
+    expect(eligRes.body.data.coupons.some((c: { code: string }) => c.code === couponCode)).toBe(true);
+    expect(eligRes.body.data.banners.some((b: { _id: string }) => b._id === bannerId)).toBe(true);
+    expect(eligRes.body.data.flashSales.length).toBeGreaterThanOrEqual(1);
+
+    const trackRes = await request(app)
+      .post('/api/b2b/promotions/track-event')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ entityType: 'banner', entityId: bannerId, eventType: 'click', portal: 'retailer', pincode: targetPin });
+    expect(trackRes.status).toBe(200);
+    const bnDoc = await B2BPromotionalBanner.findById(bannerId).lean();
+    expect(bnDoc!.clicks).toBe(1);
+
+    const wsViewRes = await request(app)
+      .get('/api/wholesalers/erp/b2b-promotions')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(wsViewRes.status).toBe(200);
+    expect(wsViewRes.body.data.readOnlyNotice).toBeTruthy();
+
+    // 6. B2B Bulk Cart + Coupon Validation + Atomic Checkout + Cancel Reversal
+    await request(app).delete('/api/b2b/cart/coupon').set('Authorization', `Bearer ${buyerToken}`);
+    const addCartRes = await request(app)
+      .post('/api/b2b/cart/items')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ productId: String(wsProd!._id), quantity: 2, pincode: targetPin });
+    expect(addCartRes.status).toBe(200);
+
+    const badCouponRes = await request(app)
+      .post('/api/b2b/cart/coupon')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ couponCode: 'NONEXISTENTB2B', pincode: targetPin });
+    expect(badCouponRes.status).toBe(400);
+
+    const applyCouponRes = await request(app)
+      .post('/api/b2b/cart/coupon')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ couponCode, pincode: targetPin });
+    expect(applyCouponRes.status).toBe(200);
+    expect(applyCouponRes.body.data.appliedCouponCode).toBe(couponCode);
+    expect(applyCouponRes.body.data.summary.discountPaise).toBeGreaterThan(0);
+
+    const chkRes = await request(app)
+      .post('/api/b2b/cart/checkout')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({
+        addressId: String(buyerAddr!._id),
+        paymentMode: 'upi',
+        fulfillmentType: 'wholesaler_delivery',
+        couponCode,
+        idempotencyKey: `b2b_promo_chk_${uniq}`,
+      });
+    expect(chkRes.status).toBe(201);
+    const createdB2bOrd = chkRes.body.data.orders[0];
+    expect(createdB2bOrd.discountPaise).toBeGreaterThan(0);
+    expect(createdB2bOrd.couponCode).toBe(couponCode);
+    expect(createdB2bOrd.b2bPromotions.flashSaleDiscountPaise).toBeGreaterThan(0);
+    expect(createdB2bOrd.b2bPromotions.couponDiscountPaise).toBeGreaterThan(0);
+
+    const fspMid = await B2BFlashSaleProduct.findOne({ flashSaleId: fsRes.body.data._id }).lean();
+    expect(fspMid!.remainingPromoQty).toBe(1);
+    expect(fspMid!.soldQty).toBe(2);
+
+    const cpnRedCount = await WholesaleCouponRedemption.countDocuments({ couponCode, status: 'applied' });
+    expect(cpnRedCount).toBe(1);
+    const cpnDocAfter = await WholesaleCoupon.findOne({ code: couponCode }).lean();
+    expect(cpnDocAfter!.usedCount).toBe(1);
+    const usageCount = await B2BPromotionUsage.countDocuments({ orderId: createdB2bOrd._id, status: 'applied' });
+    expect(usageCount).toBeGreaterThanOrEqual(2);
+
+    // Cancel B2B order -> verify Flash Sale stock & Wholesale Coupon redemption reversed cleanly!
+    const cancelRes = await request(app)
+      .post(`/api/b2b/orders/${createdB2bOrd._id}/cancel`)
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ reason: 'Testing B2B promotion reversal' });
+    expect(cancelRes.status).toBe(200);
+
+    const fspAfterCancel = await B2BFlashSaleProduct.findOne({ flashSaleId: fsRes.body.data._id }).lean();
+    expect(fspAfterCancel!.remainingPromoQty).toBe(3);
+    expect(fspAfterCancel!.soldQty).toBe(0);
+
+    const cpnAfterCancel = await WholesaleCoupon.findOne({ code: couponCode }).lean();
+    expect(cpnAfterCancel!.usedCount).toBe(0);
+    const revRedCount = await WholesaleCouponRedemption.countDocuments({ couponCode, status: 'reversed' });
+    expect(revRedCount).toBe(1);
+
+    // 7. Lifecycle Campaigns & Analytics & CSV/Excel Exports
+    const [campRes, anRes, csvRes, xlsRes] = await Promise.all([
+      request(app).get('/api/admin/b2b-promotions/campaigns?status=active').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/b2b-promotions/analytics').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/b2b-promotions/analytics/export?format=csv').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/b2b-promotions/analytics/export?format=excel').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect(campRes.status).toBe(200);
+    expect(campRes.body.data.length).toBeGreaterThanOrEqual(7);
+    expect(anRes.status).toBe(200);
+    expect(anRes.body.data.campaigns.length).toBeGreaterThanOrEqual(7);
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.headers['content-type']).toContain('text/csv');
+    expect(xlsRes.status).toBe(200);
+    expect(xlsRes.headers['content-type']).toContain('application/vnd.ms-excel');
   }, 45000);
 });

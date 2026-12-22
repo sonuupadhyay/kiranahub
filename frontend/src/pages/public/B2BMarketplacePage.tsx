@@ -124,6 +124,12 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
       ).data.data,
   });
 
+  const eligiblePromosQ = useQuery({
+    queryKey: ['b2b-eligible-promos', pincode],
+    queryFn: async () =>
+      (await api.get('/b2b/promotions/retailer-eligible', { params: { pincode, portal: 'retailer' } })).data.data,
+  });
+
   const faqsQ = useQuery({
     queryKey: ['public-faqs'],
     queryFn: async () => (await api.get('/faqs')).data.data,
@@ -358,6 +364,109 @@ export function B2BMarketplacePage({ initialFocus }: { initialFocus?: 'landing' 
       )}
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 space-y-10">
+        {((eligiblePromosQ.data?.banners || []).length > 0 ||
+          (eligiblePromosQ.data?.flashSales || []).length > 0 ||
+          (eligiblePromosQ.data?.coupons || []).length > 0) && (
+          <section className="space-y-4">
+            {(eligiblePromosQ.data?.banners || []).length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {(eligiblePromosQ.data.banners as {
+                  _id: string; title: string; titleHi?: string; subtitle?: string; desktopImageUrl: string;
+                  ctaText?: string; ctaTextHi?: string; ctaDestination: string;
+                }[]).slice(0, 2).map((bn) => (
+                  <a
+                    key={bn._id}
+                    href={bn.ctaDestination || '#wholesale-catalog'}
+                    onClick={() => {
+                      void api.post('/b2b/promotions/track-event', {
+                        entityType: 'banner',
+                        entityId: bn._id,
+                        eventType: 'click',
+                        portal: 'retailer',
+                        pincode,
+                      }).catch(() => undefined);
+                    }}
+                    className="group relative rounded-3xl overflow-hidden border border-sky-200 bg-white shadow-sm hover:shadow-md transition block"
+                  >
+                    <img src={bn.desktopImageUrl} alt={bn.title} className="w-full h-36 object-cover bg-slate-100" />
+                    <div className="p-4 flex items-center justify-between gap-3">
+                      <div>
+                        <h3 className="font-black text-sm text-slate-900">{isHindi && bn.titleHi ? bn.titleHi : bn.title}</h3>
+                        {bn.subtitle && <p className="text-xs text-slate-600">{bn.subtitle}</p>}
+                      </div>
+                      <span className="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-extrabold shrink-0">
+                        {isHindi && bn.ctaTextHi ? bn.ctaTextHi : bn.ctaText || (isHindi ? 'ऑफ़र देखें' : 'Explore')}
+                      </span>
+                    </div>
+                  </a>
+                ))}
+              </div>
+            )}
+
+            {(eligiblePromosQ.data?.flashSales || []).length > 0 && (
+              <div className="p-4 rounded-3xl bg-gradient-to-r from-amber-50 via-white to-sky-50 border border-amber-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-black text-slate-900">
+                    <Clock className="w-4 h-4 text-amber-600" />
+                    <span>{isHindi ? 'लाइव B2B थोक फ़्लैश सेल' : 'Live B2B Wholesale Flash Deals'}</span>
+                  </div>
+                  <span className="text-xs font-bold text-amber-800">{isHindi ? 'सीमित प्रचार स्टॉक' : 'Limited Promo Stock Allocation'}</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {(eligiblePromosQ.data.flashSales as {
+                    _id: string; name: string; nameHi?: string;
+                    products?: {
+                      _id: string; remainingPromoQty: number; perRetailerLimit: number;
+                      originalWholesalePricePaise: number; promotionalWholesalePricePaise: number;
+                      productId?: { _id: string; name: string; unit?: string };
+                    }[];
+                  }[]).flatMap((fs) => fs.products || []).slice(0, 6).map((fp) => (
+                    <div key={fp._id} className="p-3 rounded-2xl bg-white border border-amber-200/80 flex items-center justify-between gap-2 text-xs">
+                      <div>
+                        <p className="font-extrabold text-slate-900">{fp.productId?.name || 'Wholesale SKU'}</p>
+                        <p>
+                          <span className="line-through text-slate-400 mr-1.5">{formatINR(fp.originalWholesalePricePaise)}</span>
+                          <span className="font-black text-emerald-700">{formatINR(fp.promotionalWholesalePricePaise)}</span>
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {isHindi ? 'शेष स्टॉक' : 'Left'}: {fp.remainingPromoQty} • Max {fp.perRetailerLimit}/buyer
+                        </p>
+                      </div>
+                      {fp.productId?._id && (
+                        <Button
+                          size="sm"
+                          onClick={async () => {
+                            if (!user) return navigate('/b2b/login');
+                            await api.post('/b2b/cart/items', { productId: fp.productId!._id, quantity: 1, pincode });
+                            await qc.invalidateQueries({ queryKey: ['b2b-cart'] });
+                            setCartFeedback({ type: 'ok', text: `Added flash deal ${fp.productId!.name} to Bulk Cart.` });
+                          }}
+                        >
+                          {isHindi ? '+ जोड़ें' : '+ Add'}
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {(eligiblePromosQ.data?.coupons || []).length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-black text-slate-700 flex items-center gap-1">
+                  <BadgePercent className="w-4 h-4 text-blue-600" />
+                  {isHindi ? 'थोक कूपन:' : 'Wholesale Coupons:'}
+                </span>
+                {(eligiblePromosQ.data.coupons as { _id: string; code: string; name: string }[]).slice(0, 5).map((cp) => (
+                  <span key={cp._id} className="px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-900 font-bold">
+                    {cp.code} — {cp.name}
+                  </span>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
         {cartFeedback && (
           <div
             className={`p-3.5 rounded-2xl border text-xs font-bold flex flex-wrap items-center justify-between gap-2 ${

@@ -26,6 +26,7 @@ import { AdminB2cOrderDetailPage } from './AdminB2cOrderDetailPage';
 import { AdminB2bOrderManagement, B2B_ORDER_SIDEBAR_TABS } from './AdminB2bOrderManagement';
 import { AdminB2bOrderDetailPage } from './AdminB2bOrderDetailPage';
 import { AdminCustomerPromotions, CUSTOMER_PROMO_SIDEBAR_TABS } from './AdminCustomerPromotions';
+import { AdminB2bPromotions, B2B_PROMO_SIDEBAR_TABS } from './AdminB2bPromotions';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
 
@@ -126,6 +127,21 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   'customer-promotions/draft': 'cust-promo-draft',
   'customer-promotions/analytics': 'cust-promo-analytics',
   'customer-promotions/settings': 'cust-promo-settings',
+  'b2b-promotions': 'b2b-promo-dashboard',
+  'b2b-promotions/dashboard': 'b2b-promo-dashboard',
+  'b2b-promotions/coupons': 'b2b-promo-coupons',
+  'b2b-promotions/bulk-discounts': 'b2b-promo-bulk-discounts',
+  'b2b-promotions/retailer-offers': 'b2b-promo-retailer-offers',
+  'b2b-promotions/product-promotions': 'b2b-promo-product-offers',
+  'b2b-promotions/category-offers': 'b2b-promo-category-offers',
+  'b2b-promotions/flash-sales': 'b2b-promo-flash-sales',
+  'b2b-promotions/banners': 'b2b-promo-banners',
+  'b2b-promotions/active': 'b2b-promo-active',
+  'b2b-promotions/scheduled': 'b2b-promo-scheduled',
+  'b2b-promotions/expired': 'b2b-promo-expired',
+  'b2b-promotions/draft': 'b2b-promo-draft',
+  'b2b-promotions/analytics': 'b2b-promo-analytics',
+  'b2b-promotions/settings': 'b2b-promo-settings',
   'purchase-orders': 'purchase-orders',
   rfqs: 'rfqs',
   payments: 'payments',
@@ -495,6 +511,8 @@ export function AdminDashboard() {
         <AdminB2bOrderManagement tab={activeTab} onNotify={notify} />
       ) : CUSTOMER_PROMO_SIDEBAR_TABS.has(activeTab) || activeTab === 'customer-promotions' ? (
         <AdminCustomerPromotions tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
+      ) : B2B_PROMO_SIDEBAR_TABS.has(activeTab) || activeTab === 'b2b-promotions' ? (
+        <AdminB2bPromotions tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (
         <AdminOverview
           mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}

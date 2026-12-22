@@ -45,13 +45,11 @@
 @layer base {
   html {
     scroll-behavior: smooth;
-    overflow-x: clip;
   }
   body {
     font-family: 'Plus Jakarta Sans', 'Inter', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
     background-color: var(--rh-bg-page);
     color: #0f172a;
-    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }

@@ -31,6 +31,7 @@ import { notificationService } from '../../services/notifications.js';
 import { generateRef } from '../../utils/crypto.js';
 import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.js';
 import { commitReservedStockAtomic, releaseInventoryAtomic } from '../orders/b2c.routes.js';
+import { reverseB2BOrderPromotions } from '../../services/b2bPromotionEngine.js';
 
 const router = Router();
 
@@ -1273,6 +1274,7 @@ router.post(
       targetRoles: ['super_admin', 'admin', 'operations_manager', 'wholesaler'],
     });
     await recordAudit({ actorId: req.user!._id, actorRole: req.adminStaffRoleCode, action: 'B2B_ORDER_CANCELLED', resourceType: 'Order', resourceId: order.orderNumber, details: { previousStatus: prevStatus, reason: req.body.reason }, req });
+    await reverseB2BOrderPromotions(order);
     return ok(res, order, 'B2B order cancelled & inventory released');
   })
 );

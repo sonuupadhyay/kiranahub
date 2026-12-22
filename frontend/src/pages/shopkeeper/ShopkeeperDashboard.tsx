@@ -117,6 +117,10 @@ export function ShopkeeperDashboard() {
     queryKey: ['shopkeeper-product-requests'],
     queryFn: async () => (await api.get('/shopkeeper/product-requests')).data.data,
   });
+  const { data: b2bPromos } = useQuery({
+    queryKey: ['shopkeeper-b2b-promos'],
+    queryFn: async () => (await api.get('/b2b/promotions/retailer-eligible', { params: { portal: 'retailer' } })).data.data,
+  });
 
   const tabs: NavTab[] = [
     { id: 'overview', label: t('shopkeeper:tabs.overview'), icon: <Home className="w-4 h-4" /> },
@@ -201,6 +205,26 @@ export function ShopkeeperDashboard() {
               <Button variant="secondary" onClick={() => setActiveTab('orders')}>{t('shopkeeper:tabs.orders')}</Button>
             </div>
           </Card>
+          {((b2bPromos?.coupons || []).length > 0 || (b2bPromos?.flashSales || []).length > 0) && (
+            <Card className="p-4 border-blue-200 bg-blue-50/40 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-extrabold text-sm text-slate-900">
+                  {isHindi ? 'सक्रिय थोक B2B ऑफ़र व कूपन' : 'Active Wholesale B2B Offers for Your Store'}
+                </span>
+                <a href="/b2b" className="px-3 py-1 rounded-xl bg-blue-600 text-white font-bold hover:bg-blue-700">
+                  {isHindi ? 'B2B बाज़ार देखें →' : 'Browse Wholesale →'}
+                </a>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {(b2bPromos?.coupons || []).slice(0, 4).map((cp: { _id: string; code: string; name: string }) => (
+                  <Badge key={cp._id} tone="blue">{cp.code} · {cp.name}</Badge>
+                ))}
+                {(b2bPromos?.flashSales || []).slice(0, 2).map((fs: { _id: string; name: string }) => (
+                  <Badge key={fs._id} tone="amber">⚡ {fs.name}</Badge>
+                ))}
+              </div>
+            </Card>
+          )}
           <RoleAnalyticsPanel role="shopkeeper" />
         </div>
       )}

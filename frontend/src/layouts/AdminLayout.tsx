@@ -207,6 +207,22 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'cust-promo-analytics', label: 'Promotion Analytics', section: 'Customer Promotions', permission: 'promotions.analytics', icon: <BarChart3 className="w-4 h-4" /> },
   { id: 'cust-promo-settings', label: 'Promotion Settings', section: 'Customer Promotions', permission: 'promotions.settings', icon: <Settings className="w-4 h-4" /> },
 
+  // Module 11: Retailer / Wholesaler Promotions (Placed immediately after Customer Promotions)
+  { id: 'b2b-promo-dashboard', label: 'B2B Promotion Dashboard', section: 'Retailer / Wholesaler Promotions', permission: 'b2b_promotions.view', icon: <Sparkles className="w-4 h-4" /> },
+  { id: 'b2b-promo-coupons', label: 'Wholesale Coupons', section: 'Retailer / Wholesaler Promotions', permission: 'b2b_promotions.view', icon: <Tag className="w-4 h-4" /> },
+  { id: 'b2b-promo-bulk-discounts', label: 'Bulk Purchase Discounts', section: 'Retailer / Wholesaler Promotions', permission: 'b2b_promotions.view', icon: <Layers className="w-4 h-4" /> },
+  { id: 'b2b-promo-retailer-offers', label: 'Retailer-Specific Offers', section: 'Retailer / Wholesaler Promotions', permission: 'b2b_promotions.view', icon: <Store className="w-4 h-4" /> },
+  { id: 'b2b-promo-product-offers', label: 'Product Promotions', section: 'Retailer / Wholesaler Promotions', permission: 'b2b_promotions.view', icon: <Package className="w-4 h-4" /> },
+  { id: 'b2b-promo-category-offers', label: 'Category Offers', section: 'Retailer / Wholesaler Promotions', permission: 'b2b_promotions.view', icon: <Boxes className="w-4 h-4" /> },
+  { id: 'b2b-promo-flash-sales', label: 'Flash Sales', section: 'Retailer / Wholesaler Promotions', permission: 'b2b_promotions.view', icon: <Zap className="w-4 h-4" /> },
+  { id: 'b2b-promo-banners', label: 'Banner Management', section: 'Retailer / Wholesaler Promotions', permission: 'b2b_promotions.view', icon: <Image className="w-4 h-4" /> },
+  { id: 'b2b-promo-active', label: 'Active Promotions', section: 'Retailer / Wholesaler Promotions', permission: 'b2b_promotions.view', icon: <CheckCircle2 className="w-4 h-4" /> },
+  { id: 'b2b-promo-scheduled', label: 'Scheduled Promotions', section: 'Retailer / Wholesaler Promotions', permission: 'b2b_promotions.view', icon: <Clock className="w-4 h-4" /> },
+  { id: 'b2b-promo-expired', label: 'Expired Promotions', section: 'Retailer / Wholesaler Promotions', permission: 'b2b_promotions.view', icon: <XCircle className="w-4 h-4" /> },
+  { id: 'b2b-promo-draft', label: 'Draft Promotions', section: 'Retailer / Wholesaler Promotions', permission: 'b2b_promotions.view', icon: <FileText className="w-4 h-4" /> },
+  { id: 'b2b-promo-analytics', label: 'Promotion Analytics', section: 'Retailer / Wholesaler Promotions', permission: 'b2b_promotions.analytics', icon: <BarChart3 className="w-4 h-4" /> },
+  { id: 'b2b-promo-settings', label: 'Promotion Settings', section: 'Retailer / Wholesaler Promotions', permission: 'b2b_promotions.settings', icon: <Settings className="w-4 h-4" /> },
+
   // 2-7. Ecosystem Participants & Verifications
   { id: 'business-buyers', label: 'Business Buyer Management', section: 'Participants & KYC', permission: 'businesses.manage', icon: <Building2 className="w-4 h-4" /> },
   { id: 'delivery-partners', label: 'Delivery Partner Management', section: 'Participants & KYC', permission: 'delivery.manage', icon: <Truck className="w-4 h-4" /> },
@@ -299,6 +315,9 @@ export function hasAdminPermission(user: { activeRole?: string; adminPermissions
   if (permission.startsWith('promotions.') && perms.includes('promotions.manage')) {
     return true;
   }
+  if (permission.startsWith('b2b_promotions.') && perms.includes('b2b_promotions.manage')) {
+    return true;
+  }
   return false;
 }
 
@@ -330,11 +349,10 @@ function AdminLiveNotifCluster() {
     <div className="flex items-center gap-2.5 relative">
       <LanguageSwitcher />
       <div
-        className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${
-          wsStatus === 'connected'
-            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-            : 'bg-amber-50 text-amber-700 border-amber-200'
-        }`}
+        className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${wsStatus === 'connected'
+          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+          : 'bg-amber-50 text-amber-700 border-amber-200'
+          }`}
         title={`Real-time domain event stream: ${wsStatus}. Recent events: ${recentEvents.length}`}
       >
         {wsStatus === 'connected' && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
@@ -445,7 +463,13 @@ export function AdminLayout({
     queryFn: async () => ((await api.get('/admin/customer-promotions/sidebar-counts')).data.data || {}) as Record<string, number>,
     staleTime: 15000,
   });
-  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}) };
+  const b2bPromoCountsQ = useQuery({
+    queryKey: ['admin-b2b-promo-sidebar-counts'],
+    enabled: hasAdminPermission(user, 'b2b_promotions.view'),
+    queryFn: async () => ((await api.get('/admin/b2b-promotions/sidebar-counts')).data.data || {}) as Record<string, number>,
+    staleTime: 15000,
+  });
+  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}) };
 
   const permittedModules = useMemo(() => {
     const allowed = ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
@@ -485,23 +509,22 @@ export function AdminLayout({
   };
 
   return (
-    <div className="min-h-screen w-full overflow-x-clip rh-admin-canvas-bg flex text-slate-900">
+    <div className="min-h-screen rh-admin-canvas-bg flex text-slate-900">
       {/* Desktop Collapsible Royal-Blue Enterprise Sidebar */}
       <aside
         data-rh-glow="sidebar"
-        className={`hidden lg:flex flex-col lg:sticky lg:top-0 lg:left-0 lg:h-screen lg:max-h-screen lg:self-start overflow-x-hidden overflow-y-hidden rh-sidebar-blue-fade text-white border-r border-blue-900/30 shrink-0 transition-all duration-200 shadow-xl shadow-blue-950/15 ${
-          sidebarCollapsed ? 'w-20' : 'w-[19rem]'
-        }`}
+        className={`hidden lg:flex flex-col lg:sticky lg:top-0 lg:h-screen lg:max-h-screen lg:self-start overflow-hidden rh-sidebar-blue-fade text-white border-r border-blue-900/30 shrink-0 transition-all duration-200 shadow-xl shadow-blue-950/15 ${sidebarCollapsed ? 'w-20' : 'w-72'
+          }`}
       >
-        <div className="h-16 px-3.5 border-b border-white/15 flex items-center justify-between gap-2 shrink-0 min-w-0">
+        <div className="h-16 px-3.5 border-b border-white/15 flex items-center justify-between gap-2 shrink-0">
           {!sidebarCollapsed && (
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-              <div className="bg-white rounded-xl px-2 py-1 shadow-sm shrink-0 flex items-center">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="bg-white rounded-xl px-2.5 py-1 shadow-sm shrink-0 flex items-center">
                 <img src="/images/rashanhub-logo.png" alt="RashanHub" className="h-7 w-auto object-contain" />
               </div>
-              <div className="min-w-0 flex-1 leading-tight">
-                <p className="font-extrabold text-xs text-white tracking-tight leading-snug break-words">{t('admin:brand.title')}</p>
-                <p className="text-[10px] uppercase tracking-wider text-blue-200 font-semibold leading-tight break-words">{t('admin:brand.subtitle')}</p>
+              <div className="min-w-0 leading-tight">
+                <p className="font-extrabold text-xs text-white tracking-tight truncate">{t('admin:brand.title')}</p>
+                <p className="text-[10px] uppercase tracking-wider text-blue-200 font-semibold truncate">{t('admin:brand.subtitle')}</p>
               </div>
             </div>
           )}
@@ -514,8 +537,8 @@ export function AdminLayout({
                   ? 'साइडबार बड़ा करें'
                   : 'Expand sidebar'
                 : isHindi
-                ? 'साइडबार संक्षिप्त करें'
-                : 'Collapse sidebar'
+                  ? 'साइडबार संक्षिप्त करें'
+                  : 'Collapse sidebar'
             }
           >
             {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
@@ -536,11 +559,11 @@ export function AdminLayout({
           </div>
         )}
 
-        <nav className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-2.5 py-3 space-y-5 admin-sidebar-scroll">
+        <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 py-3 space-y-5 admin-sidebar-scroll">
           {sections.map(([section, items]) => (
-            <div key={section} className="min-w-0">
+            <div key={section}>
               {!sidebarCollapsed && (
-                <p className="px-2.5 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-blue-200/85 leading-snug break-words">{section}</p>
+                <p className="px-2.5 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-blue-200/80">{section}</p>
               )}
               <div className="space-y-0.5">
                 {items.map((item) => {
@@ -550,21 +573,19 @@ export function AdminLayout({
                       key={item.id}
                       onClick={() => onTabChange(item.id)}
                       title={item.translatedLabel}
-                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs transition-all duration-200 text-left min-w-0 ${
-                        active
-                          ? 'bg-gradient-to-r from-white via-white to-blue-50 text-blue-700 shadow-md shadow-blue-950/20 font-bold border-l-2 border-[#F8CB46]'
-                          : 'text-blue-50/90 hover:bg-gradient-to-r hover:from-white/15 hover:to-white/5 hover:text-white font-medium'
-                      }`}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs transition-all duration-200 text-left ${active
+                        ? 'bg-gradient-to-r from-white via-white to-blue-50 text-blue-700 shadow-md shadow-blue-950/20 font-bold border-l-2 border-[#F8CB46]'
+                        : 'text-blue-50/90 hover:bg-gradient-to-r hover:from-white/15 hover:to-white/5 hover:text-white font-medium'
+                        }`}
                     >
                       <span className="shrink-0">{item.icon}</span>
                       {!sidebarCollapsed && (
                         <>
-                          <span className="flex-1 min-w-0 leading-snug break-words">{item.translatedLabel}</span>
-                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-')) && typeof b2cOrderCounts[item.id] === 'number' && (
+                          <span className="truncate flex-1">{item.translatedLabel}</span>
+                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-')) && typeof b2cOrderCounts[item.id] === 'number' && (
                             <span
-                              className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
-                                active ? 'bg-blue-100 text-blue-700' : 'bg-white/15 text-blue-100'
-                              }`}
+                              className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${active ? 'bg-blue-100 text-blue-700' : 'bg-white/15 text-blue-100'
+                                }`}
                             >
                               {b2cOrderCounts[item.id]}
                             </span>
@@ -579,31 +600,29 @@ export function AdminLayout({
           ))}
         </nav>
 
-        <div className="p-3 border-t border-white/15 text-xs space-y-2 bg-blue-950/25 shrink-0 min-w-0">
+        <div className="p-3 border-t border-white/15 text-xs space-y-2 bg-blue-950/25 shrink-0">
           {!sidebarCollapsed && (
-            <div className="px-2.5 py-2 rounded-xl bg-white/10 border border-white/15 min-w-0">
-              <p className="font-bold text-white leading-snug break-words">{user?.fullName}</p>
-              <p className="text-[11px] text-amber-300 uppercase font-bold leading-tight break-words">
+            <div className="px-2.5 py-2 rounded-xl bg-white/10 border border-white/15">
+              <p className="font-bold text-white truncate">{user?.fullName}</p>
+              <p className="text-[11px] text-amber-300 uppercase font-bold">
                 {translateRole(user?.adminStaffRole || user?.activeRole || 'admin', t)}
               </p>
             </div>
           )}
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2">
             {!sidebarCollapsed && (
               <Link
                 to="/marketplace"
-                className="flex-1 text-center py-1.5 px-2 rounded-xl bg-white/15 border border-white/20 hover:bg-white/25 text-white font-semibold text-[11px] whitespace-nowrap"
+                className="flex-1 text-center py-1.5 px-2 rounded-xl bg-white/15 border border-white/20 hover:bg-white/25 text-white font-semibold text-[11px]"
               >
                 {isHindi ? 'स्टोरफ्रंट ↗' : 'Marketplace ↗'}
               </Link>
             )}
             <button
               onClick={handleLogout}
-              className={`flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl bg-rose-500/25 border border-rose-300/30 hover:bg-rose-500/40 text-white font-semibold text-[11px] whitespace-nowrap ${
-                sidebarCollapsed ? 'w-full' : 'flex-1'
-              }`}
+              className="flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl bg-rose-500/25 border border-rose-300/30 hover:bg-rose-500/40 text-white font-semibold text-[11px] w-full"
             >
-              <LogOut className="w-3.5 h-3.5 shrink-0" />
+              <LogOut className="w-3.5 h-3.5" />
               {!sidebarCollapsed && t('common:nav.logout')}
             </button>
           </div>
@@ -621,10 +640,10 @@ export function AdminLayout({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="flex-1 overflow-y-auto overflow-x-hidden p-3 space-y-4">
+            <nav className="flex-1 overflow-y-auto p-3 space-y-4">
               {sections.map(([section, items]) => (
-                <div key={section} className="min-w-0">
-                  <p className="px-2 mb-1 text-[10px] font-bold uppercase tracking-widest text-blue-200/85 leading-snug break-words">{section}</p>
+                <div key={section}>
+                  <p className="px-2 mb-1 text-[10px] font-bold uppercase tracking-widest text-blue-200/80">{section}</p>
                   {items.map((item) => (
                     <button
                       key={item.id}
@@ -632,16 +651,15 @@ export function AdminLayout({
                         onTabChange(item.id);
                         setMobileOpen(false);
                       }}
-                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-left min-w-0 ${
-                        activeTab === item.id
-                          ? 'bg-white text-blue-700 font-bold shadow-sm'
-                          : 'text-blue-50 hover:bg-white/15'
-                      }`}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-left ${activeTab === item.id
+                        ? 'bg-white text-blue-700 font-bold shadow-sm'
+                        : 'text-blue-50 hover:bg-white/15'
+                        }`}
                     >
-                      <span className="shrink-0">{item.icon}</span>
-                      <span className="flex-1 min-w-0 leading-snug break-words">{item.translatedLabel}</span>
+                      {item.icon}
+                      <span className="flex-1 truncate">{item.translatedLabel}</span>
                       {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-')) && typeof b2cOrderCounts[item.id] === 'number' && (
-                        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 bg-white/15 text-blue-100">
+                        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-white/15 text-blue-100">
                           {b2cOrderCounts[item.id]}
                         </span>
                       )}
@@ -655,7 +673,7 @@ export function AdminLayout({
       )}
 
       {/* Main Enterprise Canvas */}
-      <div className="flex-1 min-w-0 max-w-full flex flex-col">
+      <div className="flex-1 min-w-0 flex flex-col">
         <header className="h-16 rh-topbar-fade border-b border-blue-100/90 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30 shadow-[0_1px_10px_rgba(15,23,42,0.03)]">
           <div className="flex items-center gap-3 min-w-0">
             <button onClick={() => setMobileOpen(true)} className="lg:hidden p-2 rounded-lg border border-slate-200">

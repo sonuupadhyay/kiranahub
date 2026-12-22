@@ -130,6 +130,23 @@ export interface IOrder extends Document {
   flashSaleDiscountPaise?: number;
   loyaltyPointsRedeemed?: number;
   loyaltyDiscountPaise?: number;
+  b2bPromotions?: {
+    originalSubtotalPaise: number;
+    productDiscountPaise: number;
+    bulkDiscountPaise: number;
+    categoryDiscountPaise: number;
+    retailerOfferDiscountPaise: number;
+    flashSaleDiscountPaise: number;
+    couponDiscountPaise: number;
+    couponCode?: string;
+    appliedPromotions: {
+      kind: string;
+      id: string;
+      code: string;
+      name: string;
+      discountPaise: number;
+    }[];
+  };
   subtotalPaise: number;
   discountPaise: number;
   taxPaise: number;
@@ -331,6 +348,25 @@ const orderSchema = new Schema<IOrder>(
     flashSaleDiscountPaise: { type: Number, default: 0 },
     loyaltyPointsRedeemed: { type: Number, default: 0 },
     loyaltyDiscountPaise: { type: Number, default: 0 },
+    b2bPromotions: {
+      originalSubtotalPaise: { type: Number, default: 0 },
+      productDiscountPaise: { type: Number, default: 0 },
+      bulkDiscountPaise: { type: Number, default: 0 },
+      categoryDiscountPaise: { type: Number, default: 0 },
+      retailerOfferDiscountPaise: { type: Number, default: 0 },
+      flashSaleDiscountPaise: { type: Number, default: 0 },
+      couponDiscountPaise: { type: Number, default: 0 },
+      couponCode: String,
+      appliedPromotions: [
+        {
+          kind: String,
+          id: String,
+          code: String,
+          name: String,
+          discountPaise: Number,
+        },
+      ],
+    },
     subtotalPaise: { type: Number, required: true },
     discountPaise: { type: Number, default: 0 },
     taxPaise: { type: Number, default: 0 },
