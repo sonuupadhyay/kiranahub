@@ -327,6 +327,25 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'lnd-reports', label: 'Lender Reports', section: 'Lender Management', permission: 'lenders.view', icon: <FileSpreadsheet className="w-4 h-4" /> },
   { id: 'lnd-settings', label: 'Lender Settings', section: 'Lender Management', permission: 'lenders.settings', icon: <Settings className="w-4 h-4" /> },
 
+  // Module 16: Reports and Analytics (Placed immediately after Module 15: Lender Management)
+  { id: 'rep-dashboard', label: 'Reports Dashboard', section: 'Reports and Analytics', permission: 'reports.dashboard', icon: <BarChart3 className="w-4 h-4" /> },
+  { id: 'rep-customers', label: 'Customer Reports', section: 'Reports and Analytics', permission: 'reports.customer', icon: <Users className="w-4 h-4" /> },
+  { id: 'rep-retailers', label: 'Retailer Reports', section: 'Reports and Analytics', permission: 'reports.retailer', icon: <Store className="w-4 h-4" /> },
+  { id: 'rep-wholesalers', label: 'Wholesaler Reports', section: 'Reports and Analytics', permission: 'reports.wholesaler', icon: <Warehouse className="w-4 h-4" /> },
+  { id: 'rep-financial', label: 'Financial Reports', section: 'Reports and Analytics', permission: 'reports.financial', icon: <ReceiptIndianRupee className="w-4 h-4" /> },
+  { id: 'rep-sales', label: 'Sales Analytics', section: 'Reports and Analytics', permission: 'reports.analytics', icon: <TrendingUp className="w-4 h-4" /> },
+  { id: 'rep-orders', label: 'Order Analytics', section: 'Reports and Analytics', permission: 'reports.analytics', icon: <ShoppingBag className="w-4 h-4" /> },
+  { id: 'rep-payments', label: 'Payment Analytics', section: 'Reports and Analytics', permission: 'reports.analytics', icon: <CreditCard className="w-4 h-4" /> },
+  { id: 'rep-commissions', label: 'Commission Analytics', section: 'Reports and Analytics', permission: 'reports.analytics', icon: <Percent className="w-4 h-4" /> },
+  { id: 'rep-payouts', label: 'Payout Analytics', section: 'Reports and Analytics', permission: 'reports.analytics', icon: <Wallet className="w-4 h-4" /> },
+  { id: 'rep-inventory', label: 'Inventory Analytics', section: 'Reports and Analytics', permission: 'reports.analytics', icon: <Package className="w-4 h-4" /> },
+  { id: 'rep-credit', label: 'Credit Analytics', section: 'Reports and Analytics', permission: 'reports.analytics', icon: <Landmark className="w-4 h-4" /> },
+  { id: 'rep-geographic', label: 'Geographic Analytics', section: 'Reports and Analytics', permission: 'reports.analytics', icon: <MapPin className="w-4 h-4" /> },
+  { id: 'rep-custom-builder', label: 'Custom Report Builder', section: 'Reports and Analytics', permission: 'reports.custom_builder', icon: <SlidersHorizontal className="w-4 h-4" /> },
+  { id: 'rep-scheduled', label: 'Scheduled Reports', section: 'Reports and Analytics', permission: 'reports.schedule', icon: <Clock className="w-4 h-4" /> },
+  { id: 'rep-export-history', label: 'Export History', section: 'Reports and Analytics', permission: 'reports.export', icon: <FileSpreadsheet className="w-4 h-4" /> },
+  { id: 'rep-settings', label: 'Report Settings', section: 'Reports and Analytics', permission: 'reports.settings', icon: <Settings className="w-4 h-4" /> },
+
   // 2-7. Ecosystem Participants & Verifications
   { id: 'business-buyers', label: 'Business Buyer Management', section: 'Participants & KYC', permission: 'businesses.manage', icon: <Building2 className="w-4 h-4" /> },
   { id: 'delivery-partners', label: 'Delivery Partner Management', section: 'Participants & KYC', permission: 'delivery.manage', icon: <Truck className="w-4 h-4" /> },
@@ -452,6 +471,15 @@ export function hasAdminPermission(user: { activeRole?: string; adminPermissions
     permission !== 'lenders.manage_credentials' &&
     permission !== 'lenders.settings' &&
     perms.includes('lenders.manage')
+  ) {
+    return true;
+  }
+  if (
+    permission.startsWith('reports.') &&
+    permission !== 'reports.schedule' &&
+    permission !== 'reports.custom_builder' &&
+    permission !== 'reports.settings' &&
+    perms.includes('reports.view')
   ) {
     return true;
   }
@@ -630,7 +658,13 @@ export function AdminLayout({
     queryFn: async () => ((await api.get('/admin/lender-management/sidebar-counts')).data.data || {}) as Record<string, number>,
     staleTime: 15000,
   });
-  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}), ...(commCountsQ.data || {}), ...(finCountsQ.data || {}), ...(credCountsQ.data || {}), ...(lndCountsQ.data || {}) };
+  const repCountsQ = useQuery({
+    queryKey: ['admin-rep-sidebar-counts'],
+    enabled: hasAdminPermission(user, 'reports.view'),
+    queryFn: async () => ((await api.get('/admin/reports-management/sidebar-counts')).data.data || {}) as Record<string, number>,
+    staleTime: 15000,
+  });
+  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}), ...(commCountsQ.data || {}), ...(finCountsQ.data || {}), ...(credCountsQ.data || {}), ...(lndCountsQ.data || {}), ...(repCountsQ.data || {}) };
 
   const permittedModules = useMemo(() => {
     const allowed = ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
@@ -743,7 +777,7 @@ export function AdminLayout({
                       {!sidebarCollapsed && (
                         <>
                           <span className="truncate flex-1">{item.translatedLabel}</span>
-                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-') || item.id.startsWith('comm-') || item.id.startsWith('fin-') || item.id.startsWith('cred-') || item.id.startsWith('lnd-')) && typeof b2cOrderCounts[item.id] === 'number' && (
+                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-') || item.id.startsWith('comm-') || item.id.startsWith('fin-') || item.id.startsWith('cred-') || item.id.startsWith('lnd-') || item.id.startsWith('rep-')) && typeof b2cOrderCounts[item.id] === 'number' && (
                             <span
                               className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${active ? 'bg-blue-100 text-blue-700' : 'bg-white/15 text-blue-100'
                                 }`}

@@ -22,6 +22,7 @@
     "Finance Management": "Finance Management",
     "Credit Management": "Credit Management",
     "Lender Management": "Lender Management",
+    "Reports and Analytics": "Reports and Analytics",
     "Participants & KYC": "Participants & KYC",
     "Territory & Catalog": "Territory & Catalog",
     "Orders & Trade": "Orders & Trade",
@@ -242,6 +243,23 @@
     "lnd-events": "Integration Events",
     "lnd-reports": "Lender Reports",
     "lnd-settings": "Lender Settings",
+    "rep-dashboard": "Reports Dashboard",
+    "rep-customers": "Customer Reports",
+    "rep-retailers": "Retailer Reports",
+    "rep-wholesalers": "Wholesaler Reports",
+    "rep-financial": "Financial Reports",
+    "rep-sales": "Sales Analytics",
+    "rep-orders": "Order Analytics",
+    "rep-payments": "Payment Analytics",
+    "rep-commissions": "Commission Analytics",
+    "rep-payouts": "Payout Analytics",
+    "rep-inventory": "Inventory Analytics",
+    "rep-credit": "Credit Analytics",
+    "rep-geographic": "Geographic Analytics",
+    "rep-custom-builder": "Custom Report Builder",
+    "rep-scheduled": "Scheduled Reports",
+    "rep-export-history": "Export History",
+    "rep-settings": "Report Settings",
     "customers": "Customer Management",
     "business-buyers": "Business Buyer Management",
     "shops": "Retail Shopkeeper Management",
@@ -2424,6 +2442,142 @@
       "expired": "Expired",
       "revoked": "Revoked",
       "processed": "Processed"
+    }
+  },
+  "reportsMgmt": {
+    "dashboard": {
+      "title": "Reports & Analytics Dashboard",
+      "subtitle": "Real-time MongoDB aggregations across B2C, B2B, Commission, Payout & 3-System Credit"
+    },
+    "filters": {
+      "title": "Filters & Export Controls",
+      "allTime": "All Time",
+      "today": "Today",
+      "last7d": "Last 7 Days",
+      "last30d": "Last 30 Days",
+      "last90d": "Last 90 Days",
+      "thisMonth": "This Month",
+      "fromDate": "From Date",
+      "toDate": "To Date",
+      "allCities": "All Cities",
+      "allPincodes": "All PIN Codes",
+      "allChannels": "All Channels (B2C + B2B)",
+      "allOrderStatuses": "All Order Statuses",
+      "allPaymentMethods": "All Payment Methods",
+      "searchPlaceholder": "Search customer, order, GST, UTR..."
+    },
+    "granularity": {
+      "daily": "Daily",
+      "weekly": "Weekly",
+      "monthly": "Monthly"
+    },
+    "kpis": {
+      "totalCustomers": "Total Customers",
+      "newRegistrations": "New Registrations",
+      "totalRetailers": "Total Retailers",
+      "totalWholesalers": "Total Wholesalers",
+      "totalB2cOrders": "Total B2C Orders",
+      "totalB2bOrders": "Total B2B Orders",
+      "totalSales": "Net Sales",
+      "totalGmv": "Gross Merchandise Value (GMV)",
+      "totalRevenue": "Platform Revenue (Excl. GMV)",
+      "commissionEarned": "Earned Commission",
+      "totalPayments": "Verified Payments",
+      "totalRefunds": "Processed Refunds",
+      "retailerPayouts": "Retailer Payouts",
+      "wholesalerPayouts": "Wholesaler Payouts",
+      "creditOutstanding": "Total Credit Outstanding",
+      "inventoryValue": "Seller Inventory Value"
+    },
+    "charts": {
+      "salesTrend": "B2C vs B2B Sales Trend",
+      "b2cVsB2b": "B2C vs B2B Channel Comparison",
+      "revenueVsCommission": "Platform Revenue vs Earned Commission",
+      "paymentMix": "Payment Method Distribution",
+      "creditExposureSplit": "3-System Credit Exposure Split",
+      "registrations": "Customer Registration Trend",
+      "retailerPerf": "Top Performing Retailers",
+      "geoBreakdown": "Geographic Sales Breakdown",
+      "orderVolume": "Order Volume Trend"
+    },
+    "builder": {
+      "subtitle": "Select only authorized fields to preview, save reusable templates, or export safely.",
+      "category": "Dataset Category",
+      "sortBy": "Sort Column",
+      "sortDir": "Sort Order",
+      "fields": "Authorized Columns",
+      "runPreview": "Run Custom Preview",
+      "templateNamePlaceholder": "Template name...",
+      "saveTemplate": "Save Template",
+      "previewTitle": "Custom Report Preview",
+      "savedTemplates": "Saved Report Templates",
+      "noTemplates": "No saved custom report templates yet."
+    },
+    "scheduled": {
+      "subtitle": "Configure automated recurring report schedules, inspect delivery status, or run immediately.",
+      "name": "Schedule Name",
+      "report": "Report",
+      "cadenceFormat": "Cadence & Format",
+      "emailOptional": "Recipient Email (Optional)",
+      "create": "Create Schedule",
+      "deliveryStatus": "Delivery Status",
+      "lastRun": "Last Run",
+      "runNow": "Run Now",
+      "empty": "No scheduled reports configured yet."
+    },
+    "history": {
+      "subtitle": "Audit every generated PDF, CSV & Excel (.xlsx) export with retention expiry & retry.",
+      "allFormats": "All Formats",
+      "allStatuses": "All Statuses",
+      "empty": "No export jobs generated yet."
+    },
+    "settings": {
+      "subtitle": "Configure export retention policy, row caps, short-lived caching, and PII masking.",
+      "retentionDays": "Export Retention (Days)",
+      "maxExportRows": "Max Export Rows",
+      "cacheTtl": "Cache TTL (Seconds)",
+      "enableCache": "Enable event-invalidated dashboard cache",
+      "maskPii": "Mask customer email & mobile by default in reports",
+      "auditLogs": "Report View & Export Audit Trail"
+    },
+    "actions": {
+      "apply": "Apply Filters",
+      "reset": "Reset",
+      "refresh": "Refresh",
+      "retry": "Retry",
+      "export": "Export",
+      "exporting": "Generating...",
+      "download": "Download",
+      "load": "Load",
+      "pause": "Pause",
+      "enable": "Enable",
+      "saveSettings": "Save Report Settings",
+      "actions": "Actions"
+    },
+    "labels": {
+      "lastUpdated": "Last Updated",
+      "realtimeSource": "Connected to live MongoDB aggregations",
+      "loading": "Calculating real-time aggregations...",
+      "showingCount": "Showing {{count}} of {{total}} records",
+      "noPriorPeriod": "No prior period data",
+      "vsPrior": "vs prior period",
+      "orders": "Orders",
+      "registrations": "Registrations"
+    },
+    "empty": {
+      "title": "No records found",
+      "subtitle": "No records found for the selected filters."
+    },
+    "errors": {
+      "invalidDateRange": "Start date cannot be after end date."
+    },
+    "messages": {
+      "exportReady": "{{format}} report downloaded and logged in Export History.",
+      "exportRetried": "Export regenerated and added to Export History.",
+      "templateSaved": "Custom report template saved.",
+      "scheduleCreated": "Scheduled report created.",
+      "scheduleExecuted": "Scheduled report executed and export stored.",
+      "settingsSaved": "Report settings saved."
     }
   }
 }

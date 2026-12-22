@@ -185,6 +185,13 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'memberships.manage',
     'subscriptions.manage',
     'reports.view',
+    'reports.dashboard',
+    'reports.customer',
+    'reports.retailer',
+    'reports.wholesaler',
+    'reports.financial',
+    'reports.analytics',
+    'reports.export',
     'audit.view',
   ],
   verification_officer: [
@@ -271,6 +278,13 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'commissions.view',
     'commissions.export',
     'reports.view',
+    'reports.dashboard',
+    'reports.customer',
+    'reports.retailer',
+    'reports.wholesaler',
+    'reports.financial',
+    'reports.analytics',
+    'reports.export',
   ],
 };
 

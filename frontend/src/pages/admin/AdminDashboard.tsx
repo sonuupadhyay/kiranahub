@@ -31,6 +31,7 @@ import { AdminCommissionManagement, COMMISSION_SIDEBAR_TABS } from './AdminCommi
 import { AdminFinanceManagement, FINANCE_SIDEBAR_TABS } from './AdminFinanceManagement';
 import { AdminCreditManagement, CREDIT_SIDEBAR_TABS } from './AdminCreditManagement';
 import { AdminLenderManagement, LENDER_SIDEBAR_TABS } from './AdminLenderManagement';
+import { AdminReportsManagement, REPORTS_SIDEBAR_TABS } from './AdminReportsManagement';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
 
@@ -212,6 +213,24 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   'lender-management/events': 'lnd-events',
   'lender-management/reports': 'lnd-reports',
   'lender-management/settings': 'lnd-settings',
+  'reports-management': 'rep-dashboard',
+  'reports-management/dashboard': 'rep-dashboard',
+  'reports-management/customers': 'rep-customers',
+  'reports-management/retailers': 'rep-retailers',
+  'reports-management/wholesalers': 'rep-wholesalers',
+  'reports-management/financial': 'rep-financial',
+  'reports-management/sales': 'rep-sales',
+  'reports-management/orders': 'rep-orders',
+  'reports-management/payments': 'rep-payments',
+  'reports-management/commissions': 'rep-commissions',
+  'reports-management/payouts': 'rep-payouts',
+  'reports-management/inventory': 'rep-inventory',
+  'reports-management/credit': 'rep-credit',
+  'reports-management/geographic': 'rep-geographic',
+  'reports-management/custom-builder': 'rep-custom-builder',
+  'reports-management/scheduled': 'rep-scheduled',
+  'reports-management/export-history': 'rep-export-history',
+  'reports-management/settings': 'rep-settings',
   'purchase-orders': 'purchase-orders',
   rfqs: 'rfqs',
   payments: 'payments',
@@ -591,6 +610,8 @@ export function AdminDashboard() {
         <AdminCreditManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : LENDER_SIDEBAR_TABS.has(activeTab) ? (
         <AdminLenderManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
+      ) : REPORTS_SIDEBAR_TABS.has(activeTab) ? (
+        <AdminReportsManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (
         <AdminOverview
           mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}

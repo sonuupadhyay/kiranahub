@@ -48,6 +48,7 @@ import {
   LenderWebhookEvent,
 } from '../models/CreditManagement.js';
 import { LenderAgreement, LenderCredentialVault, LenderProfile } from '../models/LenderManagement.js';
+import { ReportExportJob } from '../models/ReportManagement.js';
 import { notificationService } from '../services/notifications.js';
 
 const app = createApp();
@@ -6355,5 +6356,229 @@ describe('37. Module 15 Lender Management — Secure Third-Party Lender Integrat
     expect(repXls.status).toBe(200);
     expect(repXls.headers['content-type']).toContain('application/vnd.ms-excel');
     expect(putSet.status).toBe(200);
+  }, 60000);
+
+  it('38. Module 16 Reports & Analytics — Real-Time Aggregations, Filters, Exports, Custom Builder & Scheduled Reports', async () => {
+    const uniq = String(Date.now()).slice(-6);
+
+    // 1. RBAC Verification
+    const noAuth = await request(app).get('/api/admin/reports-management/dashboard');
+    expect(noAuth.status).toBe(401);
+
+    const custDenied = await request(app)
+      .get('/api/admin/reports-management/dashboard')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(custDenied.status).toBe(403);
+
+    const analystMobile = `9786${uniq}`;
+    const analystUser = await User.create({
+      fullName: `Report Analyst ${uniq}`,
+      mobile: analystMobile,
+      passwordHash: (await User.findOne({ mobile: '9999000001' }).select('+passwordHash').lean())!.passwordHash,
+      roles: ['admin'],
+      activeRole: 'admin',
+      status: 'active',
+    });
+    await AdminStaffAssignment.create({ userId: analystUser._id, staffRoleCode: 'analyst', isActive: true });
+    const analystLogin = await request(app).post('/api/auth/login').send({ mobile: analystMobile, password: 'Password@123' });
+    expect(analystLogin.status).toBe(200);
+    const analystToken = analystLogin.body.data.accessToken as string;
+
+    const analystDash = await request(app)
+      .get('/api/admin/reports-management/dashboard')
+      .set('Authorization', `Bearer ${analystToken}`);
+    expect(analystDash.status).toBe(200);
+
+    const analystSettingsDenied = await request(app)
+      .put('/api/admin/reports-management/settings')
+      .set('Authorization', `Bearer ${analystToken}`)
+      .send({ exportRetentionDays: 5 });
+    expect(analystSettingsDenied.status).toBe(403);
+
+    const analystBuilderDenied = await request(app)
+      .post('/api/admin/reports-management/custom-builder/preview')
+      .set('Authorization', `Bearer ${analystToken}`)
+      .send({ category: 'orders', selectedFields: ['orderNumber'] });
+    expect(analystBuilderDenied.status).toBe(403);
+
+    // 2. Sidebar Counts, Filters Meta & Real-Time Dashboard (16 KPIs & Strict GMV vs Revenue Separation)
+    const [sbRes, metaRes, dashRes] = await Promise.all([
+      request(app).get('/api/admin/reports-management/sidebar-counts').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/reports-management/filters-meta').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/reports-management/dashboard?granularity=weekly&forceRefresh=1').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect(sbRes.status).toBe(200);
+    expect(sbRes.body.data['rep-dashboard']).toBe(16);
+    expect(sbRes.body.data['rep-customers']).toBeGreaterThanOrEqual(1);
+    expect(metaRes.status).toBe(200);
+    expect(Array.isArray(metaRes.body.data.cities)).toBe(true);
+    expect(dashRes.status).toBe(200);
+
+    const kpis = dashRes.body.data.kpis;
+    expect(kpis.totalCustomers.value).toBeGreaterThanOrEqual(1);
+    expect(kpis.grossMerchandiseValuePaise.value).not.toBe(kpis.grossPlatformRevenuePaise.value);
+    const br = kpis.outstandingCreditPaise.breakdown;
+    expect(kpis.outstandingCreditPaise.value).toBe(br.customerRetailerPaise + br.retailerWholesalerPaise + br.thirdPartyLenderPaise);
+    expect(Array.isArray(dashRes.body.data.charts.creditExposureSplit)).toBe(true);
+    expect(dashRes.body.data.charts.creditExposureSplit.length).toBe(3);
+
+    // Invalid date range rejection
+    const badDateRes = await request(app)
+      .get('/api/admin/reports-management/dashboard?from=2026-12-31&to=2026-01-01')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(badDateRes.status).toBe(400);
+    expect(badDateRes.body.code).toBe('INVALID_DATE_RANGE');
+
+    // 3. Dynamic Reports & Combined Filtering + Empty State Zero-Fake Guarantee
+    const [custRep, retInv, wsRev, finCredit, finAgeing, emptyRep] = await Promise.all([
+      request(app).get('/api/admin/reports-management/run/cust_registrations').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/reports-management/run/ret_inventory').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/reports-management/run/ws_revenue?channel=b2b').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/reports-management/run/fin_credit_exposure').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/reports-management/run/fin_outstanding').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/reports-management/run/cust_orders?city=NoSuchCityXYZ999').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect(custRep.status).toBe(200);
+    expect(custRep.body.data.rows.length).toBeGreaterThanOrEqual(1);
+    expect(retInv.status).toBe(200);
+    expect(wsRev.status).toBe(200);
+    expect(finCredit.status).toBe(200);
+    expect(finAgeing.status).toBe(200);
+    expect(emptyRep.status).toBe(200);
+    expect(emptyRep.body.data.rows.length).toBe(0);
+
+    // 4. Whitelisted Custom Report Builder & Saved Template
+    const schemaRes = await request(app)
+      .get('/api/admin/reports-management/custom-builder/schema')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(schemaRes.status).toBe(200);
+
+    const injPreview = await request(app)
+      .post('/api/admin/reports-management/custom-builder/preview')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ category: 'orders', selectedFields: ['passwordHash', '$where'] });
+    expect(injPreview.status).toBe(400);
+
+    const validPreview = await request(app)
+      .post('/api/admin/reports-management/custom-builder/preview')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ category: 'orders', selectedFields: ['orderNumber', 'channel', 'totalPaise', 'status'], sortBy: 'totalPaise', sortDir: 'desc' });
+    expect(validPreview.status).toBe(200);
+    expect(validPreview.body.data.columns.map((c: { key: string }) => c.key)).toEqual(['orderNumber', 'channel', 'totalPaise', 'status']);
+
+    const saveTpl = await request(app)
+      .post('/api/admin/reports-management/custom-builder/templates')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: `Orders Audit ${uniq}`, category: 'orders', selectedFields: ['orderNumber', 'totalPaise', 'status'] });
+    expect(saveTpl.status).toBe(201);
+    const tplId = saveTpl.body.data.template._id as string;
+
+    // 5. Authentic CSV / XLSX (PK ZIP) / PDF (%PDF-1.4) Exports + History + Expiry + Retry
+    const parseBinary = (res: any, cb: (err: Error | null, body: Buffer) => void) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    };
+
+    const csvDl = await request(app)
+      .post('/api/admin/reports-management/export?download=1')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reportKey: 'fin_gmv', format: 'csv', language: 'en' })
+      .buffer(true)
+      .parse(parseBinary);
+    expect(csvDl.status).toBe(200);
+    expect((csvDl.body as Buffer).toString('utf8')).toContain('GMV');
+
+    const xlsxDl = await request(app)
+      .post('/api/admin/reports-management/export?download=1')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reportKey: 'fin_gmv', format: 'xlsx', language: 'en' })
+      .buffer(true)
+      .parse(parseBinary);
+    expect(xlsxDl.status).toBe(200);
+    const xlsxBuf = xlsxDl.body as Buffer;
+    expect(xlsxBuf[0]).toBe(0x50);
+    expect(xlsxBuf[1]).toBe(0x4b);
+
+    const pdfDl = await request(app)
+      .post('/api/admin/reports-management/export?download=1')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reportKey: 'cust_orders', format: 'pdf', language: 'hi' })
+      .buffer(true)
+      .parse(parseBinary);
+    expect(pdfDl.status).toBe(200);
+    expect((pdfDl.body as Buffer).toString('utf8', 0, 16)).toContain('%PDF-1.4');
+
+    const histRes = await request(app)
+      .get('/api/admin/reports-management/export-history')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(histRes.status).toBe(200);
+    expect(histRes.body.data.items.length).toBeGreaterThanOrEqual(3);
+    const latestJobId = histRes.body.data.items[0]._id as string;
+
+    const redl = await request(app)
+      .get(`/api/admin/reports-management/export-history/${latestJobId}/download`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .buffer(true)
+      .parse(parseBinary);
+    expect(redl.status).toBe(200);
+
+    // Expire and confirm 410 then retry 201
+    await ReportExportJob.findByIdAndUpdate(latestJobId, { $set: { expiresAt: new Date(Date.now() - 5000) } });
+    const expiredDl = await request(app)
+      .get(`/api/admin/reports-management/export-history/${latestJobId}/download`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(expiredDl.status).toBe(410);
+    expect(expiredDl.body.code).toBe('EXPORT_EXPIRED');
+
+    const retryRes = await request(app)
+      .post(`/api/admin/reports-management/export-history/${latestJobId}/retry`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(retryRes.status).toBe(201);
+
+    // 6. Scheduled Reports, Settings & Audit Trail
+    const schedCreate = await request(app)
+      .post('/api/admin/reports-management/scheduled')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        name: `Weekly Revenue ${uniq}`,
+        reportKey: 'fin_revenue',
+        category: 'financial',
+        format: 'xlsx',
+        cadence: 'weekly',
+        recipientUserIds: [String(analystUser._id)],
+      });
+    expect(schedCreate.status).toBe(201);
+    const schedId = schedCreate.body.data.item._id as string;
+
+    const schedRun = await request(app)
+      .post(`/api/admin/reports-management/scheduled/${schedId}/run`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(schedRun.status).toBe(200);
+    expect(schedRun.body.data.schedule.executionHistory.length).toBe(1);
+
+    const schedPatch = await request(app)
+      .patch(`/api/admin/reports-management/scheduled/${schedId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ isEnabled: false });
+    expect(schedPatch.status).toBe(200);
+    expect(schedPatch.body.data.item.isEnabled).toBe(false);
+
+    const setRes = await request(app)
+      .put('/api/admin/reports-management/settings')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ exportRetentionDays: 14, maskSensitivePiiByDefault: false });
+    expect(setRes.status).toBe(200);
+    expect(setRes.body.data.settings.exportRetentionDays).toBe(14);
+
+    const auditRes = await request(app)
+      .get('/api/admin/reports-management/audit-logs')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(auditRes.status).toBe(200);
+    expect(auditRes.body.data.items.length).toBeGreaterThanOrEqual(1);
+
+    // Cleanup test template & schedule
+    await request(app).delete(`/api/admin/reports-management/custom-builder/templates/${tplId}`).set('Authorization', `Bearer ${adminToken}`);
+    await request(app).delete(`/api/admin/reports-management/scheduled/${schedId}`).set('Authorization', `Bearer ${adminToken}`);
   }, 60000);
 });

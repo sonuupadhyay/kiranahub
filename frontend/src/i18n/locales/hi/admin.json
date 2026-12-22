@@ -22,6 +22,7 @@
     "Finance Management": "वित्त प्रबंधन",
     "Credit Management": "क्रेडिट प्रबंधन",
     "Lender Management": "ऋणदाता (Lender) प्रबंधन",
+    "Reports and Analytics": "रिपोर्ट और एनालिटिक्स",
     "Participants & KYC": "प्रतिभागी और KYC",
     "Territory & Catalog": "क्षेत्र और कैटलॉग",
     "Orders & Trade": "ऑर्डर और व्यापार",
@@ -242,6 +243,23 @@
     "lnd-events": "एकीकरण इवेंट्स",
     "lnd-reports": "ऋणदाता रिपोर्ट",
     "lnd-settings": "ऋणदाता सेटिंग्स",
+    "rep-dashboard": "रिपोर्ट डैशबोर्ड",
+    "rep-customers": "ग्राहक रिपोर्ट",
+    "rep-retailers": "रिटेलर रिपोर्ट",
+    "rep-wholesalers": "थोक विक्रेता रिपोर्ट",
+    "rep-financial": "वित्तीय रिपोर्ट",
+    "rep-sales": "बिक्री एनालिटिक्स",
+    "rep-orders": "ऑर्डर एनालिटिक्स",
+    "rep-payments": "भुगतान एनालिटिक्स",
+    "rep-commissions": "कमीशन एनालिटिक्स",
+    "rep-payouts": "पेआउट एनालिटिक्स",
+    "rep-inventory": "इन्वेंटरी एनालिटिक्स",
+    "rep-credit": "क्रेडिट एनालिटिक्स",
+    "rep-geographic": "भौगोलिक एनालिटिक्स",
+    "rep-custom-builder": "कस्टम रिपोर्ट बिल्डर",
+    "rep-scheduled": "निर्धारित (Scheduled) रिपोर्ट",
+    "rep-export-history": "एक्सपोर्ट इतिहास",
+    "rep-settings": "रिपोर्ट सेटिंग्स",
     "customers": "ग्राहक प्रबंधन",
     "business-buyers": "बिज़नेस खरीदार प्रबंधन",
     "shops": "रिटेल दुकानदार प्रबंधन",
@@ -2424,6 +2442,142 @@
       "expired": "समाप्त",
       "revoked": "रद्द (Revoked)",
       "processed": "प्रोसेस्ड"
+    }
+  },
+  "reportsMgmt": {
+    "dashboard": {
+      "title": "रिपोर्ट व एनालिटिक्स डैशबोर्ड",
+      "subtitle": "B2C, B2B, कमीशन, पेआउट और 3-सिस्टम क्रेडिट का रियल-टाइम MongoDB विश्लेषण"
+    },
+    "filters": {
+      "title": "फ़िल्टर व एक्सपोर्ट नियंत्रण",
+      "allTime": "संपूर्ण अवधि",
+      "today": "आज",
+      "last7d": "पिछले 7 दिन",
+      "last30d": "पिछले 30 दिन",
+      "last90d": "पिछले 90 दिन",
+      "thisMonth": "इस माह",
+      "fromDate": "आरंभ तिथि",
+      "toDate": "अंतिम तिथि",
+      "allCities": "सभी शहर",
+      "allPincodes": "सभी पिनकोड",
+      "allChannels": "सभी चैनल (B2C + B2B)",
+      "allOrderStatuses": "सभी ऑर्डर स्थिति",
+      "allPaymentMethods": "सभी भुगतान माध्यम",
+      "searchPlaceholder": "ग्राहक, ऑर्डर, GST या UTR खोजें..."
+    },
+    "granularity": {
+      "daily": "दैनिक",
+      "weekly": "साप्ताहिक",
+      "monthly": "मासिक"
+    },
+    "kpis": {
+      "totalCustomers": "कुल ग्राहक",
+      "newRegistrations": "नए पंजीकरण",
+      "totalRetailers": "कुल रिटेलर",
+      "totalWholesalers": "कुल थोक विक्रेता",
+      "totalB2cOrders": "कुल B2C ऑर्डर",
+      "totalB2bOrders": "कुल B2B ऑर्डर",
+      "totalSales": "शुद्ध बिक्री",
+      "totalGmv": "सकल व्यापारिक मूल्य (GMV)",
+      "totalRevenue": "प्लेटफ़ॉर्म राजस्व (GMV रहित)",
+      "commissionEarned": "अर्जित कमीशन",
+      "totalPayments": "सत्यापित भुगतान",
+      "totalRefunds": "प्रोसेस्ड रिफंड",
+      "retailerPayouts": "रिटेलर पेआउट",
+      "wholesalerPayouts": "थोक विक्रेता पेआउट",
+      "creditOutstanding": "कुल बकाया क्रेडिट",
+      "inventoryValue": "विक्रेता इन्वेंटरी मूल्य"
+    },
+    "charts": {
+      "salesTrend": "B2C बनाम B2B बिक्री ट्रेंड",
+      "b2cVsB2b": "B2C बनाम B2B चैनल तुलना",
+      "revenueVsCommission": "प्लेटफ़ॉर्म राजस्व बनाम अर्जित कमीशन",
+      "paymentMix": "भुगतान माध्यम वितरण",
+      "creditExposureSplit": "3-सिस्टम क्रेडिट एक्सपोज़र विभाजन",
+      "registrations": "ग्राहक पंजीकरण ट्रेंड",
+      "retailerPerf": "शीर्ष प्रदर्शन करने वाले रिटेलर",
+      "geoBreakdown": "भौगोलिक बिक्री विवरण",
+      "orderVolume": "ऑर्डर वॉल्यूम ट्रेंड"
+    },
+    "builder": {
+      "subtitle": "केवल अनुमत फ़ील्ड चुनें, प्रीव्यू देखें, टेम्पलेट सहेजें या सुरक्षित एक्सपोर्ट करें।",
+      "category": "डेटासेट श्रेणी",
+      "sortBy": "सॉर्ट कॉलम",
+      "sortDir": "सॉर्ट क्रम",
+      "fields": "अनुमत कॉलम",
+      "runPreview": "कस्टम प्रीव्यू चलाएँ",
+      "templateNamePlaceholder": "टेम्पलेट नाम...",
+      "saveTemplate": "टेम्पलेट सहेजें",
+      "previewTitle": "कस्टम रिपोर्ट प्रीव्यू",
+      "savedTemplates": "सहेजे गए रिपोर्ट टेम्पलेट",
+      "noTemplates": "अभी कोई कस्टम रिपोर्ट टेम्पलेट सहेजा नहीं गया है।"
+    },
+    "scheduled": {
+      "subtitle": "स्वचालित आवर्ती रिपोर्ट शेड्यूल बनाएँ, डिलीवरी स्थिति देखें या तुरंत चलाएँ।",
+      "name": "शेड्यूल नाम",
+      "report": "रिपोर्ट",
+      "cadenceFormat": "आवृत्ति व फ़ॉर्मेट",
+      "emailOptional": "प्राप्तकर्ता ईमेल (वैकल्पिक)",
+      "create": "शेड्यूल बनाएँ",
+      "deliveryStatus": "डिलीवरी स्थिति",
+      "lastRun": "अंतिम निष्पादन",
+      "runNow": "अभी चलाएँ",
+      "empty": "अभी कोई निर्धारित रिपोर्ट कॉन्फ़िगर नहीं है।"
+    },
+    "history": {
+      "subtitle": "अवधि समाप्ति व रीट्राई सहित प्रत्येक PDF, CSV और Excel (.xlsx) एक्सपोर्ट की जाँच करें।",
+      "allFormats": "सभी फ़ॉर्मेट",
+      "allStatuses": "सभी स्थिति",
+      "empty": "अभी कोई एक्सपोर्ट जॉब नहीं बनी है।"
+    },
+    "settings": {
+      "subtitle": "एक्सपोर्ट प्रतिधारण नीति, अधिकतम पंक्ति सीमा, कैश TTL व PII मास्किंग सेट करें।",
+      "retentionDays": "एक्सपोर्ट प्रतिधारण (दिन)",
+      "maxExportRows": "अधिकतम एक्सपोर्ट पंक्तियाँ",
+      "cacheTtl": "कैश TTL (सेकंड)",
+      "enableCache": "इवेंट-आधारित डैशबोर्ड कैश सक्षम करें",
+      "maskPii": "रिपोर्ट में ग्राहक ईमेल व मोबाइल डिफ़ॉल्ट रूप से मास्क करें",
+      "auditLogs": "रिपोर्ट व्यू व एक्सपोर्ट ऑडिट इतिहास"
+    },
+    "actions": {
+      "apply": "फ़िल्टर लागू करें",
+      "reset": "रीसेट करें",
+      "refresh": "रीफ़्रेश करें",
+      "retry": "पुनः प्रयास करें",
+      "export": "एक्सपोर्ट",
+      "exporting": "बन रहा है...",
+      "download": "डाउनलोड करें",
+      "load": "लोड करें",
+      "pause": "रोकें",
+      "enable": "सक्रिय करें",
+      "saveSettings": "रिपोर्ट सेटिंग्स सहेजें",
+      "actions": "कार्रवाई"
+    },
+    "labels": {
+      "lastUpdated": "अंतिम अपडेट",
+      "realtimeSource": "लाइव MongoDB एकत्रीकरण से जुड़ा है",
+      "loading": "रियल-टाइम आँकड़े लोड हो रहे हैं...",
+      "showingCount": "{{total}} में से {{count}} रिकॉर्ड दिखाए जा रहे हैं",
+      "noPriorPeriod": "पिछली अवधि का डेटा उपलब्ध नहीं",
+      "vsPrior": "पिछली अवधि से",
+      "orders": "ऑर्डर",
+      "registrations": "पंजीकरण"
+    },
+    "empty": {
+      "title": "कोई रिकॉर्ड नहीं मिला",
+      "subtitle": "चयनित फ़िल्टर के लिए कोई रिकॉर्ड नहीं मिला।"
+    },
+    "errors": {
+      "invalidDateRange": "आरंभ तिथि अंतिम तिथि के बाद नहीं हो सकती।"
+    },
+    "messages": {
+      "exportReady": "{{format}} रिपोर्ट डाउनलोड हो गई और एक्सपोर्ट इतिहास में दर्ज हुई।",
+      "exportRetried": "एक्सपोर्ट पुनः जनरेट होकर इतिहास में जुड़ गया।",
+      "templateSaved": "कस्टम रिपोर्ट टेम्पलेट सहेजा गया।",
+      "scheduleCreated": "निर्धारित रिपोर्ट शेड्यूल बनाया गया।",
+      "scheduleExecuted": "निर्धारित रिपोर्ट चली और एक्सपोर्ट सहेजा गया।",
+      "settingsSaved": "रिपोर्ट सेटिंग्स सहेजी गईं।"
     }
   }
 }
