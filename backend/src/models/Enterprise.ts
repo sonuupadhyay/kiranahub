@@ -156,6 +156,33 @@ export const ALL_ADMIN_PERMISSIONS = [
   'reports.schedule',
   'reports.export',
   'reports.settings',
+  'locations.view',
+  'locations.create',
+  'locations.edit',
+  'locations.delete',
+  'locations.export',
+  'catalogue.view',
+  'catalogue.create',
+  'catalogue.edit',
+  'catalogue.delete',
+  'catalogue.approve',
+  'catalogue.reject',
+  'catalogue.export',
+  'rbac.view',
+  'rbac.create',
+  'rbac.edit',
+  'rbac.delete',
+  'rbac.approve',
+  'rbac.reject',
+  'rbac.export',
+  'rbac.manage_finance',
+  'rbac.manage_security',
+  'rbac.assign_roles',
+  'rbac.override_permissions',
+  'governance.view',
+  'governance.edit',
+  'governance.delete',
+  'governance.export',
   'cms.manage',
   'notifications.manage',
   'staff.manage',
@@ -169,17 +196,29 @@ export interface IAdminStaffRole extends Document {
   code: string;
   name: string;
   description: string;
+  department?: string;
   permissions: string[];
   isSystemRole: boolean;
+  isProtected?: boolean;
+  isActive?: boolean;
+  createdBy?: Types.ObjectId;
+  createdByName?: string;
+  updatedBy?: Types.ObjectId;
 }
 
 const adminStaffRoleSchema = new Schema<IAdminStaffRole>(
   {
-    code: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    code: { type: String, required: true, unique: true, lowercase: true, trim: true, index: true },
     name: { type: String, required: true, trim: true },
     description: { type: String, default: '' },
+    department: { type: String, default: 'Operations', trim: true },
     permissions: { type: [String], default: [] },
-    isSystemRole: { type: Boolean, default: false },
+    isSystemRole: { type: Boolean, default: false, index: true },
+    isProtected: { type: Boolean, default: false },
+    isActive: { type: Boolean, default: true, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    createdByName: String,
+    updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: true }
 );
@@ -188,19 +227,86 @@ export const AdminStaffRole = mongoose.model<IAdminStaffRole>('AdminStaffRole', 
 
 export interface IAdminStaffAssignment extends Document {
   userId: Types.ObjectId;
+  staffId?: string;
+  employeeId?: string;
   staffRoleCode: string;
+  department?: string;
+  designation?: string;
+  address?: string;
+  notes?: string;
+  status?: 'active' | 'inactive' | 'deactivated' | 'pending_activation';
   customPermissions: string[];
+  deniedPermissions?: string[];
   assignedBy?: Types.ObjectId;
+  createdBy?: Types.ObjectId;
+  createdByName?: string;
+  deactivatedBy?: Types.ObjectId;
+  deactivatedAt?: Date;
+  deactivationReason?: string;
+  reactivatedBy?: Types.ObjectId;
+  reactivatedAt?: Date;
+  invitationTokenHash?: string;
+  invitationExpiresAt?: Date;
+  activatedAt?: Date;
+  overrideHistory?: Array<{
+    actorId?: Types.ObjectId;
+    actorName: string;
+    action: 'grant' | 'deny' | 'reset';
+    permissionsChanged: string[];
+    reason: string;
+    previousGrants: string[];
+    previousDenies: string[];
+    newGrants: string[];
+    newDenies: string[];
+    timestamp: Date;
+  }>;
   isActive: boolean;
 }
 
 const adminStaffAssignmentSchema = new Schema<IAdminStaffAssignment>(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
-    staffRoleCode: { type: String, required: true, lowercase: true },
+    staffId: { type: String, trim: true, index: true },
+    employeeId: { type: String, trim: true },
+    staffRoleCode: { type: String, required: true, lowercase: true, index: true },
+    department: { type: String, default: 'Operations', trim: true, index: true },
+    designation: { type: String, default: 'Staff Executive', trim: true },
+    address: { type: String, trim: true },
+    notes: { type: String, trim: true },
+    status: {
+      type: String,
+      enum: ['active', 'inactive', 'deactivated', 'pending_activation'],
+      default: 'active',
+      index: true,
+    },
     customPermissions: { type: [String], default: [] },
+    deniedPermissions: { type: [String], default: [] },
     assignedBy: { type: Schema.Types.ObjectId, ref: 'User' },
-    isActive: { type: Boolean, default: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    createdByName: String,
+    deactivatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    deactivatedAt: Date,
+    deactivationReason: String,
+    reactivatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    reactivatedAt: Date,
+    invitationTokenHash: { type: String, select: false },
+    invitationExpiresAt: Date,
+    activatedAt: Date,
+    overrideHistory: [
+      {
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        action: { type: String, enum: ['grant', 'deny', 'reset'] },
+        permissionsChanged: [String],
+        reason: String,
+        previousGrants: [String],
+        previousDenies: [String],
+        newGrants: [String],
+        newDenies: [String],
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
+    isActive: { type: Boolean, default: true, index: true },
   },
   { timestamps: true }
 );

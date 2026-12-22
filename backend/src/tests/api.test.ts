@@ -6581,4 +6581,250 @@ describe('37. Module 15 Lender Management — Secure Third-Party Lender Integrat
     await request(app).delete(`/api/admin/reports-management/custom-builder/templates/${tplId}`).set('Authorization', `Bearer ${adminToken}`);
     await request(app).delete(`/api/admin/reports-management/scheduled/${schedId}`).set('Authorization', `Bearer ${adminToken}`);
   }, 60000);
+
+  it('39. Module 17 Roles & Permissions (RBAC) — Staff Lifecycle, Custom Roles, 18x8 Matrix, Overrides, Token Invalidation, Access Requests & Audit', async () => {
+    const uniq = String(Date.now()).slice(-6);
+    const roleCode = `reg_auditor_${uniq}`;
+    const staffMobile = `9791${uniq}`;
+    const staffEmail = `auditor.${uniq}@rasahanhub.in`;
+
+    // 1. Default Deny & Unauthorized Check
+    const unauth = await request(app).get('/api/admin/rbac-management/dashboard');
+    expect(unauth.status).toBe(401);
+    const custDenied = await request(app)
+      .get('/api/admin/rbac-management/dashboard')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(custDenied.status).toBe(403);
+
+    // 2. Dashboard, Sidebar Counts & 18-Module Permission Catalog
+    const [sbRes, dashRes, catRes, rolesList] = await Promise.all([
+      request(app).get('/api/admin/rbac-management/sidebar-counts').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/rbac-management/dashboard').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/rbac-management/permissions/catalog').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/rbac-management/roles').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect(sbRes.status).toBe(200);
+    expect(sbRes.body.data['rbac-matrix']).toBeGreaterThanOrEqual(18);
+    expect(dashRes.status).toBe(200);
+    expect(dashRes.body.data.kpis.totalRoles).toBeGreaterThanOrEqual(12);
+    expect(catRes.status).toBe(200);
+    expect(catRes.body.data.modules.length).toBeGreaterThanOrEqual(18);
+    expect(catRes.body.data.actions.length).toBe(8);
+    expect(rolesList.status).toBe(200);
+
+    // Super Admin role is protected against modification/deletion
+    const modSuper = await request(app)
+      .patch('/api/admin/rbac-management/roles/super_admin')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ description: 'Attempt tamper' });
+    expect(modSuper.status).toBe(403);
+    const delSuper = await request(app)
+      .delete('/api/admin/rbac-management/roles/super_admin')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(delSuper.status).toBe(400);
+
+    // 3. Create Custom Role with only reports.view + dashboard.view (NO finance, NO export, NO rbac)
+    const createRole = await request(app)
+      .post('/api/admin/rbac-management/roles')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        name: `Regional Auditor ${uniq}`,
+        code: roleCode,
+        description: 'View dashboard and standard reports only',
+        department: 'Analytics',
+        permissions: ['dashboard.view', 'reports.view'],
+      });
+    expect(createRole.status).toBe(201);
+
+    // 4. Create Staff Account under Custom Role & Verify No Auto Super Admin
+    const createStaff = await request(app)
+      .post('/api/admin/rbac-management/staff')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        fullName: `Auditor Staff ${uniq}`,
+        email: staffEmail,
+        mobile: staffMobile,
+        department: 'Analytics',
+        designation: 'Regional Auditor',
+        staffRoleCode: roleCode,
+        accountStatus: 'active',
+        password: 'StaffPassword@123',
+      });
+    expect(createStaff.status).toBe(201);
+    const staffAssignId = createStaff.body.data.staff._id as string;
+
+    // Role cannot be deleted while active staff is assigned
+    const delAssignedRole = await request(app)
+      .delete(`/api/admin/rbac-management/roles/${roleCode}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(delAssignedRole.status).toBe(400);
+
+    // Login as newly created staff
+    const staffLogin = await request(app)
+      .post('/api/auth/admin/login')
+      .send({ mobile: staffMobile, password: 'StaffPassword@123' });
+    expect(staffLogin.status).toBe(200);
+    const staffToken = staffLogin.body.data.accessToken as string;
+    expect(staffLogin.body.data.user.roles.includes('super_admin')).toBe(false);
+    expect(staffLogin.body.data.user.adminPermissions).toContain('reports.view');
+
+    // View works, Export & Finance & Security Settings strictly blocked (403)
+    const allowedView = await request(app)
+      .get('/api/admin/reports-management/run/cust_registrations')
+      .set('Authorization', `Bearer ${staffToken}`);
+    expect(allowedView.status).toBe(200);
+
+    const deniedExport = await request(app)
+      .post('/api/admin/reports-management/export')
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({ reportKey: 'cust_registrations', format: 'csv' });
+    expect(deniedExport.status).toBe(403);
+
+    const deniedFinance = await request(app)
+      .put('/api/admin/rbac-management/security-settings')
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({ maxActiveSessionsPerStaff: 10 });
+    expect(deniedFinance.status).toBe(403);
+
+    // Self-modification blocked
+    const selfModify = await request(app)
+      .put(`/api/admin/rbac-management/staff/${staffAssignId}/overrides`)
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({ grantPermissions: ['rbac.manage_security'], denyPermissions: [], reason: 'Self grant' });
+    expect(selfModify.status).toBe(403);
+
+    // 5. Access Request Workflow (Self-approval blocked; Super Admin approves & grants permission)
+    const reqCreate = await request(app)
+      .post('/api/admin/rbac-management/access-requests')
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({
+        moduleKey: 'reports',
+        requestedPermission: 'reports.export',
+        reason: 'Need monthly CSV export for Bhopal compliance',
+      });
+    expect(reqCreate.status).toBe(201);
+    const reqId = reqCreate.body.data.item._id as string;
+
+    const reqApprove = await request(app)
+      .post(`/api/admin/rbac-management/access-requests/${reqId}/decision`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved', decisionNote: 'Approved for compliance cycle' });
+    expect(reqApprove.status).toBe(200);
+    expect(reqApprove.body.data.item.status).toBe('approved');
+
+    // Old token invalidated immediately when permission/role changed (tokenVersion bumped!)
+    const staleTokenCheck = await request(app)
+      .get('/api/admin/reports-management/run/cust_registrations')
+      .set('Authorization', `Bearer ${staffToken}`);
+    expect(staleTokenCheck.status).toBe(401);
+
+    // Re-login reflects newly approved grant (reports.export works)
+    const staffRelogin = await request(app)
+      .post('/api/auth/admin/login')
+      .send({ mobile: staffMobile, password: 'StaffPassword@123' });
+    expect(staffRelogin.status).toBe(200);
+    const freshStaffToken = staffRelogin.body.data.accessToken as string;
+    const exportAfterApproval = await request(app)
+      .post('/api/admin/reports-management/export')
+      .set('Authorization', `Bearer ${freshStaffToken}`)
+      .send({ reportKey: 'cust_registrations', format: 'csv' });
+    expect(exportAfterApproval.status).toBe(201);
+
+    // 6. Staff-Level Explicit Deny Overrides Role Grant (Denies > Grants > Role)
+    const applyDeny = await request(app)
+      .put(`/api/admin/rbac-management/staff/${staffAssignId}/overrides`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        grantPermissions: ['reports.export'],
+        denyPermissions: ['reports.export'],
+        reason: 'Temporary export freeze test',
+      });
+    expect(applyDeny.status).toBe(200);
+    expect(applyDeny.body.data.effectivePermissions).not.toContain('reports.export');
+
+    // 7. Privilege Escalation Guard for non-super-admin staff_manager
+    const hrMobile = `9792${uniq}`;
+    const hrCreate = await request(app)
+      .post('/api/admin/rbac-management/staff')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        fullName: `HR Staff ${uniq}`,
+        email: `hr.${uniq}@rasahanhub.in`,
+        mobile: hrMobile,
+        department: 'HR & Security',
+        designation: 'Staff Manager',
+        staffRoleCode: 'staff_manager',
+        accountStatus: 'active',
+        password: 'StaffPassword@123',
+      });
+    expect(hrCreate.status).toBe(201);
+    const hrLogin = await request(app)
+      .post('/api/auth/admin/login')
+      .send({ mobile: hrMobile, password: 'StaffPassword@123' });
+    const hrToken = hrLogin.body.data.accessToken as string;
+
+    const escalRole = await request(app)
+      .post('/api/admin/rbac-management/roles')
+      .set('Authorization', `Bearer ${hrToken}`)
+      .send({
+        name: `Rogue Finance ${uniq}`,
+        code: `rogue_${uniq}`,
+        permissions: ['finance.manage', 'rbac.manage_security'],
+      });
+    expect(escalRole.status).toBe(403);
+
+    // 8. Deactivate Staff -> Blocks Login & Logs Attempt -> Reactivate Staff -> Login Succeeds
+    const deactRes = await request(app)
+      .post(`/api/admin/rbac-management/staff/${staffAssignId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'deactivated', reason: 'Offboarding security check' });
+    expect(deactRes.status).toBe(200);
+
+    const deactivatedLogin = await request(app)
+      .post('/api/auth/admin/login')
+      .send({ mobile: staffMobile, password: 'StaffPassword@123' });
+    expect(deactivatedLogin.status).toBe(401);
+
+    const reactRes = await request(app)
+      .post(`/api/admin/rbac-management/staff/${staffAssignId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'active', reason: 'Returned from leave' });
+    expect(reactRes.status).toBe(200);
+
+    const reactLogin = await request(app)
+      .post('/api/auth/admin/login')
+      .send({ mobile: staffMobile, password: 'StaffPassword@123' });
+    expect(reactLogin.status).toBe(200);
+
+    // 9. Reassign Staff + Deactivate Role + Inspect Activity, Login History, Role History, Audit & Security Settings
+    const editRes = await request(app)
+      .patch(`/api/admin/rbac-management/staff/${staffAssignId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ staffRoleCode: 'reports_analyst', department: 'BI Team', reason: 'Department transfer' });
+    expect(editRes.status).toBe(200);
+
+    const deactRoleRes = await request(app)
+      .delete(`/api/admin/rbac-management/roles/${roleCode}?mode=deactivate`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(deactRoleRes.status).toBe(200);
+    expect(deactRoleRes.body.data.deactivated).toBe(true);
+
+    const [actRes, loginHistRes, roleHistRes, auditRes, secRes] = await Promise.all([
+      request(app).get('/api/admin/rbac-management/activity').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get(`/api/admin/rbac-management/login-history?search=${staffMobile}`).set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/rbac-management/role-history').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/rbac-management/audit-logs').set('Authorization', `Bearer ${adminToken}`),
+      request(app).put('/api/admin/rbac-management/security-settings').set('Authorization', `Bearer ${adminToken}`).send({ sessionExpirationHours: 12 }),
+    ]);
+    expect(actRes.status).toBe(200);
+    expect(actRes.body.data.items.length).toBeGreaterThanOrEqual(1);
+    expect(loginHistRes.status).toBe(200);
+    expect(loginHistRes.body.data.items.some((i: { loginStatus: string }) => i.loginStatus === 'deactivated_attempt')).toBe(true);
+    expect(roleHistRes.status).toBe(200);
+    expect(roleHistRes.body.data.items.length).toBeGreaterThanOrEqual(1);
+    expect(auditRes.status).toBe(200);
+    expect(auditRes.body.data.items.some((a: { action: string }) => a.action === 'ACCESS_DENIED')).toBe(true);
+    expect(secRes.status).toBe(200);
+    expect(secRes.body.data.settings.sessionExpirationHours).toBe(12);
+  }, 60000);
 });

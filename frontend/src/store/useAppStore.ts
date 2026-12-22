@@ -21,6 +21,7 @@ export interface AuthUser {
   roleApprovals?: { role: RoleName; approvalStatus: string }[];
   adminStaffRole?: string | null;
   adminPermissions?: string[];
+  adminDeniedPermissions?: string[];
   preferredLanguage?: 'en' | 'hi';
 }
 

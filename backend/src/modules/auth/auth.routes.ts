@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { Address, OTPRequest, RoleName, Session, User, UserRole } from '../../models/User.js';
 import { BusinessProfile, DeliveryPartner, Shop, Wholesaler } from '../../models/Business.js';
+import { AdminStaffAssignment } from '../../models/Enterprise.js';
+import { LoginHistory, RbacSecuritySettings } from '../../models/RbacManagement.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { generateOtpCode, sha256 } from '../../utils/crypto.js';
 import { otpAdapter } from '../../integrations/adapters.js';
@@ -13,12 +15,72 @@ import { authLimiter, otpLimiter, validate } from '../../middleware/security.js'
 
 const router = Router();
 
-function signAccessToken(user: { _id: unknown; activeRole: RoleName; roles: RoleName[] }) {
+function signAccessToken(user: { _id: unknown; activeRole: RoleName; roles: RoleName[]; tokenVersion?: number }) {
   return jwt.sign(
-    { sub: String(user._id), activeRole: user.activeRole, roles: user.roles },
+    { sub: String(user._id), activeRole: user.activeRole, roles: user.roles, tv: user.tokenVersion || 0 },
     env.JWT_ACCESS_SECRET,
     { expiresIn: env.JWT_ACCESS_TTL as jwt.SignOptions['expiresIn'] }
   );
+}
+
+function parseUserAgentMeta(uaRaw?: string) {
+  const ua = String(uaRaw || '');
+  const device = /mobile|android|iphone/i.test(ua) ? 'Mobile' : /tablet|ipad/i.test(ua) ? 'Tablet' : 'Desktop';
+  const browser = /edg\//i.test(ua)
+    ? 'Edge'
+    : /chrome\//i.test(ua)
+    ? 'Chrome'
+    : /firefox\//i.test(ua)
+    ? 'Firefox'
+    : /safari\//i.test(ua)
+    ? 'Safari'
+    : 'API Client';
+  const os = /windows/i.test(ua)
+    ? 'Windows'
+    : /mac os|macintosh/i.test(ua)
+    ? 'macOS'
+    : /android/i.test(ua)
+    ? 'Android'
+    : /linux/i.test(ua)
+    ? 'Linux'
+    : /iphone|ipad|ios/i.test(ua)
+    ? 'iOS'
+    : 'Unknown OS';
+  return { device, browser, os, userAgent: ua.slice(0, 220) };
+}
+
+async function logLoginEvent(params: {
+  user?: InstanceType<typeof User> | null;
+  mobile: string;
+  portal: 'admin' | 'public';
+  loginStatus: 'success' | 'failed' | 'deactivated_attempt' | 'locked' | 'logout' | 'session_expired';
+  failureReason?: string;
+  sessionId?: string;
+  req: Request;
+}) {
+  try {
+    const meta = parseUserAgentMeta(params.req.headers['user-agent']);
+    let staffId: string | undefined;
+    if (params.user?._id) {
+      const assign = await AdminStaffAssignment.findOne({ userId: params.user._id }).select('staffId').lean();
+      staffId = assign?.staffId;
+    }
+    await LoginHistory.create({
+      userId: params.user?._id,
+      staffId,
+      fullName: params.user?.fullName || 'Unknown',
+      email: params.user?.email,
+      mobile: params.mobile,
+      portal: params.portal,
+      loginStatus: params.loginStatus,
+      failureReason: params.failureReason,
+      ipAddress: params.req.ip,
+      sessionId: params.sessionId,
+      ...meta,
+    });
+  } catch {
+    // Non-blocking audit logging
+  }
 }
 
 const REFRESH_COOKIE_NAME = 'refreshToken';
@@ -34,20 +96,35 @@ function setRefreshCookie(res: Response, rawRefresh: string, rememberDevice = tr
 }
 
 export async function createSessionTokens(
-  user: { _id: unknown; activeRole: RoleName; roles: RoleName[] },
+  user: { _id: unknown; activeRole: RoleName; roles: RoleName[]; tokenVersion?: number },
   req: Request,
   res?: Response,
   rememberDevice = true
 ) {
-  const ttlDays = rememberDevice ? 30 : 1;
+  const sec = await RbacSecuritySettings.findOne({ key: 'default' }).lean();
+  const maxSessions = sec?.maxActiveSessionsPerStaff || 5;
+  const sessionHours = sec?.sessionExpirationHours || (rememberDevice ? 24 * 30 : 24);
   const accessToken = signAccessToken(user);
   const rawRefresh = jwt.sign(
     { sub: String(user._id), jti: `${Date.now()}-${Math.random()}` },
     env.JWT_REFRESH_SECRET,
-    { expiresIn: `${ttlDays}d` }
+    { expiresIn: `${rememberDevice ? 30 : 1}d` }
   );
-  const expiresAt = new Date(Date.now() + ttlDays * 86400000);
-  await Session.create({
+  const expiresAt = new Date(Date.now() + (rememberDevice ? 30 * 86400000 : sessionHours * 3600000));
+  if (user.roles.includes('admin') || user.roles.includes('super_admin')) {
+    const activeSessions = await Session.find({
+      userId: user._id,
+      revokedAt: { $exists: false },
+      expiresAt: { $gt: new Date() },
+    })
+      .sort({ createdAt: 1 })
+      .lean();
+    if (activeSessions.length >= maxSessions) {
+      const oldestIds = activeSessions.slice(0, activeSessions.length - maxSessions + 1).map((s) => s._id);
+      await Session.updateMany({ _id: { $in: oldestIds } }, { revokedAt: new Date() });
+    }
+  }
+  const sessDoc = await Session.create({
     userId: user._id,
     refreshTokenHash: sha256(rawRefresh),
     userAgent: req.headers['user-agent'],
@@ -57,7 +134,7 @@ export async function createSessionTokens(
   if (res) {
     setRefreshCookie(res, rawRefresh, rememberDevice);
   }
-  return { accessToken, refreshToken: rawRefresh };
+  return { accessToken, refreshToken: rawRefresh, sessionId: String(sessDoc._id) };
 }
 
 const otpReqSchema = z.object({
@@ -310,29 +387,36 @@ const loginSchema = z.object({
 export async function verifyPasswordWithLockout(
   user: InstanceType<typeof User>,
   password: string,
-  req: Request
+  req: Request,
+  portal: 'admin' | 'public' = 'public'
 ) {
+  const sec = await RbacSecuritySettings.findOne({ key: 'default' }).lean();
+  const maxAttempts = sec?.failedLoginMaxAttempts || 5;
+  const lockoutMinutes = sec?.failedLoginLockoutMinutes || 15;
   if (user.lockedUntil && user.lockedUntil > new Date()) {
     const mins = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60000);
+    await logLoginEvent({ user, mobile: user.mobile, portal, loginStatus: 'locked', failureReason: 'Account locked', req });
     throw new AppError(429, `Too many failed attempts. Account locked for ${mins} min(s).`, 'ACCOUNT_LOCKED');
   }
   if (!user.passwordHash || !(await bcrypt.compare(password, user.passwordHash))) {
     user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
-    if (user.failedLoginAttempts >= 5) {
-      user.lockedUntil = new Date(Date.now() + 15 * 60 * 1000);
+    if (user.failedLoginAttempts >= maxAttempts) {
+      user.lockedUntil = new Date(Date.now() + lockoutMinutes * 60 * 1000);
       await user.save();
+      await logLoginEvent({ user, mobile: user.mobile, portal, loginStatus: 'locked', failureReason: `${maxAttempts} failed password attempts`, req });
       await recordAudit({
         actorId: user._id,
         actorRole: user.activeRole,
         action: 'ACCOUNT_LOCKED',
         resourceType: 'User',
         resourceId: String(user._id),
-        details: { reason: '5 consecutive failed password attempts' },
+        details: { reason: `${maxAttempts} consecutive failed password attempts` },
         req,
       });
-      throw new AppError(429, 'Account locked for 15 minutes due to repeated failed attempts.', 'ACCOUNT_LOCKED');
+      throw new AppError(429, `Account locked for ${lockoutMinutes} minutes due to repeated failed attempts.`, 'ACCOUNT_LOCKED');
     }
     await user.save();
+    await logLoginEvent({ user, mobile: user.mobile, portal, loginStatus: 'failed', failureReason: 'Invalid password', req });
     await recordAudit({
       actorId: user._id,
       actorRole: user.activeRole,
@@ -354,13 +438,21 @@ router.post(
     const { mobile, password, otpCode, otpSessionId, rememberDevice } = req.body;
     const user = await User.findOne({ mobile }).select('+passwordHash');
     if (!user || ['deleted', 'suspended', 'blocked', 'rejected', 'inactive'].includes(user.status)) {
+      await logLoginEvent({
+        user,
+        mobile,
+        portal: 'public',
+        loginStatus: user ? 'deactivated_attempt' : 'failed',
+        failureReason: user ? `Account status: ${user.status}` : 'Account not found',
+        req,
+      });
       throw new AppError(401, 'Invalid credentials or restricted account', 'INVALID_CREDENTIALS');
     }
 
     if (otpCode) {
       await verifyOtpOrThrow(mobile, 'login', otpCode, otpSessionId);
     } else if (password) {
-      await verifyPasswordWithLockout(user, password, req);
+      await verifyPasswordWithLockout(user, password, req, 'public');
     } else {
       throw new AppError(400, 'Provide password or OTP code', 'AUTH_INPUT_REQUIRED');
     }
@@ -373,6 +465,7 @@ router.post(
     const roleRecords = await UserRole.find({ userId: user._id });
     const tokens = await createSessionTokens(user, req, res, rememberDevice);
     const adminAccess = await resolveAdminPermissions(user);
+    await logLoginEvent({ user, mobile: user.mobile, portal: 'public', loginStatus: 'success', sessionId: tokens.sessionId, req });
 
     await recordAudit({
       actorId: user._id,
@@ -394,6 +487,7 @@ router.post(
         activeRole: user.activeRole,
         adminStaffRole: adminAccess.staffRoleCode,
         adminPermissions: adminAccess.permissions,
+        adminDeniedPermissions: adminAccess.deniedPermissions,
         deliveryLocation: user.deliveryLocation || null,
         preferredLanguage: user.preferredLanguage || 'en',
         roleApprovals: roleRecords.map((r) => ({ role: r.role, approvalStatus: r.approvalStatus })),
@@ -411,10 +505,19 @@ router.post(
     const { mobile, password, otpCode, otpSessionId, rememberDevice } = req.body;
     const user = await User.findOne({ mobile }).select('+passwordHash');
     if (!user || ['deleted', 'suspended', 'blocked', 'rejected', 'inactive'].includes(user.status)) {
+      await logLoginEvent({
+        user,
+        mobile,
+        portal: 'admin',
+        loginStatus: user ? 'deactivated_attempt' : 'failed',
+        failureReason: user ? `Account status: ${user.status}` : 'Account not found',
+        req,
+      });
       throw new AppError(401, 'Invalid credentials or suspended admin account', 'INVALID_CREDENTIALS');
     }
 
     if (!user.roles.includes('super_admin') && !user.roles.includes('admin')) {
+      await logLoginEvent({ user, mobile, portal: 'admin', loginStatus: 'failed', failureReason: 'Non-admin role denied', req });
       await recordAudit({
         actorId: user._id,
         actorRole: user.activeRole,
@@ -430,9 +533,15 @@ router.post(
     if (otpCode) {
       await verifyOtpOrThrow(mobile, 'login', otpCode, otpSessionId);
     } else if (password) {
-      await verifyPasswordWithLockout(user, password, req);
+      await verifyPasswordWithLockout(user, password, req, 'admin');
     } else {
       throw new AppError(400, 'Provide password or 6-digit OTP code', 'AUTH_INPUT_REQUIRED');
+    }
+
+    const adminAccess = await resolveAdminPermissions(user);
+    if (adminAccess.permissions.length === 0) {
+      await logLoginEvent({ user, mobile, portal: 'admin', loginStatus: 'deactivated_attempt', failureReason: 'No active admin assignment or role deactivated', req });
+      throw new AppError(403, 'No active admin permissions assigned to this account.', 'ADMIN_ACCESS_DENIED');
     }
 
     const targetAdminRole: RoleName = user.roles.includes('super_admin') ? 'super_admin' : 'admin';
@@ -442,15 +551,12 @@ router.post(
     user.lastLoginAt = new Date();
     await user.save();
 
-    const [roleRecords, tokens, adminAccess] = await Promise.all([
+    const [roleRecords, tokens] = await Promise.all([
       UserRole.find({ userId: user._id }),
       createSessionTokens(user, req, res, rememberDevice),
-      resolveAdminPermissions(user),
     ]);
 
-    if (adminAccess.permissions.length === 0) {
-      throw new AppError(403, 'No active admin permissions assigned to this account.', 'ADMIN_ACCESS_DENIED');
-    }
+    await logLoginEvent({ user, mobile: user.mobile, portal: 'admin', loginStatus: 'success', sessionId: tokens.sessionId, req });
 
     await recordAudit({
       actorId: user._id,
@@ -472,6 +578,7 @@ router.post(
         activeRole: user.activeRole,
         adminStaffRole: adminAccess.staffRoleCode,
         adminPermissions: adminAccess.permissions,
+        adminDeniedPermissions: adminAccess.deniedPermissions,
         deliveryLocation: user.deliveryLocation || null,
         preferredLanguage: user.preferredLanguage || 'en',
         roleApprovals: roleRecords.map((r) => ({ role: r.role, approvalStatus: r.approvalStatus })),
@@ -520,7 +627,13 @@ router.post(
   asyncHandler(async (req, res) => {
     const refreshToken = req.body?.refreshToken || req.cookies?.refreshToken;
     if (refreshToken) {
-      await Session.updateOne({ refreshTokenHash: sha256(refreshToken) }, { revokedAt: new Date() });
+      const sess = await Session.findOneAndUpdate({ refreshTokenHash: sha256(refreshToken) }, { revokedAt: new Date() });
+      if (sess) {
+        await LoginHistory.updateMany(
+          { sessionId: String(sess._id), logoutAt: { $exists: false } },
+          { $set: { logoutAt: new Date() } }
+        );
+      }
     }
     res.clearCookie(REFRESH_COOKIE_NAME, {
       path: '/api/auth',
@@ -646,6 +759,7 @@ router.get(
         activeRole: user.activeRole,
         adminStaffRole: adminAccess.staffRoleCode,
         adminPermissions: adminAccess.permissions,
+        adminDeniedPermissions: adminAccess.deniedPermissions,
         notificationPrefs: user.notificationPrefs,
         preferredLanguage: user.preferredLanguage || 'en',
         wishlistProductIds: user.wishlistProductIds,

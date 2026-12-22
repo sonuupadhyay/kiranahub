@@ -5,18 +5,22 @@ import { AppError } from '../utils/errors.js';
 import { IUser, RoleName, User, UserRole } from '../models/User.js';
 import { AuditLog } from '../models/Platform.js';
 import { AdminStaffAssignment, AdminStaffRole, ALL_ADMIN_PERMISSIONS } from '../models/Enterprise.js';
+import { PermissionAuditLog } from '../models/RbacManagement.js';
+import { generateRef } from '../utils/crypto.js';
 import { Types } from 'mongoose';
 
 export interface AuthPayload {
   sub: string;
   activeRole: RoleName;
   roles: RoleName[];
+  tv?: number;
 }
 
 export interface AuthenticatedRequest extends Request {
   user?: IUser;
   auth?: AuthPayload;
   adminPermissions?: string[];
+  adminDeniedPermissions?: string[];
   adminStaffRoleCode?: string;
 }
 
@@ -24,7 +28,13 @@ const APPROVAL_GATED_ROLES: RoleName[] = ['retail_shopkeeper', 'wholesaler', 'de
 
 export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
   super_admin: [...ALL_ADMIN_PERMISSIONS],
-  admin: ALL_ADMIN_PERMISSIONS.filter((p) => p !== 'staff.manage' && p !== 'settings.manage'),
+  admin: ALL_ADMIN_PERMISSIONS.filter(
+    (p) =>
+      p !== 'staff.manage' &&
+      p !== 'settings.manage' &&
+      p !== 'rbac.delete' &&
+      p !== 'rbac.manage_security'
+  ),
   operations_manager: [
     'dashboard.view',
     'customers.manage',
@@ -286,20 +296,147 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'reports.analytics',
     'reports.export',
   ],
+  customer_support: [
+    'dashboard.view',
+    'customers.view',
+    'customers.view_orders',
+    'customers.view_complaints',
+    'customers.manage_complaints',
+    'orders.view',
+    'orders.manage_returns',
+    'orders.manage_disputes',
+    'b2b_orders.view',
+    'reviews.manage',
+    'notifications.manage',
+  ],
+  finance_staff: [
+    'dashboard.view',
+    'payments.view',
+    'finance.view',
+    'finance.post_journal',
+    'finance.reconcile',
+    'commissions.view',
+    'credit.view',
+    'reports.view',
+    'reports.financial',
+  ],
+  retailer_manager: [
+    'dashboard.view',
+    'shops.manage',
+    'retailers.view',
+    'retailers.approve',
+    'retailers.reject',
+    'retailers.verify_documents',
+    'retailers.manage_status',
+    'retailers.manage_products',
+    'retailers.view_inventory',
+    'retailers.view_orders',
+    'retailers.manage_service_areas',
+    'retailers.manage_agreements',
+    'retailers.export',
+    'reports.view',
+    'reports.retailer',
+  ],
+  wholesaler_manager: [
+    'dashboard.view',
+    'wholesalers.view',
+    'wholesalers.approve',
+    'wholesalers.reject',
+    'wholesalers.verify_documents',
+    'wholesalers.manage_status',
+    'wholesalers.manage_products',
+    'wholesalers.manage_inventory',
+    'wholesalers.view_orders',
+    'wholesalers.manage_service_areas',
+    'wholesalers.manage_agreements',
+    'wholesalers.export',
+    'reports.view',
+    'reports.wholesaler',
+  ],
+  order_manager: [
+    'dashboard.view',
+    'orders.view',
+    'orders.update_status',
+    'orders.cancel',
+    'orders.manage_returns',
+    'orders.manage_disputes',
+    'orders.export',
+    'b2b_orders.view',
+    'b2b_orders.update_status',
+    'b2b_orders.cancel',
+    'b2b_orders.manage_returns',
+    'b2b_orders.manage_disputes',
+    'b2b_orders.export',
+    'rfqs.view',
+    'delivery.manage',
+  ],
+  inventory_manager: [
+    'dashboard.view',
+    'categories.manage',
+    'catalogue.view',
+    'catalogue.create',
+    'catalogue.edit',
+    'catalogue.approve',
+    'catalogue.reject',
+    'catalogue.export',
+    'products.moderate',
+    'retailers.view_inventory',
+    'wholesalers.manage_inventory',
+  ],
+  reports_analyst: [
+    'dashboard.view',
+    'reports.view',
+    'reports.dashboard',
+    'reports.customer',
+    'reports.retailer',
+    'reports.wholesaler',
+    'reports.financial',
+    'reports.analytics',
+    'reports.export',
+  ],
+  staff_manager: [
+    'dashboard.view',
+    'staff.manage',
+    'rbac.view',
+    'rbac.create',
+    'rbac.edit',
+    'rbac.approve',
+    'rbac.reject',
+    'rbac.export',
+    'rbac.assign_roles',
+    'rbac.override_permissions',
+    'audit.view',
+  ],
 };
 
-export async function resolveAdminPermissions(user: IUser): Promise<{ staffRoleCode: string | null; permissions: string[] }> {
+export async function resolveAdminPermissions(
+  user: IUser
+): Promise<{ staffRoleCode: string | null; permissions: string[]; deniedPermissions: string[] }> {
   if (user.roles.includes('super_admin')) {
-    return { staffRoleCode: 'super_admin', permissions: [...ALL_ADMIN_PERMISSIONS] };
+    return { staffRoleCode: 'super_admin', permissions: [...ALL_ADMIN_PERMISSIONS], deniedPermissions: [] };
   }
-  const assignment = await AdminStaffAssignment.findOne({ userId: user._id, isActive: true }).lean();
+  const assignment = await AdminStaffAssignment.findOne({
+    userId: user._id,
+    isActive: true,
+    status: { $nin: ['inactive', 'deactivated', 'pending_activation'] },
+  }).lean();
   if (!assignment) {
-    return { staffRoleCode: null, permissions: [] };
+    return { staffRoleCode: null, permissions: [], deniedPermissions: [] };
   }
   const roleDoc = await AdminStaffRole.findOne({ code: assignment.staffRoleCode }).lean();
+  if (roleDoc && roleDoc.isActive === false) {
+    return { staffRoleCode: assignment.staffRoleCode, permissions: [], deniedPermissions: assignment.deniedPermissions || [] };
+  }
   const basePerms = roleDoc?.permissions || DEFAULT_STAFF_ROLE_PERMISSIONS[assignment.staffRoleCode] || [];
-  const merged = Array.from(new Set([...basePerms, ...(assignment.customPermissions || [])]));
-  return { staffRoleCode: assignment.staffRoleCode, permissions: merged };
+  const deniedSet = new Set(assignment.deniedPermissions || []);
+  const merged = Array.from(new Set([...basePerms, ...(assignment.customPermissions || [])])).filter(
+    (perm) => !deniedSet.has(perm)
+  );
+  return {
+    staffRoleCode: assignment.staffRoleCode,
+    permissions: merged,
+    deniedPermissions: Array.from(deniedSet),
+  };
 }
 
 export async function authenticate(req: AuthenticatedRequest, _res: Response, next: NextFunction) {
@@ -315,12 +452,16 @@ export async function authenticate(req: AuthenticatedRequest, _res: Response, ne
     if (!user || ['suspended', 'blocked', 'rejected', 'inactive', 'deleted'].includes(user.status)) {
       throw new AppError(401, 'Account is inactive or unavailable', 'ACCOUNT_INACTIVE');
     }
+    if (typeof decoded.tv === 'number' && (user.tokenVersion || 0) > decoded.tv) {
+      throw new AppError(401, 'Session or permissions invalidated. Please sign in again.', 'SESSION_REVOKED');
+    }
 
     req.user = user;
     req.auth = {
       sub: String(user._id),
       activeRole: user.activeRole,
       roles: user.roles,
+      tv: decoded.tv,
     };
     next();
   } catch (err) {
@@ -385,6 +526,7 @@ export function requireAdminAccess(req: AuthenticatedRequest, _res: Response, ne
       throw new AppError(403, 'Administrator privileges required', 'ADMIN_FORBIDDEN');
     }
     req.adminPermissions = resolved.permissions;
+    req.adminDeniedPermissions = resolved.deniedPermissions;
     req.adminStaffRoleCode = resolved.staffRoleCode;
     next();
   })().catch(next);
@@ -395,20 +537,38 @@ export function requirePermission(...required: string[]) {
     if (!req.user) return next(new AppError(401, 'Authentication required', 'UNAUTHORIZED'));
     if (req.user.roles.includes('super_admin')) return next();
     const perms = req.adminPermissions || [];
+    const denied = req.adminDeniedPermissions || [];
     const hasAll = required.every(
       (p) =>
-        perms.includes(p) ||
-        (p.startsWith('customers.') && p !== 'customers.view_sensitive' && p !== 'customers.manage_wallet' && perms.includes('customers.manage')) ||
-        (p.startsWith('retailers.') && p !== 'retailers.view_sensitive' && perms.includes('shops.manage')) ||
-        (p.startsWith('wholesalers.') && p !== 'wholesalers.view_sensitive' && perms.includes('wholesalers.manage')) ||
-        (p.startsWith('orders.') && p !== 'orders.view_sensitive' && p !== 'orders.manage_refunds' && perms.includes('orders.manage')) ||
-        (p.startsWith('b2b_orders.') && p !== 'b2b_orders.view_sensitive' && perms.includes('b2b_orders.manage')) ||
-        (p.startsWith('commissions.') &&
-          p !== 'commissions.approve' &&
-          p !== 'commissions.settings' &&
-          perms.includes('commissions.manage'))
+        !denied.includes(p) &&
+        (perms.includes(p) ||
+          (p.startsWith('customers.') && p !== 'customers.view_sensitive' && p !== 'customers.manage_wallet' && perms.includes('customers.manage')) ||
+          (p.startsWith('retailers.') && p !== 'retailers.view_sensitive' && perms.includes('shops.manage')) ||
+          (p.startsWith('wholesalers.') && p !== 'wholesalers.view_sensitive' && perms.includes('wholesalers.manage')) ||
+          (p.startsWith('orders.') && p !== 'orders.view_sensitive' && p !== 'orders.manage_refunds' && perms.includes('orders.manage')) ||
+          (p.startsWith('b2b_orders.') && p !== 'b2b_orders.view_sensitive' && perms.includes('b2b_orders.manage')) ||
+          (p.startsWith('commissions.') &&
+            p !== 'commissions.approve' &&
+            p !== 'commissions.settings' &&
+            perms.includes('commissions.manage')) ||
+          (p.startsWith('locations.') && perms.includes('pincodes.manage')) ||
+          (p.startsWith('catalogue.') && perms.includes('categories.manage')) ||
+          (p.startsWith('governance.') && perms.includes('cms.manage')) ||
+          (p.startsWith('rbac.') && p !== 'rbac.delete' && p !== 'rbac.manage_security' && perms.includes('staff.manage')))
     );
     if (!hasAll) {
+      PermissionAuditLog.create({
+        auditRef: generateRef('PAUD'),
+        actorId: req.user._id,
+        actorName: req.user.fullName,
+        actorRole: req.adminStaffRoleCode || req.user.activeRole,
+        action: 'ACCESS_DENIED',
+        module: required[0]?.split('.')[0] || 'rbac',
+        result: 'denied',
+        summary: `Denied access to ${req.method} ${req.originalUrl} (missing ${required.join(', ')})`,
+        ipAddress: req.ip,
+        userAgent: String(req.headers['user-agent'] || '').slice(0, 180),
+      }).catch(() => undefined);
       return next(
         new AppError(403, `Missing required admin permission: ${required.join(', ')}`, 'PERMISSION_DENIED')
       );

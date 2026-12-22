@@ -32,6 +32,8 @@ import { AdminFinanceManagement, FINANCE_SIDEBAR_TABS } from './AdminFinanceMana
 import { AdminCreditManagement, CREDIT_SIDEBAR_TABS } from './AdminCreditManagement';
 import { AdminLenderManagement, LENDER_SIDEBAR_TABS } from './AdminLenderManagement';
 import { AdminReportsManagement, REPORTS_SIDEBAR_TABS } from './AdminReportsManagement';
+import { AdminRbacManagement, RBAC_SIDEBAR_TABS } from './AdminRbacManagement';
+import { useSyncPermissionsOnMount } from '../../utils/rbac';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
 
@@ -231,6 +233,19 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   'reports-management/scheduled': 'rep-scheduled',
   'reports-management/export-history': 'rep-export-history',
   'reports-management/settings': 'rep-settings',
+  'rbac-management': 'rbac-dashboard',
+  'rbac-management/dashboard': 'rbac-dashboard',
+  'rbac-management/staff': 'rbac-staff',
+  'rbac-management/add-staff': 'rbac-add-staff',
+  'rbac-management/roles': 'rbac-roles',
+  'rbac-management/create-role': 'rbac-create-role',
+  'rbac-management/matrix': 'rbac-matrix',
+  'rbac-management/activity': 'rbac-activity',
+  'rbac-management/login-history': 'rbac-login-history',
+  'rbac-management/access-requests': 'rbac-access-requests',
+  'rbac-management/security-settings': 'rbac-security-settings',
+  'rbac-management/role-history': 'rbac-role-history',
+  'rbac-management/audit-logs': 'rbac-audit-logs',
   'purchase-orders': 'purchase-orders',
   rfqs: 'rfqs',
   payments: 'payments',
@@ -323,6 +338,7 @@ const FINANCE_TABS = new Set([
 ]);
 
 export function AdminDashboard() {
+  useSyncPermissionsOnMount();
   const user = useAppStore((s) => s.user);
   const { t, isHindi } = useLanguage();
   const location = useLocation();
@@ -612,6 +628,8 @@ export function AdminDashboard() {
         <AdminLenderManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : REPORTS_SIDEBAR_TABS.has(activeTab) ? (
         <AdminReportsManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
+      ) : RBAC_SIDEBAR_TABS.has(activeTab) ? (
+        <AdminRbacManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (
         <AdminOverview
           mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}

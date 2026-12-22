@@ -23,6 +23,7 @@
     "Credit Management": "Credit Management",
     "Lender Management": "Lender Management",
     "Reports and Analytics": "Reports and Analytics",
+    "Roles and Permissions": "Roles and Permissions",
     "Participants & KYC": "Participants & KYC",
     "Territory & Catalog": "Territory & Catalog",
     "Orders & Trade": "Orders & Trade",
@@ -260,6 +261,18 @@
     "rep-scheduled": "Scheduled Reports",
     "rep-export-history": "Export History",
     "rep-settings": "Report Settings",
+    "rbac-dashboard": "RBAC Dashboard",
+    "rbac-staff": "Staff Management",
+    "rbac-add-staff": "Add Staff",
+    "rbac-roles": "Roles Management",
+    "rbac-create-role": "Create Role",
+    "rbac-matrix": "Permission Matrix",
+    "rbac-activity": "Staff Activity",
+    "rbac-login-history": "Login History",
+    "rbac-access-requests": "Access Requests",
+    "rbac-security-settings": "Security Settings",
+    "rbac-role-history": "Role Assignment History",
+    "rbac-audit-logs": "Permission Audit Logs",
     "customers": "Customer Management",
     "business-buyers": "Business Buyer Management",
     "shops": "Retail Shopkeeper Management",
@@ -2578,6 +2591,168 @@
       "scheduleCreated": "Scheduled report created.",
       "scheduleExecuted": "Scheduled report executed and export stored.",
       "settingsSaved": "Report settings saved."
+    }
+  },
+  "rbac": {
+    "dashboard": {
+      "subtitle": "Live staff directory, active sessions, login activity & permission change telemetry"
+    },
+    "kpis": {
+      "totalStaff": "Total Staff",
+      "activeStaff": "Active Staff",
+      "inactiveStaff": "Inactive Staff",
+      "deactivatedStaff": "Deactivated Staff",
+      "totalRoles": "Total Roles",
+      "customRoles": "Custom Roles",
+      "pendingActivation": "Pending Activation",
+      "recentLogins": "Recent Login Attempts (7d)",
+      "failedLogins": "Failed Login Attempts (30d)",
+      "activeSessions": "Active Sessions",
+      "recentPermChanges": "Permission Changes (30d)"
+    },
+    "charts": {
+      "staffByRole": "Staff Distribution by Role",
+      "activeVsInactive": "Active vs Inactive & Deactivated Staff",
+      "loginTrend": "Login Activity Trend (7d)",
+      "successVsFailed": "Successful vs Failed Login Attempts",
+      "activityByModule": "Staff Activity by Module",
+      "permissionChanges": "Permission Changes Over Time"
+    },
+    "staff": {
+      "subtitle": "Manage staff accounts, roles, departments, status lifecycles & individual permission overrides",
+      "searchPlaceholder": "Search name, email, mobile, staff ID...",
+      "nameEmail": "Staff & Email",
+      "roleDept": "Role & Department",
+      "lastLogin": "Last Login",
+      "createdBy": "Created By / Date",
+      "editTitle": "Edit Staff Profile",
+      "fullName": "Full Name",
+      "department": "Department",
+      "designation": "Designation",
+      "assignedRole": "Assigned Role",
+      "initialStatus": "Account Status",
+      "confirmDeactivate": "Confirm Staff Deactivation",
+      "confirmReactivate": "Confirm Staff Reactivation",
+      "deactivateWarning": "Deactivating revokes active sessions and blocks logins immediately while preserving audit history.",
+      "reactivateNote": "Reactivating restores access under the assigned role."
+    },
+    "addStaff": {
+      "subtitle": "Provision a staff account with an authorized role and invitation workflow",
+      "passwordOptional": "Initial Password (Optional)",
+      "inviteHint": "Leave blank to generate invite",
+      "submit": "Create Staff Account"
+    },
+    "overrides": {
+      "title": "Individual Permission Overrides",
+      "precedenceNote": "Precedence: Protected System > Explicit Deny > Explicit Grant > Assigned Role > Default Deny",
+      "inherited": "Inherited",
+      "granted": "Granted",
+      "denied": "Denied",
+      "reasonPlaceholder": "Reason for individual permission override (required)..."
+    },
+    "roles": {
+      "subtitle": "Configure system and custom roles across departments without privilege escalation",
+      "permissionsCount": "{{count}} Permissions",
+      "staffCount": "{{count}} Active Staff",
+      "confirmDelete": "Safely delete or deactivate role \"{{name}}\"?",
+      "roleName": "Role Name",
+      "roleCode": "Role Code (snake_case)",
+      "saveCustomRole": "Save Custom Role"
+    },
+    "createRole": {
+      "subtitle": "Define a custom role by selecting only permissions within your own authority"
+    },
+    "matrix": {
+      "subtitle": "Interactive 18-module × 8-action access policy matrix with role comparison",
+      "inspectRole": "Selected Role",
+      "compareWith": "Compare With",
+      "noCompare": "None",
+      "copyFrom": "Copy Permitted from {{name}}",
+      "protectedBanner": "Super Admin role is protected and cannot be edited or downgraded.",
+      "moduleName": "Admin Module",
+      "selectPermissions": "Select Granular Module Permissions",
+      "reviewSave": "Review & Save Changes",
+      "confirmChanges": "Review Permission Changes"
+    },
+    "activity": {
+      "subtitle": "Tamper-evident backend activity audit trail across all Admin Panel operations"
+    },
+    "loginHistory": {
+      "subtitle": "Real authentication events including successes, failed attempts, locks & deactivated attempts"
+    },
+    "accessRequests": {
+      "subtitle": "Request additional module permissions or review pending requests (self-approval blocked)",
+      "permission": "Requested Permission",
+      "businessReason": "Business Justification",
+      "reasonPlaceholder": "Explain why this access is required...",
+      "submit": "Submit Request"
+    },
+    "security": {
+      "subtitle": "Configure session lifecycle, lockout thresholds & audit retention policies",
+      "sessionExpiry": "Session Expiry (Hours)",
+      "maxSessions": "Max Active Sessions / Staff",
+      "failedMax": "Failed Login Max Attempts",
+      "lockoutMins": "Lockout Duration (Minutes)",
+      "inviteHours": "Invitation Expiry (Hours)",
+      "minPassword": "Min Password Length",
+      "requireMfa": "Require MFA Verification for Admins",
+      "requireReauth": "Require Reauthentication for Sensitive Actions"
+    },
+    "roleHistory": {
+      "subtitle": "Immutable log of all staff role transitions with before/after permission counts"
+    },
+    "audit": {
+      "subtitle": "Redacted permission, override, security setting & denied-access audit trail"
+    },
+    "filters": {
+      "allRoles": "All Roles",
+      "allDepts": "All Departments",
+      "allStatuses": "All Statuses",
+      "allModules": "All Modules"
+    },
+    "actions": {
+      "refresh": "Refresh",
+      "actions": "Actions",
+      "edit": "Edit",
+      "overrides": "Overrides",
+      "deactivate": "Deactivate",
+      "reactivate": "Reactivate",
+      "save": "Save Changes",
+      "cancel": "Cancel",
+      "confirm": "Confirm",
+      "discard": "Discard",
+      "clearAll": "Clear All",
+      "resetOverrides": "Reset to Role Defaults",
+      "saveOverrides": "Save Overrides",
+      "saveSecurity": "Save Security Settings"
+    },
+    "labels": {
+      "loading": "Loading RBAC records...",
+      "reason": "Change Reason",
+      "reasonPlaceholder": "Enter audit reason..."
+    },
+    "empty": {
+      "title": "No records found",
+      "staff": "No staff accounts matched the selected filters.",
+      "login": "No login events recorded for these filters.",
+      "activity": "No staff activity events recorded yet.",
+      "accessReqs": "No permission access requests found.",
+      "roleHistory": "No role assignment transitions recorded yet.",
+      "audit": "No permission audit logs recorded yet."
+    },
+    "messages": {
+      "staffCreated": "Staff account provisioned and logged cleanly.",
+      "staffUpdated": "Staff profile & role updated.",
+      "statusUpdated": "Staff status updated and active sessions reconciled.",
+      "overridesSaved": "Individual permission overrides saved and sessions revalidated.",
+      "overridesReset": "Individual overrides reset to role defaults.",
+      "roleCreated": "Custom role created cleanly.",
+      "roleUpdated": "Role permissions updated ({{count}} staff session(s) revalidated).",
+      "roleRemoved": "Role safely removed/deactivated.",
+      "accessReqSubmitted": "Access request submitted for administrator review.",
+      "accessReqApproved": "Access request approved and permission granted.",
+      "accessReqRejected": "Access request rejected and audited.",
+      "securitySaved": "RBAC security settings saved."
     }
   }
 }

@@ -77,6 +77,7 @@ import { formatDateIST } from '../utils/format';
 import { LanguageSwitcher } from '../components/LanguageSwitcher';
 import { useLanguage } from '../hooks/useLanguage';
 import { translateRole } from '../i18n/helpers';
+import { hasPermission } from '../utils/rbac';
 
 export interface AdminNavItem {
   id: string;
@@ -346,6 +347,20 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'rep-export-history', label: 'Export History', section: 'Reports and Analytics', permission: 'reports.export', icon: <FileSpreadsheet className="w-4 h-4" /> },
   { id: 'rep-settings', label: 'Report Settings', section: 'Reports and Analytics', permission: 'reports.settings', icon: <Settings className="w-4 h-4" /> },
 
+  // Module 17: Roles and Permissions (Placed immediately after Module 16: Reports and Analytics)
+  { id: 'rbac-dashboard', label: 'RBAC Dashboard', section: 'Roles and Permissions', permission: 'rbac.view', icon: <ShieldCheck className="w-4 h-4" /> },
+  { id: 'rbac-staff', label: 'Staff Management', section: 'Roles and Permissions', permission: 'rbac.view', icon: <Users className="w-4 h-4" /> },
+  { id: 'rbac-add-staff', label: 'Add Staff', section: 'Roles and Permissions', permission: 'rbac.create', icon: <UserCheck className="w-4 h-4" /> },
+  { id: 'rbac-roles', label: 'Roles Management', section: 'Roles and Permissions', permission: 'rbac.view', icon: <KeyRound className="w-4 h-4" /> },
+  { id: 'rbac-create-role', label: 'Create Role', section: 'Roles and Permissions', permission: 'rbac.create', icon: <Layers className="w-4 h-4" /> },
+  { id: 'rbac-matrix', label: 'Permission Matrix', section: 'Roles and Permissions', permission: 'rbac.view', icon: <SlidersHorizontal className="w-4 h-4" /> },
+  { id: 'rbac-activity', label: 'Staff Activity', section: 'Roles and Permissions', permission: 'rbac.view', icon: <Activity className="w-4 h-4" /> },
+  { id: 'rbac-login-history', label: 'Login History', section: 'Roles and Permissions', permission: 'rbac.view', icon: <Clock className="w-4 h-4" /> },
+  { id: 'rbac-access-requests', label: 'Access Requests', section: 'Roles and Permissions', permission: 'dashboard.view', icon: <ClipboardCheck className="w-4 h-4" /> },
+  { id: 'rbac-security-settings', label: 'Security Settings', section: 'Roles and Permissions', permission: 'rbac.manage_security', icon: <Settings className="w-4 h-4" /> },
+  { id: 'rbac-role-history', label: 'Role Assignment History', section: 'Roles and Permissions', permission: 'rbac.view', icon: <FileSpreadsheet className="w-4 h-4" /> },
+  { id: 'rbac-audit-logs', label: 'Permission Audit Logs', section: 'Roles and Permissions', permission: 'rbac.view', icon: <ShieldAlert className="w-4 h-4" /> },
+
   // 2-7. Ecosystem Participants & Verifications
   { id: 'business-buyers', label: 'Business Buyer Management', section: 'Participants & KYC', permission: 'businesses.manage', icon: <Building2 className="w-4 h-4" /> },
   { id: 'delivery-partners', label: 'Delivery Partner Management', section: 'Participants & KYC', permission: 'delivery.manage', icon: <Truck className="w-4 h-4" /> },
@@ -392,98 +407,11 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'settings', label: 'System Settings', section: 'Governance & System', permission: 'settings.manage', icon: <Settings className="w-4 h-4" /> },
 ];
 
-export function hasAdminPermission(user: { activeRole?: string; adminPermissions?: string[] } | null, permission?: string): boolean {
-  if (!user) return false;
-  if (!permission) return true;
-  if (user.activeRole === 'super_admin') return true;
-  const perms = user.adminPermissions || [];
-  if (perms.includes(permission)) return true;
-  if (
-    permission.startsWith('customers.') &&
-    permission !== 'customers.view_sensitive' &&
-    permission !== 'customers.manage_wallet' &&
-    perms.includes('customers.manage')
-  ) {
-    return true;
-  }
-  if (
-    permission.startsWith('retailers.') &&
-    permission !== 'retailers.view_sensitive' &&
-    perms.includes('shops.manage')
-  ) {
-    return true;
-  }
-  if (
-    permission.startsWith('wholesalers.') &&
-    permission !== 'wholesalers.view_sensitive' &&
-    perms.includes('wholesalers.manage')
-  ) {
-    return true;
-  }
-  if (
-    permission.startsWith('orders.') &&
-    permission !== 'orders.view_sensitive' &&
-    permission !== 'orders.manage_refunds' &&
-    perms.includes('orders.manage')
-  ) {
-    return true;
-  }
-  if (
-    permission.startsWith('b2b_orders.') &&
-    permission !== 'b2b_orders.view_sensitive' &&
-    perms.includes('b2b_orders.manage')
-  ) {
-    return true;
-  }
-  if (permission.startsWith('promotions.') && perms.includes('promotions.manage')) {
-    return true;
-  }
-  if (permission.startsWith('b2b_promotions.') && perms.includes('b2b_promotions.manage')) {
-    return true;
-  }
-  if (
-    permission.startsWith('commissions.') &&
-    permission !== 'commissions.approve' &&
-    permission !== 'commissions.settings' &&
-    perms.includes('commissions.manage')
-  ) {
-    return true;
-  }
-  if (
-    permission.startsWith('finance.') &&
-    permission !== 'finance.approve_journal' &&
-    permission !== 'finance.settings' &&
-    perms.includes('finance.manage')
-  ) {
-    return true;
-  }
-  if (
-    permission.startsWith('credit.') &&
-    permission !== 'credit.approve_adjustment' &&
-    permission !== 'credit.settings' &&
-    perms.includes('credit.manage')
-  ) {
-    return true;
-  }
-  if (
-    permission.startsWith('lenders.') &&
-    permission !== 'lenders.approve_production' &&
-    permission !== 'lenders.manage_credentials' &&
-    permission !== 'lenders.settings' &&
-    perms.includes('lenders.manage')
-  ) {
-    return true;
-  }
-  if (
-    permission.startsWith('reports.') &&
-    permission !== 'reports.schedule' &&
-    permission !== 'reports.custom_builder' &&
-    permission !== 'reports.settings' &&
-    perms.includes('reports.view')
-  ) {
-    return true;
-  }
-  return false;
+export function hasAdminPermission(
+  user: { activeRole?: string; roles?: string[]; adminPermissions?: string[]; adminDeniedPermissions?: string[] } | null,
+  permission?: string
+): boolean {
+  return hasPermission(user as any, permission);
 }
 
 function AdminLiveNotifCluster() {
@@ -664,7 +592,13 @@ export function AdminLayout({
     queryFn: async () => ((await api.get('/admin/reports-management/sidebar-counts')).data.data || {}) as Record<string, number>,
     staleTime: 15000,
   });
-  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}), ...(commCountsQ.data || {}), ...(finCountsQ.data || {}), ...(credCountsQ.data || {}), ...(lndCountsQ.data || {}), ...(repCountsQ.data || {}) };
+  const rbacCountsQ = useQuery({
+    queryKey: ['admin-rbac-sidebar-counts'],
+    enabled: hasAdminPermission(user, 'rbac.view'),
+    queryFn: async () => ((await api.get('/admin/rbac-management/sidebar-counts')).data.data || {}) as Record<string, number>,
+    staleTime: 15000,
+  });
+  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}), ...(commCountsQ.data || {}), ...(finCountsQ.data || {}), ...(credCountsQ.data || {}), ...(lndCountsQ.data || {}), ...(repCountsQ.data || {}), ...(rbacCountsQ.data || {}) };
 
   const permittedModules = useMemo(() => {
     const allowed = ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
@@ -777,7 +711,7 @@ export function AdminLayout({
                       {!sidebarCollapsed && (
                         <>
                           <span className="truncate flex-1">{item.translatedLabel}</span>
-                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-') || item.id.startsWith('comm-') || item.id.startsWith('fin-') || item.id.startsWith('cred-') || item.id.startsWith('lnd-') || item.id.startsWith('rep-')) && typeof b2cOrderCounts[item.id] === 'number' && (
+                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-') || item.id.startsWith('comm-') || item.id.startsWith('fin-') || item.id.startsWith('cred-') || item.id.startsWith('lnd-') || item.id.startsWith('rep-') || item.id.startsWith('rbac-')) && typeof b2cOrderCounts[item.id] === 'number' && (
                             <span
                               className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${active ? 'bg-blue-100 text-blue-700' : 'bg-white/15 text-blue-100'
                                 }`}

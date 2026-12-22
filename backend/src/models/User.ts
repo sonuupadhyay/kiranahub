@@ -70,6 +70,7 @@ export interface IUser extends Document {
   lastLoginAt?: Date;
   failedLoginAttempts: number;
   lockedUntil?: Date;
+  tokenVersion?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -162,6 +163,7 @@ const userSchema = new Schema<IUser>(
     lastLoginAt: Date,
     failedLoginAttempts: { type: Number, default: 0 },
     lockedUntil: Date,
+    tokenVersion: { type: Number, default: 0 },
   },
   { timestamps: true }
 );
