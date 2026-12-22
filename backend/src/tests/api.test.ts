@@ -24,6 +24,16 @@ import {
   WholesaleCoupon,
   WholesaleCouponRedemption,
 } from '../models/B2BPromotions.js';
+import {
+  CommissionAdjustment,
+  CommissionContract,
+  CommissionEligibilityEvent,
+  CommissionHold,
+  CommissionReversal,
+  CommissionRuleVersion,
+  CommissionSettlementItem,
+  CommissionTransaction,
+} from '../models/CommissionManagement.js';
 import { AdminStaffAssignment } from '../models/Enterprise.js';
 import { LenderApplication, Payment, Refund, Settlement, ShopkeeperCreditAccount, SupplierCreditAccount } from '../models/Finance.js';
 import { notificationService } from '../services/notifications.js';
@@ -5163,4 +5173,411 @@ describe('33. Module 11 Retailer / Wholesaler B2B Promotions End-to-End Integrat
     expect(xlsRes.status).toBe(200);
     expect(xlsRes.headers['content-type']).toContain('application/vnd.ms-excel');
   }, 45000);
+});
+
+describe('34. Module 12 Centralized Commission Management End-to-End Integration', () => {
+  it('enforces RBAC, 18 sidebar counts, 14 KPIs, rule priority/tiers/conflicts, event-driven eligibility vs pending, partial reversals, maker-checker adjustments/contracts, holds, settlement UTR reconciliation & exports', async () => {
+    const uniq = Date.now().toString().slice(-6);
+    const nowIso = new Date(Date.now() - 3600000).toISOString();
+    const futureIso = new Date(Date.now() + 14 * 86400000).toISOString();
+
+    // 1. RBAC: Buyer/Customer/Wholesaler blocked from Commission Management APIs
+    for (const tok of [customerToken, buyerToken, wholesalerToken]) {
+      const denied = await request(app)
+        .get('/api/admin/commission-management/sidebar-counts')
+        .set('Authorization', `Bearer ${tok}`);
+      expect(denied.status).toBe(403);
+    }
+
+    // Create a Finance Manager staff admin to test maker-checker separation
+    const finMobile = `9691${uniq}`;
+    const finCreate = await request(app)
+      .post('/api/admin/staff')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        fullName: `Comm Finance ${uniq}`,
+        mobile: finMobile,
+        email: `commfin${uniq}@rashanhub.test`,
+        password: 'Password@123',
+        staffRoleCode: 'finance_manager',
+      });
+    expect([200, 201]).toContain(finCreate.status);
+    const finLogin = await request(app).post('/api/auth/login').send({ mobile: finMobile, password: 'Password@123' });
+    expect(finLogin.status).toBe(200);
+    const finToken = finLogin.body.data.accessToken as string;
+
+    // Finance manager CANNOT change system-wide Commission Settings (requires commissions.settings)
+    const finSetDenied = await request(app)
+      .put('/api/admin/commission-management/settings')
+      .set('Authorization', `Bearer ${finToken}`)
+      .send({ roundingPolicy: 'floor' });
+    expect(finSetDenied.status).toBe(403);
+
+    // 2. Verify all 18 sidebar counts, lookups & 14 Dashboard KPIs
+    const [sbRes, lkRes, dbRes] = await Promise.all([
+      request(app).get('/api/admin/commission-management/sidebar-counts').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/commission-management/lookups').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/commission-management/dashboard').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect(sbRes.status).toBe(200);
+    expect(Object.keys(sbRes.body.data).filter((k) => k.startsWith('comm-')).length).toBe(18);
+    expect(lkRes.status).toBe(200);
+    expect(dbRes.status).toBe(200);
+    expect(Object.keys(dbRes.body.data.kpis).length).toBeGreaterThanOrEqual(14);
+
+    // Find seeded shop & active B2C product
+    const shop = await Shop.findOne({ approvalStatus: 'approved' }).lean();
+    expect(shop).toBeTruthy();
+    const shopProd = await Product.findOne({ sellerType: 'shop', sellerId: shop!._id, isActive: true }).lean();
+    expect(shopProd).toBeTruthy();
+    await Inventory.updateOne({ productId: shopProd!._id }, { $set: { availableStock: 50, totalStock: 50, reservedStock: 0 } });
+    const shopPin = shop!.serviceablePincodes?.[0] || shop!.pincode || '462001';
+
+    // 3. Reject overlapping commission tiers
+    const overlapTierRes = await request(app)
+      .post('/api/admin/commission-management/rules')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `BADTIER${uniq}`,
+        name: 'Overlapping Tier Rule',
+        commissionType: 'retailer',
+        channel: 'b2c',
+        sellerType: 'shop',
+        feeMode: 'tier',
+        tiers: [
+          { label: 'Low', minThreshold: 0, maxThreshold: 50000, calculationMethod: 'percentage', rateBps: 300, fixedPaise: 0 },
+          { label: 'High', minThreshold: 40000, maxThreshold: 100000, calculationMethod: 'percentage', rateBps: 200, fixedPaise: 0 },
+        ],
+        effectiveFrom: nowIso,
+      });
+    expect(overlapTierRes.status).toBe(400);
+    expect(overlapTierRes.body.code).toBe('OVERLAPPING_COMMISSION_TIERS');
+
+    // Create valid Product-wise & City-wise rules + Conflict check + Version + Duplicate + Preview
+    const prodRuleCode = `PRRULE${uniq}`;
+    const prodRuleRes = await request(app)
+      .post('/api/admin/commission-management/rules')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: prodRuleCode,
+        name: 'Hero SKU 4% Commission',
+        commissionType: 'product',
+        channel: 'b2c',
+        sellerType: 'shop',
+        sellerId: String(shop!._id),
+        productId: String(shopProd!._id),
+        feeMode: 'percentage',
+        rateBps: 400,
+        eligibilityEvent: 'order_delivered',
+        priority: 20,
+        effectiveFrom: nowIso,
+        effectiveTo: futureIso,
+      });
+    expect(prodRuleRes.status).toBe(201);
+
+    // Publish v2 of same code -> v1 retired, CommissionRuleVersion stores both
+    const prodRuleV2 = await request(app)
+      .post('/api/admin/commission-management/rules')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: prodRuleCode,
+        name: 'Hero SKU 5% Commission v2',
+        commissionType: 'product',
+        channel: 'b2c',
+        sellerType: 'shop',
+        sellerId: String(shop!._id),
+        productId: String(shopProd!._id),
+        feeMode: 'percentage',
+        rateBps: 500,
+        eligibilityEvent: 'order_delivered',
+        priority: 20,
+        effectiveFrom: nowIso,
+        effectiveTo: futureIso,
+        changeReason: 'Upgraded rate for v2',
+      });
+    expect(prodRuleV2.status).toBe(201);
+    expect(prodRuleV2.body.data.version).toBe(2);
+
+    const verHistRes = await request(app)
+      .get(`/api/admin/commission-management/rules/${prodRuleCode}/versions`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(verHistRes.status).toBe(200);
+    expect(verHistRes.body.data.versions.length).toBe(2);
+
+    // Conflicting distinct rule with exact same scope & priority -> 409
+    const conflictRes = await request(app)
+      .post('/api/admin/commission-management/rules')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `CONF${uniq}`,
+        name: 'Ambiguous Conflicting Rule',
+        commissionType: 'product',
+        channel: 'b2c',
+        sellerType: 'shop',
+        sellerId: String(shop!._id),
+        productId: String(shopProd!._id),
+        feeMode: 'percentage',
+        rateBps: 600,
+        priority: 20,
+        effectiveFrom: nowIso,
+      });
+    expect(conflictRes.status).toBe(409);
+    expect(conflictRes.body.code).toBe('CONFLICTING_COMMISSION_RULE');
+
+    // Duplicate rule into draft
+    const dupRes = await request(app)
+      .post(`/api/admin/commission-management/rules/${prodRuleV2.body.data._id}/duplicate`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({});
+    expect(dupRes.status).toBe(201);
+    expect(dupRes.body.data.status).toBe('draft');
+
+    // Preview simulator excludes GST and selects winning product rule
+    const prevRes = await request(app)
+      .post('/api/admin/commission-management/preview')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        channel: 'b2c',
+        sellerId: String(shop!._id),
+        productId: String(shopProd!._id),
+        quantity: 2,
+        grossOrderPaise: 100000,
+        discountPaise: 0,
+        taxPaise: 18000,
+        deliveryChargesPaise: 4000,
+      });
+    expect(prevRes.status).toBe(200);
+    expect(prevRes.body.data.ruleCode).toBe(prodRuleCode);
+    expect(prevRes.body.data.platformFeePaise).toBe(5000); // 5% of ₹1000 = ₹50, GST/delivery excluded!
+
+    // 4. Custom Contract with Maker-Checker Approval overrides product rule cleanly
+    const contractCode = `CTRT${uniq}`;
+    const cCreate = await request(app)
+      .post('/api/admin/commission-management/contracts')
+      .set('Authorization', `Bearer ${finToken}`)
+      .send({
+        contractCode,
+        contractName: `Strategic Kirana Contract ${uniq}`,
+        sellerType: 'shop',
+        sellerId: String(shop!._id),
+        contractType: 'retailer_custom',
+        calculationMethod: 'percentage',
+        rateBps: 250, // 2.5% overrides 5% product rule!
+        transactionType: 'b2c',
+        eligibilityTrigger: 'order_delivered',
+        effectiveFrom: nowIso,
+        effectiveTo: futureIso,
+        priority: 5,
+      });
+    expect(cCreate.status).toBe(201);
+    const contractId = cCreate.body.data._id as string;
+
+    // Approve by Super Admin
+    const cApprove = await request(app)
+      .post(`/api/admin/commission-management/contracts/${contractId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approve' });
+    expect(cApprove.status).toBe(200);
+    expect(cApprove.body.data.contractStatus).toBe('active');
+
+    // 5. Event-Driven Recognition: Order created -> Pending -> Delivered + Paid -> Earned!
+    const custUser = await User.findOne({ mobile: '9826000001' }).lean();
+    const custAddr = await Address.findOneAndUpdate(
+      { userId: custUser!._id },
+      { $set: { pincode: shopPin, city: shop!.city || 'Bhopal', line1: 'MP Nagar Bhopal' } },
+      { new: true }
+    );
+    await request(app).delete('/api/carts?mode=b2c').set('Authorization', `Bearer ${customerToken}`).catch(() => undefined);
+    await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', productId: String(shopProd!._id), quantity: 2, pincode: shopPin });
+    const chk1 = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        addressId: String(custAddr!._id),
+        paymentMode: 'cash',
+        fulfillmentType: 'store_pickup',
+        idempotencyKey: `comm_e2e_${uniq}`,
+      });
+    expect(chk1.status).toBe(201);
+    const ord1 = chk1.body.data.orders[0];
+
+    // Confirm CommissionTransaction starts as PENDING (never Earned at checkout!)
+    const txInitial = await CommissionTransaction.findOne({ sourceOrderId: ord1._id });
+    expect(txInitial).toBeTruthy();
+    expect(txInitial!.status).toBe('pending');
+    expect(txInitial!.contractCode).toBe(contractCode);
+    expect(txInitial!.recognitionDate).toBeFalsy();
+
+    // Advance order through delivery -> COD paid + delivered -> triggers 'earned'!
+    for (const st of ['confirmed', 'accepted', 'processing', 'packed', 'ready_for_pickup']) {
+      const r = await request(app)
+        .patch(`/api/admin/b2c-orders/${ord1._id}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ status: st, note: `Step ${st}` });
+      expect(r.status).toBe(200);
+    }
+    const deliv1 = await request(app)
+      .patch(`/api/admin/b2c-orders/${ord1._id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'delivered', note: 'Picked up', deliveryOtpVerified: true });
+    expect(deliv1.status).toBe(200);
+
+    const txEarned = await CommissionTransaction.findById(txInitial!._id);
+    expect(txEarned!.status).toBe('earned');
+    expect(txEarned!.recognitionDate).toBeTruthy();
+
+    // Cancelled order NEVER becomes earned
+    await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', productId: String(shopProd!._id), quantity: 1, pincode: shopPin });
+    const chk2 = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        addressId: String(custAddr!._id),
+        paymentMode: 'cash',
+        fulfillmentType: 'store_pickup',
+        idempotencyKey: `comm_cancel_${uniq}`,
+      });
+    expect(chk2.status).toBe(201);
+    const ord2 = chk2.body.data.orders[0];
+    const canc2 = await request(app)
+      .post(`/api/orders/${ord2._id}/cancel`)
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ reason: 'Testing commission non-recognition on cancel' });
+    expect(canc2.status).toBe(200);
+    const txCancelled = await CommissionTransaction.findOne({ sourceOrderId: ord2._id });
+    expect(txCancelled!.status).toBe('not_eligible');
+    expect(txCancelled!.netCommissionPaise).toBe(0);
+
+    // 6. Partial Reversal + Duplicate Idempotency Protection
+    const revIdem = `idem_partial_rev_${uniq}`;
+    const partAmt = Math.max(100, Math.floor(ord1.totalPaise / 2));
+    const revRes1 = await request(app)
+      .post('/api/admin/commission-management/reversals')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        orderNumber: ord1.orderNumber,
+        triggerEvent: 'partial_refund',
+        affectedOrderAmountPaise: partAmt,
+        reason: 'Partial item damaged credit',
+        idempotencyKey: revIdem,
+      });
+    expect(revRes1.status).toBe(201);
+    const afterPartialRev = await CommissionTransaction.findById(txEarned!._id);
+    expect(afterPartialRev!.status).toBe('partially_reversed');
+    expect(afterPartialRev!.reversedAmountPaise).toBeGreaterThan(0);
+
+    // Retry same idempotencyKey -> must NOT reverse twice
+    const revResDup = await request(app)
+      .post('/api/admin/commission-management/reversals')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        orderNumber: ord1.orderNumber,
+        triggerEvent: 'partial_refund',
+        affectedOrderAmountPaise: partAmt,
+        reason: 'Duplicate event',
+        idempotencyKey: revIdem,
+      });
+    expect(revResDup.status).toBe(201);
+    expect(revResDup.body.data.duplicate).toBe(true);
+    const revCount = await CommissionReversal.countDocuments({ commissionTransactionId: txEarned!._id });
+    expect(revCount).toBe(1);
+
+    // 7. Maker-Checker Adjustment + Commission Hold/Release
+    const adjCreate = await request(app)
+      .post('/api/admin/commission-management/adjustments')
+      .set('Authorization', `Bearer ${finToken}`)
+      .send({
+        commissionTransactionId: String(txEarned!._id),
+        sellerType: 'shop',
+        sellerId: String(shop!._id),
+        transactionType: 'b2c',
+        adjustmentType: 'credit',
+        amountPaise: 500,
+        reason: 'Service bonus reconciliation',
+      });
+    expect(adjCreate.status).toBe(201);
+    const adjId = adjCreate.body.data._id as string;
+
+    // Approver (Super Admin) approves Finance Manager's adjustment
+    const adjApprove = await request(app)
+      .post(`/api/admin/commission-management/adjustments/${adjId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approve' });
+    expect(adjApprove.status).toBe(200);
+    const afterAdj = await CommissionTransaction.findById(txEarned!._id);
+    expect(afterAdj!.adjustmentDeltaPaise).toBe(500);
+
+    // Place & Release Hold
+    const holdRes = await request(app)
+      .post('/api/admin/commission-management/holds')
+      .set('Authorization', `Bearer ${finToken}`)
+      .send({ commissionTransactionId: String(txEarned!._id), reason: 'Routine audit check' });
+    expect(holdRes.status).toBe(201);
+    const heldTx = await CommissionTransaction.findById(txEarned!._id);
+    expect(heldTx!.status).toBe('on_hold');
+
+    const relHold = await request(app)
+      .post(`/api/admin/commission-management/holds/${holdRes.body.data._id}/release`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ releaseNote: 'Audit passed' });
+    expect(relHold.status).toBe(200);
+
+    // Ensure transaction is marked 'earned' for settlement generation
+    await CommissionTransaction.updateOne({ _id: txEarned!._id }, { $set: { status: 'earned' }, $unset: { settlementId: '' } });
+
+    // 8. Settlement Batch Generation + UTR Reconciliation
+    const stlGen = await request(app)
+      .post('/api/admin/commission-management/settlements/generate')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sellerType: 'shop', sellerId: String(shop!._id) });
+    expect(stlGen.status).toBe(201);
+    const stlId = stlGen.body.data.batches[0].settlement._id as string;
+
+    // Missing UTR blocked 400
+    const noUtr = await request(app)
+      .post(`/api/admin/commission-management/settlements/${stlId}/transition`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'settle' });
+    expect(noUtr.status).toBe(400);
+
+    const utrSettle = await request(app)
+      .post(`/api/admin/commission-management/settlements/${stlId}/transition`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'settle', utrNumber: `UTRCOMM${uniq}` });
+    expect(utrSettle.status).toBe(200);
+    expect(utrSettle.body.data.status).toBe('settled');
+
+    const txSettled = await CommissionTransaction.findById(txEarned!._id);
+    expect(txSettled!.status).toBe('settled');
+
+    // Duplicate settle prevented 409
+    const dupSettle = await request(app)
+      .post(`/api/admin/commission-management/settlements/${stlId}/transition`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'settle', utrNumber: `UTRCOMM${uniq}_2` });
+    expect(dupSettle.status).toBe(409);
+
+    // 9. History, Settings, Settlement Reports, & CSV/Excel Exports
+    const [histRes, setRes, repRes, csvRes, xlsRes] = await Promise.all([
+      request(app).get('/api/admin/commission-management/history').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/commission-management/settings').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/commission-management/settlement-reports?periodType=monthly').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/commission-management/transactions/export?format=csv').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/commission-management/transactions/export?format=excel').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect(histRes.status).toBe(200);
+    expect(histRes.body.data.auditLogs.length).toBeGreaterThanOrEqual(4);
+    expect(setRes.status).toBe(200);
+    expect(repRes.status).toBe(200);
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.headers['content-type']).toContain('text/csv');
+    expect(xlsRes.status).toBe(200);
+    expect(xlsRes.headers['content-type']).toContain('application/vnd.ms-excel');
+  }, 60000);
 });

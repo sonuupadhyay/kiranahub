@@ -113,6 +113,8 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'b2b_promotions.pause',
     'b2b_promotions.analytics',
     'b2b_promotions.export',
+    'commissions.view',
+    'commissions.export',
     'reports.view',
   ],
   finance_manager: [
@@ -148,6 +150,12 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'credit.monitor',
     'lenders.view_restricted',
     'commissions.manage',
+    'commissions.view',
+    'commissions.create',
+    'commissions.reverse',
+    'commissions.adjust',
+    'commissions.settle',
+    'commissions.export',
     'promotions.view',
     'promotions.manage',
     'promotions.analytics',
@@ -236,6 +244,8 @@ export const DEFAULT_STAFF_ROLE_PERMISSIONS: Record<string, string[]> = {
     'b2b_promotions.view',
     'b2b_promotions.analytics',
     'b2b_promotions.export',
+    'commissions.view',
+    'commissions.export',
     'reports.view',
   ],
 };
@@ -354,7 +364,11 @@ export function requirePermission(...required: string[]) {
         (p.startsWith('retailers.') && p !== 'retailers.view_sensitive' && perms.includes('shops.manage')) ||
         (p.startsWith('wholesalers.') && p !== 'wholesalers.view_sensitive' && perms.includes('wholesalers.manage')) ||
         (p.startsWith('orders.') && p !== 'orders.view_sensitive' && p !== 'orders.manage_refunds' && perms.includes('orders.manage')) ||
-        (p.startsWith('b2b_orders.') && p !== 'b2b_orders.view_sensitive' && perms.includes('b2b_orders.manage'))
+        (p.startsWith('b2b_orders.') && p !== 'b2b_orders.view_sensitive' && perms.includes('b2b_orders.manage')) ||
+        (p.startsWith('commissions.') &&
+          p !== 'commissions.approve' &&
+          p !== 'commissions.settings' &&
+          perms.includes('commissions.manage'))
     );
     if (!hasAll) {
       return next(

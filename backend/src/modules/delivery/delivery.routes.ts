@@ -10,6 +10,7 @@ import { commitReservedStockAtomic } from '../orders/b2c.routes.js';
 import { notificationAdapter } from '../../integrations/adapters.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { processOrderDeliveryPromotions } from '../../services/promotionEngine.js';
+import { evaluateAndRecognizeOrderCommission } from '../../services/commissions.js';
 
 const router = Router();
 
@@ -169,6 +170,19 @@ router.patch(
       await order.save();
       if (req.body.status === 'delivered') {
         await processOrderDeliveryPromotions(order);
+        await evaluateAndRecognizeOrderCommission({
+          orderId: order._id,
+          eventType: 'order_delivered',
+          actorId: req.user!._id,
+          actorName: req.user!.fullName,
+        });
+      } else if (req.body.status === 'picked_up') {
+        await evaluateAndRecognizeOrderCommission({
+          orderId: order._id,
+          eventType: 'order_dispatched',
+          actorId: req.user!._id,
+          actorName: req.user!.fullName,
+        });
       }
       await notificationAdapter.notify({
         userId: order.buyerId,

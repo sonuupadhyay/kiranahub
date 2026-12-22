@@ -27,6 +27,7 @@ import { AdminB2bOrderManagement, B2B_ORDER_SIDEBAR_TABS } from './AdminB2bOrder
 import { AdminB2bOrderDetailPage } from './AdminB2bOrderDetailPage';
 import { AdminCustomerPromotions, CUSTOMER_PROMO_SIDEBAR_TABS } from './AdminCustomerPromotions';
 import { AdminB2bPromotions, B2B_PROMO_SIDEBAR_TABS } from './AdminB2bPromotions';
+import { AdminCommissionManagement, COMMISSION_SIDEBAR_TABS } from './AdminCommissionManagement';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
 
@@ -142,6 +143,25 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   'b2b-promotions/draft': 'b2b-promo-draft',
   'b2b-promotions/analytics': 'b2b-promo-analytics',
   'b2b-promotions/settings': 'b2b-promo-settings',
+  'commission-management': 'comm-dashboard',
+  'commission-management/dashboard': 'comm-dashboard',
+  'commission-management/rules': 'comm-rules',
+  'commission-management/retailer': 'comm-retailer',
+  'commission-management/wholesaler': 'comm-wholesaler',
+  'commission-management/category': 'comm-category',
+  'commission-management/product': 'comm-product',
+  'commission-management/city': 'comm-city',
+  'commission-management/contracts': 'comm-contracts',
+  'commission-management/transactions': 'comm-transactions',
+  'commission-management/pending': 'comm-pending',
+  'commission-management/eligible': 'comm-eligible',
+  'commission-management/earned': 'comm-earned',
+  'commission-management/settled': 'comm-settled',
+  'commission-management/reversals': 'comm-reversals',
+  'commission-management/adjustments': 'comm-adjustments',
+  'commission-management/settlement-reports': 'comm-settlement-reports',
+  'commission-management/history': 'comm-history',
+  'commission-management/settings': 'comm-settings',
   'purchase-orders': 'purchase-orders',
   rfqs: 'rfqs',
   payments: 'payments',
@@ -513,6 +533,8 @@ export function AdminDashboard() {
         <AdminCustomerPromotions tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : B2B_PROMO_SIDEBAR_TABS.has(activeTab) || activeTab === 'b2b-promotions' ? (
         <AdminB2bPromotions tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
+      ) : COMMISSION_SIDEBAR_TABS.has(activeTab) || activeTab === 'commission-management' ? (
+        <AdminCommissionManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (
         <AdminOverview
           mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}

@@ -32,6 +32,10 @@ import { generateRef } from '../../utils/crypto.js';
 import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.js';
 import { commitReservedStockAtomic, releaseInventoryAtomic } from '../orders/b2c.routes.js';
 import { reverseB2BOrderPromotions } from '../../services/b2bPromotionEngine.js';
+import {
+  evaluateAndRecognizeOrderCommission,
+  reverseOrderCommissionForEvent,
+} from '../../services/commissions.js';
 
 const router = Router();
 
@@ -950,6 +954,39 @@ router.post(
       details: { previousStatus: prevStatus, decision, remarks, wholesalerConfirmed, adminRuleOverride },
       req,
     });
+    if (decision === 'rejected') {
+      await reverseOrderCommissionForEvent({
+        orderId: order._id,
+        triggerEvent: 'order_cancelled',
+        reason: `B2B PO rejected: ${remarks}`,
+        idempotencyKey: `rev_cancel_${String(order._id)}`,
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
+      });
+    } else {
+      const origUnits = order.items.reduce((s, it) => s + (it.quantity || 0), 0);
+      const accUnits = order.items.reduce((s, it) => s + (it.acceptedQty ?? it.quantity ?? 0), 0);
+      if (origUnits > 0 && accUnits < origUnits) {
+        const reducedPaise = Math.max(0, Math.round((order.totalPaise * (origUnits - accUnits)) / origUnits));
+        if (reducedPaise > 0) {
+          await reverseOrderCommissionForEvent({
+            orderId: order._id,
+            triggerEvent: 'partial_cancellation',
+            affectedOrderAmountPaise: reducedPaise,
+            reason: `Partial acceptance (${accUnits}/${origUnits} units): ${remarks}`,
+            idempotencyKey: `rev_part_acc_${String(order._id)}`,
+            actorId: req.user!._id,
+            actorName: req.user!.fullName,
+          });
+        }
+      }
+      await evaluateAndRecognizeOrderCommission({
+        orderId: order._id,
+        eventType: 'order_accepted',
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
+      });
+    }
     return ok(res, order, `Purchase order ${order.status}`);
   })
 );
@@ -1156,6 +1193,21 @@ router.patch(
       details: { previousStatus: prevStatus, nextStatus, note: req.body.note },
       req,
     });
+    if (['accepted', 'dispatched', 'partially_delivered', 'delivered'].includes(nextStatus)) {
+      await evaluateAndRecognizeOrderCommission({
+        orderId: order._id,
+        eventType:
+          nextStatus === 'delivered'
+            ? 'order_delivered'
+            : nextStatus === 'partially_delivered'
+              ? 'partially_delivered'
+              : nextStatus === 'accepted'
+                ? 'order_accepted'
+                : 'order_dispatched',
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
+      });
+    }
     return ok(res, order, `B2B order updated to ${nextStatus}`);
   })
 );
@@ -1275,6 +1327,14 @@ router.post(
     });
     await recordAudit({ actorId: req.user!._id, actorRole: req.adminStaffRoleCode, action: 'B2B_ORDER_CANCELLED', resourceType: 'Order', resourceId: order.orderNumber, details: { previousStatus: prevStatus, reason: req.body.reason }, req });
     await reverseB2BOrderPromotions(order);
+    await reverseOrderCommissionForEvent({
+      orderId: order._id,
+      triggerEvent: 'order_cancelled',
+      reason: req.body.reason,
+      idempotencyKey: `rev_cancel_${String(order._id)}`,
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+    });
     return ok(res, order, 'B2B order cancelled & inventory released');
   })
 );
@@ -1427,6 +1487,15 @@ router.put(
         referenceType: 'B2BReturn',
         referenceId: ret.returnNumber,
         description: `B2B Return settlement ${ret.returnNumber}`,
+      });
+      await reverseOrderCommissionForEvent({
+        orderId: order._id,
+        triggerEvent: 'return_approved',
+        affectedOrderAmountPaise: settlePaise,
+        reason: `B2B Return ${ret.returnNumber} settlement`,
+        idempotencyKey: `rev_ret_or_rfd_${String(ret._id)}`,
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
       });
       ret.status = 'resolved';
     }

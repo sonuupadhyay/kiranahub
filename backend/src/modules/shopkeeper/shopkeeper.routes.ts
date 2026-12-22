@@ -23,6 +23,10 @@ import { commitReservedStockAtomic, releaseInventoryAtomic } from '../orders/b2c
 import { notificationAdapter } from '../../integrations/adapters.js';
 import { notificationService } from '../../services/notifications.js';
 import { publishDomainEvent } from '../../services/events.js';
+import {
+  evaluateAndRecognizeOrderCommission,
+  reverseOrderCommissionForEvent,
+} from '../../services/commissions.js';
 
 const router = Router();
 
@@ -777,6 +781,28 @@ router.patch(
         payload: { orderNumber: order.orderNumber, status: nextStatus },
         targetRoles: ['super_admin', 'operations_manager'],
         targetUserIds: [String(order.buyerId), String(shop.ownerId)],
+      });
+    }
+    if (nextStatus === 'rejected') {
+      await reverseOrderCommissionForEvent({
+        orderId: order._id,
+        triggerEvent: 'order_cancelled',
+        reason: req.body.note || 'Rejected by shopkeeper',
+        idempotencyKey: `rev_cancel_${String(order._id)}`,
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
+      });
+    } else if (['accepted', 'dispatched', 'out_for_delivery', 'delivered'].includes(nextStatus)) {
+      await evaluateAndRecognizeOrderCommission({
+        orderId: order._id,
+        eventType:
+          nextStatus === 'delivered'
+            ? 'order_delivered'
+            : nextStatus === 'accepted'
+              ? 'order_accepted'
+              : 'order_dispatched',
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
       });
     }
 

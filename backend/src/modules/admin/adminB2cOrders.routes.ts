@@ -33,6 +33,10 @@ import { generateRef } from '../../utils/crypto.js';
 import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.js';
 import { commitReservedStockAtomic, releaseInventoryAtomic } from '../orders/b2c.routes.js';
 import { processOrderDeliveryPromotions, reverseOrderPromotions } from '../../services/promotionEngine.js';
+import {
+  evaluateAndRecognizeOrderCommission,
+  reverseOrderCommissionForEvent,
+} from '../../services/commissions.js';
 
 const router = Router();
 
@@ -1089,6 +1093,19 @@ router.patch(
     if (nextStatus === 'delivered' && prevStatus !== 'delivered') {
       await processOrderDeliveryPromotions(order);
     }
+    if (['accepted', 'dispatched', 'out_for_delivery', 'delivered'].includes(nextStatus)) {
+      await evaluateAndRecognizeOrderCommission({
+        orderId: order._id,
+        eventType:
+          nextStatus === 'delivered'
+            ? 'order_delivered'
+            : nextStatus === 'accepted'
+              ? 'order_accepted'
+              : 'order_dispatched',
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
+      });
+    }
     return ok(res, order, `Order updated to ${nextStatus}`);
   })
 );
@@ -1264,6 +1281,15 @@ router.post(
       payload: { orderNumber: order.orderNumber, reason },
       targetUserIds: [String(order.buyerId), ...(shop?.ownerId ? [String(shop.ownerId)] : [])],
       targetRoles: ['super_admin', 'admin', 'operations_manager', 'retail_shopkeeper'],
+    });
+    await reverseOrderPromotions(order, `Admin cancelled: ${reason}`);
+    await reverseOrderCommissionForEvent({
+      orderId: order._id,
+      triggerEvent: 'order_cancelled',
+      reason,
+      idempotencyKey: `rev_cancel_${String(order._id)}`,
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
     });
     await notificationService.dispatch({
       userId: order.buyerId,
@@ -1724,6 +1750,17 @@ router.put(
 
     if (refund.status === 'successful') {
       await reverseOrderPromotions(order, `Refund ${refund.refundRef} settled`);
+      await reverseOrderCommissionForEvent({
+        orderId: order._id,
+        triggerEvent: refund.amountPaise >= order.totalPaise ? 'full_refund' : 'partial_refund',
+        affectedOrderAmountPaise: refund.amountPaise,
+        reason: refund.reason || `Refund ${refund.refundRef} settled`,
+        idempotencyKey: refund.returnId
+          ? `rev_ret_or_rfd_${String(refund.returnId)}`
+          : `rev_rfd_${String(refund._id)}`,
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
+      });
       await publishDomainEvent({
         eventType: 'REFUND_COMPLETED',
         aggregateType: 'Refund',

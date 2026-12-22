@@ -29,7 +29,11 @@ import {
 import { B2BDispute, B2BReturn, Cart, Delivery, Order, PurchaseOrder } from '../../models/Orders.js';
 import { Address, User } from '../../models/User.js';
 import { releaseInventoryAtomic, reserveInventoryAtomic } from '../orders/b2c.routes.js';
-import { calculateOrderCommission } from '../../services/commissions.js';
+import {
+  calculateOrderCommission,
+  linkOrderToCommissionRecord,
+  reverseOrderCommissionForEvent,
+} from '../../services/commissions.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { notificationService } from '../../services/notifications.js';
 import {
@@ -1268,8 +1272,17 @@ router.post(
           const totalPaise = netSubtotalPaise + taxPaise + deliveryFeePaise;
           const comm = await calculateOrderCommission({
             channel: 'b2b',
+            sellerType: 'wholesaler',
             sellerId: wholesaler._id,
             orderNumber,
+            city: address?.city || wholesaler.city,
+            items: resolvedProducts.map((rp) => ({
+              productId: rp.product._id,
+              categoryId: rp.product.categoryId,
+              subcategoryId: rp.product.subcategoryId,
+              quantity: rp.quantity,
+              lineSubtotalPaise: rp.pricing.unitPricePaise * rp.quantity,
+            })),
             grossOrderPaise: originalSubtotalPaise,
             discountPaise,
             taxPaise,
@@ -1372,6 +1385,14 @@ router.post(
             sellerPayablePaise: comm.sellerPayablePaise,
             totalPaise,
             idempotencyKey: `${idempotencyBase}:${wholesalerIdStr}`,
+          });
+
+          await linkOrderToCommissionRecord({
+            orderNumber,
+            orderId: order._id,
+            city: address?.city || wholesaler.city,
+            productId: resolvedProducts[0]?.product._id,
+            categoryId: resolvedProducts[0]?.product.categoryId,
           });
 
           if (promoEval.appliedCoupon && promoEval.couponDiscountPaise > 0) {
@@ -1612,6 +1633,14 @@ router.post(
     }
 
     await reverseB2BOrderPromotions(order);
+    await reverseOrderCommissionForEvent({
+      orderId: order._id,
+      triggerEvent: 'order_cancelled',
+      reason: req.body.reason,
+      idempotencyKey: `rev_cancel_${String(order._id)}`,
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+    });
 
     order.status = 'cancelled';
     order.statusHistory.push({
@@ -1904,6 +1933,12 @@ router.patch(
       platformFeePaise: comm.platformFeePaise,
       sellerPayablePaise: comm.sellerPayablePaise,
       totalPaise,
+    });
+
+    await linkOrderToCommissionRecord({
+      orderNumber,
+      orderId: order._id,
+      city: addr?.city || profile?.city || wholesaler.city,
     });
 
     po.status = 'converted_to_order';

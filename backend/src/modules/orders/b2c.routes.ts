@@ -28,7 +28,11 @@ import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.
 import { applyBps, calculateGstPaise } from '../../utils/money.js';
 import { generateRef } from '../../utils/crypto.js';
 import { notificationAdapter, paymentGatewayAdapter } from '../../integrations/adapters.js';
-import { calculateOrderCommission } from '../../services/commissions.js';
+import {
+  calculateOrderCommission,
+  linkOrderToCommissionRecord,
+  reverseOrderCommissionForEvent,
+} from '../../services/commissions.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { checkLocationServiceability } from '../../services/locationService.js';
 import {
@@ -896,8 +900,16 @@ router.post(
             : shop.deliveryFeePaise;
         const comm = await calculateOrderCommission({
           channel: 'b2c',
+          sellerType: 'shop',
           sellerId: shop._id,
           orderNumber,
+          city: address.city || shop.city,
+          items: orderLines.map((ol) => ({
+            productId: ol.productId,
+            quantity: ol.quantity,
+            lineSubtotalPaise: ol.unitPricePaise * ol.quantity,
+            gstPaise: ol.taxPaise,
+          })),
           grossOrderPaise: subtotalPaise,
           discountPaise,
           taxPaise,
@@ -1019,6 +1031,13 @@ router.post(
           sellerPayablePaise,
           totalPaise,
           idempotencyKey: orderIdempotencyKey,
+        });
+
+        await linkOrderToCommissionRecord({
+          orderNumber,
+          orderId: order._id,
+          city: address.city || shop.city,
+          productId: orderLines[0]?.productId,
         });
 
         if (promoEval.appliedCoupon) {
@@ -1474,6 +1493,14 @@ router.post(
     });
 
     await reverseOrderPromotions(order, `Customer cancelled: ${req.body.reason}`);
+    await reverseOrderCommissionForEvent({
+      orderId: order._id,
+      triggerEvent: 'order_cancelled',
+      reason: req.body.reason,
+      idempotencyKey: `rev_cancel_${String(order._id)}`,
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+    });
     return ok(res, order, 'Order cancelled and reserved stock released');
   })
 );

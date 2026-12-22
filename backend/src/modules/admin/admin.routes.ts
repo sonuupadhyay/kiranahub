@@ -31,6 +31,7 @@ import adminB2cOrderRoutes from './adminB2cOrders.routes.js';
 import adminB2bOrderRoutes from './adminB2bOrders.routes.js';
 import adminCustomerPromotionsRoutes from './adminCustomerPromotions.routes.js';
 import adminB2bPromotionsRoutes from './adminB2bPromotions.routes.js';
+import adminCommissionsRoutes from './adminCommissions.routes.js';
 import adminEnterpriseRoutes from './adminEnterprise.routes.js';
 import { Category, Product } from '../../models/Catalog.js';
 import { Order, PurchaseOrder, RFQ } from '../../models/Orders.js';
@@ -64,6 +65,10 @@ import { generateRef } from '../../utils/crypto.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { notificationService } from '../../services/notifications.js';
 import { getBusinessOverviewKPIs } from '../../services/businessOverview.js';
+import {
+  evaluateAndRecognizeOrderCommission,
+  reverseOrderCommissionForEvent,
+} from '../../services/commissions.js';
 
 const router = Router();
 
@@ -79,6 +84,7 @@ router.use(adminB2cOrderRoutes);
 router.use(adminB2bOrderRoutes);
 router.use('/customer-promotions', adminCustomerPromotionsRoutes);
 router.use('/b2b-promotions', adminB2bPromotionsRoutes);
+router.use('/commission-management', adminCommissionsRoutes);
 router.use(adminEnterpriseRoutes);
 
 const businessOverviewQuerySchema = z.object({
@@ -1404,6 +1410,15 @@ router.patch(
       });
       if (ord) {
         await publishDomainEvent({ eventType: 'REFUND_COMPLETED', aggregateType: 'Refund', aggregateId: String(refund._id), payload: { refundRef: refund.refundRef, amountPaise: refund.amountPaise }, targetUserIds: [String(ord.buyerId)] });
+        await reverseOrderCommissionForEvent({
+          orderId: ord._id,
+          triggerEvent: refund.amountPaise >= ord.totalPaise ? 'full_refund' : 'partial_refund',
+          affectedOrderAmountPaise: refund.amountPaise,
+          reason: refund.reason || `Refund ${refund.refundRef} processed`,
+          idempotencyKey: refund.returnId ? `rev_ret_or_rfd_${String(refund.returnId)}` : `rev_rfd_${String(refund._id)}`,
+          actorId: req.user!._id,
+          actorName: req.user!.fullName,
+        });
       }
     }
     await recordAudit({ actorId: req.user!._id, actorRole: req.adminStaffRoleCode, action: `REFUND_${req.body.status.toUpperCase()}`, resourceType: 'Refund', resourceId: refund.refundRef, req });
@@ -1485,6 +1500,15 @@ router.patch(
       description: `Seller settlement ${stl.settlementRef} UTR ${utr.trim()}`,
     });
     await publishDomainEvent({ eventType: 'SETTLEMENT_COMPLETED', aggregateType: 'Settlement', aggregateId: String(stl._id), payload: { settlementRef: stl.settlementRef, netPayablePaise: stl.netPayablePaise } });
+    for (const oid of stl.orderIds || []) {
+      await evaluateAndRecognizeOrderCommission({
+        orderId: oid,
+        eventType: 'payment_settled',
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
+        idempotencyKey: `${String(oid)}:payment_settled:${stl.settlementRef}`,
+      });
+    }
     await recordAudit({ actorId: req.user!._id, actorRole: req.adminStaffRoleCode, action: 'SETTLEMENT_SETTLED', resourceType: 'Settlement', resourceId: stl.settlementRef, details: { utrNumber: utr.trim() }, req });
     return ok(res, stl, 'Settlement marked settled');
   })

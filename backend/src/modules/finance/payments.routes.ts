@@ -8,6 +8,10 @@ import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { generateRef, signHmac } from '../../utils/crypto.js';
 import { notificationAdapter, paymentGatewayAdapter } from '../../integrations/adapters.js';
 import { publishDomainEvent } from '../../services/events.js';
+import {
+  evaluateAndRecognizeOrderCommission,
+  reverseOrderCommissionForEvent,
+} from '../../services/commissions.js';
 
 const router = Router();
 
@@ -75,6 +79,15 @@ router.post(
     if (order && order.status === 'pending') {
       order.status = 'confirmed';
       await order.save();
+    }
+    if (order) {
+      await evaluateAndRecognizeOrderCommission({
+        orderId: order._id,
+        eventType: 'payment_captured',
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
+        idempotencyKey: `${String(order._id)}:payment_captured:${payment.paymentRef}`,
+      });
     }
 
     await FinancialLedgerEntry.create({
@@ -146,9 +159,20 @@ router.post(
         description: `Webhook captured payment ${payment.paymentRef}`,
         isTestData: payment.isSandbox,
       });
+      await evaluateAndRecognizeOrderCommission({
+        orderId: payment.orderId,
+        eventType: 'payment_captured',
+        idempotencyKey: `${String(payment.orderId)}:payment_captured:${eventId}`,
+      });
     } else if (eventType === 'payment.failed') {
       payment.status = 'failed';
       await Order.updateOne({ _id: payment.orderId }, { paymentStatus: 'failed' });
+      await reverseOrderCommissionForEvent({
+        orderId: payment.orderId,
+        triggerEvent: 'failed_payment',
+        reason: `Gateway webhook payment.failed (${eventId})`,
+        idempotencyKey: `rev_failpay_${String(payment._id)}`,
+      });
     }
     await payment.save();
 

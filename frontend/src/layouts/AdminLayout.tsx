@@ -223,6 +223,26 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'b2b-promo-analytics', label: 'Promotion Analytics', section: 'Retailer / Wholesaler Promotions', permission: 'b2b_promotions.analytics', icon: <BarChart3 className="w-4 h-4" /> },
   { id: 'b2b-promo-settings', label: 'Promotion Settings', section: 'Retailer / Wholesaler Promotions', permission: 'b2b_promotions.settings', icon: <Settings className="w-4 h-4" /> },
 
+  // Module 12: Commission Management (Placed immediately after Module 11: Retailer / Wholesaler Promotions)
+  { id: 'comm-dashboard', label: 'Commission Dashboard', section: 'Commission Management', permission: 'commissions.view', icon: <Coins className="w-4 h-4" /> },
+  { id: 'comm-rules', label: 'Commission Rules', section: 'Commission Management', permission: 'commissions.view', icon: <Percent className="w-4 h-4" /> },
+  { id: 'comm-retailer', label: 'Retailer Commission', section: 'Commission Management', permission: 'commissions.view', icon: <Store className="w-4 h-4" /> },
+  { id: 'comm-wholesaler', label: 'Wholesaler Commission', section: 'Commission Management', permission: 'commissions.view', icon: <Building2 className="w-4 h-4" /> },
+  { id: 'comm-category', label: 'Category-wise Commission', section: 'Commission Management', permission: 'commissions.view', icon: <Layers className="w-4 h-4" /> },
+  { id: 'comm-product', label: 'Product-wise Commission', section: 'Commission Management', permission: 'commissions.view', icon: <Package className="w-4 h-4" /> },
+  { id: 'comm-city', label: 'City-wise Commission', section: 'Commission Management', permission: 'commissions.view', icon: <MapPin className="w-4 h-4" /> },
+  { id: 'comm-contracts', label: 'Custom Contract Commission', section: 'Commission Management', permission: 'commissions.view', icon: <FileCheck2 className="w-4 h-4" /> },
+  { id: 'comm-transactions', label: 'Commission Transactions', section: 'Commission Management', permission: 'commissions.view', icon: <ReceiptIndianRupee className="w-4 h-4" /> },
+  { id: 'comm-pending', label: 'Pending Commission', section: 'Commission Management', permission: 'commissions.view', icon: <Clock className="w-4 h-4" /> },
+  { id: 'comm-eligible', label: 'Eligible Commission', section: 'Commission Management', permission: 'commissions.view', icon: <ShieldCheck className="w-4 h-4" /> },
+  { id: 'comm-earned', label: 'Earned Commission', section: 'Commission Management', permission: 'commissions.view', icon: <CheckCircle2 className="w-4 h-4" /> },
+  { id: 'comm-settled', label: 'Settled Commission', section: 'Commission Management', permission: 'commissions.view', icon: <Wallet className="w-4 h-4" /> },
+  { id: 'comm-reversals', label: 'Commission Reversals', section: 'Commission Management', permission: 'commissions.view', icon: <RotateCcw className="w-4 h-4" /> },
+  { id: 'comm-adjustments', label: 'Commission Adjustments', section: 'Commission Management', permission: 'commissions.view', icon: <SlidersHorizontal className="w-4 h-4" /> },
+  { id: 'comm-settlement-reports', label: 'Settlement Reports', section: 'Commission Management', permission: 'commissions.view', icon: <FileSpreadsheet className="w-4 h-4" /> },
+  { id: 'comm-history', label: 'Commission History', section: 'Commission Management', permission: 'commissions.view', icon: <Activity className="w-4 h-4" /> },
+  { id: 'comm-settings', label: 'Commission Settings', section: 'Commission Management', permission: 'commissions.settings', icon: <Settings className="w-4 h-4" /> },
+
   // 2-7. Ecosystem Participants & Verifications
   { id: 'business-buyers', label: 'Business Buyer Management', section: 'Participants & KYC', permission: 'businesses.manage', icon: <Building2 className="w-4 h-4" /> },
   { id: 'delivery-partners', label: 'Delivery Partner Management', section: 'Participants & KYC', permission: 'delivery.manage', icon: <Truck className="w-4 h-4" /> },
@@ -316,6 +336,14 @@ export function hasAdminPermission(user: { activeRole?: string; adminPermissions
     return true;
   }
   if (permission.startsWith('b2b_promotions.') && perms.includes('b2b_promotions.manage')) {
+    return true;
+  }
+  if (
+    permission.startsWith('commissions.') &&
+    permission !== 'commissions.approve' &&
+    permission !== 'commissions.settings' &&
+    perms.includes('commissions.manage')
+  ) {
     return true;
   }
   return false;
@@ -469,7 +497,13 @@ export function AdminLayout({
     queryFn: async () => ((await api.get('/admin/b2b-promotions/sidebar-counts')).data.data || {}) as Record<string, number>,
     staleTime: 15000,
   });
-  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}) };
+  const commCountsQ = useQuery({
+    queryKey: ['admin-comm-sidebar-counts'],
+    enabled: hasAdminPermission(user, 'commissions.view'),
+    queryFn: async () => ((await api.get('/admin/commission-management/sidebar-counts')).data.data || {}) as Record<string, number>,
+    staleTime: 15000,
+  });
+  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}), ...(commCountsQ.data || {}) };
 
   const permittedModules = useMemo(() => {
     const allowed = ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
@@ -582,7 +616,7 @@ export function AdminLayout({
                       {!sidebarCollapsed && (
                         <>
                           <span className="truncate flex-1">{item.translatedLabel}</span>
-                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-')) && typeof b2cOrderCounts[item.id] === 'number' && (
+                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-') || item.id.startsWith('comm-')) && typeof b2cOrderCounts[item.id] === 'number' && (
                             <span
                               className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${active ? 'bg-blue-100 text-blue-700' : 'bg-white/15 text-blue-100'
                                 }`}

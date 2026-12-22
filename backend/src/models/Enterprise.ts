@@ -103,6 +103,14 @@ export const ALL_ADMIN_PERMISSIONS = [
   'b2b_promotions.export',
   'memberships.manage',
   'commissions.manage',
+  'commissions.view',
+  'commissions.create',
+  'commissions.approve',
+  'commissions.reverse',
+  'commissions.adjust',
+  'commissions.settle',
+  'commissions.settings',
+  'commissions.export',
   'subscriptions.manage',
   'advertising.manage',
   'reviews.manage',
@@ -164,8 +172,10 @@ export const AdminStaffAssignment = mongoose.model<IAdminStaffAssignment>(
 export interface ICommissionRule extends Document {
   code: string;
   name: string;
+  description?: string;
   version: number;
-  channel: 'b2c' | 'b2b' | 'pos' | 'khata' | 'lender' | 'advertising' | 'subscription' | 'delivery';
+  commissionType?: 'retailer' | 'wholesaler' | 'category' | 'product' | 'city' | 'contract';
+  channel: 'b2c' | 'b2b' | 'both' | 'pos' | 'khata' | 'lender' | 'advertising' | 'subscription' | 'delivery';
   revenueType:
     | 'order_commission'
     | 'seller_subscription'
@@ -180,16 +190,41 @@ export interface ICommissionRule extends Document {
     | 'khata_premium'
     | 'lender_partnership_fee'
     | 'advertising';
-  feeMode: 'percentage' | 'fixed';
+  feeMode: 'percentage' | 'fixed' | 'tier';
   rateBps: number;
   fixedPaise: number;
+  fixedApplyScope?: 'per_transaction' | 'per_line_item' | 'per_unit';
+  tierMetric?: 'transaction_amount' | 'product_quantity' | 'monthly_sales_volume' | 'transaction_count';
+  tiers?: Array<{
+    label: string;
+    minThreshold: number;
+    maxThreshold?: number;
+    calculationMethod: 'percentage' | 'fixed';
+    rateBps: number;
+    fixedPaise: number;
+  }>;
   minFeePaise: number;
   maxFeePaise?: number;
+  minTransactionPaise?: number;
+  baseType?: 'product_subtotal' | 'line_item_value' | 'net_order_value';
+  includeGst?: boolean;
+  includeDelivery?: boolean;
   sellerType?: 'all' | 'shop' | 'wholesaler';
   sellerId?: Types.ObjectId;
   categoryId?: Types.ObjectId;
+  subcategoryId?: Types.ObjectId;
   productId?: Types.ObjectId;
   city?: string;
+  beneficiary?: 'platform' | 'retailer' | 'wholesaler';
+  payer?: 'retailer' | 'wholesaler';
+  eligibilityEvent?: 'order_accepted' | 'order_dispatched' | 'order_delivered' | 'payment_captured' | 'payment_settled' | 'return_window_completed';
+  combineMode?: 'replace' | 'stack';
+  priority?: number;
+  contractId?: Types.ObjectId;
+  status?: 'draft' | 'scheduled' | 'active' | 'paused' | 'expired';
+  approvalStatus?: 'pending_approval' | 'approved' | 'rejected';
+  approvedBy?: Types.ObjectId;
+  approvedAt?: Date;
   tierMinPaise?: number;
   effectiveFrom: Date;
   effectiveTo?: Date;
@@ -201,10 +236,15 @@ const commissionRuleSchema = new Schema<ICommissionRule>(
   {
     code: { type: String, required: true, uppercase: true, trim: true },
     name: { type: String, required: true },
+    description: String,
     version: { type: Number, required: true, default: 1 },
+    commissionType: {
+      type: String,
+      enum: ['retailer', 'wholesaler', 'category', 'product', 'city', 'contract'],
+    },
     channel: {
       type: String,
-      enum: ['b2c', 'b2b', 'pos', 'khata', 'lender', 'advertising', 'subscription', 'delivery'],
+      enum: ['b2c', 'b2b', 'both', 'pos', 'khata', 'lender', 'advertising', 'subscription', 'delivery'],
       required: true,
       index: true,
     },
@@ -227,16 +267,62 @@ const commissionRuleSchema = new Schema<ICommissionRule>(
       ],
       default: 'order_commission',
     },
-    feeMode: { type: String, enum: ['percentage', 'fixed'], default: 'percentage' },
+    feeMode: { type: String, enum: ['percentage', 'fixed', 'tier'], default: 'percentage' },
     rateBps: { type: Number, default: 0, min: 0, max: 5000 },
     fixedPaise: { type: Number, default: 0, min: 0 },
+    fixedApplyScope: {
+      type: String,
+      enum: ['per_transaction', 'per_line_item', 'per_unit'],
+      default: 'per_transaction',
+    },
+    tierMetric: {
+      type: String,
+      enum: ['transaction_amount', 'product_quantity', 'monthly_sales_volume', 'transaction_count'],
+      default: 'transaction_amount',
+    },
+    tiers: {
+      type: [
+        {
+          label: String,
+          minThreshold: Number,
+          maxThreshold: Number,
+          calculationMethod: { type: String, enum: ['percentage', 'fixed'], default: 'percentage' },
+          rateBps: Number,
+          fixedPaise: Number,
+        },
+      ],
+      default: [],
+    },
     minFeePaise: { type: Number, default: 0, min: 0 },
     maxFeePaise: { type: Number, min: 0 },
+    minTransactionPaise: { type: Number, default: 0, min: 0 },
+    baseType: {
+      type: String,
+      enum: ['product_subtotal', 'line_item_value', 'net_order_value'],
+      default: 'product_subtotal',
+    },
+    includeGst: { type: Boolean, default: false },
+    includeDelivery: { type: Boolean, default: false },
     sellerType: { type: String, enum: ['all', 'shop', 'wholesaler'], default: 'all' },
     sellerId: { type: Schema.Types.ObjectId, index: true },
     categoryId: { type: Schema.Types.ObjectId, ref: 'Category', index: true },
+    subcategoryId: { type: Schema.Types.ObjectId, ref: 'Category' },
     productId: { type: Schema.Types.ObjectId, ref: 'Product', index: true },
-    city: { type: String, trim: true },
+    city: { type: String, trim: true, index: true },
+    beneficiary: { type: String, enum: ['platform', 'retailer', 'wholesaler'], default: 'platform' },
+    payer: { type: String, enum: ['retailer', 'wholesaler'], default: 'retailer' },
+    eligibilityEvent: {
+      type: String,
+      enum: ['order_accepted', 'order_dispatched', 'order_delivered', 'payment_captured', 'payment_settled', 'return_window_completed'],
+      default: 'order_delivered',
+    },
+    combineMode: { type: String, enum: ['replace', 'stack'], default: 'replace' },
+    priority: { type: Number, default: 100 },
+    contractId: { type: Schema.Types.ObjectId, ref: 'CommissionContract' },
+    status: { type: String, enum: ['draft', 'scheduled', 'active', 'paused', 'expired'], default: 'active' },
+    approvalStatus: { type: String, enum: ['pending_approval', 'approved', 'rejected'], default: 'approved' },
+    approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    approvedAt: Date,
     tierMinPaise: { type: Number, default: 0 },
     effectiveFrom: { type: Date, default: Date.now },
     effectiveTo: Date,
