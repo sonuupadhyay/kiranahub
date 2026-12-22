@@ -37,6 +37,15 @@ import {
 import { AdminStaffAssignment } from '../models/Enterprise.js';
 import { LenderApplication, Payment, Refund, Settlement, ShopkeeperCreditAccount, SupplierCreditAccount } from '../models/Finance.js';
 import { ChartOfAccount, CodCollectionRecord, JournalEntry, ReceivableRecord, TaxRecord } from '../models/FinanceAccounting.js';
+import {
+  CreditAdjustment,
+  CreditLimitHistory,
+  CreditRequest,
+  CreditReservation,
+  LenderApiLog,
+  LenderProduct,
+  LenderWebhookEvent,
+} from '../models/CreditManagement.js';
 import { notificationService } from '../services/notifications.js';
 
 const app = createApp();
@@ -5788,5 +5797,250 @@ describe('35. Module 13 Centralized Finance Management & Double-Entry Accounting
     expect(txCsv.headers['content-type']).toContain('text/csv');
     expect(tbXls.status).toBe(200);
     expect(tbXls.headers['content-type']).toContain('application/vnd.ms-excel');
+  }, 60000);
+});
+
+describe('36. Module 14 Centralized Multi-System Credit Management (Customer–Retailer, Retailer–Wholesaler & Third-Party Lender)', () => {
+  it('enforces RBAC, separate ledgers A/B/C, credit requests with wholesaler gate, reservations, verified repayments, maker-checker adjustments, lender webhook security & exports', async () => {
+    const uniq = Date.now().toString().slice(-6);
+
+    const finPhone = `9791${uniq}`.slice(0, 10);
+    const finCreate = await request(app)
+      .post('/api/admin/staff')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        fullName: `Credit Analyst ${uniq}`,
+        mobile: finPhone,
+        email: `cred${uniq}@kiranahub.test`,
+        password: 'Password@123',
+        staffRoleCode: 'finance_manager',
+      });
+    expect([200, 201]).toContain(finCreate.status);
+    const finLogin = await request(app).post('/api/auth/login').send({ mobile: finPhone, password: 'Password@123' });
+    expect(finLogin.status).toBe(200);
+    const finToken = finLogin.body.data.accessToken as string;
+
+    // 1. RBAC guards
+    expect((await request(app).get('/api/admin/credit-management/dashboard')).status).toBe(401);
+    expect((await request(app).get('/api/admin/credit-management/dashboard').set('Authorization', `Bearer ${customerToken}`)).status).toBe(403);
+    expect((await request(app).put('/api/admin/credit-management/settings').set('Authorization', `Bearer ${finToken}`).send({ overdueGraceDays: 2 })).status).toBe(403);
+
+    // 2. Sidebar counts & Separated 3-system dashboard
+    const [sbRes, dbRes] = await Promise.all([
+      request(app).get('/api/admin/credit-management/sidebar-counts').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/credit-management/dashboard').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect(sbRes.status).toBe(200);
+    expect(sbRes.body.data).toHaveProperty('cred-cr-all');
+    expect(sbRes.body.data).toHaveProperty('cred-rw-all');
+    expect(sbRes.body.data).toHaveProperty('cred-lnd-partners');
+    expect(dbRes.status).toBe(200);
+    expect(dbRes.body.data.systems).toHaveProperty('customerRetailer');
+    expect(dbRes.body.data.systems).toHaveProperty('retailerWholesaler');
+    expect(dbRes.body.data.systems).toHaveProperty('thirdPartyLender');
+
+    // 3. System A (Customer-Retailer): limit update + history + verified repayment + duplicate prevention + reminder
+    const crAcct = await ShopkeeperCreditAccount.findOne().lean();
+    expect(crAcct).toBeTruthy();
+    const origCrLimit = crAcct!.creditLimitPaise;
+    const updCr = await request(app)
+      .patch(`/api/admin/credit-management/customer-retailer/accounts/${String(crAcct!._id)}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ creditLimitPaise: origCrLimit + 10000, lifecycleStatus: 'active', reason: `Annual Khata review ${uniq}` });
+    expect(updCr.status).toBe(200);
+    const crHist = await CreditLimitHistory.findOne({ creditSystem: 'customer_retailer', accountId: crAcct!._id }).lean();
+    expect(crHist).toBeTruthy();
+
+    // Ensure positive outstanding to verify repayment + duplicate ref guard
+    await ShopkeeperCreditAccount.updateOne({ _id: crAcct!._id }, { $set: { outstandingPaise: Math.max(crAcct!.outstandingPaise, 5000) } });
+    const crRepayRef = `CRRPY-${uniq}`;
+    const crRepay1 = await request(app)
+      .post('/api/admin/credit-management/customer-retailer/repayments')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ accountId: String(crAcct!._id), amountPaise: 2000, paymentMethod: 'upi', paymentReference: crRepayRef });
+    expect(crRepay1.status).toBe(201);
+    const crRepayDup = await request(app)
+      .post('/api/admin/credit-management/customer-retailer/repayments')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ accountId: String(crAcct!._id), amountPaise: 2000, paymentMethod: 'upi', paymentReference: crRepayRef });
+    expect(crRepayDup.status).toBe(409);
+    const crJrn = await JournalEntry.findOne({ reference: crRepayRef }).lean();
+    expect(crJrn).toBeTruthy();
+    expect(crJrn!.totalDebitPaise).toBe(crJrn!.totalCreditPaise);
+
+    const remindRes = await request(app)
+      .post(`/api/admin/credit-management/customer-retailer/accounts/${String(crAcct!._id)}/remind`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ note: 'Friendly Khata reminder' });
+    expect(remindRes.status).toBe(200);
+
+    // 4. System B (Retailer-Wholesaler): Request -> Wholesaler Gate -> Partial Approval -> Reservation -> Utilize -> Repay
+    const rwAcct = await SupplierCreditAccount.findOne().lean();
+    expect(rwAcct).toBeTruthy();
+    const reqCreate = await request(app)
+      .post('/api/admin/credit-management/retailer-wholesaler/requests')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        wholesalerId: String(rwAcct!.wholesalerId),
+        buyerId: String(rwAcct!.buyerId),
+        requestType: 'limit_increase',
+        requestedLimitPaise: rwAcct!.creditLimitPaise + 500000,
+        requestedTenureDays: 30,
+        businessReason: `Seasonal festival B2B stock expansion ${uniq}`,
+        wholesalerApprovalRequired: true,
+      });
+    expect(reqCreate.status).toBe(201);
+    const creqId = reqCreate.body.data._id as string;
+
+    // Cannot approve before wholesaler gate!
+    const earlyApprove = await request(app)
+      .post(`/api/admin/credit-management/retailer-wholesaler/requests/${creqId}/decide`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'partially_approved', approvedLimitPaise: rwAcct!.creditLimitPaise + 250000, reason: 'Approve partial' });
+    expect(earlyApprove.status).toBe(400);
+
+    // Record wholesaler approval -> approve partially
+    const wsApprove = await request(app)
+      .post(`/api/admin/credit-management/retailer-wholesaler/requests/${creqId}/decide`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'wholesaler_approve', reason: 'Wholesaler consented via portal' });
+    expect(wsApprove.status).toBe(200);
+
+    const finalApprove = await request(app)
+      .post(`/api/admin/credit-management/retailer-wholesaler/requests/${creqId}/decide`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'partially_approved', approvedLimitPaise: rwAcct!.creditLimitPaise + 250000, reason: 'Approved staggered limit increase' });
+    expect(finalApprove.status).toBe(200);
+    expect(finalApprove.body.data.approvedLimitPaise).toBe(rwAcct!.creditLimitPaise + 250000);
+
+    // B2B Credit Reservation -> Reject Over-Limit -> Reserve Valid -> Utilize
+    const b2bOrder = await Order.findOne({ orderType: 'b2b' }).lean();
+    if (b2bOrder) {
+      const overRes = await request(app)
+        .post('/api/admin/credit-management/retailer-wholesaler/reservations')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ accountId: String(rwAcct!._id), orderId: String(b2bOrder._id), orderNumber: b2bOrder.orderNumber, amountPaise: 999999999 });
+      expect(overRes.status).toBe(400);
+
+      const rsvRes = await request(app)
+        .post('/api/admin/credit-management/retailer-wholesaler/reservations')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ accountId: String(rwAcct!._id), orderId: String(b2bOrder._id), orderNumber: b2bOrder.orderNumber, amountPaise: 10000, idempotencyKey: `rsv_${uniq}` });
+      expect(rsvRes.status).toBe(201);
+      const utlRes = await request(app)
+        .post(`/api/admin/credit-management/retailer-wholesaler/reservations/${rsvRes.body.data._id}/utilize`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({});
+      expect(utlRes.status).toBe(200);
+      expect(utlRes.body.data.status).toBe('utilized');
+    }
+
+    // 5. System C (Third-Party Lender): Secret Masking, Health Check, Webhook Signature Guard & Duplicate Guard, Reconciliation
+    const lndSave = await request(app)
+      .post('/api/admin/credit-management/lender/partners')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        code: `NBFC_${uniq}`,
+        name: `Partner NBFC ${uniq}`,
+        rbiRegulatedEntityName: `Partner FinServe Ltd ${uniq}`,
+        isMock: true,
+        environment: 'sandbox',
+        webhookSecret: 'super_secret_key_never_expose',
+      });
+    expect(lndSave.status).toBe(201);
+
+    const partnersList = await request(app).get('/api/admin/credit-management/lender/partners').set('Authorization', `Bearer ${adminToken}`);
+    expect(partnersList.status).toBe(200);
+    expect(JSON.stringify(partnersList.body.data)).not.toContain('super_secret_key_never_expose');
+
+    const healthRes = await request(app)
+      .post(`/api/admin/credit-management/lender/partners/NBFC_${uniq}/health-check`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(healthRes.status).toBe(200);
+    expect(await LenderApiLog.countDocuments({ lenderCode: `NBFC_${uniq}` })).toBeGreaterThanOrEqual(1);
+
+    const lndApp = await LenderApplication.findOne().lean();
+    if (lndApp) {
+      // Unconfirmed lender repayment blocked 400
+      if (lndApp.outstandingPaise > 0) {
+        const unconfRpy = await request(app)
+          .post('/api/admin/credit-management/lender/repayments')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ applicationId: String(lndApp._id), amountPaise: 1000, paymentReference: `LNDCHK-${uniq}`, lenderConfirmed: false });
+        expect(unconfRpy.status).toBe(400);
+      }
+
+      // Bad signature webhook rejected 401 & logged
+      const badWhkPayload = { webhookEventId: `WHK-BAD-${uniq}`, lenderCode: lndApp.lenderCode, applicationNumber: lndApp.applicationNumber, eventType: 'STATUS_SYNC', status: lndApp.status };
+      const badWhk = await request(app)
+        .post('/api/admin/credit-management/lender/webhook')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .set('x-lender-signature', 'invalid_hmac_signature')
+        .send(badWhkPayload);
+      expect(badWhk.status).toBe(401);
+
+      // Valid HMAC webhook accepted & duplicate ignored
+      const goodPayload = { webhookEventId: `WHK-OK-${uniq}`, lenderCode: lndApp.lenderCode, applicationNumber: lndApp.applicationNumber, eventType: 'BALANCE_SYNC', status: lndApp.status };
+      const sig = signHmac(JSON.stringify(goodPayload));
+      const goodWhk1 = await request(app)
+        .post('/api/admin/credit-management/lender/webhook')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .set('x-lender-signature', sig)
+        .send(goodPayload);
+      expect(goodWhk1.status).toBe(200);
+      expect(goodWhk1.body.data.duplicate).toBe(false);
+
+      const goodWhkDup = await request(app)
+        .post('/api/admin/credit-management/lender/webhook')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .set('x-lender-signature', sig)
+        .send(goodPayload);
+      expect(goodWhkDup.status).toBe(200);
+      expect(goodWhkDup.body.data.duplicate).toBe(true);
+    }
+
+    const reconLnd = await request(app).post('/api/admin/credit-management/lender/reconciliation/run').set('Authorization', `Bearer ${adminToken}`);
+    expect(reconLnd.status).toBe(200);
+
+    // 6. Maker-Checker Credit Adjustment + Exports + Settings
+    const adjCreate = await request(app)
+      .post('/api/admin/credit-management/adjustments')
+      .set('Authorization', `Bearer ${finToken}`)
+      .send({
+        creditSystem: 'customer_retailer',
+        accountId: String(crAcct!._id),
+        adjustmentType: 'credit_waiver',
+        amountPaise: 500,
+        reason: `Goodwill waiver ${uniq}`,
+      });
+    expect(adjCreate.status).toBe(201);
+    const adjId = adjCreate.body.data._id as string;
+
+    const selfAdjApprove = await request(app)
+      .post(`/api/admin/credit-management/adjustments/${adjId}/approve`)
+      .set('Authorization', `Bearer ${finToken}`)
+      .send({ decision: 'approved' });
+    expect(selfAdjApprove.status).toBe(403);
+
+    const superAdjApprove = await request(app)
+      .post(`/api/admin/credit-management/adjustments/${adjId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved' });
+    expect(superAdjApprove.status).toBe(200);
+    expect(superAdjApprove.body.data.appliedToAccount).toBe(true);
+
+    const [repJson, repCsv, repXls, setPut] = await Promise.all([
+      request(app).get('/api/admin/credit-management/reports').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/credit-management/reports?export=csv').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/credit-management/reports?export=xls').set('Authorization', `Bearer ${adminToken}`),
+      request(app).put('/api/admin/credit-management/settings').set('Authorization', `Bearer ${adminToken}`).send({ nearLimitThresholdPct: 80 }),
+    ]);
+    expect(repJson.status).toBe(200);
+    expect(repJson.body.data.length).toBe(3);
+    expect(repCsv.status).toBe(200);
+    expect(repCsv.headers['content-type']).toContain('text/csv');
+    expect(repXls.status).toBe(200);
+    expect(repXls.headers['content-type']).toContain('application/vnd.ms-excel');
+    expect(setPut.status).toBe(200);
   }, 60000);
 });

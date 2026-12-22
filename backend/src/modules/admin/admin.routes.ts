@@ -33,6 +33,7 @@ import adminCustomerPromotionsRoutes from './adminCustomerPromotions.routes.js';
 import adminB2bPromotionsRoutes from './adminB2bPromotions.routes.js';
 import adminCommissionsRoutes from './adminCommissions.routes.js';
 import adminFinanceRoutes from './adminFinance.routes.js';
+import adminCreditRoutes from './adminCredit.routes.js';
 import adminEnterpriseRoutes from './adminEnterprise.routes.js';
 import { Category, Product } from '../../models/Catalog.js';
 import { Order, PurchaseOrder, RFQ } from '../../models/Orders.js';
@@ -91,6 +92,7 @@ router.use('/customer-promotions', adminCustomerPromotionsRoutes);
 router.use('/b2b-promotions', adminB2bPromotionsRoutes);
 router.use('/commission-management', adminCommissionsRoutes);
 router.use('/finance-management', adminFinanceRoutes);
+router.use('/credit-management', adminCreditRoutes);
 router.use(adminEnterpriseRoutes);
 
 const businessOverviewQuerySchema = z.object({

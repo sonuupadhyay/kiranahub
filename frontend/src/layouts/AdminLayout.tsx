@@ -273,6 +273,42 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'fin-analytics', label: 'Finance Analytics', section: 'Finance Management', permission: 'finance.view', icon: <BarChart3 className="w-4 h-4" /> },
   { id: 'fin-settings', label: 'Finance Settings', section: 'Finance Management', permission: 'finance.settings', icon: <Settings className="w-4 h-4" /> },
 
+  // Module 14: Credit Management (Placed immediately after Module 13: Finance Management)
+  { id: 'cred-dashboard', label: 'Credit Dashboard', section: 'Credit Management', permission: 'credit.view', icon: <CreditCard className="w-4 h-4" /> },
+  { id: 'cred-cr-all', label: 'All Customer Credit', section: 'Credit Management', permission: 'credit.view', icon: <Users className="w-4 h-4" /> },
+  { id: 'cred-cr-retailer', label: 'Retailer-wise Credit', section: 'Credit Management', permission: 'credit.view', icon: <Store className="w-4 h-4" /> },
+  { id: 'cred-cr-customer', label: 'Customer-wise Credit', section: 'Credit Management', permission: 'credit.view', icon: <BookOpen className="w-4 h-4" /> },
+  { id: 'cred-cr-limits', label: 'Customer Credit Limits', section: 'Credit Management', permission: 'credit.view', icon: <SlidersHorizontal className="w-4 h-4" /> },
+  { id: 'cred-cr-utilization', label: 'Customer Credit Utilization', section: 'Credit Management', permission: 'credit.view', icon: <Activity className="w-4 h-4" /> },
+  { id: 'cred-cr-outstanding', label: 'Customer Outstanding Balances', section: 'Credit Management', permission: 'credit.view', icon: <Coins className="w-4 h-4" /> },
+  { id: 'cred-cr-due', label: 'Customer Due Payments', section: 'Credit Management', permission: 'credit.view', icon: <Clock className="w-4 h-4" /> },
+  { id: 'cred-cr-repayments', label: 'Customer Repayments', section: 'Credit Management', permission: 'credit.view', icon: <CheckCircle2 className="w-4 h-4" /> },
+  { id: 'cred-cr-overdue', label: 'Customer Overdue Accounts', section: 'Credit Management', permission: 'credit.view', icon: <AlertTriangle className="w-4 h-4" /> },
+  { id: 'cred-rw-all', label: 'All B2B Credit', section: 'Credit Management', permission: 'credit.view', icon: <Building2 className="w-4 h-4" /> },
+  { id: 'cred-rw-wholesaler', label: 'Wholesaler-wise Credit', section: 'Credit Management', permission: 'credit.view', icon: <Warehouse className="w-4 h-4" /> },
+  { id: 'cred-rw-retailer', label: 'B2B Retailer-wise Credit', section: 'Credit Management', permission: 'credit.view', icon: <Store className="w-4 h-4" /> },
+  { id: 'cred-rw-requests', label: 'B2B Credit Requests', section: 'Credit Management', permission: 'credit.view', icon: <ClipboardCheck className="w-4 h-4" /> },
+  { id: 'cred-rw-limits', label: 'B2B Credit Limits', section: 'Credit Management', permission: 'credit.view', icon: <SlidersHorizontal className="w-4 h-4" /> },
+  { id: 'cred-rw-utilization', label: 'B2B Credit Utilization', section: 'Credit Management', permission: 'credit.view', icon: <Activity className="w-4 h-4" /> },
+  { id: 'cred-rw-outstanding', label: 'B2B Outstanding Balances', section: 'Credit Management', permission: 'credit.view', icon: <Coins className="w-4 h-4" /> },
+  { id: 'cred-rw-repayments', label: 'B2B Repayments', section: 'Credit Management', permission: 'credit.view', icon: <CheckCircle2 className="w-4 h-4" /> },
+  { id: 'cred-rw-overdue', label: 'B2B Overdue Accounts', section: 'Credit Management', permission: 'credit.view', icon: <AlertTriangle className="w-4 h-4" /> },
+  { id: 'cred-lnd-partners', label: 'Lender Management', section: 'Credit Management', permission: 'credit.view', icon: <Landmark className="w-4 h-4" /> },
+  { id: 'cred-lnd-apps', label: 'Lender Applications', section: 'Credit Management', permission: 'credit.view', icon: <FileText className="w-4 h-4" /> },
+  { id: 'cred-lnd-products', label: 'Lender Products', section: 'Credit Management', permission: 'credit.view', icon: <Boxes className="w-4 h-4" /> },
+  { id: 'cred-lnd-credit-apps', label: 'Credit Applications', section: 'Credit Management', permission: 'credit.view', icon: <FileCheck2 className="w-4 h-4" /> },
+  { id: 'cred-lnd-limits', label: 'Approved Credit Limits', section: 'Credit Management', permission: 'credit.view', icon: <ShieldCheck className="w-4 h-4" /> },
+  { id: 'cred-lnd-utilization', label: 'Lender Credit Utilization', section: 'Credit Management', permission: 'credit.view', icon: <Activity className="w-4 h-4" /> },
+  { id: 'cred-lnd-outstanding', label: 'Lender Outstanding Balances', section: 'Credit Management', permission: 'credit.view', icon: <Coins className="w-4 h-4" /> },
+  { id: 'cred-lnd-repayments', label: 'Lender Repayment Information', section: 'Credit Management', permission: 'credit.view', icon: <Wallet className="w-4 h-4" /> },
+  { id: 'cred-lnd-api-status', label: 'Lender API Status', section: 'Credit Management', permission: 'credit.view', icon: <Radar className="w-4 h-4" /> },
+  { id: 'cred-lnd-webhooks', label: 'Lender Webhook Logs', section: 'Credit Management', permission: 'credit.view', icon: <Zap className="w-4 h-4" /> },
+  { id: 'cred-lnd-reconciliation', label: 'Lender Reconciliation', section: 'Credit Management', permission: 'credit.view', icon: <Scale className="w-4 h-4" /> },
+  { id: 'cred-transactions', label: 'Credit Transactions', section: 'Credit Management', permission: 'credit.view', icon: <ReceiptIndianRupee className="w-4 h-4" /> },
+  { id: 'cred-adjustments', label: 'Credit Adjustments', section: 'Credit Management', permission: 'credit.view', icon: <RotateCcw className="w-4 h-4" /> },
+  { id: 'cred-reports', label: 'Credit Reports', section: 'Credit Management', permission: 'credit.view', icon: <FileSpreadsheet className="w-4 h-4" /> },
+  { id: 'cred-settings', label: 'Credit Settings', section: 'Credit Management', permission: 'credit.settings', icon: <Settings className="w-4 h-4" /> },
+
   // 2-7. Ecosystem Participants & Verifications
   { id: 'business-buyers', label: 'Business Buyer Management', section: 'Participants & KYC', permission: 'businesses.manage', icon: <Building2 className="w-4 h-4" /> },
   { id: 'delivery-partners', label: 'Delivery Partner Management', section: 'Participants & KYC', permission: 'delivery.manage', icon: <Truck className="w-4 h-4" /> },
@@ -381,6 +417,14 @@ export function hasAdminPermission(user: { activeRole?: string; adminPermissions
     permission !== 'finance.approve_journal' &&
     permission !== 'finance.settings' &&
     perms.includes('finance.manage')
+  ) {
+    return true;
+  }
+  if (
+    permission.startsWith('credit.') &&
+    permission !== 'credit.approve_adjustment' &&
+    permission !== 'credit.settings' &&
+    perms.includes('credit.manage')
   ) {
     return true;
   }
@@ -547,7 +591,13 @@ export function AdminLayout({
     queryFn: async () => ((await api.get('/admin/finance-management/sidebar-counts')).data.data || {}) as Record<string, number>,
     staleTime: 15000,
   });
-  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}), ...(commCountsQ.data || {}), ...(finCountsQ.data || {}) };
+  const credCountsQ = useQuery({
+    queryKey: ['admin-cred-sidebar-counts'],
+    enabled: hasAdminPermission(user, 'credit.view'),
+    queryFn: async () => ((await api.get('/admin/credit-management/sidebar-counts')).data.data || {}) as Record<string, number>,
+    staleTime: 15000,
+  });
+  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}), ...(commCountsQ.data || {}), ...(finCountsQ.data || {}), ...(credCountsQ.data || {}) };
 
   const permittedModules = useMemo(() => {
     const allowed = ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
@@ -660,7 +710,7 @@ export function AdminLayout({
                       {!sidebarCollapsed && (
                         <>
                           <span className="truncate flex-1">{item.translatedLabel}</span>
-                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-') || item.id.startsWith('comm-') || item.id.startsWith('fin-')) && typeof b2cOrderCounts[item.id] === 'number' && (
+                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-') || item.id.startsWith('comm-') || item.id.startsWith('fin-') || item.id.startsWith('cred-')) && typeof b2cOrderCounts[item.id] === 'number' && (
                             <span
                               className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${active ? 'bg-blue-100 text-blue-700' : 'bg-white/15 text-blue-100'
                                 }`}

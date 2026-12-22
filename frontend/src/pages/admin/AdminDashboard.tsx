@@ -29,6 +29,7 @@ import { AdminCustomerPromotions, CUSTOMER_PROMO_SIDEBAR_TABS } from './AdminCus
 import { AdminB2bPromotions, B2B_PROMO_SIDEBAR_TABS } from './AdminB2bPromotions';
 import { AdminCommissionManagement, COMMISSION_SIDEBAR_TABS } from './AdminCommissionManagement';
 import { AdminFinanceManagement, FINANCE_SIDEBAR_TABS } from './AdminFinanceManagement';
+import { AdminCreditManagement, CREDIT_SIDEBAR_TABS } from './AdminCreditManagement';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
 
@@ -178,6 +179,21 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   'finance-management/settlement-reports': 'fin-settlement-reports',
   'finance-management/analytics': 'fin-analytics',
   'finance-management/settings': 'fin-settings',
+  'credit-management': 'cred-dashboard',
+  'credit-management/dashboard': 'cred-dashboard',
+  'credit-management/customer-retailer': 'cred-cr-all',
+  'credit-management/retailer-wholesaler': 'cred-rw-all',
+  'credit-management/requests': 'cred-rw-requests',
+  'credit-management/lenders': 'cred-lnd-partners',
+  'credit-management/lender-applications': 'cred-lnd-apps',
+  'credit-management/lender-products': 'cred-lnd-products',
+  'credit-management/api-status': 'cred-lnd-api-status',
+  'credit-management/webhooks': 'cred-lnd-webhooks',
+  'credit-management/reconciliation': 'cred-lnd-reconciliation',
+  'credit-management/transactions': 'cred-transactions',
+  'credit-management/adjustments': 'cred-adjustments',
+  'credit-management/reports': 'cred-reports',
+  'credit-management/settings': 'cred-settings',
   'purchase-orders': 'purchase-orders',
   rfqs: 'rfqs',
   payments: 'payments',
@@ -553,6 +569,8 @@ export function AdminDashboard() {
         <AdminCommissionManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : FINANCE_SIDEBAR_TABS.has(activeTab) || activeTab === 'finance-management' ? (
         <AdminFinanceManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
+      ) : CREDIT_SIDEBAR_TABS.has(activeTab) || activeTab === 'credit-management' ? (
+        <AdminCreditManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (
         <AdminOverview
           mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}
