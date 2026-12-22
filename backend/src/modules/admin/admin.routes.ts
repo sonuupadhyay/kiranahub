@@ -32,6 +32,7 @@ import adminB2bOrderRoutes from './adminB2bOrders.routes.js';
 import adminCustomerPromotionsRoutes from './adminCustomerPromotions.routes.js';
 import adminB2bPromotionsRoutes from './adminB2bPromotions.routes.js';
 import adminCommissionsRoutes from './adminCommissions.routes.js';
+import adminFinanceRoutes from './adminFinance.routes.js';
 import adminEnterpriseRoutes from './adminEnterprise.routes.js';
 import { Category, Product } from '../../models/Catalog.js';
 import { Order, PurchaseOrder, RFQ } from '../../models/Orders.js';
@@ -63,6 +64,10 @@ import {
 import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.js';
 import { generateRef } from '../../utils/crypto.js';
 import { publishDomainEvent } from '../../services/events.js';
+import {
+  recordPayoutSettlementJournal,
+  recordRefundJournalAndTax,
+} from '../../services/financeAccounting.js';
 import { notificationService } from '../../services/notifications.js';
 import { getBusinessOverviewKPIs } from '../../services/businessOverview.js';
 import {
@@ -85,6 +90,7 @@ router.use(adminB2bOrderRoutes);
 router.use('/customer-promotions', adminCustomerPromotionsRoutes);
 router.use('/b2b-promotions', adminB2bPromotionsRoutes);
 router.use('/commission-management', adminCommissionsRoutes);
+router.use('/finance-management', adminFinanceRoutes);
 router.use(adminEnterpriseRoutes);
 
 const businessOverviewQuerySchema = z.object({
@@ -1420,6 +1426,11 @@ router.patch(
           actorName: req.user!.fullName,
         });
       }
+      await recordRefundJournalAndTax({
+        refundId: refund._id,
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
+      });
     }
     await recordAudit({ actorId: req.user!._id, actorRole: req.adminStaffRoleCode, action: `REFUND_${req.body.status.toUpperCase()}`, resourceType: 'Refund', resourceId: refund.refundRef, req });
     return ok(res, refund, 'Refund updated');
@@ -1509,6 +1520,11 @@ router.patch(
         idempotencyKey: `${String(oid)}:payment_settled:${stl.settlementRef}`,
       });
     }
+    await recordPayoutSettlementJournal({
+      settlementId: stl._id,
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+    });
     await recordAudit({ actorId: req.user!._id, actorRole: req.adminStaffRoleCode, action: 'SETTLEMENT_SETTLED', resourceType: 'Settlement', resourceId: stl.settlementRef, details: { utrNumber: utr.trim() }, req });
     return ok(res, stl, 'Settlement marked settled');
   })

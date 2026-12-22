@@ -243,6 +243,36 @@ export const ADMIN_37_MODULES: AdminNavItem[] = [
   { id: 'comm-history', label: 'Commission History', section: 'Commission Management', permission: 'commissions.view', icon: <Activity className="w-4 h-4" /> },
   { id: 'comm-settings', label: 'Commission Settings', section: 'Commission Management', permission: 'commissions.settings', icon: <Settings className="w-4 h-4" /> },
 
+  // Module 13: Finance Management (Placed immediately after Module 12: Commission Management)
+  { id: 'fin-dashboard', label: 'Finance Dashboard', section: 'Finance Management', permission: 'finance.view', icon: <Landmark className="w-4 h-4" /> },
+  { id: 'fin-pay-all', label: 'All Transactions', section: 'Finance Management', permission: 'finance.view', icon: <CreditCard className="w-4 h-4" /> },
+  { id: 'fin-pay-b2c', label: 'B2C Payments', section: 'Finance Management', permission: 'finance.view', icon: <ShoppingBag className="w-4 h-4" /> },
+  { id: 'fin-pay-b2b', label: 'B2B Payments', section: 'Finance Management', permission: 'finance.view', icon: <Building2 className="w-4 h-4" /> },
+  { id: 'fin-pay-upi', label: 'UPI Payments', section: 'Finance Management', permission: 'finance.view', icon: <Zap className="w-4 h-4" /> },
+  { id: 'fin-pay-card', label: 'Cards & Gateway', section: 'Finance Management', permission: 'finance.view', icon: <CreditCard className="w-4 h-4" /> },
+  { id: 'fin-pay-cod', label: 'COD Collections', section: 'Finance Management', permission: 'finance.view', icon: <Coins className="w-4 h-4" /> },
+  { id: 'fin-pay-wallet', label: 'Wallet Transactions', section: 'Finance Management', permission: 'finance.view', icon: <Wallet className="w-4 h-4" /> },
+  { id: 'fin-pay-refunds', label: 'Refunds', section: 'Finance Management', permission: 'finance.view', icon: <RotateCcw className="w-4 h-4" /> },
+  { id: 'fin-pay-failed', label: 'Failed Transactions', section: 'Finance Management', permission: 'finance.view', icon: <AlertTriangle className="w-4 h-4" /> },
+  { id: 'fin-payout-retailer', label: 'Retailer Payouts', section: 'Finance Management', permission: 'finance.view', icon: <Store className="w-4 h-4" /> },
+  { id: 'fin-payout-wholesaler', label: 'Wholesaler Payouts', section: 'Finance Management', permission: 'finance.view', icon: <Warehouse className="w-4 h-4" /> },
+  { id: 'fin-payout-pending', label: 'Pending Payouts', section: 'Finance Management', permission: 'finance.view', icon: <Clock className="w-4 h-4" /> },
+  { id: 'fin-payout-processing', label: 'Processing Payouts', section: 'Finance Management', permission: 'finance.view', icon: <RefreshCcw className="w-4 h-4" /> },
+  { id: 'fin-payout-successful', label: 'Successful Payouts', section: 'Finance Management', permission: 'finance.view', icon: <CheckCircle2 className="w-4 h-4" /> },
+  { id: 'fin-payout-failed', label: 'Failed Payouts', section: 'Finance Management', permission: 'finance.view', icon: <Ban className="w-4 h-4" /> },
+  { id: 'fin-payout-reconciliation', label: 'Payout Reconciliation', section: 'Finance Management', permission: 'finance.view', icon: <ShieldCheck className="w-4 h-4" /> },
+  { id: 'fin-comm-records', label: 'Commission Records', section: 'Finance Management', permission: 'finance.view', icon: <Percent className="w-4 h-4" /> },
+  { id: 'fin-tax-records', label: 'Tax Records', section: 'Finance Management', permission: 'finance.view', icon: <ReceiptIndianRupee className="w-4 h-4" /> },
+  { id: 'fin-tax-reconciliation', label: 'Tax Reconciliation', section: 'Finance Management', permission: 'finance.view', icon: <Scale className="w-4 h-4" /> },
+  { id: 'fin-receivables', label: 'Receivables', section: 'Finance Management', permission: 'finance.view', icon: <TrendingUp className="w-4 h-4" /> },
+  { id: 'fin-payables', label: 'Payables', section: 'Finance Management', permission: 'finance.view', icon: <FileText className="w-4 h-4" /> },
+  { id: 'fin-ledger', label: 'Accounting Ledger', section: 'Finance Management', permission: 'finance.view', icon: <BookOpen className="w-4 h-4" /> },
+  { id: 'fin-journal', label: 'Journal Entries', section: 'Finance Management', permission: 'finance.view', icon: <Layers className="w-4 h-4" /> },
+  { id: 'fin-reconciliation', label: 'Financial Reconciliation', section: 'Finance Management', permission: 'finance.view', icon: <ClipboardCheck className="w-4 h-4" /> },
+  { id: 'fin-settlement-reports', label: 'Settlement Reports', section: 'Finance Management', permission: 'finance.view', icon: <FileSpreadsheet className="w-4 h-4" /> },
+  { id: 'fin-analytics', label: 'Finance Analytics', section: 'Finance Management', permission: 'finance.view', icon: <BarChart3 className="w-4 h-4" /> },
+  { id: 'fin-settings', label: 'Finance Settings', section: 'Finance Management', permission: 'finance.settings', icon: <Settings className="w-4 h-4" /> },
+
   // 2-7. Ecosystem Participants & Verifications
   { id: 'business-buyers', label: 'Business Buyer Management', section: 'Participants & KYC', permission: 'businesses.manage', icon: <Building2 className="w-4 h-4" /> },
   { id: 'delivery-partners', label: 'Delivery Partner Management', section: 'Participants & KYC', permission: 'delivery.manage', icon: <Truck className="w-4 h-4" /> },
@@ -343,6 +373,14 @@ export function hasAdminPermission(user: { activeRole?: string; adminPermissions
     permission !== 'commissions.approve' &&
     permission !== 'commissions.settings' &&
     perms.includes('commissions.manage')
+  ) {
+    return true;
+  }
+  if (
+    permission.startsWith('finance.') &&
+    permission !== 'finance.approve_journal' &&
+    permission !== 'finance.settings' &&
+    perms.includes('finance.manage')
   ) {
     return true;
   }
@@ -503,7 +541,13 @@ export function AdminLayout({
     queryFn: async () => ((await api.get('/admin/commission-management/sidebar-counts')).data.data || {}) as Record<string, number>,
     staleTime: 15000,
   });
-  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}), ...(commCountsQ.data || {}) };
+  const finCountsQ = useQuery({
+    queryKey: ['admin-fin-sidebar-counts'],
+    enabled: hasAdminPermission(user, 'finance.view'),
+    queryFn: async () => ((await api.get('/admin/finance-management/sidebar-counts')).data.data || {}) as Record<string, number>,
+    staleTime: 15000,
+  });
+  const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}), ...(commCountsQ.data || {}), ...(finCountsQ.data || {}) };
 
   const permittedModules = useMemo(() => {
     const allowed = ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
@@ -616,7 +660,7 @@ export function AdminLayout({
                       {!sidebarCollapsed && (
                         <>
                           <span className="truncate flex-1">{item.translatedLabel}</span>
-                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-') || item.id.startsWith('comm-')) && typeof b2cOrderCounts[item.id] === 'number' && (
+                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-') || item.id.startsWith('comm-') || item.id.startsWith('fin-')) && typeof b2cOrderCounts[item.id] === 'number' && (
                             <span
                               className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${active ? 'bg-blue-100 text-blue-700' : 'bg-white/15 text-blue-100'
                                 }`}

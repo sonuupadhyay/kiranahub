@@ -11,6 +11,7 @@ import { notificationAdapter } from '../../integrations/adapters.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { processOrderDeliveryPromotions } from '../../services/promotionEngine.js';
 import { evaluateAndRecognizeOrderCommission } from '../../services/commissions.js';
+import { recordCodCollection, syncFinanceForOrder } from '../../services/financeAccounting.js';
 
 const router = Router();
 
@@ -176,6 +177,18 @@ router.patch(
           actorId: req.user!._id,
           actorName: req.user!.fullName,
         });
+        if (order.paymentMode === 'cash') {
+          await recordCodCollection({
+            orderId: order._id,
+            collectedAmountPaise: order.totalPaise,
+            deliveryPartnerId: req.user!._id,
+            deliveryPartnerName: req.user!.fullName,
+            actorId: req.user!._id,
+            actorName: req.user!.fullName,
+          });
+        } else {
+          await syncFinanceForOrder(order._id);
+        }
       } else if (req.body.status === 'picked_up') {
         await evaluateAndRecognizeOrderCommission({
           orderId: order._id,

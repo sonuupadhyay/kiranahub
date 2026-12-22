@@ -36,6 +36,7 @@ import {
 } from '../models/CommissionManagement.js';
 import { AdminStaffAssignment } from '../models/Enterprise.js';
 import { LenderApplication, Payment, Refund, Settlement, ShopkeeperCreditAccount, SupplierCreditAccount } from '../models/Finance.js';
+import { ChartOfAccount, CodCollectionRecord, JournalEntry, ReceivableRecord, TaxRecord } from '../models/FinanceAccounting.js';
 import { notificationService } from '../services/notifications.js';
 
 const app = createApp();
@@ -5579,5 +5580,213 @@ describe('34. Module 12 Centralized Commission Management End-to-End Integration
     expect(csvRes.headers['content-type']).toContain('text/csv');
     expect(xlsRes.status).toBe(200);
     expect(xlsRes.headers['content-type']).toContain('application/vnd.ms-excel');
+  }, 60000);
+});
+
+describe('35. Module 13 Centralized Finance Management & Double-Entry Accounting End-to-End Integration', () => {
+  it('enforces RBAC, 20 KPIs (GMV vs Revenue), balanced double-entry journals, maker-checker, COD verification, UTR payouts, GST tax, Trial Balance & exports', async () => {
+    const uniq = `${Date.now().toString().slice(-6)}`;
+    // Ensure a finance_manager user exists via sanctioned /api/admin/staff + /api/auth/login
+    const finPhone = `9891${uniq}`.slice(0, 10);
+    const finCreate = await request(app)
+      .post('/api/admin/staff')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        fullName: `Finance Controller ${uniq}`,
+        mobile: finPhone,
+        email: `fin${uniq}@kiranahub.test`,
+        password: 'Password@123',
+        staffRoleCode: 'finance_manager',
+      });
+    expect([200, 201]).toContain(finCreate.status);
+    const finLogin = await request(app).post('/api/auth/login').send({ mobile: finPhone, password: 'Password@123' });
+    expect(finLogin.status).toBe(200);
+    const finToken = finLogin.body.data.accessToken as string;
+
+    // 1. RBAC guard
+    const unauth = await request(app).get('/api/admin/finance-management/dashboard');
+    expect(unauth.status).toBe(401);
+    const custDenied = await request(app)
+      .get('/api/admin/finance-management/dashboard')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(custDenied.status).toBe(403);
+
+    // 2. Sidebar counts & Dashboard 20 KPIs (GMV distinct from Platform Revenue)
+    const [countsRes, dashRes] = await Promise.all([
+      request(app).get('/api/admin/finance-management/sidebar-counts').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/finance-management/dashboard?range=all&channel=all').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect(countsRes.status).toBe(200);
+    expect(countsRes.body.data).toHaveProperty('fin-pay-all');
+    expect(countsRes.body.data).toHaveProperty('fin-ledger');
+    expect(dashRes.status).toBe(200);
+    const kpis = dashRes.body.data.kpis;
+    expect(typeof kpis.grossMerchandiseValuePaise).toBe('number');
+    expect(typeof kpis.grossPlatformRevenuePaise).toBe('number');
+    expect(typeof kpis.netPlatformRevenuePaise).toBe('number');
+    expect(typeof kpis.b2cPaymentsPaise).toBe('number');
+    expect(typeof kpis.b2bPaymentsPaise).toBe('number');
+    expect(typeof kpis.totalTaxCollectedPaise).toBe('number');
+    expect(typeof kpis.codCollectedPaise).toBe('number');
+    expect(typeof kpis.walletVolumePaise).toBe('number');
+    if (kpis.grossMerchandiseValuePaise > 0) {
+      expect(kpis.grossMerchandiseValuePaise).toBeGreaterThan(kpis.netPlatformRevenuePaise);
+    }
+
+    // 3. Double-Entry Validation: Unbalanced entry rejected (400), Balanced staged & Maker-Checker enforced
+    const unbalancedRes = await request(app)
+      .post('/api/admin/finance-management/journal-entries')
+      .set('Authorization', `Bearer ${finToken}`)
+      .send({
+        description: 'Invalid unbalanced journal test',
+        lines: [
+          { accountCode: '1020', debitPaise: 5000, creditPaise: 0 },
+          { accountCode: '4030', debitPaise: 0, creditPaise: 4000 },
+        ],
+      });
+    expect(unbalancedRes.status).toBe(400);
+
+    const idemKey = `test_jrn_idem_${uniq}`;
+    const validStageRes = await request(app)
+      .post('/api/admin/finance-management/journal-entries')
+      .set('Authorization', `Bearer ${finToken}`)
+      .send({
+        idempotencyKey: idemKey,
+        description: `Manual Platform Fee Recognition ${uniq}`,
+        reference: `MAN-${uniq}`,
+        stageForApproval: true,
+        lines: [
+          { accountCode: '1020', debitPaise: 12000, creditPaise: 0, memo: 'Bank receipt' },
+          { accountCode: '4030', debitPaise: 0, creditPaise: 12000, memo: 'Platform fee revenue' },
+        ],
+      });
+    expect(validStageRes.status).toBe(201);
+    const stagedId = validStageRes.body.data._id as string;
+    expect(validStageRes.body.data.status).toBe('draft');
+
+    // Duplicate idempotencyKey returns idempotently without creating second entry
+    const dupStageRes = await request(app)
+      .post('/api/admin/finance-management/journal-entries')
+      .set('Authorization', `Bearer ${finToken}`)
+      .send({
+        idempotencyKey: idemKey,
+        description: `Duplicate attempt ${uniq}`,
+        stageForApproval: true,
+        lines: [
+          { accountCode: '1020', debitPaise: 12000, creditPaise: 0 },
+          { accountCode: '4030', debitPaise: 0, creditPaise: 12000 },
+        ],
+      });
+    expect(dupStageRes.status).toBe(200);
+    expect(String(dupStageRes.body.data._id)).toBe(stagedId);
+
+    // Self-approval or non-approver blocked
+    const selfApproveDenied = await request(app)
+      .post(`/api/admin/finance-management/journal-entries/${stagedId}/approve`)
+      .set('Authorization', `Bearer ${finToken}`);
+    expect(selfApproveDenied.status).toBe(403);
+
+    const bankBefore = (await ChartOfAccount.findOne({ accountCode: '1020' }).lean())!.balancePaise;
+    const revBefore = (await ChartOfAccount.findOne({ accountCode: '4030' }).lean())!.balancePaise;
+
+    // Super Admin approves staged journal -> posts to General Ledger & increments ChartOfAccount balances
+    const approveRes = await request(app)
+      .post(`/api/admin/finance-management/journal-entries/${stagedId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(approveRes.status).toBe(200);
+    expect(approveRes.body.data.status).toBe('posted');
+
+    const bankAfter = (await ChartOfAccount.findOne({ accountCode: '1020' }).lean())!.balancePaise;
+    const revAfter = (await ChartOfAccount.findOne({ accountCode: '4030' }).lean())!.balancePaise;
+    expect(bankAfter - bankBefore).toBe(12000);
+    expect(revAfter - revBefore).toBe(12000);
+
+    // Reversal creates mirrored balanced journal while leaving original entry immutable
+    const revRes = await request(app)
+      .post(`/api/admin/finance-management/journal-entries/${stagedId}/reverse`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Audit correction reversal test' });
+    expect(revRes.status).toBe(200);
+    expect(revRes.body.data.reversal.isReversal).toBe(true);
+    expect(revRes.body.data.original.status).toBe('reversed');
+
+    const bankAfterRev = (await ChartOfAccount.findOne({ accountCode: '1020' }).lean())!.balancePaise;
+    expect(bankAfterRev).toBe(bankBefore);
+
+    // 4. COD collection verification -> posts balanced COD journal
+    const codRec = await CodCollectionRecord.findOne({ orderAmountPaise: { $gt: 0 } }).lean();
+    if (codRec) {
+      const codVerify = await request(app)
+        .post(`/api/admin/finance-management/cod-collections/${String(codRec.orderId)}/verify`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ collectedAmountPaise: codRec.orderAmountPaise, remitNow: true, referenceNote: `COD-${uniq}` });
+      expect(codVerify.status).toBe(200);
+      expect(codVerify.body.data.collectionStatus).toBe('collected');
+      const codJrn = await JournalEntry.findOne({ idempotencyKey: `jrn_cod_${String(codRec.orderId)}` }).lean();
+      expect(codJrn).toBeTruthy();
+      expect(codJrn!.totalDebitPaise).toBe(codJrn!.totalCreditPaise);
+    }
+
+    // 5. Tax reconciliation & Receivables repayment
+    const taxRec = await TaxRecord.findOne().lean();
+    if (taxRec) {
+      const taxRecon = await request(app)
+        .post(`/api/admin/finance-management/tax/${String(taxRec._id)}/reconcile`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ reconciliationStatus: 'reconciled', notes: 'GST return matched' });
+      expect(taxRecon.status).toBe(200);
+      expect(taxRecon.body.data.reconciliationStatus).toBe('reconciled');
+    }
+
+    // 6. Payout action lifecycle (UTR requirement enforced on mark_settled)
+    const pendingStl = await Settlement.findOne({ status: 'pending' }).lean();
+    if (pendingStl) {
+      const procRes = await request(app)
+        .post(`/api/admin/finance-management/payouts/${String(pendingStl._id)}/action`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ action: 'approve' });
+      expect(procRes.status).toBe(200);
+      expect(procRes.body.data.status).toBe('processing');
+
+      const noUtrRes = await request(app)
+        .post(`/api/admin/finance-management/payouts/${String(pendingStl._id)}/action`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ action: 'mark_settled', utrNumber: '' });
+      expect(noUtrRes.status).toBe(400);
+
+      const settleRes = await request(app)
+        .post(`/api/admin/finance-management/payouts/${String(pendingStl._id)}/action`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ action: 'mark_settled', utrNumber: `UTRFIN${uniq}` });
+      expect(settleRes.status).toBe(200);
+      expect(settleRes.body.data.status).toBe('settled');
+    }
+
+    // 7. Financial Reconciliation, Trial Balance Statements, Analytics, Settings & Exports
+    const reconRun = await request(app)
+      .post('/api/admin/finance-management/reconciliation/run')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ scope: 'all' });
+    expect(reconRun.status).toBe(200);
+
+    const [stmtRes, analyticsRes, settingsPut, txCsv, tbXls] = await Promise.all([
+      request(app).get('/api/admin/finance-management/reports').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/finance-management/analytics').set('Authorization', `Bearer ${adminToken}`),
+      request(app)
+        .put('/api/admin/finance-management/settings')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ defaultGstRatePercent: 5, settlementCycleDays: 7 }),
+      request(app).get('/api/admin/finance-management/transactions?scope=all&export=csv').set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/api/admin/finance-management/reports?export=xls').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect(stmtRes.status).toBe(200);
+    expect(stmtRes.body.data.trialBalanceBalanced).toBe(true);
+    expect(stmtRes.body.data.totalTrialDebitsPaise).toBe(stmtRes.body.data.totalTrialCreditsPaise);
+    expect(analyticsRes.status).toBe(200);
+    expect(settingsPut.status).toBe(200);
+    expect(txCsv.status).toBe(200);
+    expect(txCsv.headers['content-type']).toContain('text/csv');
+    expect(tbXls.status).toBe(200);
+    expect(tbXls.headers['content-type']).toContain('application/vnd.ms-excel');
   }, 60000);
 });

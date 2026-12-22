@@ -28,6 +28,7 @@ import { AdminB2bOrderDetailPage } from './AdminB2bOrderDetailPage';
 import { AdminCustomerPromotions, CUSTOMER_PROMO_SIDEBAR_TABS } from './AdminCustomerPromotions';
 import { AdminB2bPromotions, B2B_PROMO_SIDEBAR_TABS } from './AdminB2bPromotions';
 import { AdminCommissionManagement, COMMISSION_SIDEBAR_TABS } from './AdminCommissionManagement';
+import { AdminFinanceManagement, FINANCE_SIDEBAR_TABS } from './AdminFinanceManagement';
 import { AdminFinanceCredit } from './AdminFinanceCredit';
 import { AdminRevenueGovernance } from './AdminRevenueGovernance';
 
@@ -162,6 +163,21 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   'commission-management/settlement-reports': 'comm-settlement-reports',
   'commission-management/history': 'comm-history',
   'commission-management/settings': 'comm-settings',
+  'finance-management': 'fin-dashboard',
+  'finance-management/dashboard': 'fin-dashboard',
+  'finance-management/transactions': 'fin-pay-all',
+  'finance-management/cod': 'fin-pay-cod',
+  'finance-management/refunds': 'fin-pay-refunds',
+  'finance-management/payouts': 'fin-payout-pending',
+  'finance-management/tax': 'fin-tax-records',
+  'finance-management/receivables': 'fin-receivables',
+  'finance-management/payables': 'fin-payables',
+  'finance-management/ledger': 'fin-ledger',
+  'finance-management/journal-entries': 'fin-journal',
+  'finance-management/reconciliation': 'fin-reconciliation',
+  'finance-management/settlement-reports': 'fin-settlement-reports',
+  'finance-management/analytics': 'fin-analytics',
+  'finance-management/settings': 'fin-settings',
   'purchase-orders': 'purchase-orders',
   rfqs: 'rfqs',
   payments: 'payments',
@@ -535,6 +551,8 @@ export function AdminDashboard() {
         <AdminB2bPromotions tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : COMMISSION_SIDEBAR_TABS.has(activeTab) || activeTab === 'commission-management' ? (
         <AdminCommissionManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
+      ) : FINANCE_SIDEBAR_TABS.has(activeTab) || activeTab === 'finance-management' ? (
+        <AdminFinanceManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : activeTab === 'overview' || activeTab === 'reports-analytics' ? (
         <AdminOverview
           mode={activeTab === 'reports-analytics' ? 'reports' : 'overview'}

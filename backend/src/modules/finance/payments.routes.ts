@@ -12,6 +12,7 @@ import {
   evaluateAndRecognizeOrderCommission,
   reverseOrderCommissionForEvent,
 } from '../../services/commissions.js';
+import { recordVerifiedPaymentJournal } from '../../services/financeAccounting.js';
 
 const router = Router();
 
@@ -101,6 +102,11 @@ router.post(
       description: `Verified payment ${payment.paymentRef} (${payment.isSandbox ? 'SANDBOX' : 'LIVE'})`,
       isTestData: payment.isSandbox,
     });
+    await recordVerifiedPaymentJournal({
+      paymentId: payment._id,
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+    });
 
     await notificationAdapter.notify({
       userId: payment.payerId,
@@ -163,6 +169,10 @@ router.post(
         orderId: payment.orderId,
         eventType: 'payment_captured',
         idempotencyKey: `${String(payment.orderId)}:payment_captured:${eventId}`,
+      });
+      await recordVerifiedPaymentJournal({
+        paymentId: payment._id,
+        actorName: 'Payment Gateway Webhook',
       });
     } else if (eventType === 'payment.failed') {
       payment.status = 'failed';
