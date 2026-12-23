@@ -23,7 +23,7 @@ import {
   SupplierCreditTransaction,
 } from '../../models/Finance.js';
 import { B2BReturn, Order } from '../../models/Orders.js';
-import { RetailerRelationship } from '../../models/WholesalerErp.js';
+import { RetailerRelationship, WholesalerImportJob } from '../../models/WholesalerErp.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { generateRef } from '../../utils/crypto.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
@@ -985,7 +985,7 @@ router.post(
   requireRole('wholesaler'),
   validate(
     z.object({
-      type: z.enum(['stock_in', 'stock_out', 'damaged', 'adjustment']),
+      type: z.enum(['stock_in', 'stock_out', 'damaged', 'expired', 'adjustment']),
       qty: z.number().int().positive(),
       warehouseId: z.string().optional(),
       batchNo: z.string().optional(),
@@ -1020,13 +1020,14 @@ router.post(
 
     const prevStock = inv.totalStock;
     let delta = req.body.qty;
-    if (req.body.type === 'stock_out' || req.body.type === 'damaged') {
+    if (req.body.type === 'stock_out' || req.body.type === 'damaged' || req.body.type === 'expired') {
       if (inv.availableStock < req.body.qty) {
         throw new AppError(400, 'Insufficient available stock for deduction', 'INSUFFICIENT_STOCK');
       }
       delta = -req.body.qty;
       inv.totalStock -= req.body.qty;
       if (req.body.type === 'damaged') inv.damagedStock += req.body.qty;
+      if (req.body.type === 'expired') inv.expiredStock = (inv.expiredStock || 0) + req.body.qty;
     } else if (req.body.type === 'stock_in') {
       inv.totalStock += req.body.qty;
       inv.batches.push({
@@ -1180,6 +1181,298 @@ router.get(
       .limit(150)
       .lean();
     return ok(res, movements);
+  })
+);
+
+// ─── BULK PRODUCT CSV/EXCEL IMPORT, BULK PRICE/STOCK UPDATE & IMPORT HISTORY ──────
+const bulkImportRowSchema = z.object({
+  name: z.string().min(2).max(160),
+  brand: z.string().min(1).max(80).default('Generic'),
+  sku: z.string().min(2).max(60),
+  barcode: z.string().optional(),
+  categoryId: z.string().optional(),
+  categoryName: z.string().optional(),
+  hsnCode: z.string().optional(),
+  unit: z.string().default('pack'),
+  packSize: z.string().default('1 Unit'),
+  gstBps: z.number().int().min(0).max(2800).default(500),
+  mrpRupees: z.number().positive(),
+  wholesaleRupees: z.number().positive(),
+  bulkRupees: z.number().positive().optional(),
+  moq: z.number().int().min(1).default(1),
+  initialStock: z.number().int().min(0).default(0),
+});
+
+router.post(
+  '/erp/products/bulk-import',
+  authenticate,
+  requireRole('wholesaler'),
+  validate(
+    z.object({
+      dryRun: z.boolean().default(false),
+      rows: z.array(z.record(z.unknown())).min(1).max(500),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'create');
+    const w = actor.wholesaler;
+    const allCats = await Category.find({ isActive: true }).lean();
+    const defaultCat = allCats[0];
+
+    const rowErrors: Array<{ row: number; sku?: string; error: string }> = [];
+    const validPayloads: Array<z.infer<typeof bulkImportRowSchema>> = [];
+    const seenSkus = new Set<string>();
+    const seenBarcodes = new Set<string>();
+
+    const existingProds = await Product.find({ sellerType: 'wholesaler', sellerId: w._id }).select('sku barcode').lean();
+    const existingSkus = new Set(existingProds.map((p) => String(p.sku || '').toUpperCase()));
+    const existingBarcodes = new Set(existingProds.filter((p) => p.barcode).map((p) => String(p.barcode).toUpperCase()));
+
+    req.body.rows.forEach((rawRow: Record<string, unknown>, idx: number) => {
+      const normalized = {
+        ...rawRow,
+        mrpRupees: Number(rawRow.mrpRupees ?? rawRow.mrp ?? 0),
+        wholesaleRupees: Number(rawRow.wholesaleRupees ?? rawRow.wholesalePrice ?? 0),
+        bulkRupees: rawRow.bulkRupees !== undefined ? Number(rawRow.bulkRupees) : undefined,
+        moq: Number(rawRow.moq || 1),
+        gstBps: Number(rawRow.gstBps ?? 500),
+        initialStock: Number(rawRow.initialStock ?? rawRow.stock ?? 0),
+      };
+      const parsed = bulkImportRowSchema.safeParse(normalized);
+      if (!parsed.success) {
+        rowErrors.push({
+          row: idx + 1,
+          sku: String(rawRow.sku || ''),
+          error: parsed.error.issues[0]?.message || 'Invalid product row fields',
+        });
+        return;
+      }
+      const d = parsed.data;
+      const skuUp = d.sku.trim().toUpperCase();
+      if (seenSkus.has(skuUp) || existingSkus.has(skuUp)) {
+        rowErrors.push({ row: idx + 1, sku: d.sku, error: `Duplicate SKU "${d.sku}"` });
+        return;
+      }
+      if (d.barcode) {
+        const bcUp = d.barcode.trim().toUpperCase();
+        if (seenBarcodes.has(bcUp) || existingBarcodes.has(bcUp)) {
+          rowErrors.push({ row: idx + 1, sku: d.sku, error: `Duplicate barcode "${d.barcode}"` });
+          return;
+        }
+        seenBarcodes.add(bcUp);
+      }
+      if (d.wholesaleRupees > d.mrpRupees) {
+        rowErrors.push({ row: idx + 1, sku: d.sku, error: 'Wholesale price cannot exceed MRP' });
+        return;
+      }
+      seenSkus.add(skuUp);
+      validPayloads.push(d);
+    });
+
+    if (req.body.dryRun) {
+      return ok(res, {
+        dryRun: true,
+        totalRows: req.body.rows.length,
+        validCount: validPayloads.length,
+        errorCount: rowErrors.length,
+        rowErrors,
+        previewRows: validPayloads.slice(0, 20),
+      });
+    }
+
+    let successCount = 0;
+    for (const d of validPayloads) {
+      const matchedCat =
+        allCats.find((c) => c._id && String(c._id) === d.categoryId) ||
+        allCats.find((c) => d.categoryName && c.name.toLowerCase() === d.categoryName.toLowerCase()) ||
+        defaultCat;
+      if (!matchedCat) {
+        rowErrors.push({ row: 0, sku: d.sku, error: 'No active category found' });
+        continue;
+      }
+      const mrpPaise = Math.round(d.mrpRupees * 100);
+      const wholesalePaise = Math.round(d.wholesaleRupees * 100);
+      const bulkPaise = d.bulkRupees ? Math.round(d.bulkRupees * 100) : wholesalePaise;
+
+      const slug = `${d.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}-${successCount}`;
+      const prod = await Product.create({
+        sellerType: 'wholesaler',
+        sellerId: w._id,
+        categoryId: matchedCat._id,
+        name: d.name.trim(),
+        nameI18n: { en: d.name.trim(), hi: '' },
+        slug,
+        description: '',
+        brand: d.brand.trim(),
+        sku: d.sku.trim(),
+        barcode: d.barcode?.trim() || undefined,
+        hsnCode: d.hsnCode || '1101',
+        taxClass: `GST ${Math.round(d.gstBps / 100)}%`,
+        unit: d.unit as any,
+        packSize: d.packSize,
+        gstBps: d.gstBps,
+        mrpPaise,
+        sellingPricePaise: wholesalePaise,
+        wholesalePricePaise: wholesalePaise,
+        bulkPricePaise: bulkPaise,
+        moq: d.moq,
+        maxOrderQty: 500,
+        status: 'pending',
+        moderationStatus: 'pending',
+        isActive: false,
+        availablePincodes: w.serviceablePincodes || [w.pincode],
+      });
+      await Inventory.create({
+        sellerType: 'wholesaler',
+        sellerId: w._id,
+        productId: prod._id,
+        totalStock: d.initialStock,
+        reservedStock: 0,
+        availableStock: d.initialStock,
+        damagedStock: 0,
+        lowStockThreshold: 20,
+      });
+      successCount += 1;
+    }
+
+    const job = await WholesalerImportJob.create({
+      jobRef: generateRef('IMP'),
+      wholesalerId: w._id,
+      operation: 'import_products',
+      totalRows: req.body.rows.length,
+      successCount,
+      errorCount: rowErrors.length,
+      rowErrors: rowErrors.slice(0, 100),
+      createdBy: actor.actorId,
+      createdByName: actor.actorName,
+    });
+
+    await recordAudit({
+      actorId: actor.actorId,
+      actorRole: 'wholesaler',
+      action: 'WHOLESALER_BULK_IMPORT',
+      resourceType: 'WholesalerImportJob',
+      resourceId: job.jobRef,
+      req,
+      details: { totalRows: req.body.rows.length, successCount, errorCount: rowErrors.length },
+    });
+
+    return ok(res, { job, successCount, errorCount: rowErrors.length, rowErrors }, 'Bulk import executed', 201);
+  })
+);
+
+router.post(
+  '/erp/products/bulk-update',
+  authenticate,
+  requireRole('wholesaler'),
+  validate(
+    z.object({
+      updates: z
+        .array(
+          z.object({
+            productId: z.string(),
+            wholesaleRupees: z.number().positive().optional(),
+            bulkRupees: z.number().positive().optional(),
+            moq: z.number().int().min(1).optional(),
+            stockTotal: z.number().int().min(0).optional(),
+            isActive: z.boolean().optional(),
+          })
+        )
+        .min(1)
+        .max(200),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'edit');
+    const w = actor.wholesaler;
+    const rowErrors: Array<{ row: number; sku?: string; error: string }> = [];
+    let successCount = 0;
+
+    for (let i = 0; i < req.body.updates.length; i++) {
+      const u = req.body.updates[i];
+      if (!Types.ObjectId.isValid(u.productId)) {
+        rowErrors.push({ row: i + 1, error: 'Invalid productId' });
+        continue;
+      }
+      const p = await Product.findOne({ _id: u.productId, sellerType: 'wholesaler', sellerId: w._id });
+      if (!p) {
+        rowErrors.push({ row: i + 1, error: 'Product not found for wholesaler tenant' });
+        continue;
+      }
+      if (u.wholesaleRupees !== undefined) {
+        const nextPaise = Math.round(u.wholesaleRupees * 100);
+        if (nextPaise > p.mrpPaise) {
+          rowErrors.push({ row: i + 1, sku: p.sku, error: 'Wholesale price cannot exceed MRP' });
+          continue;
+        }
+        p.wholesalePricePaise = nextPaise;
+        p.sellingPricePaise = nextPaise;
+      }
+      if (u.bulkRupees !== undefined) p.bulkPricePaise = Math.round(u.bulkRupees * 100);
+      if (u.moq !== undefined) p.moq = u.moq;
+      if (u.isActive !== undefined && p.moderationStatus === 'approved') p.isActive = u.isActive;
+      await p.save();
+
+      if (u.stockTotal !== undefined) {
+        const inv = await Inventory.findOne({ sellerType: 'wholesaler', sellerId: w._id, productId: p._id });
+        if (inv && u.stockTotal >= inv.reservedStock) {
+          inv.totalStock = u.stockTotal;
+          inv.availableStock = Math.max(0, inv.totalStock - inv.reservedStock);
+          await inv.save();
+        }
+      }
+      successCount += 1;
+    }
+
+    const job = await WholesalerImportJob.create({
+      jobRef: generateRef('BLK'),
+      wholesalerId: w._id,
+      operation: 'bulk_update',
+      totalRows: req.body.updates.length,
+      successCount,
+      errorCount: rowErrors.length,
+      rowErrors,
+      createdBy: actor.actorId,
+      createdByName: actor.actorName,
+    });
+
+    return ok(res, { job, successCount, errorCount: rowErrors.length, rowErrors }, 'Bulk update completed');
+  })
+);
+
+router.get(
+  '/erp/products/import-history',
+  authenticate,
+  requireRole('wholesaler'),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'view');
+    const items = await WholesalerImportJob.find({ wholesalerId: actor.wholesaler._id })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .lean();
+    return ok(res, items);
+  })
+);
+
+router.get(
+  '/erp/products/import-history/:jobId/errors-csv',
+  authenticate,
+  requireRole('wholesaler'),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'export');
+    const job = await WholesalerImportJob.findOne({
+      _id: req.params.jobId,
+      wholesalerId: actor.wholesaler._id,
+    }).lean();
+    if (!job) throw new AppError(404, 'Import job not found', 'NOT_FOUND');
+
+    const lines = [
+      'Row,SKU,Error',
+      ...(job.rowErrors || []).map((e) => `${e.row},${csvCell(e.sku || '')},${csvCell(e.error)}`),
+    ];
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${job.jobRef}-errors.csv"`);
+    return res.status(200).send(lines.join('\r\n'));
   })
 );
 

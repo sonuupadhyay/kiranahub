@@ -21,7 +21,6 @@ const TAB_ALIASES: Record<string, string> = {
   settlements: 'finance',
   supplier_credit: 'credit',
   contracts: 'retailers',
-  returns: 'orders',
   deliveries: 'logistics',
 };
 
@@ -116,23 +115,30 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
       {(activeTab === 'onboarding' || activeTab === 'profile') && (
         <WholesalerOnboardingProfileModule mode={activeTab} notify={notify} />
       )}
-      {activeTab === 'products' && <WholesalerProductsPricingModule notify={notify} />}
+      {(activeTab === 'products' || activeTab === 'bulk_import') && (
+        <WholesalerProductsPricingModule mode={activeTab} notify={notify} />
+      )}
       {(activeTab === 'inventory' || activeTab === 'warehouses') && (
         <WholesalerInventoryWarehouseModule mode={activeTab} notify={notify} />
       )}
       {activeTab === 'retailers' && <WholesalerRetailersModule notify={notify} />}
-      {(activeTab === 'orders' || activeTab === 'rfqs') && (
+      {(activeTab === 'orders' || activeTab === 'rfqs' || activeTab === 'returns') && (
         <WholesalerOrdersRfqsModule mode={activeTab} notify={notify} />
       )}
-      {(activeTab === 'credit' || activeTab === 'invoices' || activeTab === 'finance') && (
+      {(activeTab === 'credit' ||
+        activeTab === 'invoices' ||
+        activeTab === 'finance' ||
+        activeTab === 'commissions') && (
         <WholesalerCreditFinanceInvoicesModule mode={activeTab} notify={notify} />
       )}
       {(activeTab === 'logistics' ||
         activeTab === 'promotions' ||
         activeTab === 'reports' ||
+        activeTab === 'growth' ||
         activeTab === 'staff' ||
         activeTab === 'notifications' ||
         activeTab === 'support' ||
+        activeTab === 'agreements' ||
         activeTab === 'settings') && (
         <WholesalerLogisticsPromosReportsModule mode={activeTab} notify={notify} />
       )}

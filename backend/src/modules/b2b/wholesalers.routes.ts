@@ -11,6 +11,7 @@ import { AgreementTemplate, SignedAgreement } from '../../models/EnterpriseGover
 import { Payment, Refund, Settlement, SupplierCreditAccount } from '../../models/Finance.js';
 import { B2BReturn, Delivery, Order, PurchaseOrder, Quotation, RFQ } from '../../models/Orders.js';
 import { AuditLog, Notification, SupportTicket } from '../../models/Platform.js';
+import { LoginHistory } from '../../models/RbacManagement.js';
 import { OTPRequest, RoleName, Session, User, UserRole } from '../../models/User.js';
 import {
   authenticate,
@@ -761,20 +762,27 @@ async function evaluateWholesalerLogin(user: InstanceType<typeof User>, req: Req
   });
 }
 
-// 4. Wholesaler Password Login (approval-gated)
+// 4. Wholesaler Password Login (supports Mobile or Email + Password, approval-gated)
 router.post(
   '/login',
   authLimiter,
   validate(
     z.object({
-      mobile: z.string().regex(/^[6-9]\d{9}$/),
+      mobile: z.string().regex(/^[6-9]\d{9}$/).optional(),
+      email: z.string().email().optional(),
+      identifier: z.string().min(3).optional(),
       password: z.string().min(1),
     })
   ),
   asyncHandler(async (req: Request, res: Response) => {
-    const user = await User.findOne({ mobile: req.body.mobile }).select('+passwordHash');
+    const idVal = String(req.body.identifier || req.body.mobile || req.body.email || '').trim();
+    if (!idVal) {
+      throw new AppError(400, 'Mobile number or email is required', 'VALIDATION_ERROR');
+    }
+    const query = idVal.includes('@') ? { email: idVal.toLowerCase() } : { mobile: idVal };
+    const user = await User.findOne(query).select('+passwordHash');
     if (!user || user.status === 'deleted' || user.status === 'suspended') {
-      throw new AppError(401, 'Invalid mobile number or password', 'INVALID_CREDENTIALS');
+      throw new AppError(401, 'Invalid credentials', 'INVALID_CREDENTIALS');
     }
     await verifyPasswordWithLockout(user, req.body.password, req);
     user.failedLoginAttempts = 0;
@@ -1013,7 +1021,7 @@ router.get(
   authenticate,
   requireRole('wholesaler'),
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const [sessions, loginHistory] = await Promise.all([
+    const [sessions, auditLoginHistory, structuredLoginHistory] = await Promise.all([
       Session.find({ userId: req.user!._id }).sort({ createdAt: -1 }).limit(20).lean(),
       AuditLog.find({
         actorId: req.user!._id,
@@ -1022,8 +1030,9 @@ router.get(
         .sort({ createdAt: -1 })
         .limit(30)
         .lean(),
+      LoginHistory.find({ userId: req.user!._id }).sort({ createdAt: -1 }).limit(30).lean(),
     ]);
-    return ok(res, { sessions, loginHistory });
+    return ok(res, { sessions, loginHistory: auditLoginHistory, deviceLoginHistory: structuredLoginHistory });
   })
 );
 

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarClock, History, Layers, Plus, Search, Trash2, X } from 'lucide-react';
+import { CalendarClock, Download, FileSpreadsheet, History, Layers, Plus, Search, Trash2, UploadCloud, X } from 'lucide-react';
 import { api, getApiError } from '../../../services/api';
+import { useAppStore } from '../../../store/useAppStore';
 import { Badge, Button, Card, StatusPill } from '../../../components/ui/Primitives';
 import { ImageUploadInput } from '../../../components/ui/ImageUploadInput';
 import { formatDateIST, formatINR, toPaiseInput } from '../../../utils/format';
@@ -13,9 +14,42 @@ interface SlabRow {
   pricePaise: number;
 }
 
-export function WholesalerProductsPricingModule({ notify }: { notify: (msg: string) => void }) {
+interface VariantDraft {
+  name: string;
+  value: string;
+  sku: string;
+  priceRupees: string;
+  stock: string;
+}
+
+function parseCsvRows(raw: string): Record<string, unknown>[] {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return [];
+  const sep = lines[0].includes('\t') ? '\t' : ',';
+  const headers = lines[0].split(sep).map((h) => h.trim().replace(/^"|"$/g, ''));
+  return lines.slice(1).map((line) => {
+    const vals = line.split(sep).map((v) => v.trim().replace(/^"|"$/g, ''));
+    const obj: Record<string, unknown> = {};
+    headers.forEach((h, i) => {
+      if (vals[i] !== undefined && vals[i] !== '') obj[h] = vals[i];
+    });
+    return obj;
+  });
+}
+
+export function WholesalerProductsPricingModule({
+  mode = 'products',
+  notify,
+}: {
+  mode?: 'products' | 'bulk_import';
+  notify: (msg: string) => void;
+}) {
   const { isHindi } = useLanguage();
   const qc = useQueryClient();
+  const accessToken = useAppStore((s) => s.accessToken);
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -59,6 +93,17 @@ export function WholesalerProductsPricingModule({ notify }: { notify: (msg: stri
   });
 
   const [slabsDraft, setSlabsDraft] = useState<Record<string, SlabRow[]>>({});
+  const [variantsDraft, setVariantsDraft] = useState<VariantDraft[]>([]);
+  const [bulkCsvText, setBulkCsvText] = useState(
+    'name,brand,sku,packSize,mrpRupees,wholesaleRupees,bulkRupees,moq,initialStock,gstBps\n'
+  );
+  const [dryRunResult, setDryRunResult] = useState<{
+    totalRows: number;
+    validCount: number;
+    errorCount: number;
+    rowErrors: Array<{ row?: number; rowNumber?: number; sku?: string; error: string }>;
+  } | null>(null);
+  const [bulkUpdates, setBulkUpdates] = useState<Record<string, { wholesaleRupees?: string; stockTotal?: string; moq?: string }>>({});
   const [schedForm, setSchedForm] = useState({
     title: '',
     scheduleType: 'promotional' as 'promotional' | 'scheduled' | 'bulk_discount',
@@ -103,6 +148,12 @@ export function WholesalerProductsPricingModule({ notify }: { notify: (msg: stri
     queryFn: async () => (await api.get('/wholesalers/erp/product-requests')).data.data,
   });
 
+  const { data: importHistory = [] } = useQuery({
+    queryKey: ['ws-import-history'],
+    queryFn: async () => (await api.get('/wholesalers/erp/products/import-history')).data.data,
+    enabled: mode === 'bulk_import',
+  });
+
   const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -131,18 +182,204 @@ export function WholesalerProductsPricingModule({ notify }: { notify: (msg: stri
         initialStock: Number(form.initialStock || 0),
         expiryDate: form.expiryDate || undefined,
         status: form.status,
+        variants: variantsDraft
+          .filter((v) => v.name.trim() && v.value.trim())
+          .map((v) => ({
+            name: v.name.trim(),
+            value: v.value.trim(),
+            sku: v.sku.trim() || undefined,
+            pricePaise: v.priceRupees ? toPaiseInput(Number(v.priceRupees)) : wsPaise,
+            stock: Number(v.stock || form.initialStock || 0),
+          })),
         slabs: [
           { minQty: Number(form.moq || 1), maxQty: 20, pricePaise: wsPaise },
           ...(bulkPaise ? [{ minQty: 21, pricePaise: bulkPaise }] : []),
         ],
       });
       notify(isHindi ? 'नया थोक उत्पाद और स्लैब सफलतापूर्वक जोड़े गए' : 'Wholesale product & pricing slabs created!');
+      setVariantsDraft([]);
       setForm((f) => ({ ...f, name: '', sku: '', barcode: '', mrpRupees: '', wholesaleRupees: '', bulkRupees: '', description: '', imageUrl: '' }));
       await Promise.all([qc.invalidateQueries({ queryKey: ['ws-erp-products'] }), qc.invalidateQueries({ queryKey: ['ws-products'] })]);
     } catch (err) {
       notify(getApiError(err));
     }
   };
+
+  if (mode === 'bulk_import') {
+    const downloadErrorCsv = async (jobId: string) => {
+      const res = await fetch(`${api.defaults.baseURL}/wholesalers/erp/products/import-history/${jobId}/errors-csv`, {
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      });
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `import-errors-${jobId}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    const runImport = async (dryRun: boolean) => {
+      try {
+        const parsedRows = parseCsvRows(bulkCsvText).map((r) => ({
+          ...r,
+          categoryId: r.categoryId || categories[0]?._id,
+          mrpRupees: r.mrpRupees ? Number(r.mrpRupees) : r.mrpPaise ? Number(r.mrpPaise) / 100 : 0,
+          wholesaleRupees: r.wholesaleRupees ? Number(r.wholesaleRupees) : r.wholesalePricePaise ? Number(r.wholesalePricePaise) / 100 : 0,
+          bulkRupees: r.bulkRupees ? Number(r.bulkRupees) : undefined,
+          moq: r.moq ? Number(r.moq) : 1,
+          initialStock: r.initialStock ? Number(r.initialStock) : 0,
+          gstBps: r.gstBps ? Number(r.gstBps) : 500,
+        }));
+        if (parsedRows.length === 0) {
+          notify(isHindi ? 'CSV डेटा खाली या अमान्य है' : 'Please provide header row + at least one data row');
+          return;
+        }
+        const res = await api.post('/wholesalers/erp/products/bulk-import', { dryRun, rows: parsedRows });
+        if (dryRun) {
+          setDryRunResult(res.data.data);
+          notify(`Dry-run: ${res.data.data.validCount} valid, ${res.data.data.errorCount} invalid`);
+        } else {
+          setDryRunResult(null);
+          notify(res.data.message);
+          await Promise.all([qc.invalidateQueries({ queryKey: ['ws-erp-products'] }), qc.invalidateQueries({ queryKey: ['ws-import-history'] })]);
+        }
+      } catch (err) {
+        notify(getApiError(err));
+      }
+    };
+
+    return (
+      <div className="space-y-5 text-xs">
+        <Card className="p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
+                <FileSpreadsheet className="w-5 h-5 text-blue-600" />
+                {isHindi ? 'बल्क CSV / Excel उत्पाद अपलोड (Dry-Run सत्यापन सहित)' : 'Bulk Product CSV Import (With Dry-Run Validation)'}
+              </h2>
+              <p className="text-slate-500">
+                {isHindi ? 'CSV फ़ाइल अपलोड करें या नीचे पेस्ट करें। डुप्लिकेट SKU और अमान्य कीमतें पहले जाँची जाएँगी।' : 'Upload or paste CSV rows. Validates mandatory fields, duplicate SKUs & barcodes before insert.'}
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 text-blue-700 font-bold border border-blue-200 cursor-pointer hover:bg-blue-100">
+              <UploadCloud className="w-4 h-4" />
+              {isHindi ? 'CSV फ़ाइल चुनें' : 'Load CSV File'}
+              <input
+                type="file"
+                accept=".csv,.tsv,.txt"
+                className="hidden"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (f) setBulkCsvText(await f.text());
+                }}
+              />
+            </label>
+          </div>
+
+          <textarea
+            rows={6}
+            value={bulkCsvText}
+            onChange={(e) => setBulkCsvText(e.target.value)}
+            className="w-full p-3 border rounded-xl font-mono text-xs bg-slate-50"
+          />
+
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="secondary" onClick={() => runImport(true)}>
+              {isHindi ? 'ड्राई-रन सत्यापन करें' : 'Validate (Dry Run)'}
+            </Button>
+            <Button type="button" onClick={() => runImport(false)}>
+              {isHindi ? 'मान्य उत्पाद आयात करें' : 'Commit Valid Rows to Catalog'}
+            </Button>
+          </div>
+
+          {dryRunResult && (
+            <div className="p-3 rounded-xl border bg-slate-50 space-y-2">
+              <div className="font-bold">
+                Rows: {dryRunResult.totalRows} · Valid: <span className="text-emerald-700">{dryRunResult.validCount}</span> · Errors:{' '}
+                <span className="text-rose-700">{dryRunResult.errorCount}</span>
+              </div>
+              {dryRunResult.rowErrors.map((err, idx) => (
+                <div key={idx} className="text-rose-700">Row {err.row ?? err.rowNumber} {err.sku ? `(${err.sku})` : ''}: {err.error}</div>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        {/* Bulk Price / Stock Update */}
+        <Card className="p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-black text-slate-900">{isHindi ? 'त्वरित बल्क मूल्य व स्टॉक अपडेट' : 'Bulk Price, MOQ & Stock Quick Editor'}</h3>
+            <Button
+              size="sm"
+              onClick={async () => {
+                const updates = Object.entries(bulkUpdates)
+                  .filter(([, u]) => u.wholesaleRupees || u.stockTotal || u.moq)
+                  .map(([productId, u]) => ({
+                    productId,
+                    ...(u.wholesaleRupees ? { wholesaleRupees: Number(u.wholesaleRupees) } : {}),
+                    ...(u.stockTotal ? { stockTotal: Number(u.stockTotal) } : {}),
+                    ...(u.moq ? { moq: Number(u.moq) } : {}),
+                  }));
+                if (updates.length === 0) return;
+                const res = await api.post('/wholesalers/erp/products/bulk-update', { updates });
+                setBulkUpdates({});
+                await qc.invalidateQueries({ queryKey: ['ws-erp-products'] });
+                notify(res.data.message);
+              }}
+            >
+              {isHindi ? 'सभी बदलाव लागू करें' : 'Apply Bulk Changes'}
+            </Button>
+          </div>
+          <div className="space-y-2 max-h-72 overflow-y-auto">
+            {products.map((p: { _id: string; name: string; sku: string; wholesalePricePaise?: number; moq: number; inventory?: { totalStock: number } }) => (
+              <div key={p._id} className="grid grid-cols-5 gap-2 items-center p-2 rounded-xl border">
+                <div className="col-span-2 font-bold truncate">{p.name} <span className="text-slate-400 font-mono">({p.sku})</span></div>
+                <input
+                  type="number"
+                  placeholder={`₹${Math.round((p.wholesalePricePaise || 0) / 100)}`}
+                  value={bulkUpdates[p._id]?.wholesaleRupees || ''}
+                  onChange={(e) => setBulkUpdates({ ...bulkUpdates, [p._id]: { ...bulkUpdates[p._id], wholesaleRupees: e.target.value } })}
+                  className="h-8 px-2 border rounded-lg"
+                />
+                <input
+                  type="number"
+                  placeholder={`Stock ${p.inventory?.totalStock ?? 0}`}
+                  value={bulkUpdates[p._id]?.stockTotal || ''}
+                  onChange={(e) => setBulkUpdates({ ...bulkUpdates, [p._id]: { ...bulkUpdates[p._id], stockTotal: e.target.value } })}
+                  className="h-8 px-2 border rounded-lg"
+                />
+                <input
+                  type="number"
+                  placeholder={`MOQ ${p.moq}`}
+                  value={bulkUpdates[p._id]?.moq || ''}
+                  onChange={(e) => setBulkUpdates({ ...bulkUpdates, [p._id]: { ...bulkUpdates[p._id], moq: e.target.value } })}
+                  className="h-8 px-2 border rounded-lg"
+                />
+              </div>
+            ))}
+          </div>
+        </Card>
+
+        {/* Import Job History */}
+        <Card className="p-5 space-y-3">
+          <h3 className="text-sm font-black text-slate-900">{isHindi ? 'आयात इतिहास और त्रुटि लॉग' : 'Import Job History & Error Reports'} ({importHistory.length})</h3>
+          {importHistory.map((job: { _id: string; createdAt: string; totalRows: number; successCount: number; errorCount: number }) => (
+            <div key={job._id} className="p-3 rounded-xl border flex justify-between items-center">
+              <div>
+                <b>{formatDateIST(job.createdAt)}</b> · Total {job.totalRows} · Imported <span className="text-emerald-700 font-bold">{job.successCount}</span> · Errors <span className="text-rose-700 font-bold">{job.errorCount}</span>
+              </div>
+              {job.errorCount > 0 && (
+                <Button size="sm" variant="secondary" onClick={() => downloadErrorCsv(job._id)}>
+                  <Download className="w-3.5 h-3.5 mr-1" /> Error CSV
+                </Button>
+              )}
+            </div>
+          ))}
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -204,6 +441,28 @@ export function WholesalerProductsPricingModule({ notify }: { notify: (msg: stri
               onUploaded={(url) => setForm({ ...form, imageUrl: url })}
               label={isHindi ? 'थोक उत्पाद फोटो अपलोड करें' : 'Upload Wholesale Product Photo'}
             />
+          </div>
+          <div className="sm:col-span-2 lg:col-span-4 space-y-2 border rounded-xl p-3 bg-slate-50/70">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-slate-700">{isHindi ? 'उत्पाद वेरिएंट (पैक / स्वाद / वजन)' : 'Product Variants (Optional: Pack Size / Grade / Flavour)'}</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => setVariantsDraft([...variantsDraft, { name: 'Pack', value: '', sku: '', priceRupees: form.wholesaleRupees || '', stock: form.initialStock || '50' }])}
+              >
+                <Plus className="w-3.5 h-3.5 mr-1" /> {isHindi ? 'वेरिएंट जोड़ें' : 'Add Variant'}
+              </Button>
+            </div>
+            {variantsDraft.map((v, idx) => (
+              <div key={idx} className="grid grid-cols-5 gap-2 items-center">
+                <input placeholder="Attr (e.g. Size)" value={v.name} onChange={(e) => setVariantsDraft(variantsDraft.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))} className="h-8 px-2 border rounded-lg bg-white" />
+                <input placeholder="Value (e.g. 50 KG)" value={v.value} onChange={(e) => setVariantsDraft(variantsDraft.map((x, i) => (i === idx ? { ...x, value: e.target.value } : x)))} className="h-8 px-2 border rounded-lg bg-white" />
+                <input placeholder="Variant SKU" value={v.sku} onChange={(e) => setVariantsDraft(variantsDraft.map((x, i) => (i === idx ? { ...x, sku: e.target.value } : x)))} className="h-8 px-2 border rounded-lg bg-white font-mono" />
+                <input type="number" placeholder="Price ₹" value={v.priceRupees} onChange={(e) => setVariantsDraft(variantsDraft.map((x, i) => (i === idx ? { ...x, priceRupees: e.target.value } : x)))} className="h-8 px-2 border rounded-lg bg-white" />
+                <Button type="button" size="sm" variant="danger" onClick={() => setVariantsDraft(variantsDraft.filter((_, i) => i !== idx))}><Trash2 className="w-3.5 h-3.5" /></Button>
+              </div>
+            ))}
           </div>
           <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap gap-2">
             <Button type="submit">{isHindi ? 'थोक SKU सहेजें' : 'Save Wholesale Product'}</Button>
@@ -364,6 +623,7 @@ export function WholesalerProductsPricingModule({ notify }: { notify: (msg: stri
           <option value="draft">{isHindi ? 'ड्राफ़्ट' : 'Draft'}</option>
           <option value="pending">{isHindi ? 'लंबित' : 'Pending Approval'}</option>
           <option value="inactive">{isHindi ? 'निष्क्रिय' : 'Inactive'}</option>
+          <option value="rejected">{isHindi ? 'अस्वीकृत' : 'Rejected'}</option>
         </select>
       </Card>
 

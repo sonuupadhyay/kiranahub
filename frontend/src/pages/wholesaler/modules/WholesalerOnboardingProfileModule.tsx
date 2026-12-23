@@ -54,7 +54,14 @@ export function WholesalerOnboardingProfileModule({
     ifscCode: '',
     branchName: '',
   });
+  const [pwdForm, setPwdForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [uploadingDocType, setUploadingDocType] = useState<string | null>(null);
+
+  const { data: secData } = useQuery({
+    queryKey: ['ws-profile-security-sessions'],
+    queryFn: async () => (await api.get('/wholesalers/security/sessions')).data.data,
+    enabled: mode === 'profile',
+  });
 
   useEffect(() => {
     if (profile) {
@@ -519,6 +526,97 @@ export function WholesalerOnboardingProfileModule({
             <Button type="submit">{isHindi ? 'बैंक विवरण अपडेट करें' : 'Update Encrypted Bank Details'}</Button>
           </div>
         </form>
+      </Card>
+
+      {/* Account Password, Logout All Devices & Login History */}
+      <Card className="p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-black text-slate-900 flex items-center gap-1.5">
+            <Lock className="w-4 h-4 text-blue-600" />
+            {isHindi ? 'पासवर्ड और डिवाइस सुरक्षा सत्र' : 'Account Security, Password & Login Sessions'}
+          </h3>
+          <Button
+            size="sm"
+            variant="danger"
+            onClick={async () => {
+              try {
+                await api.post('/auth/logout-all');
+                notify(isHindi ? 'सभी डिवाइस से सत्र सफलतापूर्वक बंद कर दिए गए' : 'All active sessions across all devices terminated');
+                await qc.invalidateQueries({ queryKey: ['ws-profile-security-sessions'] });
+              } catch (err) {
+                notify(getApiError(err));
+              }
+            }}
+          >
+            {isHindi ? 'सभी डिवाइस से लॉगआउट करें' : 'Logout All Devices'}
+          </Button>
+        </div>
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (pwdForm.newPassword.length < 6) {
+              notify(isHindi ? 'नया पासवर्ड कम से कम 6 अक्षरों का होना चाहिए' : 'New password must be at least 6 characters');
+              return;
+            }
+            if (pwdForm.newPassword !== pwdForm.confirmPassword) {
+              notify(isHindi ? 'नया पासवर्ड और पुष्टि मेल नहीं खाते' : 'New passwords do not match');
+              return;
+            }
+            try {
+              await api.post('/auth/change-password', {
+                currentPassword: pwdForm.currentPassword || undefined,
+                newPassword: pwdForm.newPassword,
+              });
+              setPwdForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+              notify(isHindi ? 'पासवर्ड सफलतापूर्वक बदल दिया गया' : 'Account password updated cleanly');
+            } catch (err) {
+              notify(getApiError(err));
+            }
+          }}
+          className="grid sm:grid-cols-4 gap-3 text-xs"
+        >
+          <input
+            type="password"
+            placeholder={isHindi ? 'वर्तमान पासवर्ड (वैकल्पिक)' : 'Current Password (if set)'}
+            value={pwdForm.currentPassword}
+            onChange={(e) => setPwdForm({ ...pwdForm, currentPassword: e.target.value })}
+            className="h-10 px-3 border rounded-xl"
+          />
+          <input
+            required
+            type="password"
+            minLength={6}
+            placeholder={isHindi ? 'नया पासवर्ड *' : 'New Password (min 6) *'}
+            value={pwdForm.newPassword}
+            onChange={(e) => setPwdForm({ ...pwdForm, newPassword: e.target.value })}
+            className="h-10 px-3 border rounded-xl"
+          />
+          <input
+            required
+            type="password"
+            minLength={6}
+            placeholder={isHindi ? 'पासवर्ड की पुष्टि करें *' : 'Confirm New Password *'}
+            value={pwdForm.confirmPassword}
+            onChange={(e) => setPwdForm({ ...pwdForm, confirmPassword: e.target.value })}
+            className="h-10 px-3 border rounded-xl"
+          />
+          <Button type="submit">{isHindi ? 'पासवर्ड बदलें' : 'Update Password'}</Button>
+        </form>
+
+        <div className="space-y-1.5 text-xs">
+          <div className="font-bold text-slate-700">{isHindi ? 'हालिया लॉगिन और डिवाइस गतिविधि' : 'Recent Login & Device Activity'}</div>
+          {(secData?.deviceLoginHistory || secData?.loginHistory || []).slice(0, 6).map((item: { _id: string; action?: string; method?: string; ipAddress?: string; userAgent?: string; deviceLabel?: string; createdAt: string }) => (
+            <div key={item._id} className="p-2.5 rounded-xl bg-slate-50 border flex flex-wrap justify-between items-center gap-2">
+              <span>
+                <b>{item.action || item.method || 'LOGIN'}</b>
+                {item.deviceLabel || item.userAgent ? ` · ${item.deviceLabel || item.userAgent}` : ''}
+                {item.ipAddress ? ` · IP ${item.ipAddress}` : ''}
+              </span>
+              <span className="text-slate-500">{formatDateIST(item.createdAt)}</span>
+            </div>
+          ))}
+        </div>
       </Card>
 
       <AssignedAgreementsPanel onNotify={notify} />

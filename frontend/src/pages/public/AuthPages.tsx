@@ -262,7 +262,7 @@ export function LoginPage() {
       if (CURRENT_PORTAL === 'wholesaler') {
         const res =
           authTab === 'password'
-            ? await api.post('/wholesalers/login', { mobile, password })
+            ? await api.post('/wholesalers/login', { identifier: mobile, mobile, password })
             : await api.post('/wholesalers/verify-otp', { mobile, otp: otpCode });
         const { user, accessToken, refreshToken } = res.data.data;
         setAuth({ user, accessToken, refreshToken });
@@ -386,22 +386,42 @@ export function LoginPage() {
 
             <form onSubmit={handleLogin} autoComplete="off" className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">{t('customer:auth.mobileLabel')}</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  {CURRENT_PORTAL === 'wholesaler' && authTab === 'password'
+                    ? isHindi
+                      ? 'मोबाइल नंबर या ईमेल पता'
+                      : 'Mobile Number or Email Address'
+                    : t('customer:auth.mobileLabel')}
+                </label>
                 <div className="flex items-center border border-slate-300 rounded-xl bg-white overflow-hidden focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-500/20">
-                  <span className="px-3 py-2.5 text-xs font-bold text-slate-500 bg-slate-50 border-r border-slate-200">
-                    +91
-                  </span>
+                  {!(CURRENT_PORTAL === 'wholesaler' && authTab === 'password') && (
+                    <span className="px-3 py-2.5 text-xs font-bold text-slate-500 bg-slate-50 border-r border-slate-200">
+                      +91
+                    </span>
+                  )}
                   <input
                     name="rashanhub_mobile"
-                    type="tel"
-                    inputMode="numeric"
+                    type={CURRENT_PORTAL === 'wholesaler' && authTab === 'password' ? 'text' : 'tel'}
+                    inputMode={CURRENT_PORTAL === 'wholesaler' && authTab === 'password' ? 'email' : 'numeric'}
                     autoComplete="off"
-                    maxLength={10}
+                    maxLength={CURRENT_PORTAL === 'wholesaler' && authTab === 'password' ? 100 : 10}
                     value={mobile}
-                    onChange={(e) => setMobile(e.target.value.replace(/\D/g, ''))}
+                    onChange={(e) =>
+                      setMobile(
+                        CURRENT_PORTAL === 'wholesaler' && authTab === 'password'
+                          ? e.target.value.trimStart()
+                          : e.target.value.replace(/\D/g, ''),
+                      )
+                    }
                     required
                     className="w-full px-3 py-2.5 text-sm font-semibold outline-none bg-transparent"
-                    placeholder={t('customer:auth.mobilePlaceholder')}
+                    placeholder={
+                      CURRENT_PORTAL === 'wholesaler' && authTab === 'password'
+                        ? isHindi
+                          ? '9876543210 या supplier@company.com'
+                          : '9876543210 or supplier@company.com'
+                        : t('customer:auth.mobilePlaceholder')
+                    }
                   />
                 </div>
               </div>

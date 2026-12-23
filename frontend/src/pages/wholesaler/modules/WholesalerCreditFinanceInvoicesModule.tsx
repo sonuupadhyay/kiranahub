@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookOpen, Download, FileText, Landmark, Printer, Send, Wallet, X } from 'lucide-react';
+import { BookOpen, Download, FileText, Landmark, Percent, Printer, Send, Wallet, X } from 'lucide-react';
 import { api, getApiError } from '../../../services/api';
 import { useAppStore } from '../../../store/useAppStore';
 import { Badge, Button, Card, StatCard, StatusPill } from '../../../components/ui/Primitives';
@@ -11,7 +11,7 @@ export function WholesalerCreditFinanceInvoicesModule({
   mode,
   notify,
 }: {
-  mode: 'credit' | 'invoices' | 'finance';
+  mode: 'credit' | 'invoices' | 'finance' | 'commissions';
   notify: (msg: string) => void;
 }) {
   const { isHindi } = useLanguage();
@@ -54,17 +54,28 @@ export function WholesalerCreditFinanceInvoicesModule({
     enabled: mode === 'finance',
   });
 
-  const downloadCreditCsv = async (accountId: string) => {
-    const res = await fetch(`${api.defaults.baseURL}/wholesalers/erp/credit/${accountId}/ledger?format=csv`, {
+  const { data: commData } = useQuery({
+    queryKey: ['ws-erp-commissions'],
+    queryFn: async () => (await api.get('/wholesalers/erp/commissions')).data.data,
+    enabled: mode === 'commissions',
+  });
+
+  const downloadAuthenticatedFile = async (urlPath: string, filename: string) => {
+    const res = await fetch(`${api.defaults.baseURL}${urlPath}`, {
       headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
     });
+    if (!res.ok) throw new Error('Download failed');
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `credit-statement-${accountId}.csv`;
+    a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const downloadCreditCsv = async (accountId: string) => {
+    await downloadAuthenticatedFile(`/wholesalers/erp/credit/${accountId}/ledger?format=csv`, `credit-statement-${accountId}.csv`);
   };
 
   if (mode === 'credit') {
@@ -159,10 +170,40 @@ export function WholesalerCreditFinanceInvoicesModule({
                     </Button>
                     {a.status === 'pending' && (
                       <>
-                        <Button size="sm" onClick={async () => { await api.patch(`/b2b/wholesaler/supplier-credit/${a._id}`, { status: 'active' }); qc.invalidateQueries({ queryKey: ['ws-erp-credit'] }); }}>
+                        <Button
+                          size="sm"
+                          onClick={async () => {
+                            try {
+                              await api.post(`/wholesalers/erp/credit/requests/${a._id}/decide`, {
+                                decision: 'active',
+                                creditLimitRupees: Math.max(1000, Math.round((a.creditLimitPaise || 2500000) / 100)),
+                                durationDays: a.durationDays || 30,
+                              });
+                              await qc.invalidateQueries({ queryKey: ['ws-erp-credit'] });
+                              notify(isHindi ? 'क्रेडिट अनुरोध स्वीकृत किया गया' : 'Retailer credit account approved & activated');
+                            } catch (err) {
+                              notify(getApiError(err));
+                            }
+                          }}
+                        >
                           {isHindi ? 'स्वीकृत' : 'Approve'}
                         </Button>
-                        <Button size="sm" variant="danger" onClick={async () => { await api.patch(`/b2b/wholesaler/supplier-credit/${a._id}`, { status: 'rejected' }); qc.invalidateQueries({ queryKey: ['ws-erp-credit'] }); }}>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onClick={async () => {
+                            try {
+                              await api.post(`/wholesalers/erp/credit/requests/${a._id}/decide`, {
+                                decision: 'rejected',
+                                reason: 'Declined after wholesaler credit assessment',
+                              });
+                              await qc.invalidateQueries({ queryKey: ['ws-erp-credit'] });
+                              notify(isHindi ? 'क्रेडिट अनुरोध अस्वीकार किया गया' : 'Credit request declined');
+                            } catch (err) {
+                              notify(getApiError(err));
+                            }
+                          }}
+                        >
                           {isHindi ? 'अस्वीकार' : 'Reject'}
                         </Button>
                       </>
@@ -335,8 +376,11 @@ export function WholesalerCreditFinanceInvoicesModule({
                 </p>
               </div>
               <div className="flex items-center gap-2">
+                <Button size="sm" variant="secondary" onClick={() => downloadAuthenticatedFile(`/wholesalers/erp/invoices/${inv._id}/pdf`, `${inv.invoiceNumber}.pdf`)}>
+                  <Download className="w-3.5 h-3.5 mr-1" /> PDF
+                </Button>
                 <Button size="sm" variant="secondary" onClick={() => window.print()}>
-                  <Printer className="w-3.5 h-3.5 mr-1" /> {isHindi ? 'PDF / प्रिंट' : 'PDF / Print'}
+                  <Printer className="w-3.5 h-3.5 mr-1" /> {isHindi ? 'प्रिंट' : 'Print'}
                 </Button>
                 <Button
                   size="sm"
@@ -356,10 +400,68 @@ export function WholesalerCreditFinanceInvoicesModule({
     );
   }
 
+  if (mode === 'commissions') {
+    const s = commData?.summary || {};
+    const entries = commData?.entries || [];
+    const commOrders = commData?.orders || [];
+    return (
+      <div className="space-y-5">
+        <div className="grid sm:grid-cols-3 gap-3">
+          <StatCard label={isHindi ? 'कुल प्लेटफ़ॉर्म कमीशन' : 'Total Platform Commission'} value={formatINR(s.totalCommissionPaise)} tone="amber" icon={<Percent className="w-4 h-4" />} />
+          <StatCard label={isHindi ? 'रद्द / वापस कमीशन' : 'Reversed Commission'} value={formatINR(s.reversedPaise)} tone="blue" />
+          <StatCard label={isHindi ? 'लेज़र प्रविष्टियाँ' : 'Commission Ledger Entries'} value={s.ledgerCount ?? entries.length} />
+        </div>
+
+        <Card className="p-5 space-y-3 text-xs">
+          <h3 className="text-sm font-black text-slate-900">{isHindi ? 'ऑर्डर-वार कमीशन और शुद्ध विक्रेता आय' : 'Order-Wise Commission & Net Wholesaler Receivable'}</h3>
+          {commOrders.length === 0 ? (
+            <p className="text-slate-500">{isHindi ? 'कोई ऑर्डर कमीशन रिकॉर्ड नहीं।' : 'No order commission records yet.'}</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead className="border-b text-slate-500 uppercase">
+                  <tr>
+                    <th className="py-2 pr-3">{isHindi ? 'ऑर्डर नंबर' : 'Order #'}</th>
+                    <th className="pr-3">{isHindi ? 'स्थिति' : 'Status'}</th>
+                    <th className="pr-3">{isHindi ? 'कुल राशि' : 'Order Total'}</th>
+                    <th className="pr-3">{isHindi ? 'कमीशन कटौती' : 'Commission'}</th>
+                    <th>{isHindi ? 'शुद्ध देय' : 'Net Payable'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {commOrders.map((o: { _id: string; orderNumber: string; status: string; totalPaise: number; platformFeePaise?: number; sellerPayablePaise?: number }) => (
+                    <tr key={o._id}>
+                      <td className="py-2 pr-3 font-black text-slate-900">{o.orderNumber}</td>
+                      <td className="pr-3"><StatusPill status={o.status} /></td>
+                      <td className="pr-3">{formatINR(o.totalPaise)}</td>
+                      <td className="pr-3 text-amber-700 font-bold">{formatINR(o.platformFeePaise || 0)}</td>
+                      <td className="font-bold text-blue-700">{formatINR(o.sellerPayablePaise || 0)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      </div>
+    );
+  }
+
   // FINANCE & PAYOUTS
   const m = finData?.metrics || {};
   return (
     <div className="space-y-5">
+      <div className="flex flex-wrap justify-between items-center gap-2">
+        <h2 className="text-base font-black text-slate-900">{isHindi ? 'वित्त सारांश और बैंक सेटलमेंट स्टेटमेंट' : 'Finance Overview & Payout Statements'}</h2>
+        <div className="flex gap-2">
+          <Button size="sm" variant="secondary" onClick={() => downloadAuthenticatedFile('/wholesalers/erp/finance/payouts/export?format=csv', 'wholesaler-payouts.csv')}>
+            <Download className="w-3.5 h-3.5 mr-1" /> {isHindi ? 'पेआउट CSV' : 'Payout CSV'}
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => downloadAuthenticatedFile('/wholesalers/erp/finance/payouts/export?format=pdf', 'wholesaler-payouts.pdf')}>
+            <Download className="w-3.5 h-3.5 mr-1" /> {isHindi ? 'पेआउट PDF' : 'Payout PDF'}
+          </Button>
+        </div>
+      </div>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <StatCard label={isHindi ? 'कुल GMV' : 'Gross GMV'} value={formatINR(m.gmvPaise)} icon={<Wallet className="w-4 h-4" />} />
         <StatCard label={isHindi ? 'कर-पूर्व थोक बिक्री' : 'Gross Revenue (Ex-Tax)'} value={formatINR(m.grossRevenuePaise)} />

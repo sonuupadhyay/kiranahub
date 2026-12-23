@@ -1,19 +1,20 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { BarChart3, Bell, CheckCircle2, Download, FileSpreadsheet, HelpCircle, Printer, Shield, Tag, Truck } from 'lucide-react';
+import { BarChart3, Bell, CheckCircle2, Download, FileSpreadsheet, HelpCircle, Printer, ScrollText, Shield, Tag, TrendingUp, Truck } from 'lucide-react';
 import { api, getApiError } from '../../../services/api';
 import { useAppStore } from '../../../store/useAppStore';
-import { Badge, Button, Card, StatusPill } from '../../../components/ui/Primitives';
+import { Badge, Button, Card, StatCard, StatusPill } from '../../../components/ui/Primitives';
 import { LanguageSwitcher } from '../../../components/LanguageSwitcher';
 import { formatDateIST, formatINR, toPaiseInput } from '../../../utils/format';
 import { useLanguage } from '../../../hooks/useLanguage';
 import { PortalSupportDisputePanel } from '../../../components/PortalSupportDisputePanel';
+import { AssignedAgreementsPanel } from '../../../components/AssignedAgreementsPanel';
 
 export function WholesalerLogisticsPromosReportsModule({
   mode,
   notify,
 }: {
-  mode: 'logistics' | 'promotions' | 'reports' | 'staff' | 'notifications' | 'support' | 'settings';
+  mode: 'logistics' | 'promotions' | 'reports' | 'growth' | 'staff' | 'notifications' | 'support' | 'agreements' | 'settings';
   notify: (msg: string) => void;
 }) {
   const { isHindi } = useLanguage();
@@ -22,6 +23,8 @@ export function WholesalerLogisticsPromosReportsModule({
 
   // Logistics assignment state
   const [assignDraft, setAssignDraft] = useState<Record<string, { partnerId: string; transportName: string; trackingCode: string }>>({});
+
+  const [trackingDraft, setTrackingDraft] = useState<Record<string, { status: string; proofUrl: string; notes: string }>>({});
 
   // Promotions state
   const [promoForm, setPromoForm] = useState({ code: '', title: '', discountType: 'percentage', discountValue: '500', minOrderRupees: '5000', endsAt: '' });
@@ -87,7 +90,12 @@ export function WholesalerLogisticsPromosReportsModule({
   const { data: agreeData } = useQuery({
     queryKey: ['ws-agreements'],
     queryFn: async () => (await api.get('/wholesalers/agreements')).data.data,
-    enabled: mode === 'settings',
+    enabled: mode === 'settings' || mode === 'agreements',
+  });
+  const { data: growthData } = useQuery({
+    queryKey: ['ws-erp-growth'],
+    queryFn: async () => (await api.get('/wholesalers/erp/growth')).data.data,
+    enabled: mode === 'growth',
   });
 
   if (mode === 'logistics') {
@@ -143,6 +151,53 @@ export function WholesalerLogisticsPromosReportsModule({
                       {isHindi ? 'डिस्पैच व सिंक करें' : 'Assign & Dispatch'}
                     </Button>
                   </div>
+                  {row.delivery && (
+                    <div className="grid sm:grid-cols-4 gap-2 pt-2 border-t border-slate-100">
+                      <select
+                        value={(trackingDraft[row.order._id]?.status) || (row.delivery.status === 'failed' ? 'exception' : row.delivery.status === 'picked_up' || row.delivery.status === 'in_transit' || row.delivery.status === 'delivered' ? row.delivery.status : 'in_transit')}
+                        onChange={(e) => setTrackingDraft({ ...trackingDraft, [row.order._id]: { ...(trackingDraft[row.order._id] || { proofUrl: '', notes: '' }), status: e.target.value } })}
+                        className="h-8 px-2 border rounded-lg bg-white"
+                      >
+                        <option value="picked_up">Picked Up</option>
+                        <option value="in_transit">In Transit</option>
+                        <option value="delivered">Delivered (POD)</option>
+                        <option value="exception">Delivery Exception</option>
+                      </select>
+                      <input
+                        placeholder={isHindi ? 'POD फोटो / चालान URL' : 'POD Photo / Receipt URL'}
+                        value={trackingDraft[row.order._id]?.proofUrl || ''}
+                        onChange={(e) => setTrackingDraft({ ...trackingDraft, [row.order._id]: { status: trackingDraft[row.order._id]?.status || 'in_transit', notes: trackingDraft[row.order._id]?.notes || '', proofUrl: e.target.value } })}
+                        className="h-8 px-2 border rounded-lg"
+                      />
+                      <input
+                        placeholder={isHindi ? 'शिपमेंट टिप्पणी / अपडेट' : 'Tracking note / delay reason'}
+                        value={trackingDraft[row.order._id]?.notes || ''}
+                        onChange={(e) => setTrackingDraft({ ...trackingDraft, [row.order._id]: { status: trackingDraft[row.order._id]?.status || 'in_transit', proofUrl: trackingDraft[row.order._id]?.proofUrl || '', notes: e.target.value } })}
+                        className="h-8 px-2 border rounded-lg"
+                      />
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={async () => {
+                          try {
+                            const td = trackingDraft[row.order._id] || { status: 'in_transit', proofUrl: '', notes: '' };
+                            await api.patch(`/wholesalers/erp/deliveries/${row.order._id}/tracking`, {
+                              status: td.status,
+                              trackingCode: draft.trackingCode || undefined,
+                              proofUrl: td.proofUrl || undefined,
+                              notes: td.notes || undefined,
+                            });
+                            await qc.invalidateQueries({ queryKey: ['ws-deliveries'] });
+                            notify(isHindi ? 'ट्रैकिंग स्थिति अपडेट की गई' : `Shipment tracking updated for ${row.order.orderNumber}`);
+                          } catch (err) {
+                            notify(getApiError(err));
+                          }
+                        }}
+                      >
+                        {isHindi ? 'ट्रैकिंग अपडेट करें' : 'Update Tracking'}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               );
             }
@@ -300,7 +355,7 @@ export function WholesalerLogisticsPromosReportsModule({
       ['gst', isHindi ? 'GST कर रिपोर्ट' : 'GST Report'],
     ];
 
-    const exportReport = async (format: 'csv' | 'excel') => {
+    const exportReport = async (format: 'csv' | 'xlsx' | 'pdf') => {
       const qs = new URLSearchParams({ reportType, format, ...(repFilters.from ? { from: repFilters.from } : {}), ...(repFilters.to ? { to: repFilters.to } : {}), ...(repFilters.pincode ? { pincode: repFilters.pincode } : {}), ...(repFilters.orderStatus ? { orderStatus: repFilters.orderStatus } : {}) }).toString();
       const res = await fetch(`${api.defaults.baseURL}/wholesalers/erp/reports/export?${qs}`, {
         headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
@@ -309,7 +364,7 @@ export function WholesalerLogisticsPromosReportsModule({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `wholesaler-${reportType}.${format === 'excel' ? 'xls' : 'csv'}`;
+      a.download = `wholesaler-${reportType}.${format}`;
       a.click();
       URL.revokeObjectURL(url);
     };
@@ -333,8 +388,8 @@ export function WholesalerLogisticsPromosReportsModule({
             <input maxLength={6} placeholder="Pincode" value={repFilters.pincode} onChange={(e) => setRepFilters({ ...repFilters, pincode: e.target.value.replace(/\D/g, '') })} className="h-9 px-2.5 border rounded-xl font-mono" />
             <Button size="sm" variant="secondary" onClick={() => exportReport('csv')}><Download className="w-3.5 h-3.5 mr-1" /> CSV</Button>
             <div className="flex gap-1.5">
-              <Button size="sm" variant="secondary" onClick={() => exportReport('excel')}><FileSpreadsheet className="w-3.5 h-3.5 mr-1" /> Excel</Button>
-              <Button size="sm" variant="secondary" onClick={() => window.print()}><Printer className="w-3.5 h-3.5" /></Button>
+              <Button size="sm" variant="secondary" onClick={() => exportReport('xlsx')}><FileSpreadsheet className="w-3.5 h-3.5 mr-1" /> XLSX</Button>
+              <Button size="sm" variant="secondary" onClick={() => exportReport('pdf')}><Download className="w-3.5 h-3.5 mr-1" /> PDF</Button>
             </div>
           </div>
         </Card>
@@ -459,6 +514,85 @@ export function WholesalerLogisticsPromosReportsModule({
             )}
           </Card>
         ))}
+      </div>
+    );
+  }
+
+  if (mode === 'growth') {
+    const gm = growthData?.metrics || {};
+    const bestCats = growthData?.bestCategories || [];
+    const slowSkus = growthData?.slowMovingSkus || [];
+    return (
+      <div className="space-y-5">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          <StatCard label={isHindi ? 'कुल B2B खरीदार' : 'Total Unique Buyers'} value={gm.totalBuyers ?? 0} icon={<TrendingUp className="w-4 h-4" />} />
+          <StatCard label={isHindi ? 'दोहराए जाने वाले खरीदार' : 'Repeat Buyers'} value={`${gm.repeatBuyers ?? 0} (${gm.repeatPurchaseRatePct ?? 0}%)`} tone="blue" />
+          <StatCard label={isHindi ? 'सक्रिय खरीदार (30 दिन)' : 'Active Buyers (30d)'} value={gm.recentActiveBuyers30d ?? 0} />
+          <StatCard label={isHindi ? 'औसत ऑर्डर मूल्य (AOV)' : 'Average Order Value'} value={formatINR(gm.averageOrderValuePaise)} tone="blue" />
+          <StatCard label={isHindi ? 'मान्य थोक बिक्री' : 'Total Valid Sales'} value={formatINR(gm.totalSalesPaise)} />
+        </div>
+
+        <div className="grid lg:grid-cols-2 gap-4 text-xs">
+          <Card className="p-5 space-y-3">
+            <h3 className="text-sm font-black text-slate-900">{isHindi ? 'शीर्ष प्रदर्शन करने वाली श्रेणियाँ' : 'Best Performing Product Categories'}</h3>
+            {bestCats.length === 0 ? (
+              <p className="text-slate-500">{isHindi ? 'पर्याप्त बिक्री डेटा नहीं।' : 'No category sales recorded yet.'}</p>
+            ) : (
+              bestCats.map((c: { category: string; revenuePaise: number }) => (
+                <div key={c.category} className="p-3 rounded-xl border flex justify-between items-center">
+                  <div><b>{c.category}</b></div>
+                  <b className="text-blue-700">{formatINR(c.revenuePaise)}</b>
+                </div>
+              ))
+            )}
+          </Card>
+
+          <Card className="p-5 space-y-3">
+            <h3 className="text-sm font-black text-slate-900">{isHindi ? 'धीमी गति से बिकने वाले SKU' : 'Slow-Moving SKUs (Low Turnover)'}</h3>
+            {slowSkus.length === 0 ? (
+              <p className="text-slate-500">{isHindi ? 'सभी सक्रिय SKU सामान्य गति से बिक रहे हैं।' : 'All active SKUs show healthy velocity.'}</p>
+            ) : (
+              slowSkus.map((s: { _id: string; name: string; sku: string; availableStock: number; soldQty: number }) => (
+                <div key={s._id} className="p-3 rounded-xl border flex justify-between items-center">
+                  <div><b>{s.name}</b> <span className="text-slate-400 font-mono">({s.sku})</span> · Sold: {s.soldQty}</div>
+                  <b>{isHindi ? 'स्टॉक:' : 'Stock:'} {s.availableStock}</b>
+                </div>
+              ))
+            )}
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
+  if (mode === 'agreements') {
+    return (
+      <div className="space-y-5 text-xs">
+        <AssignedAgreementsPanel onNotify={notify} />
+        <Card className="p-5 space-y-3">
+          <h3 className="text-sm font-black text-slate-900 flex items-center gap-1.5">
+            <ScrollText className="w-4 h-4 text-blue-600" />
+            {isHindi ? 'केंद्रीय प्लेटफ़ॉर्म अनुबंध और SLA' : 'Central Marketplace Legal Templates & SLA'}
+          </h3>
+          {(agreeData?.templates || []).map((tpl: { _id: string; code: string; title: string; body: string; version: number }) => {
+            const signed = (agreeData?.signed || []).find((s: { templateId: string }) => String(s.templateId) === String(tpl._id));
+            return (
+              <div key={tpl._id} className="p-3 rounded-xl border flex flex-wrap justify-between items-center gap-2">
+                <div>
+                  <Badge tone="blue">{tpl.code}</Badge> <b className="ml-1">{tpl.title}</b> (v{tpl.version})
+                  <p className="text-slate-500 mt-0.5 line-clamp-2">{tpl.body}</p>
+                </div>
+                {signed ? (
+                  <span className="inline-flex items-center gap-1 text-emerald-700 font-bold"><CheckCircle2 className="w-4 h-4" /> Signed {formatDateIST(signed.signedAt)}</span>
+                ) : (
+                  <Button size="sm" onClick={async () => { await api.post(`/wholesalers/agreements/${tpl._id}/sign`); qc.invalidateQueries({ queryKey: ['ws-agreements'] }); notify(isHindi ? 'अनुबंध हस्ताक्षरित हुआ' : 'Agreement signed'); }}>
+                    {isHindi ? 'स्वीकारें और हस्ताक्षर करें' : 'Accept & Sign'}
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </Card>
       </div>
     );
   }

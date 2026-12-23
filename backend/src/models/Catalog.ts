@@ -595,6 +595,7 @@ export interface IInventory extends Document {
   reservedStock: number;
   availableStock: number;
   damagedStock: number;
+  expiredStock?: number;
   lowStockThreshold: number;
   warehouseStocks?: {
     warehouseId: Types.ObjectId;
@@ -620,6 +621,7 @@ const inventorySchema = new Schema<IInventory>(
     reservedStock: { type: Number, required: true, default: 0, min: 0 },
     availableStock: { type: Number, required: true, default: 0, min: 0 },
     damagedStock: { type: Number, required: true, default: 0, min: 0 },
+    expiredStock: { type: Number, default: 0, min: 0 },
     lowStockThreshold: { type: Number, default: 10, min: 0 },
     warehouseStocks: [
       {
@@ -651,7 +653,7 @@ export interface IStockMovement extends Document {
   productId: Types.ObjectId;
   warehouseId?: Types.ObjectId;
   warehouseName?: string;
-  type: 'stock_in' | 'stock_out' | 'reserve' | 'release' | 'sale' | 'return' | 'damaged' | 'adjustment' | 'transfer';
+  type: 'stock_in' | 'stock_out' | 'reserve' | 'release' | 'sale' | 'return' | 'damaged' | 'expired' | 'adjustment' | 'transfer';
   deltaQty: number;
   previousStock?: number;
   updatedStock?: number;
@@ -673,7 +675,7 @@ const stockMovementSchema = new Schema<IStockMovement>(
     warehouseName: String,
     type: {
       type: String,
-      enum: ['stock_in', 'stock_out', 'reserve', 'release', 'sale', 'return', 'damaged', 'adjustment', 'transfer'],
+      enum: ['stock_in', 'stock_out', 'reserve', 'release', 'sale', 'return', 'damaged', 'expired', 'adjustment', 'transfer'],
       required: true,
     },
     deltaQty: { type: Number, required: true },

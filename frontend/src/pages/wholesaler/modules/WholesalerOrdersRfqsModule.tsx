@@ -10,7 +10,7 @@ export function WholesalerOrdersRfqsModule({
   mode,
   notify,
 }: {
-  mode: 'orders' | 'rfqs';
+  mode: 'orders' | 'rfqs' | 'returns';
   notify: (msg: string) => void;
 }) {
   const { isHindi } = useLanguage();
@@ -40,6 +40,7 @@ export function WholesalerOrdersRfqsModule({
   const [modPriceMap, setModPriceMap] = useState<Record<string, string>>({});
   const [quotePrices, setQuotePrices] = useState<Record<string, string>>({});
   const [quoteNotes, setQuoteNotes] = useState<Record<string, string>>({});
+  const [disputeNoteMap, setDisputeNoteMap] = useState<Record<string, string>>({});
 
   const { data: orders = [], isLoading: ordersLoading } = useQuery({
     queryKey: ['ws-erp-orders', statusFilter, search],
@@ -55,7 +56,13 @@ export function WholesalerOrdersRfqsModule({
   const { data: returns = [] } = useQuery({
     queryKey: ['ws-returns'],
     queryFn: async () => (await api.get('/wholesalers/returns')).data.data,
-    enabled: mode === 'orders' && statusFilter === 'returns',
+    enabled: mode === 'returns' || (mode === 'orders' && statusFilter === 'returns'),
+  });
+
+  const { data: returnsDisputesData } = useQuery({
+    queryKey: ['ws-erp-returns-disputes'],
+    queryFn: async () => (await api.get('/wholesalers/erp/returns-disputes')).data.data,
+    enabled: mode === 'returns',
   });
 
   const { data: rfqs = [] } = useQuery({
@@ -69,6 +76,104 @@ export function WholesalerOrdersRfqsModule({
     queryFn: async () => (await api.get('/b2b/wholesaler/purchase-orders')).data.data,
     enabled: mode === 'rfqs',
   });
+
+  if (mode === 'returns') {
+    const erpReturns = returnsDisputesData?.returns || returns || [];
+    const b2bDisputes = returnsDisputesData?.b2bDisputes || [];
+    const supportDisputes = returnsDisputesData?.supportDisputes || [];
+    return (
+      <div className="space-y-5">
+        <Card className="p-5 space-y-3">
+          <h2 className="text-base font-black text-slate-900">
+            {isHindi ? 'खुदरा विक्रेता रिटर्न और रिप्लेसमेंट अनुरोध' : 'Retailer Returns, Damages & Replacement Requests'} ({erpReturns.length})
+          </h2>
+          {erpReturns.length === 0 ? (
+            <p className="text-xs text-slate-500">{isHindi ? 'कोई रिटर्न अनुरोध लंबित नहीं है।' : 'No B2B return requests found.'}</p>
+          ) : (
+            erpReturns.map((r: { _id: string; returnNumber: string; orderNumber: string; type: string; notes: string; status: string; createdAt?: string }) => (
+              <div key={r._id} className="p-4 rounded-2xl border border-slate-200 flex flex-wrap justify-between items-center gap-3 text-xs">
+                <div>
+                  <div className="font-black text-sm text-slate-900">{r.returnNumber} · {r.orderNumber} <Badge tone="blue">{r.type}</Badge></div>
+                  <p className="text-slate-600 mt-0.5">{r.notes} {r.createdAt ? `· ${formatDateIST(r.createdAt)}` : ''}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <StatusPill status={r.status} />
+                  {r.status === 'requested' && (
+                    <>
+                      <Button size="sm" onClick={async () => { await api.patch(`/wholesalers/returns/${r._id}`, { status: 'approved' }); await Promise.all([qc.invalidateQueries({ queryKey: ['ws-returns'] }), qc.invalidateQueries({ queryKey: ['ws-erp-returns-disputes'] })]); notify(isHindi ? 'रिटर्न स्वीकृत किया गया' : 'Return request approved'); }}>
+                        {isHindi ? 'स्वीकृत' : 'Approve'}
+                      </Button>
+                      <Button size="sm" variant="danger" onClick={async () => { await api.patch(`/wholesalers/returns/${r._id}`, { status: 'rejected' }); await Promise.all([qc.invalidateQueries({ queryKey: ['ws-returns'] }), qc.invalidateQueries({ queryKey: ['ws-erp-returns-disputes'] })]); notify(isHindi ? 'रिटर्न अस्वीकार किया गया' : 'Return request rejected'); }}>
+                        {isHindi ? 'अस्वीकार' : 'Reject'}
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </Card>
+
+        <Card className="p-5 space-y-3">
+          <h3 className="text-sm font-black text-slate-900">{isHindi ? 'B2B विवाद और एस्केलेशन प्रतिक्रिया' : 'B2B Order Disputes & Escalations'} ({b2bDisputes.length + supportDisputes.length})</h3>
+          {b2bDisputes.length === 0 && supportDisputes.length === 0 ? (
+            <p className="text-xs text-slate-500">{isHindi ? 'कोई सक्रिय B2B विवाद नहीं है।' : 'No open B2B disputes at this time.'}</p>
+          ) : (
+            <div className="space-y-3">
+              {b2bDisputes.map((d: { _id: string; disputeRef?: string; orderNumber?: string; category?: string; description?: string; status: string; history?: Array<{ actorName?: string; notes: string; timestamp: string }> }) => (
+                <div key={d._id} className="p-4 rounded-xl border space-y-2 text-xs">
+                  <div className="flex flex-wrap justify-between items-center gap-2">
+                    <span className="font-black text-sm">{d.disputeRef || d._id} · {d.orderNumber || d.category || 'B2B'}</span>
+                    <StatusPill status={d.status} />
+                  </div>
+                  <p className="text-slate-600">{d.description}</p>
+                  {(d.history || []).slice(-2).map((h, i) => (
+                    <p key={i} className="text-blue-700 bg-blue-50 p-2 rounded-lg font-semibold">
+                      {h.actorName || 'Update'}: {h.notes}
+                    </p>
+                  ))}
+                  <div className="flex gap-2">
+                    <input
+                      value={disputeNoteMap[d._id] || ''}
+                      onChange={(e) => setDisputeNoteMap({ ...disputeNoteMap, [d._id]: e.target.value })}
+                      placeholder={isHindi ? 'विवाद पर स्पष्टीकरण / समाधान दर्ज करें...' : 'Submit resolution response / evidence note...'}
+                      className="flex-1 h-9 px-3 border rounded-xl"
+                    />
+                    <Button
+                      size="sm"
+                      onClick={async () => {
+                        const note = (disputeNoteMap[d._id] || '').trim();
+                        if (!note) return;
+                        try {
+                          await api.post(`/wholesalers/erp/disputes/${d._id}/respond`, { note });
+                          setDisputeNoteMap({ ...disputeNoteMap, [d._id]: '' });
+                          await qc.invalidateQueries({ queryKey: ['ws-erp-returns-disputes'] });
+                          notify(isHindi ? 'विवाद प्रतिक्रिया भेजी गई' : 'Dispute response recorded');
+                        } catch (err) {
+                          notify(getApiError(err));
+                        }
+                      }}
+                    >
+                      {isHindi ? 'प्रतिक्रिया भेजें' : 'Respond'}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+              {supportDisputes.map((sd: { _id: string; ticketNumber?: string; subject?: string; description?: string; status: string }) => (
+                <div key={sd._id} className="p-3 rounded-xl border bg-slate-50 flex justify-between items-center text-xs">
+                  <div>
+                    <b>{sd.ticketNumber || sd._id}</b> · {sd.subject}
+                    <p className="text-slate-500">{sd.description}</p>
+                  </div>
+                  <StatusPill status={sd.status} />
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
+    );
+  }
 
   if (mode === 'rfqs') {
     return (
@@ -172,7 +277,7 @@ export function WholesalerOrdersRfqsModule({
 
   const updateStatus = async (orderId: string, nextStatus: string) => {
     try {
-      await api.patch(`/b2b/wholesaler/orders/${orderId}/status`, { status: nextStatus });
+      await api.patch(`/wholesalers/erp/orders/${orderId}/status`, { status: nextStatus });
       await qc.invalidateQueries({ queryKey: ['ws-erp-orders'] });
       notify(isHindi ? `ऑर्डर स्थिति ${nextStatus} की गई` : `Order updated to ${nextStatus}`);
     } catch (err) {
@@ -282,8 +387,14 @@ export function WholesalerOrdersRfqsModule({
                   )}
                   {o.status === 'accepted' && <Button size="sm" onClick={() => updateStatus(o._id, 'processing')}>{isHindi ? 'प्रोसेस' : 'Process'}</Button>}
                   {o.status === 'processing' && <Button size="sm" onClick={() => updateStatus(o._id, 'packed')}>{isHindi ? 'पैक चिह्नित' : 'Pack'}</Button>}
-                  {o.status === 'packed' && <Button size="sm" onClick={() => updateStatus(o._id, 'dispatched')}><Truck className="w-3.5 h-3.5 mr-1" /> {isHindi ? 'डिस्पैच' : 'Dispatch'}</Button>}
-                  {o.status === 'dispatched' && <Button size="sm" onClick={() => updateStatus(o._id, 'delivered')}>{isHindi ? 'डिलीवर चिह्नित' : 'Mark Delivered'}</Button>}
+                  {o.status === 'packed' && (
+                    <>
+                      <Button size="sm" variant="secondary" onClick={() => updateStatus(o._id, 'ready_for_pickup')}>{isHindi ? 'पिकअप तैयार' : 'Ready Pickup'}</Button>
+                      <Button size="sm" onClick={() => updateStatus(o._id, 'dispatched')}><Truck className="w-3.5 h-3.5 mr-1" /> {isHindi ? 'डिस्पैच' : 'Dispatch'}</Button>
+                    </>
+                  )}
+                  {o.status === 'ready_for_pickup' && <Button size="sm" onClick={() => updateStatus(o._id, 'dispatched')}><Truck className="w-3.5 h-3.5 mr-1" /> {isHindi ? 'डिस्पैच' : 'Dispatch'}</Button>}
+                  {(o.status === 'dispatched' || o.status === 'out_for_delivery') && <Button size="sm" onClick={() => updateStatus(o._id, 'delivered')}>{isHindi ? 'डिलीवर चिह्नित' : 'Mark Delivered'}</Button>}
                 </div>
               </Card>
             )

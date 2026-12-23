@@ -5,7 +5,9 @@ import { z } from 'zod';
 import { authenticate, AuthenticatedRequest, recordAudit, requireRole } from '../../middleware/auth.js';
 import { validate } from '../../middleware/security.js';
 import { BusinessProfile, DeliveryPartner, Shop } from '../../models/Business.js';
-import { ContractPrice, Inventory, Product } from '../../models/Catalog.js';
+import { ContractPrice, Inventory, Product, StockMovement } from '../../models/Catalog.js';
+import { CommissionTransaction } from '../../models/CommissionManagement.js';
+import { SupportDispute } from '../../models/SupportDisputeManagement.js';
 import { PromotionCampaign } from '../../models/EnterpriseGovernance.js';
 import {
   B2BCategoryOffer,
@@ -27,7 +29,7 @@ import {
   SupplierCreditAccount,
   SupplierCreditTransaction,
 } from '../../models/Finance.js';
-import { Delivery, Order, PurchaseOrder } from '../../models/Orders.js';
+import { B2BDispute, B2BReturn, Delivery, Order, PurchaseOrder } from '../../models/Orders.js';
 import { AuditLog } from '../../models/Platform.js';
 import { Session, User, UserRole } from '../../models/User.js';
 import {
@@ -40,6 +42,7 @@ import { publishDomainEvent } from '../../services/events.js';
 import { notificationService } from '../../services/notifications.js';
 import { generateRef } from '../../utils/crypto.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
+import { buildCsvBuffer, buildPdfBuffer, buildXlsxBuffer } from '../../utils/reportExporters.js';
 import { csvCell, resolveApprovedWholesalerActor } from './wholesalerAuthHelper.js';
 
 const router = Router();
@@ -840,8 +843,12 @@ router.post(
     const buyerDoc = order.buyerId as unknown as { _id: Types.ObjectId; fullName: string; mobile: string; email?: string };
     const buyerProfile = await BusinessProfile.findOne({ userId: buyerDoc._id }).lean();
 
-    const seq = w.invoiceConfig?.nextSeq || 1001;
-    const basePrefix = w.invoiceConfig?.seriesPrefix || 'RH-INV';
+    let seq = w.invoiceConfig?.nextSeq || 1001;
+    const defaultWholesalerPrefix = `RH-${String(w._id).slice(-4).toUpperCase()}`;
+    const basePrefix =
+      w.invoiceConfig?.seriesPrefix && w.invoiceConfig.seriesPrefix !== 'RH-INV'
+        ? w.invoiceConfig.seriesPrefix
+        : defaultWholesalerPrefix;
     const typePrefixMap: Record<string, string> = {
       tax_invoice: basePrefix,
       proforma_invoice: `${basePrefix}-PI`,
@@ -850,7 +857,11 @@ router.post(
       debit_note: `${basePrefix}-DN`,
     };
     const prefix = typePrefixMap[req.body.documentType] || basePrefix;
-    const invoiceNumber = `${prefix}-${seq}`;
+    let invoiceNumber = `${prefix}-${seq}`;
+    while (await WholesaleInvoice.exists({ invoiceNumber })) {
+      seq += 1;
+      invoiceNumber = `${prefix}-${seq}`;
+    }
 
     w.invoiceConfig = {
       seriesPrefix: basePrefix,
@@ -1456,6 +1467,34 @@ router.get(
     const sep = format === 'excel' ? '\t' : ',';
     const report = await buildWholesalerReport(actor.wholesaler._id, req.query as Record<string, unknown>);
 
+    if (format === 'pdf') {
+      const buf = buildPdfBuffer({
+        title: `Wholesaler ${report.reportType.toUpperCase()} Report`,
+        category: 'WHOLESALER_ERP',
+        dateRangeLabel: 'Filtered Range',
+        appliedFiltersLabel: `Type=${report.reportType}`,
+        generatedAt: new Date().toISOString(),
+        summaryItems: [['Total Rows', report.rows.length]],
+        headers: report.columns,
+        rows: report.rows.map((r: Record<string, unknown>) => report.columns.map((c) => String(r[c] ?? ''))),
+      });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="wholesaler-${report.reportType}.pdf"`);
+      return res.status(200).send(buf);
+    }
+
+    if (format === 'xlsx') {
+      const buf = buildXlsxBuffer({
+        title: `Wholesaler ${report.reportType.toUpperCase()} Report`,
+        summaryRows: [['Total Rows', report.rows.length]],
+        headers: report.columns,
+        rows: report.rows.map((r: Record<string, unknown>) => report.columns.map((c) => String(r[c] ?? ''))),
+      });
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="wholesaler-${report.reportType}.xlsx"`);
+      return res.status(200).send(buf);
+    }
+
     const lines = [
       report.columns.map(csvCell).join(sep),
       ...report.rows.map((r: Record<string, unknown>) =>
@@ -1630,6 +1669,433 @@ router.patch(
     });
 
     return ok(res, member, 'Staff permissions updated');
+  })
+);
+
+// ─── 9. B2B ORDER WORKFLOW TRANSITIONS, CREDIT DECISIONS, PDF INVOICES, COMMISSIONS, DISPUTES & GROWTH ───
+
+const ALLOWED_WS_ORDER_FLOW: Record<string, Set<string>> = {
+  pending: new Set(['accepted', 'rejected']),
+  accepted: new Set(['processing', 'packed', 'cancelled']),
+  confirmed: new Set(['processing', 'packed', 'cancelled']),
+  processing: new Set(['packed', 'ready_for_pickup', 'dispatched', 'cancelled']),
+  packed: new Set(['ready_for_pickup', 'dispatched']),
+  ready_for_pickup: new Set(['dispatched', 'out_for_delivery', 'delivered']),
+  dispatched: new Set(['out_for_delivery', 'delivered']),
+  out_for_delivery: new Set(['delivered']),
+};
+
+router.patch(
+  '/erp/orders/:id/status',
+  authenticate,
+  requireRole('wholesaler'),
+  validate(
+    z.object({
+      status: z.enum(['accepted', 'rejected', 'processing', 'packed', 'ready_for_pickup', 'dispatched', 'out_for_delivery', 'delivered']),
+      note: z.string().max(400).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'manage_orders');
+    const w = actor.wholesaler;
+    const order = await Order.findOne({ _id: req.params.id, sellerType: 'wholesaler', sellerId: w._id });
+    if (!order) throw new AppError(404, 'B2B order not found', 'NOT_FOUND');
+
+    const prevStatus = order.status;
+    const nextStatus = req.body.status;
+    const allowed = ALLOWED_WS_ORDER_FLOW[prevStatus];
+    if (!allowed || !allowed.has(nextStatus)) {
+      throw new AppError(400, `Cannot transition B2B order from "${prevStatus}" to "${nextStatus}"`, 'INVALID_ORDER_TRANSITION');
+    }
+
+    if (nextStatus === 'rejected') {
+      // Release any reserved stock safely
+      for (const item of order.items) {
+        const inv = await Inventory.findOne({ sellerType: 'wholesaler', sellerId: w._id, productId: item.productId });
+        if (inv && inv.reservedStock >= item.quantity) {
+          inv.reservedStock -= item.quantity;
+          inv.availableStock = Math.max(0, inv.totalStock - inv.reservedStock);
+          await inv.save();
+          await StockMovement.create({
+            inventoryId: inv._id,
+            sellerId: w._id,
+            productId: item.productId,
+            type: 'release',
+            deltaQty: item.quantity,
+            previousStock: inv.totalStock,
+            updatedStock: inv.totalStock,
+            referenceType: 'B2BOrderRejected',
+            referenceId: order.orderNumber,
+            notes: req.body.note || `Released reserved stock for rejected order ${order.orderNumber}`,
+            createdBy: actor.actorId,
+            staffMemberName: actor.actorName,
+          });
+        }
+      }
+    }
+
+    order.status = nextStatus;
+    if (nextStatus === 'accepted') {
+      order.set('b2bFulfillment.acceptedAt', new Date());
+      order.set('b2bFulfillment.acceptedBy', actor.actorId);
+    }
+    if (nextStatus === 'delivered') {
+      order.set('b2bFulfillment.deliveryConfirmation.deliveredAt', new Date());
+      if (order.paymentMode === 'cash') order.paymentStatus = 'paid';
+    }
+    order.statusHistory = order.statusHistory || [];
+    order.statusHistory.push({
+      previousStatus: prevStatus,
+      status: nextStatus,
+      timestamp: new Date(),
+      updatedBy: actor.actorId,
+      actorRole: req.user?.roles?.[0] || 'wholesaler',
+      note: req.body.note || `Updated to ${nextStatus} by ${actor.actorName}`,
+    });
+    await order.save();
+
+    await notificationService.dispatch({
+      userId: order.buyerId,
+      event: 'ORDER_STATUS_UPDATED',
+      title: `B2B Order ${order.orderNumber}: ${nextStatus.replace(/_/g, ' ').toUpperCase()}`,
+      message: `Your wholesale order ${order.orderNumber} is now ${nextStatus}.`,
+    });
+
+    await publishDomainEvent({
+      eventType: 'B2B_ORDER_UPDATED',
+      aggregateType: 'Order',
+      aggregateId: String(order._id),
+      payload: { orderNumber: order.orderNumber, status: nextStatus },
+      targetRoles: ['wholesaler', 'business_buyer', 'retail_shopkeeper', 'super_admin'],
+    });
+
+    return ok(res, order, `B2B order updated to ${nextStatus}`);
+  })
+);
+
+router.post(
+  '/erp/credit/requests/:accountId/decide',
+  authenticate,
+  requireRole('wholesaler'),
+  validate(
+    z.object({
+      decision: z.enum(['active', 'rejected']),
+      creditLimitRupees: z.number().min(0).optional(),
+      durationDays: z.number().int().min(1).max(180).optional(),
+      reason: z.string().max(300).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'manage_finance');
+    const w = actor.wholesaler;
+    const acct = await SupplierCreditAccount.findOne({ _id: req.params.accountId, wholesalerId: w._id });
+    if (!acct) throw new AppError(404, 'Credit request account not found', 'NOT_FOUND');
+
+    acct.status = req.body.decision;
+    if (req.body.decision === 'active') {
+      if (req.body.creditLimitRupees !== undefined) acct.creditLimitPaise = Math.round(req.body.creditLimitRupees * 100);
+      if (req.body.durationDays !== undefined) acct.durationDays = req.body.durationDays;
+      acct.approvedBy = actor.actorId;
+      acct.approvedAt = new Date();
+    }
+    await acct.save();
+
+    await recordAudit({
+      actorId: actor.actorId,
+      actorRole: 'wholesaler',
+      action: req.body.decision === 'active' ? 'WHOLESALER_CREDIT_APPROVED' : 'WHOLESALER_CREDIT_REJECTED',
+      resourceType: 'SupplierCreditAccount',
+      resourceId: String(acct._id),
+      req,
+      details: {
+        creditLimitPaise: acct.creditLimitPaise,
+        durationDays: acct.durationDays,
+        reason: req.body.reason || `Credit request ${req.body.decision} by ${actor.actorName}`,
+      },
+    });
+
+    await notificationService.dispatch({
+      userId: acct.buyerId,
+      event: req.body.decision === 'active' ? 'CREDIT_APPROVED' : 'CREDIT_REJECTED',
+      title: `Wholesale Credit ${req.body.decision === 'active' ? 'Approved' : 'Rejected'}`,
+      message:
+        req.body.decision === 'active'
+          ? `Supplier credit limit ₹${(acct.creditLimitPaise / 100).toFixed(2)} activated by ${w.companyName}.`
+          : `Supplier credit request was rejected: ${req.body.reason || 'Policy review'}`,
+    });
+
+    return ok(res, acct, `Credit account ${req.body.decision}`);
+  })
+);
+
+router.get(
+  '/erp/invoices/:id/pdf',
+  authenticate,
+  requireRole('wholesaler'),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'view');
+    const inv = await WholesaleInvoice.findOne({ _id: req.params.id, wholesalerId: actor.wholesaler._id }).lean();
+    if (!inv) throw new AppError(404, 'Invoice not found', 'NOT_FOUND');
+
+    const pdfBuf = buildPdfBuffer({
+      title: `${inv.documentType.replace(/_/g, ' ').toUpperCase()} — ${inv.invoiceNumber}`,
+      category: 'GST_WHOLESALE_INVOICE',
+      dateRangeLabel: inv.orderNumber || '-',
+      appliedFiltersLabel: `Seller=${inv.sellerTaxInfo?.companyName || ''} | Buyer=${inv.buyerTaxInfo?.name || ''}`,
+      generatedAt: new Date().toISOString(),
+      summaryItems: [
+        ['Invoice Number', inv.invoiceNumber],
+        ['Seller GSTIN', inv.sellerTaxInfo?.gstin || 'Unregistered'],
+        ['Buyer Name', inv.buyerTaxInfo?.name || '-'],
+        ['Buyer GSTIN', inv.buyerTaxInfo?.gstin || 'Unregistered'],
+        ['Taxable Subtotal', `INR ${(inv.subtotalPaise / 100).toFixed(2)}`],
+        ['Total GST', `INR ${(inv.taxPaise / 100).toFixed(2)}`],
+        ['Grand Total', `INR ${(inv.totalPaise / 100).toFixed(2)}`],
+      ],
+      headers: ['Item', 'HSN', 'Qty', 'Rate (INR)', 'Tax (INR)', 'Total (INR)'],
+      rows: (inv.items || []).map((i) => [
+        i.name,
+        i.hsnCode || '-',
+        `${i.quantity} ${i.unit || ''}`,
+        (i.unitPricePaise / 100).toFixed(2),
+        ((i.cgstPaise + i.sgstPaise + i.igstPaise) / 100).toFixed(2),
+        (i.lineTotalPaise / 100).toFixed(2),
+      ]),
+    });
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${inv.invoiceNumber}.pdf"`);
+    return res.status(200).send(pdfBuf);
+  })
+);
+
+router.get(
+  '/erp/commissions',
+  authenticate,
+  requireRole('wholesaler'),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'view');
+    const w = actor.wholesaler;
+    const [orders, entries] = await Promise.all([
+      Order.find({ sellerType: 'wholesaler', sellerId: w._id })
+        .select('orderNumber totalPaise platformFeePaise sellerPayablePaise status createdAt')
+        .sort({ createdAt: -1 })
+        .limit(100)
+        .lean(),
+      CommissionTransaction.find({ sellerId: w._id }).sort({ createdAt: -1 }).limit(100).lean(),
+    ]);
+
+    const totalCommissionPaise = orders
+      .filter((o) => !['cancelled', 'rejected', 'refunded'].includes(o.status))
+      .reduce((s, o) => s + (o.platformFeePaise || 0), 0);
+    const reversedPaise = entries
+      .filter((e) => e.status === 'reversed')
+      .reduce((s, e) => s + (e.netCommissionPaise || 0), 0);
+
+    return ok(res, {
+      summary: { totalCommissionPaise, reversedPaise, ledgerCount: entries.length },
+      entries,
+      orders,
+    });
+  })
+);
+
+router.get(
+  '/erp/finance/payouts/export',
+  authenticate,
+  requireRole('wholesaler'),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'export');
+    const settlements = await Settlement.find({ sellerType: 'wholesaler', sellerId: actor.wholesaler._id })
+      .sort({ createdAt: -1 })
+      .lean();
+    const format = String(req.query.format || 'csv').toLowerCase();
+    const headers = ['Settlement Ref', 'Gross (INR)', 'Fee (INR)', 'Net Payable (INR)', 'Status', 'UTR / Reference', 'Date'];
+    const rows = settlements.map((s: any) => [
+      s.settlementRef || String(s._id).slice(-8),
+      (((s.grossPaise ?? s.grossAmountPaise) || 0) / 100).toFixed(2),
+      ((s.platformFeePaise || 0) / 100).toFixed(2),
+      ((s.netPayablePaise || 0) / 100).toFixed(2),
+      s.status,
+      s.utrNumber || s.payoutRef || '-',
+      s.createdAt ? new Date(s.createdAt).toISOString().slice(0, 10) : '-',
+    ]);
+
+    if (format === 'pdf') {
+      const buf = buildPdfBuffer({
+        title: `Wholesaler Payout Statement — ${actor.wholesaler.companyName}`,
+        category: 'PAYOUT_STATEMENT',
+        dateRangeLabel: 'All Recorded Settlements',
+        appliedFiltersLabel: `Wholesaler=${actor.wholesaler.wholesalerCode || actor.wholesaler._id}`,
+        generatedAt: new Date().toISOString(),
+        summaryItems: [['Total Settlements', settlements.length]],
+        headers,
+        rows,
+      });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'attachment; filename="wholesaler-payout-statement.pdf"');
+      return res.status(200).send(buf);
+    }
+    const buf = buildCsvBuffer(headers, rows);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="wholesaler-payout-statement.csv"');
+    return res.status(200).send(buf);
+  })
+);
+
+router.get(
+  '/erp/returns-disputes',
+  authenticate,
+  requireRole('wholesaler'),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'view');
+    const w = actor.wholesaler;
+    const orders = await Order.find({ sellerType: 'wholesaler', sellerId: w._id }).select('_id orderNumber').lean();
+    const orderIds = orders.map((o) => o._id);
+
+    const [returns, b2bDisputes, supportDisputes] = await Promise.all([
+      B2BReturn.find({ wholesalerId: w._id }).populate('buyerId', 'fullName mobile').sort({ createdAt: -1 }).lean(),
+      B2BDispute.find({ wholesalerId: w._id }).sort({ createdAt: -1 }).lean(),
+      SupportDispute.find({ orderId: { $in: orderIds } }).sort({ createdAt: -1 }).lean(),
+    ]);
+
+    return ok(res, { returns, b2bDisputes, supportDisputes });
+  })
+);
+
+router.post(
+  '/erp/disputes/:id/respond',
+  authenticate,
+  requireRole('wholesaler'),
+  validate(z.object({ note: z.string().min(3).max(1000) })),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'manage_orders');
+    const d = await B2BDispute.findOne({ _id: req.params.id, wholesalerId: actor.wholesaler._id });
+    if (!d) throw new AppError(404, 'Dispute not found for wholesaler tenant', 'NOT_FOUND');
+
+    d.history.push({
+      status: d.status,
+      actorId: actor.actorId,
+      actorName: actor.actorName,
+      notes: req.body.note,
+      timestamp: new Date(),
+    });
+    await d.save();
+    return ok(res, d, 'Response added to dispute');
+  })
+);
+
+router.patch(
+  '/erp/deliveries/:orderId/tracking',
+  authenticate,
+  requireRole('wholesaler'),
+  validate(
+    z.object({
+      status: z.enum(['assigned', 'picked_up', 'in_transit', 'delivered', 'exception']),
+      trackingCode: z.string().optional(),
+      proofUrl: z.string().optional(),
+      notes: z.string().optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'manage_orders');
+    const order = await Order.findOne({ _id: req.params.orderId, sellerType: 'wholesaler', sellerId: actor.wholesaler._id });
+    if (!order) throw new AppError(404, 'Order not found', 'NOT_FOUND');
+
+    const delivery = await Delivery.findOne({ orderId: order._id });
+    if (!delivery) throw new AppError(404, 'No delivery record assigned to this order yet', 'DELIVERY_NOT_FOUND');
+
+    const mappedStatus = (req.body.status === 'exception' ? 'failed' : req.body.status) as 'assigned' | 'picked_up' | 'in_transit' | 'delivered' | 'failed';
+    delivery.status = mappedStatus;
+    if (req.body.trackingCode) (delivery as any).trackingCode = req.body.trackingCode;
+    if (req.body.proofUrl) delivery.proofUrl = req.body.proofUrl;
+    delivery.timeline = delivery.timeline || [];
+    delivery.timeline.push({
+      status: mappedStatus,
+      timestamp: new Date(),
+      note: req.body.notes || (req.body.trackingCode ? `Tracking: ${req.body.trackingCode}` : `Updated to ${mappedStatus}`),
+    });
+    await delivery.save();
+
+    if (req.body.status === 'delivered' && order.status !== 'delivered') {
+      order.status = 'delivered';
+      order.set('b2bFulfillment.deliveryConfirmation.deliveredAt', new Date());
+      if (req.body.proofUrl) order.set('b2bFulfillment.deliveryConfirmation.proofUrl', req.body.proofUrl);
+      await order.save();
+    }
+
+    return ok(res, delivery, 'Shipment tracking updated cleanly');
+  })
+);
+
+router.get(
+  '/erp/growth',
+  authenticate,
+  requireRole('wholesaler'),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'view');
+    const w = actor.wholesaler;
+    const cutoff30 = new Date(Date.now() - 30 * 86400000);
+
+    const [orders, products, inventories] = await Promise.all([
+      Order.find({ sellerType: 'wholesaler', sellerId: w._id, status: { $nin: ['cancelled', 'rejected', 'refunded'] } })
+        .select('buyerId totalPaise sellerPayablePaise items createdAt')
+        .lean(),
+      Product.find({ sellerType: 'wholesaler', sellerId: w._id }).populate('categoryId', 'name').lean(),
+      Inventory.find({ sellerType: 'wholesaler', sellerId: w._id }).lean(),
+    ]);
+
+    const buyerOrders = new Map<string, number>();
+    const recentBuyers = new Set<string>();
+    const productSalesQty = new Map<string, number>();
+    const catRevenue = new Map<string, number>();
+    const prodCatMap = new Map(products.map((p) => [String(p._id), (p.categoryId as unknown as { name?: string })?.name || 'Wholesale']));
+
+    for (const o of orders) {
+      const b = String(o.buyerId);
+      buyerOrders.set(b, (buyerOrders.get(b) || 0) + 1);
+      if (new Date((o as { createdAt?: Date }).createdAt || 0) >= cutoff30) recentBuyers.add(b);
+      for (const it of o.items || []) {
+        const pid = String(it.productId);
+        productSalesQty.set(pid, (productSalesQty.get(pid) || 0) + (it.quantity || 0));
+        const c = prodCatMap.get(pid) || 'Wholesale';
+        catRevenue.set(c, (catRevenue.get(c) || 0) + (it.lineTotalPaise || 0));
+      }
+    }
+
+    const totalBuyers = buyerOrders.size;
+    const repeatBuyers = Array.from(buyerOrders.values()).filter((c) => c >= 2).length;
+    const repeatPurchaseRatePct = totalBuyers ? Math.round((repeatBuyers / totalBuyers) * 100) : 0;
+    const totalSalesPaise = orders.reduce((s, o) => s + (o.totalPaise || 0), 0);
+    const averageOrderValuePaise = orders.length ? Math.round(totalSalesPaise / orders.length) : 0;
+
+    const invMap = new Map(inventories.map((i) => [String(i.productId), i.availableStock]));
+    const slowMovingSkus = products
+      .filter((p) => (invMap.get(String(p._id)) || 0) > 0 && (productSalesQty.get(String(p._id)) || 0) <= 1)
+      .slice(0, 15)
+      .map((p) => ({
+        _id: p._id,
+        name: p.name,
+        sku: p.sku,
+        availableStock: invMap.get(String(p._id)) || 0,
+        soldQty: productSalesQty.get(String(p._id)) || 0,
+      }));
+
+    return ok(res, {
+      metrics: {
+        totalBuyers,
+        repeatBuyers,
+        repeatPurchaseRatePct,
+        recentActiveBuyers30d: recentBuyers.size,
+        averageOrderValuePaise,
+        totalValidOrders: orders.length,
+        totalSalesPaise,
+      },
+      bestCategories: Array.from(catRevenue.entries())
+        .map(([category, revenuePaise]) => ({ category, revenuePaise }))
+        .sort((a, b) => b.revenuePaise - a.revenuePaise),
+      slowMovingSkus,
+    });
   })
 );
 

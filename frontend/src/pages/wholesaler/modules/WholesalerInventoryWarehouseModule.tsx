@@ -16,11 +16,11 @@ export function WholesalerInventoryWarehouseModule({
   const { isHindi } = useLanguage();
   const qc = useQueryClient();
 
-  const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'out'>('all');
+  const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'out' | 'expired'>('all');
   const [movementForm, setMovementForm] = useState({
     productId: '',
     warehouseId: '',
-    type: 'stock_in' as 'stock_in' | 'stock_out' | 'damaged' | 'adjustment',
+    type: 'stock_in' as 'stock_in' | 'stock_out' | 'damaged' | 'expired' | 'adjustment',
     qty: '50',
     batchNo: '',
     expiryDate: '',
@@ -59,11 +59,16 @@ export function WholesalerInventoryWarehouseModule({
     queryFn: async () => (await api.get('/wholesalers/erp/inventory/movements')).data.data,
   });
 
-  const filteredProducts = products.filter((p: { inventory?: { availableStock: number; lowStockThreshold: number } }) => {
+  const filteredProducts = products.filter((p: { expiryDate?: string; inventory?: { availableStock: number; lowStockThreshold: number; expiredStock?: number } }) => {
     const avail = p.inventory?.availableStock ?? 0;
     const thresh = p.inventory?.lowStockThreshold ?? 20;
     if (stockFilter === 'out') return avail <= 0;
     if (stockFilter === 'low') return avail > 0 && avail <= thresh;
+    if (stockFilter === 'expired') {
+      const hasExpiredQty = (p.inventory?.expiredStock ?? 0) > 0;
+      const pastExpiry = p.expiryDate ? new Date(p.expiryDate) <= new Date() : false;
+      return hasExpiredQty || pastExpiry;
+    }
     return true;
   });
 
@@ -213,6 +218,7 @@ export function WholesalerInventoryWarehouseModule({
             <option value="stock_in">{isHindi ? 'स्टॉक इन (आवक)' : 'Stock In'}</option>
             <option value="stock_out">{isHindi ? 'स्टॉक आउट (जावक)' : 'Stock Out'}</option>
             <option value="damaged">{isHindi ? 'क्षतिग्रस्त (Damaged)' : 'Damaged'}</option>
+            <option value="expired">{isHindi ? 'समाप्त / एक्सपायर्ड (Expired)' : 'Expired Stock'}</option>
             <option value="adjustment">{isHindi ? 'स्टॉक मिलान (Set Total)' : 'Adjustment (Set Total)'}</option>
           </select>
           <input required type="number" min={1} placeholder="Qty" value={movementForm.qty} onChange={(e) => setMovementForm({ ...movementForm, qty: e.target.value })} className="h-10 px-3 border rounded-xl" />
@@ -230,9 +236,9 @@ export function WholesalerInventoryWarehouseModule({
         <div className="flex flex-wrap justify-between items-center gap-2">
           <h3 className="text-sm font-black text-slate-900">{isHindi ? 'वर्तमान गोदाम स्टॉक स्थिति' : 'Current Warehouse Stock Levels'}</h3>
           <div className="flex gap-1.5 text-xs">
-            {(['all', 'low', 'out'] as const).map((f) => (
+            {(['all', 'low', 'out', 'expired'] as const).map((f) => (
               <button key={f} type="button" onClick={() => setStockFilter(f)} className={`px-3 py-1 rounded-lg font-bold ${stockFilter === f ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}>
-                {f === 'all' ? (isHindi ? 'सभी' : 'All') : f === 'low' ? (isHindi ? 'कम स्टॉक' : 'Low Stock') : isHindi ? 'स्टॉक समाप्त' : 'Out of Stock'}
+                {f === 'all' ? (isHindi ? 'सभी' : 'All') : f === 'low' ? (isHindi ? 'कम स्टॉक' : 'Low Stock') : f === 'expired' ? (isHindi ? 'एक्सपायर्ड' : 'Expired') : isHindi ? 'स्टॉक समाप्त' : 'Out of Stock'}
               </button>
             ))}
           </div>
@@ -246,17 +252,19 @@ export function WholesalerInventoryWarehouseModule({
                 <th className="pr-3">{isHindi ? 'आरक्षित' : 'Reserved'}</th>
                 <th className="pr-3">{isHindi ? 'उपलब्ध' : 'Available'}</th>
                 <th className="pr-3">{isHindi ? 'क्षतिग्रस्त' : 'Damaged'}</th>
+                <th className="pr-3">{isHindi ? 'एक्सपायर्ड' : 'Expired'}</th>
                 <th>{isHindi ? 'गोदाम विवरण' : 'Warehouses'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredProducts.map((p: { _id: string; name: string; sku: string; inventory?: { totalStock: number; reservedStock: number; availableStock: number; damagedStock?: number; warehouseStocks?: Array<{ warehouseName: string; qty: number }> } }) => (
+              {filteredProducts.map((p: { _id: string; name: string; sku: string; inventory?: { totalStock: number; reservedStock: number; availableStock: number; damagedStock?: number; expiredStock?: number; warehouseStocks?: Array<{ warehouseName: string; qty: number }> } }) => (
                 <tr key={p._id}>
                   <td className="py-2.5 pr-3 font-bold text-slate-900">{p.name} <span className="text-slate-400 font-mono">({p.sku})</span></td>
                   <td className="pr-3">{p.inventory?.totalStock ?? 0}</td>
                   <td className="pr-3">{p.inventory?.reservedStock ?? 0}</td>
                   <td className="pr-3 font-black text-blue-700">{p.inventory?.availableStock ?? 0}</td>
                   <td className="pr-3">{p.inventory?.damagedStock ?? 0}</td>
+                  <td className="pr-3 text-rose-600 font-semibold">{p.inventory?.expiredStock ?? 0}</td>
                   <td className="text-slate-500">
                     {(p.inventory?.warehouseStocks || []).map((ws) => `${ws.warehouseName}: ${ws.qty}`).join(' | ') || 'Main Godown'}
                   </td>

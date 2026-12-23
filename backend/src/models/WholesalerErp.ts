@@ -233,3 +233,35 @@ export const WholesalerStaffMember = mongoose.model<IWholesalerStaffMember>(
   'WholesalerStaffMember',
   wholesalerStaffMemberSchema
 );
+
+export interface IWholesalerImportJob extends Document {
+  jobRef: string;
+  wholesalerId: Types.ObjectId;
+  operation: 'import_products' | 'bulk_update';
+  totalRows: number;
+  successCount: number;
+  errorCount: number;
+  rowErrors: Array<{ row: number; sku?: string; error: string }>;
+  createdBy: Types.ObjectId;
+  createdByName?: string;
+}
+
+const wholesalerImportJobSchema = new Schema<IWholesalerImportJob>(
+  {
+    jobRef: { type: String, required: true, unique: true, index: true },
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    operation: { type: String, enum: ['import_products', 'bulk_update'], required: true },
+    totalRows: { type: Number, default: 0 },
+    successCount: { type: Number, default: 0 },
+    errorCount: { type: Number, default: 0 },
+    rowErrors: [{ row: Number, sku: String, error: String }],
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    createdByName: String,
+  },
+  { timestamps: true }
+);
+
+export const WholesalerImportJob = mongoose.model<IWholesalerImportJob>(
+  'WholesalerImportJob',
+  wholesalerImportJobSchema
+);
