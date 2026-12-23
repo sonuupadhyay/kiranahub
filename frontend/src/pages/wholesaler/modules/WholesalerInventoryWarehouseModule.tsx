@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRightLeft, Boxes, Warehouse } from 'lucide-react';
 import { api, getApiError } from '../../../services/api';
@@ -8,15 +8,20 @@ import { useLanguage } from '../../../hooks/useLanguage';
 
 export function WholesalerInventoryWarehouseModule({
   mode,
+  initialStockFilter,
   notify,
 }: {
   mode: 'inventory' | 'warehouses';
+  initialStockFilter?: 'all' | 'low' | 'out' | 'expired';
   notify: (msg: string) => void;
 }) {
   const { isHindi } = useLanguage();
   const qc = useQueryClient();
 
-  const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'out' | 'expired'>('all');
+  const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'out' | 'expired'>(initialStockFilter || 'all');
+  useEffect(() => {
+    if (initialStockFilter) setStockFilter(initialStockFilter);
+  }, [initialStockFilter]);
   const [movementForm, setMovementForm] = useState({
     productId: '',
     warehouseId: '',

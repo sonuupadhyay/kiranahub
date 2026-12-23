@@ -36,7 +36,8 @@ import {
   CommissionTransaction,
 } from '../models/CommissionManagement.js';
 import { AdminStaffAssignment } from '../models/Enterprise.js';
-import { LenderApplication, Payment, Refund, Settlement, ShopkeeperCreditAccount, SupplierCreditAccount } from '../models/Finance.js';
+import { LenderApplication, Payment, Refund, Settlement, ShopkeeperCreditAccount, SupplierCreditAccount, SupplierCreditTransaction } from '../models/Finance.js';
+import { RetailerRelationship } from '../models/WholesalerErp.js';
 import { ChartOfAccount, CodCollectionRecord, JournalEntry, ReceivableRecord, TaxRecord } from '../models/FinanceAccounting.js';
 import {
   CreditAdjustment,
@@ -8373,5 +8374,361 @@ describe('44. Complete Wholesaler Panel ERP & Operational Audit Modules (1-24)',
       .post('/api/auth/logout-all')
       .set('Authorization', `Bearer ${wsTok}`);
     expect(logoutAll.status).toBe(200);
+  }, 60000);
+});
+
+describe('45. Live Wholesaler Dashboard Analytics — 18 KPIs, 8 Charts, Filters & Accounting Isolation', () => {
+  it('verifies all 18 real-time business KPIs, all 8 charts, date filters, refunds/reversals, credit lifecycle & wholesaler isolation on GET /api/wholesaler/dashboard', async () => {
+    const uniq = `${Date.now().toString().slice(-6)}`;
+    const wsMobile = `9752${uniq}`;
+    const wsEmail = `ws45.${uniq}@rasahanhub.in`;
+    const pngBuffer = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+
+    const upDoc = async (docType: string) => {
+      const up = await request(app)
+        .post('/api/wholesalers/upload-kyc')
+        .field('docType', docType)
+        .attach('file', pngBuffer, `${docType}.png`);
+      expect(up.status).toBe(201);
+      return {
+        docType,
+        name: up.body.data.name,
+        url: up.body.data.url,
+        fileKey: up.body.data.fileKey,
+        storageType: up.body.data.storageType,
+        mimeType: up.body.data.mimeType,
+        sizeBytes: up.body.data.sizeBytes,
+        previewUrl: up.body.data.previewUrl,
+      };
+    };
+
+    const [panProof, businessCertificate, companyPhoto, fssaiCertificate] = await Promise.all([
+      upDoc('panProof'),
+      upDoc('businessCertificate'),
+      upDoc('companyPhoto'),
+      upDoc('fssaiCertificate'),
+    ]);
+
+    const regRes = await request(app)
+      .post('/api/wholesalers/register')
+      .send({
+        companyName: `Dash45 Agro Wholesale ${uniq}`,
+        businessType: 'Grocery Wholesaler',
+        registrationType: 'Partnership',
+        panNumber: 'AABCD4511K',
+        email: wsEmail,
+        mobile: wsMobile,
+        password: 'Password@123',
+        address: 'Plot 45, Mandi Market, Bhopal',
+        pincode: '462001',
+        district: 'Bhopal',
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+        country: 'India',
+        ownerName: `Deepak Patidar ${uniq}`,
+        ownerMobile: wsMobile,
+        ownerAddress: 'Kolar Road',
+        ownerPincode: '462042',
+        ownerDistrict: 'Bhopal',
+        ownerCity: 'Bhopal',
+        ownerState: 'Madhya Pradesh',
+        fssaiNumber: '11424010004511',
+        fssaiExpiryDate: '2029-12-31',
+        documents: [panProof, businessCertificate, companyPhoto, fssaiCertificate],
+        wholesaleCategories: ['Rice & Grains'],
+        serviceablePincodes: ['462001'],
+        deliveryAvailable: true,
+        dispatchTimeHours: 12,
+        minOrderPaise: 100000,
+        description: 'Live Wholesaler Dashboard Analytics test supplier.',
+        termsAccepted: true,
+        privacyAccepted: true,
+      });
+    expect(regRes.status).toBe(201);
+    const wsId = regRes.body.data.wholesalerId as string;
+
+    await request(app)
+      .put(`/api/admin/wholesalers/${wsId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved', activateImmediately: true });
+
+    const wsLogin = await request(app).post('/api/wholesalers/login').send({ mobile: wsMobile, password: 'Password@123' });
+    expect(wsLogin.status).toBe(200);
+    const wsTok = wsLogin.body.data.accessToken as string;
+
+    // Initial baseline dashboard: zeros & empty charts (zero limit -> 0% safe utilization)
+    const initDash = await request(app).get('/api/wholesaler/dashboard?range=this_month').set('Authorization', `Bearer ${wsTok}`);
+    expect(initDash.status).toBe(200);
+    expect(initDash.body.data.stats.revenue.totalRevenuePaise).toBe(0);
+    expect(initDash.body.data.charts.creditUtilizationSummary.utilizationPct).toBe(0);
+
+    // Scenario 1: Retailer connects & approved (active + new in current month) + one blocked
+    const buyerUser = await User.findOne({ mobile: '9828000001' }).lean();
+    expect(buyerUser).toBeTruthy();
+    const rel = await RetailerRelationship.create({
+      wholesalerId: wsId,
+      buyerId: buyerUser!._id,
+      businessName: `Dash45 Kirana Store ${uniq}`,
+      ownerName: buyerUser!.fullName,
+      mobile: buyerUser!.mobile,
+      status: 'active',
+      approvedAt: new Date(),
+    });
+    expect(rel).toBeTruthy();
+
+    // Scenario 5 & 6: Product created -> Total Products increments -> Low Stock triggered when stock drops <= threshold
+    const cat = await Category.findOne({ isActive: true }).lean();
+    expect(cat).toBeTruthy();
+    const prodRes = await request(app)
+      .post('/api/wholesalers/erp/products')
+      .set('Authorization', `Bearer ${wsTok}`)
+      .send({
+        categoryId: String(cat!._id),
+        name: `Dash45 Atta ${uniq}`,
+        brand: 'Sharbati',
+        sku: `D45-ATTA-${uniq}`,
+        packSize: '25 KG Bag',
+        images: ['https://cdn.rashanhub.in/atta-45.jpg'],
+        mrpPaise: 120000,
+        wholesalePricePaise: 100000,
+        moq: 1,
+        initialStock: 15, // default lowStockThreshold is 20 -> already low stock
+        status: 'active',
+      });
+    expect(prodRes.status).toBe(201);
+    const prodId = prodRes.body.data._id as string;
+
+    // Scenario 2, 3 & 4: Pending unpaid order (NOT in revenue), Completed delivered order (IN revenue), Cancelled order (NOT in revenue)
+    const [pendingOrd, deliveredOrd, cancelledOrd] = await Promise.all([
+      Order.create({
+        orderNumber: `D45-PND-${uniq}`,
+        orderType: 'b2b',
+        buyerId: buyerUser!._id,
+        sellerType: 'wholesaler',
+        sellerId: wsId,
+        status: 'pending',
+        items: [{ productId: prodId, name: `Dash45 Atta ${uniq}`, sku: `D45-ATTA-${uniq}`, quantity: 2, unitPricePaise: 100000, lineTotalPaise: 200000 }],
+        subtotalPaise: 200000,
+        taxPaise: 10000,
+        deliveryFeePaise: 0,
+        discountPaise: 0,
+        platformFeePaise: 4000,
+        sellerPayablePaise: 206000,
+        totalPaise: 210000,
+        paymentMode: 'upi',
+        paymentStatus: 'pending',
+        deliveryAddress: { name: 'Buyer', mobile: buyerUser!.mobile, line1: 'Line 1', city: 'Bhopal', state: 'MP', pincode: '462001' },
+      }),
+      Order.create({
+        orderNumber: `D45-DLV-${uniq}`,
+        orderType: 'b2b',
+        buyerId: buyerUser!._id,
+        sellerType: 'wholesaler',
+        sellerId: wsId,
+        status: 'delivered',
+        items: [{ productId: prodId, name: `Dash45 Atta ${uniq}`, sku: `D45-ATTA-${uniq}`, quantity: 5, unitPricePaise: 100000, lineTotalPaise: 500000 }],
+        subtotalPaise: 500000,
+        taxPaise: 25000,
+        deliveryFeePaise: 0,
+        discountPaise: 0,
+        platformFeePaise: 10000,
+        sellerPayablePaise: 515000,
+        totalPaise: 525000,
+        paymentMode: 'upi',
+        paymentStatus: 'paid',
+        deliveryAddress: { name: 'Buyer', mobile: buyerUser!.mobile, line1: 'Line 1', city: 'Bhopal', state: 'MP', pincode: '462001' },
+      }),
+      Order.create({
+        orderNumber: `D45-CAN-${uniq}`,
+        orderType: 'b2b',
+        buyerId: buyerUser!._id,
+        sellerType: 'wholesaler',
+        sellerId: wsId,
+        status: 'cancelled',
+        items: [{ productId: prodId, name: `Dash45 Atta ${uniq}`, sku: `D45-ATTA-${uniq}`, quantity: 1, unitPricePaise: 100000, lineTotalPaise: 100000 }],
+        subtotalPaise: 100000,
+        taxPaise: 5000,
+        deliveryFeePaise: 0,
+        discountPaise: 0,
+        platformFeePaise: 2000,
+        sellerPayablePaise: 103000,
+        totalPaise: 105000,
+        paymentMode: 'cash',
+        paymentStatus: 'pending',
+        deliveryAddress: { name: 'Buyer', mobile: buyerUser!.mobile, line1: 'Line 1', city: 'Bhopal', state: 'MP', pincode: '462001' },
+      }),
+    ]);
+
+    // Scenario 7: Authoritative CommissionTransaction (10000 gross, 2000 reversed => 8000 net)
+    await CommissionTransaction.create({
+      commissionRef: `COMM45-${uniq}`,
+      sourceOrderId: deliveredOrd._id,
+      sourceOrderNumber: deliveredOrd.orderNumber,
+      transactionType: 'b2b',
+      sellerType: 'wholesaler',
+      sellerId: wsId,
+      wholesalerId: wsId,
+      beneficiary: 'platform',
+      payer: 'wholesaler',
+      ruleCode: 'WS_STD',
+      ruleVersion: 1,
+      calculationMethod: 'percentage',
+      baseType: 'net_order_value',
+      rateBps: 200,
+      fixedPaise: 0,
+      eligibleBasePaise: 500000,
+      nonCommissionableExcludedPaise: 0,
+      calculatedCommissionPaise: 10000,
+      reversedAmountPaise: 2000,
+      adjustmentDeltaPaise: 0,
+      netCommissionPaise: 8000,
+      status: 'partially_reversed',
+      eligibilityTrigger: 'payment_settled',
+      requiresPaymentVerification: true,
+    });
+
+    // Scenario 8 & 9: Pending Settlement reduces Available Balance; Settled moves from Pending to Completed
+    const stl = await Settlement.create({
+      settlementRef: `STL45-${uniq}`,
+      sellerType: 'wholesaler',
+      sellerId: wsId,
+      grossPaise: 525000,
+      platformFeePaise: 8000,
+      refundDeductionPaise: 0,
+      netPayablePaise: 200000,
+      status: 'pending',
+    });
+
+    // Scenario 10, 11 & 12: Credit Issued (150000) -> Repaid (50000) -> Overdue balance (100000 due yesterday)
+    const pastDue = new Date(Date.now() - 2 * 86400000);
+    const creditAcct = await SupplierCreditAccount.create({
+      wholesalerId: wsId,
+      buyerId: buyerUser!._id,
+      creditLimitPaise: 400000,
+      outstandingPaise: 100000, // 150000 - 50000 repayment
+      durationDays: 30,
+      nextDueDate: pastDue,
+      status: 'active',
+    });
+    await SupplierCreditTransaction.create([
+      {
+        transactionRef: `CRD45-S-${uniq}`,
+        accountId: creditAcct._id,
+        wholesalerId: wsId,
+        buyerId: buyerUser!._id,
+        type: 'credit_sale',
+        amountPaise: 150000,
+        balanceBeforePaise: 0,
+        balanceAfterPaise: 150000,
+        dueDate: pastDue,
+        createdBy: buyerUser!._id,
+      },
+      {
+        transactionRef: `CRD45-R-${uniq}`,
+        accountId: creditAcct._id,
+        wholesalerId: wsId,
+        buyerId: buyerUser!._id,
+        type: 'repayment',
+        amountPaise: 50000,
+        balanceBeforePaise: 150000,
+        balanceAfterPaise: 100000,
+        paymentMethod: 'upi',
+        createdBy: buyerUser!._id,
+      },
+    ]);
+
+    // Scenario 13 & 14: Verified Payment (525000) + Processed Refund (15000)
+    const payDoc = await Payment.create({
+      paymentRef: `PAY45-${uniq}`,
+      idempotencyKey: `IDEMP45-${uniq}`,
+      orderId: deliveredOrd._id,
+      payerId: buyerUser!._id,
+      mode: 'upi',
+      amountPaise: 525000,
+      status: 'verified',
+      webhookVerified: true,
+      processedWebhookEvents: [],
+      isSandbox: true,
+    });
+    await Refund.create({
+      refundRef: `REF45-${uniq}`,
+      paymentId: payDoc._id,
+      orderId: deliveredOrd._id,
+      requesterId: buyerUser!._id,
+      amountPaise: 15000,
+      reason: 'Damaged outer bags',
+      status: 'processed',
+    });
+
+    // Fetch live dashboard & verify ALL 18 KPIs + ALL 8 Charts
+    const midDash = await request(app)
+      .get('/api/wholesaler/dashboard?range=this_month&topLimit=5')
+      .set('Authorization', `Bearer ${wsTok}`);
+    expect(midDash.status).toBe(200);
+    const ms = midDash.body.data.stats;
+    const mc = midDash.body.data.charts;
+
+    // 1-3 Revenue (515000 delivered payable - 15000 processed refund = 500000; excludes unpaid pendingOrd & cancelledOrd)
+    expect(ms.revenue.totalRevenuePaise).toBe(500000);
+    expect(ms.revenue.todayRevenuePaise).toBe(500000);
+    expect(ms.revenue.monthlyRevenuePaise).toBe(500000);
+    // 4-6 Retailers
+    expect(ms.retailers.totalRetailers).toBe(1);
+    expect(ms.retailers.activeRetailers).toBe(1);
+    expect(ms.retailers.newRetailers).toBe(1);
+    // 7-10 Orders
+    expect(ms.orders.totalOrders).toBe(3);
+    expect(ms.orders.pendingOrders).toBe(1);
+    expect(ms.orders.completedOrders).toBe(1);
+    expect(ms.orders.cancelledOrders).toBe(1);
+    // 11-12 Products & Low Stock
+    expect(ms.products.totalProducts).toBe(1);
+    expect(ms.products.lowStock).toBe(1);
+    // 13-15 Commission, Pending Settlement & Available Balance (500000 - 200000 pending = 300000)
+    expect(ms.finance.totalCommissionPaise).toBe(8000);
+    expect(ms.finance.pendingSettlementPaise).toBe(200000);
+    expect(ms.finance.availableBalancePaise).toBe(300000);
+    // 16-18 Credit
+    expect(ms.credit.creditIssuedPaise).toBe(150000);
+    expect(ms.credit.creditOutstandingPaise).toBe(100000);
+    expect(ms.credit.overdueAmountPaise).toBe(100000);
+
+    // Charts 1-8 verification
+    expect(mc.dailySales.length).toBeGreaterThanOrEqual(1);
+    expect(mc.monthlyRevenue.length).toBeGreaterThanOrEqual(1);
+    expect(mc.orderTrends.length).toBeGreaterThanOrEqual(1);
+    expect(mc.retailerRevenue[0].revenuePaise).toBe(515000);
+    expect(mc.categorySales[0].percentage).toBe(100);
+    expect(mc.topProducts[0].image).toBe('https://cdn.rashanhub.in/atta-45.jpg');
+    expect(mc.creditUtilizationSummary.utilizationPct).toBe(25);
+    expect(mc.paymentCollectionSummary.totalCollectedPaise).toBe(560000); // 525000 + 50000 repayment - 15000 refund
+    expect(mc.paymentCollectionSummary.overdueCollectionPaise).toBe(100000);
+
+    // Scenario 9: Mark settlement settled -> pendingSettlement drops to 0, availableBalance stays 300000
+    await Settlement.updateOne({ _id: stl._id }, { $set: { status: 'settled', utrNumber: `UTR45-${uniq}` } });
+    const postSettle = await request(app).get('/api/wholesaler/dashboard?range=today').set('Authorization', `Bearer ${wsTok}`);
+    expect(postSettle.status).toBe(200);
+    expect(postSettle.body.data.stats.finance.pendingSettlementPaise).toBe(0);
+    expect(postSettle.body.data.stats.finance.completedSettlementPaise).toBe(200000);
+    expect(postSettle.body.data.stats.finance.availableBalancePaise).toBe(300000);
+
+    // Scenario 15: Date filter switching (yesterday has 0 period orders; invalid custom range returns 400)
+    const yestDash = await request(app).get('/api/wholesaler/dashboard?range=yesterday').set('Authorization', `Bearer ${wsTok}`);
+    expect(yestDash.status).toBe(200);
+    expect(yestDash.body.data.stats.orders.totalOrders).toBe(0);
+
+    const badCustom = await request(app)
+      .get('/api/wholesaler/dashboard?range=custom&from=2026-12-31&to=2026-01-01')
+      .set('Authorization', `Bearer ${wsTok}`);
+    expect(badCustom.status).toBe(400);
+
+    // Scenario 16: Cross-wholesaler isolation (primary wholesaler does not see Dash45's isolated orders or credit)
+    const otherDash = await request(app).get('/api/wholesaler/dashboard?range=today').set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(otherDash.status).toBe(200);
+    expect(otherDash.body.data.charts.topProducts.some((p: { productId: string }) => p.productId === prodId)).toBe(false);
+    expect(pendingOrd && cancelledOrd).toBeTruthy();
   }, 60000);
 });

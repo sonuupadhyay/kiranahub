@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, FileText, Landmark, Search, ShieldCheck, Tag, Users, X } from 'lucide-react';
 import { api, getApiError } from '../../../services/api';
@@ -7,14 +7,30 @@ import { Badge, Button, Card, StatusPill } from '../../../components/ui/Primitiv
 import { formatDateIST, formatINR, toPaiseInput } from '../../../utils/format';
 import { useLanguage } from '../../../hooks/useLanguage';
 
-export function WholesalerRetailersModule({ notify }: { notify: (msg: string) => void }) {
+export function WholesalerRetailersModule({
+  initialStatus,
+  initialSearch,
+  initialSelectedId,
+  notify,
+}: {
+  initialStatus?: string;
+  initialSearch?: string;
+  initialSelectedId?: string;
+  notify: (msg: string) => void;
+}) {
   const { isHindi } = useLanguage();
   const qc = useQueryClient();
   const accessToken = useAppStore((s) => s.accessToken);
 
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [search, setSearch] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState(initialStatus || 'all');
+  const [search, setSearch] = useState(initialSearch || '');
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId || null);
+
+  useEffect(() => {
+    if (initialStatus !== undefined) setStatusFilter(initialStatus);
+    if (initialSearch !== undefined) setSearch(initialSearch);
+    if (initialSelectedId) setSelectedId(initialSelectedId);
+  }, [initialStatus, initialSearch, initialSelectedId]);
   const [creditForm, setCreditForm] = useState({ limitRupees: '50000', durationDays: '30', status: 'active' as 'active' | 'blocked' });
   const [priceForm, setPriceForm] = useState({ productId: '', priceRupees: '' });
 

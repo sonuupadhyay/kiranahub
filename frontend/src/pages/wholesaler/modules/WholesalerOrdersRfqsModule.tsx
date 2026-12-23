@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Edit3, FileText, Package, Search, Truck, X } from 'lucide-react';
 import { api, getApiError } from '../../../services/api';
@@ -8,15 +8,20 @@ import { useLanguage } from '../../../hooks/useLanguage';
 
 export function WholesalerOrdersRfqsModule({
   mode,
+  initialStatusFilter,
   notify,
 }: {
   mode: 'orders' | 'rfqs' | 'returns';
+  initialStatusFilter?: string;
   notify: (msg: string) => void;
 }) {
   const { isHindi } = useLanguage();
   const qc = useQueryClient();
 
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState(initialStatusFilter || 'all');
+  useEffect(() => {
+    if (initialStatusFilter) setStatusFilter(initialStatusFilter);
+  }, [initialStatusFilter]);
   const [search, setSearch] = useState('');
   const [selectedOrder, setSelectedOrder] = useState<{
     _id: string;

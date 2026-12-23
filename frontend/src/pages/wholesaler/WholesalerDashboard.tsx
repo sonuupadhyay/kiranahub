@@ -5,7 +5,7 @@ import {
   WholesalerErpLayout,
   WholesalerGlobalSearchResult,
 } from '../../layouts/WholesalerErpLayout';
-import { WholesalerOverviewModule } from './modules/WholesalerOverviewModule';
+import { WholesalerOverviewModule, WholesalerDashboardNavFilter } from './modules/WholesalerOverviewModule';
 import { WholesalerOnboardingProfileModule } from './modules/WholesalerOnboardingProfileModule';
 import { WholesalerProductsPricingModule } from './modules/WholesalerProductsPricingModule';
 import { WholesalerInventoryWarehouseModule } from './modules/WholesalerInventoryWarehouseModule';
@@ -27,11 +27,17 @@ const TAB_ALIASES: Record<string, string> = {
 export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: string }) {
   const resolveTab = (t: string) => TAB_ALIASES[t] || t || 'overview';
   const [activeTab, setActiveTab] = useState(resolveTab(defaultTab));
+  const [navFilter, setNavFilter] = useState<WholesalerDashboardNavFilter>({});
   const [bannerMsg, setBannerMsg] = useState('');
 
   useEffect(() => {
     setActiveTab(resolveTab(defaultTab));
   }, [defaultTab]);
+
+  const handleDashboardNavigate = (tab: string, filter?: WholesalerDashboardNavFilter) => {
+    setNavFilter(filter || {});
+    setActiveTab(resolveTab(tab));
+  };
 
   const notify = (text: string) => {
     setBannerMsg(text);
@@ -44,8 +50,8 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
   });
 
   const { data: dashData } = useQuery({
-    queryKey: ['ws-erp-dashboard', '30d', '', ''],
-    queryFn: async () => (await api.get('/wholesalers/erp/dashboard?range=30d')).data.data,
+    queryKey: ['ws-live-dashboard', 'this_month', '', '', 10, 'monthly'],
+    queryFn: async () => (await api.get('/wholesaler/dashboard?range=this_month')).data.data,
   });
 
   const { data: products = [] } = useQuery({
@@ -88,11 +94,9 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
   const badges = useMemo(() => {
     const ordStats = dashData?.stats?.orders || {};
     const prodStats = dashData?.stats?.products || {};
-    const retStats = dashData?.stats?.retailers || {};
     return {
-      orders: ordStats.pendingAcceptance || undefined,
-      inventory: (prodStats.lowStock || 0) + (prodStats.outOfStock || 0) || undefined,
-      retailers: retStats.pendingRetailerRequests || undefined,
+      orders: ordStats.pendingOrders || undefined,
+      inventory: prodStats.lowStock || undefined,
       products: prodStats.totalProducts || undefined,
     };
   }, [dashData]);
@@ -111,25 +115,48 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
         </div>
       )}
 
-      {activeTab === 'overview' && <WholesalerOverviewModule />}
+      {activeTab === 'overview' && <WholesalerOverviewModule onNavigate={handleDashboardNavigate} />}
       {(activeTab === 'onboarding' || activeTab === 'profile') && (
         <WholesalerOnboardingProfileModule mode={activeTab} notify={notify} />
       )}
       {(activeTab === 'products' || activeTab === 'bulk_import') && (
-        <WholesalerProductsPricingModule mode={activeTab} notify={notify} />
+        <WholesalerProductsPricingModule
+          mode={activeTab}
+          initialSearch={navFilter.productsSearch}
+          notify={notify}
+        />
       )}
       {(activeTab === 'inventory' || activeTab === 'warehouses') && (
-        <WholesalerInventoryWarehouseModule mode={activeTab} notify={notify} />
+        <WholesalerInventoryWarehouseModule
+          mode={activeTab}
+          initialStockFilter={navFilter.inventoryStock}
+          notify={notify}
+        />
       )}
-      {activeTab === 'retailers' && <WholesalerRetailersModule notify={notify} />}
+      {activeTab === 'retailers' && (
+        <WholesalerRetailersModule
+          initialStatus={navFilter.retailersStatus}
+          initialSearch={navFilter.retailersSearch}
+          initialSelectedId={navFilter.retailerRelId}
+          notify={notify}
+        />
+      )}
       {(activeTab === 'orders' || activeTab === 'rfqs' || activeTab === 'returns') && (
-        <WholesalerOrdersRfqsModule mode={activeTab} notify={notify} />
+        <WholesalerOrdersRfqsModule
+          mode={activeTab}
+          initialStatusFilter={navFilter.ordersStatus}
+          notify={notify}
+        />
       )}
       {(activeTab === 'credit' ||
         activeTab === 'invoices' ||
         activeTab === 'finance' ||
         activeTab === 'commissions') && (
-        <WholesalerCreditFinanceInvoicesModule mode={activeTab} notify={notify} />
+        <WholesalerCreditFinanceInvoicesModule
+          mode={activeTab}
+          initialCreditFilter={navFilter.creditFilter}
+          notify={notify}
+        />
       )}
       {(activeTab === 'logistics' ||
         activeTab === 'promotions' ||

@@ -1765,8 +1765,9 @@ router.patch(
       eventType: 'B2B_ORDER_UPDATED',
       aggregateType: 'Order',
       aggregateId: String(order._id),
-      payload: { orderNumber: order.orderNumber, status: nextStatus },
-      targetRoles: ['wholesaler', 'business_buyer', 'retail_shopkeeper', 'super_admin'],
+      payload: { orderNumber: order.orderNumber, status: nextStatus, wholesalerId: String(w._id) },
+      targetRoles: ['super_admin'],
+      targetUserIds: [String(w.ownerId), String(order.buyerId)],
     });
 
     return ok(res, order, `B2B order updated to ${nextStatus}`);
@@ -1822,6 +1823,15 @@ router.post(
         req.body.decision === 'active'
           ? `Supplier credit limit ₹${(acct.creditLimitPaise / 100).toFixed(2)} activated by ${w.companyName}.`
           : `Supplier credit request was rejected: ${req.body.reason || 'Policy review'}`,
+    });
+
+    await publishDomainEvent({
+      eventType: req.body.decision === 'active' ? 'CREDIT_GRANTED' : 'CREDIT_REQUEST_UPDATED',
+      aggregateType: 'SupplierCreditAccount',
+      aggregateId: String(acct._id),
+      payload: { wholesalerId: String(w._id), decision: req.body.decision, creditLimitPaise: acct.creditLimitPaise },
+      targetRoles: ['super_admin'],
+      targetUserIds: [String(w.ownerId), String(acct.buyerId)],
     });
 
     return ok(res, acct, `Credit account ${req.body.decision}`);

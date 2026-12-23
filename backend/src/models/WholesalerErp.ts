@@ -60,6 +60,7 @@ const retailerRelationshipSchema = new Schema<IRetailerRelationship>(
   { timestamps: true }
 );
 retailerRelationshipSchema.index({ wholesalerId: 1, buyerId: 1 }, { unique: true });
+retailerRelationshipSchema.index({ wholesalerId: 1, status: 1, createdAt: -1 });
 
 export const RetailerRelationship = mongoose.model<IRetailerRelationship>(
   'RetailerRelationship',

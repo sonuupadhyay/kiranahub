@@ -483,6 +483,8 @@ const orderSchema = new Schema<IOrder>(
 );
 orderSchema.index({ createdAt: -1 });
 orderSchema.index({ orderType: 1, status: 1, createdAt: -1 });
+orderSchema.index({ sellerType: 1, sellerId: 1, createdAt: -1 });
+orderSchema.index({ sellerType: 1, sellerId: 1, status: 1 });
 orderSchema.index({ 'deliveryAddress.pincode': 1, createdAt: -1 });
 
 export const Order = mongoose.model<IOrder>('Order', orderSchema);

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock, Download, FileSpreadsheet, History, Layers, Plus, Search, Trash2, UploadCloud, X } from 'lucide-react';
 import { api, getApiError } from '../../../services/api';
@@ -42,16 +42,21 @@ function parseCsvRows(raw: string): Record<string, unknown>[] {
 
 export function WholesalerProductsPricingModule({
   mode = 'products',
+  initialSearch,
   notify,
 }: {
   mode?: 'products' | 'bulk_import';
+  initialSearch?: string;
   notify: (msg: string) => void;
 }) {
   const { isHindi } = useLanguage();
   const qc = useQueryClient();
   const accessToken = useAppStore((s) => s.accessToken);
 
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialSearch || '');
+  useEffect(() => {
+    if (initialSearch !== undefined) setSearch(initialSearch);
+  }, [initialSearch]);
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedProdId, setSelectedProdId] = useState<string | null>(null);
   const [masterSearch, setMasterSearch] = useState('');

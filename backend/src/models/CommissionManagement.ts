@@ -386,6 +386,7 @@ const commissionTransactionSchema = new Schema<ICommissionTransaction>(
   { timestamps: true }
 );
 commissionTransactionSchema.index({ sourceOrderNumber: 1, productId: 1, sellerId: 1 }, { sparse: true });
+commissionTransactionSchema.index({ sellerType: 1, sellerId: 1, status: 1, createdAt: -1 });
 
 export const CommissionTransaction = mongoose.model<ICommissionTransaction>(
   'CommissionTransaction',

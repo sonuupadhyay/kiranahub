@@ -153,6 +153,9 @@ const supplierCreditTxnSchema = new Schema<ISupplierCreditTransaction>(
   { timestamps: true }
 );
 
+supplierCreditTxnSchema.index({ wholesalerId: 1, createdAt: -1 });
+supplierCreditTxnSchema.index({ wholesalerId: 1, type: 1, createdAt: -1 });
+
 export const SupplierCreditTransaction = mongoose.model<ISupplierCreditTransaction>(
   'SupplierCreditTransaction',
   supplierCreditTxnSchema
@@ -515,6 +518,8 @@ const settlementSchema = new Schema<ISettlement>(
   },
   { timestamps: true }
 );
+
+settlementSchema.index({ sellerType: 1, sellerId: 1, status: 1 });
 
 export const Settlement = mongoose.model<ISettlement>('Settlement', settlementSchema);
 

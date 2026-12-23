@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookOpen, Download, FileText, Landmark, Percent, Printer, Send, Wallet, X } from 'lucide-react';
 import { api, getApiError } from '../../../services/api';
@@ -9,15 +9,21 @@ import { useLanguage } from '../../../hooks/useLanguage';
 
 export function WholesalerCreditFinanceInvoicesModule({
   mode,
+  initialCreditFilter,
   notify,
 }: {
   mode: 'credit' | 'invoices' | 'finance' | 'commissions';
+  initialCreditFilter?: 'all' | 'outstanding' | 'overdue';
   notify: (msg: string) => void;
 }) {
   const { isHindi } = useLanguage();
   const qc = useQueryClient();
   const accessToken = useAppStore((s) => s.accessToken);
 
+  const [creditFilter, setCreditFilter] = useState<'all' | 'outstanding' | 'overdue'>(initialCreditFilter || 'all');
+  useEffect(() => {
+    if (initialCreditFilter) setCreditFilter(initialCreditFilter);
+  }, [initialCreditFilter]);
   const [ledgerAcctId, setLedgerAcctId] = useState<string | null>(null);
   const [repayForm, setRepayForm] = useState({ amountRupees: '', method: 'upi', reference: '', notes: '' });
   const [docTypeFilter, setDocTypeFilter] = useState('all');
@@ -80,7 +86,15 @@ export function WholesalerCreditFinanceInvoicesModule({
 
   if (mode === 'credit') {
     const k = creditData?.kpis || {};
-    const accounts = creditData?.accounts || [];
+    const rawAccounts = creditData?.accounts || [];
+    const nowTime = Date.now();
+    const accounts = rawAccounts.filter((a: { outstandingPaise?: number; nextDueDate?: string }) => {
+      if (creditFilter === 'outstanding') return (a.outstandingPaise || 0) > 0;
+      if (creditFilter === 'overdue') {
+        return (a.outstandingPaise || 0) > 0 && Boolean(a.nextDueDate) && new Date(a.nextDueDate!).getTime() < nowTime;
+      }
+      return true;
+    });
     const settings = creditData?.settings || {};
 
     return (
@@ -132,10 +146,26 @@ export function WholesalerCreditFinanceInvoicesModule({
 
         {/* Independent Retailer Credit Accounts */}
         <Card className="p-5 space-y-3">
-          <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
-            <BookOpen className="w-4 h-4 text-blue-600" />
-            {isHindi ? 'स्वतंत्र खुदरा विक्रेता उधार खाते' : 'Independent Per-Retailer Credit Ledgers'}
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
+              <BookOpen className="w-4 h-4 text-blue-600" />
+              {isHindi ? 'स्वतंत्र खुदरा विक्रेता उधार खाते' : 'Independent Per-Retailer Credit Ledgers'}
+            </h3>
+            <div className="flex gap-1.5 text-xs">
+              {(['all', 'outstanding', 'overdue'] as const).map((cf) => (
+                <button
+                  key={cf}
+                  type="button"
+                  onClick={() => setCreditFilter(cf)}
+                  className={`px-3 py-1 rounded-lg font-bold capitalize ${
+                    creditFilter === cf ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {cf === 'all' ? (isHindi ? 'सभी' : 'All') : cf === 'outstanding' ? (isHindi ? 'बकाया' : 'Outstanding') : isHindi ? 'अतिदेय' : 'Overdue'}
+                </button>
+              ))}
+            </div>
+          </div>
           {accounts.length === 0 ? (
             <p className="text-xs text-slate-500">{isHindi ? 'कोई क्रेडिट खाता या अनुरोध नहीं।' : 'No credit requests or accounts yet.'}</p>
           ) : (

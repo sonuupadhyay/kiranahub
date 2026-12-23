@@ -936,6 +936,12 @@ router.post(
     });
     await stl.save();
 
+    const wsOwnerTarget =
+      stl.sellerType === 'wholesaler'
+        ? await Wholesaler.findById(stl.sellerId).select('ownerId').lean()
+        : null;
+    const targetUserIds = wsOwnerTarget?.ownerId ? [String(wsOwnerTarget.ownerId)] : [];
+
     if (stl.status === 'settled') {
       await recordPayoutSettlementJournal({ settlementId: stl._id, actorId: req.user!._id, actorName: req.user!.fullName });
       for (const oid of stl.orderIds || []) {
@@ -947,7 +953,7 @@ router.post(
           idempotencyKey: `${String(oid)}:payment_settled:${stl.settlementRef}`,
         });
       }
-      await publishDomainEvent({ eventType: 'SETTLEMENT_COMPLETED', aggregateType: 'Settlement', aggregateId: String(stl._id), payload: { settlementRef: stl.settlementRef, utrNumber: stl.utrNumber }, targetRoles: ['super_admin', 'finance_manager'] });
+      await publishDomainEvent({ eventType: 'SETTLEMENT_COMPLETED', aggregateType: 'Settlement', aggregateId: String(stl._id), payload: { settlementRef: stl.settlementRef, utrNumber: stl.utrNumber }, targetRoles: ['super_admin', 'finance_manager'], targetUserIds });
     }
 
     await FinanceAuditLog.create({
@@ -958,7 +964,7 @@ router.post(
       actorName: req.user!.fullName,
       summary: `${stl.settlementRef}: ${prevStatus} -> ${stl.status}`,
     });
-    await publishDomainEvent({ eventType: 'PAYOUT_UPDATED', aggregateType: 'Settlement', aggregateId: String(stl._id), payload: { settlementRef: stl.settlementRef, status: stl.status }, targetRoles: ['super_admin', 'finance_manager'] });
+    await publishDomainEvent({ eventType: 'PAYOUT_UPDATED', aggregateType: 'Settlement', aggregateId: String(stl._id), payload: { settlementRef: stl.settlementRef, status: stl.status }, targetRoles: ['super_admin', 'finance_manager'], targetUserIds });
 
     return ok(res, stl, `Payout updated (${stl.status})`);
   })

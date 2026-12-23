@@ -28,316 +28,36 @@ import { publishDomainEvent } from '../../services/events.js';
 import { generateRef } from '../../utils/crypto.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { csvCell, resolveApprovedWholesalerActor } from './wholesalerAuthHelper.js';
+import {
+  buildWholesalerLiveDashboard,
+  computeWholesalerDateWindow,
+} from '../../services/wholesalerDashboardService.js';
 
 const router = Router();
 
-function computeDateWindow(query: Record<string, unknown>) {
-  const range = String(query.range || '30d');
-  const now = new Date();
-  let to = query.to ? new Date(String(query.to)) : new Date(now);
-  let from: Date;
-
-  if (range === '7d') {
-    from = new Date(to.getTime() - 7 * 86400000);
-  } else if (range === '90d') {
-    from = new Date(to.getTime() - 90 * 86400000);
-  } else if (range === 'custom' && query.from) {
-    from = new Date(String(query.from));
-  } else {
-    from = query.from ? new Date(String(query.from)) : new Date(to.getTime() - 30 * 86400000);
-  }
-
-  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
-    throw new AppError(400, 'Invalid date filter range', 'INVALID_DATE_RANGE');
-  }
-  to.setHours(23, 59, 59, 999);
-  from.setHours(0, 0, 0, 0);
-  return { range, from, to };
-}
-
-// 1. Enterprise Wholesaler Dashboard KPIs + 8 Real Charts
+// 1. Live Wholesaler Dashboard Analytics API (18 Authoritative KPIs + 8 Live Charts)
 router.get(
-  '/erp/dashboard',
+  ['/dashboard', '/erp/dashboard'],
   authenticate,
   requireRole('wholesaler'),
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const actor = await resolveApprovedWholesalerActor(req, 'view');
-    const w = actor.wholesaler;
-    const { range, from, to } = computeDateWindow(req.query as Record<string, unknown>);
-
-    const now = new Date();
-    const startOfToday = new Date(now);
-    startOfToday.setHours(0, 0, 0, 0);
-    const startOf7d = new Date(now.getTime() - 7 * 86400000);
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    const expiryCutoff = new Date(now.getTime() + 45 * 86400000);
-
-    const [
-      allOrders,
-      rangeOrders,
-      products,
-      inventories,
-      retailerRels,
-      creditAccounts,
-      creditTxns,
-      settlements,
-      returns,
-    ] = await Promise.all([
-      Order.find({ sellerType: 'wholesaler', sellerId: w._id }).populate('buyerId', 'fullName mobile').lean(),
-      Order.find({
-        sellerType: 'wholesaler',
-        sellerId: w._id,
-        createdAt: { $gte: from, $lte: to },
-      })
-        .populate('buyerId', 'fullName mobile')
-        .lean(),
-      Product.find({ sellerType: 'wholesaler', sellerId: w._id }).populate('categoryId', 'name').lean(),
-      Inventory.find({ sellerType: 'wholesaler', sellerId: w._id }).lean(),
-      RetailerRelationship.find({ wholesalerId: w._id }).lean(),
-      SupplierCreditAccount.find({ wholesalerId: w._id }).populate('buyerId', 'fullName mobile').lean(),
-      SupplierCreditTransaction.find({ wholesalerId: w._id, createdAt: { $gte: from, $lte: to } }).lean(),
-      Settlement.find({ sellerType: 'wholesaler', sellerId: w._id }).lean(),
-      B2BReturn.find({ wholesalerId: w._id }).lean(),
-    ]);
-
-    const orderIds = allOrders.map((o) => o._id);
-    const [payments, refunds] = await Promise.all([
-      Payment.find({ orderId: { $in: orderIds } }).lean(),
-      Refund.find({ orderId: { $in: orderIds } }).lean(),
-    ]);
-
-    const isValidOrder = (o: { status: string }) => !['cancelled', 'rejected', 'refunded'].includes(o.status);
-    const validAll = allOrders.filter(isValidOrder);
-    const validRange = rangeOrders.filter(isValidOrder);
-
-    // Revenue KPIs
-    const totalRevenuePaise = validAll.reduce((s, o) => s + (o.totalPaise || 0), 0);
-    const grossRangeSalesPaise = validRange.reduce((s, o) => s + (o.totalPaise || 0), 0);
-    const netRevenuePaise = validAll.reduce((s, o) => s + (o.sellerPayablePaise || o.totalPaise || 0), 0);
-    const todayRevenuePaise = validAll
-      .filter((o) => new Date((o as { createdAt?: Date }).createdAt || 0) >= startOfToday)
-      .reduce((s, o) => s + (o.totalPaise || 0), 0);
-    const weeklyRevenuePaise = validAll
-      .filter((o) => new Date((o as { createdAt?: Date }).createdAt || 0) >= startOf7d)
-      .reduce((s, o) => s + (o.totalPaise || 0), 0);
-    const monthlyRevenuePaise = validAll
-      .filter((o) => new Date((o as { createdAt?: Date }).createdAt || 0) >= startOfMonth)
-      .reduce((s, o) => s + (o.totalPaise || 0), 0);
-
-    // Retailers KPIs
-    const distinctBuyers = new Set(allOrders.map((o) => String((o.buyerId as { _id?: unknown })?._id || o.buyerId)));
-    const totalRetailers = Math.max(retailerRels.length, distinctBuyers.size);
-    const activeRetailers = retailerRels.filter((r) => r.status === 'active' || r.status === 'approved').length || distinctBuyers.size;
-    const newRetailers = retailerRels.filter((r) => new Date((r as { createdAt?: Date }).createdAt || 0) >= startOfMonth).length;
-    const pendingRetailerRequests = retailerRels.filter((r) => r.status === 'pending').length;
-    const blockedRetailers = retailerRels.filter((r) => r.status === 'blocked').length;
-
-    // Orders KPIs
-    const newOrders = rangeOrders.filter((o) => o.status === 'pending').length;
-    const pendingAcceptance = allOrders.filter((o) => o.status === 'pending').length;
-    const processing = allOrders.filter((o) => ['accepted', 'confirmed', 'processing', 'packed', 'ready_for_pickup'].includes(o.status)).length;
-    const dispatched = allOrders.filter((o) => ['dispatched', 'out_for_delivery'].includes(o.status)).length;
-    const delivered = allOrders.filter((o) => o.status === 'delivered').length;
-    const cancelled = allOrders.filter((o) => ['cancelled', 'rejected'].includes(o.status)).length;
-
-    // Products KPIs
-    const invMap = new Map(inventories.map((i) => [String(i.productId), i]));
-    const activeProducts = products.filter((p) => p.isActive && p.moderationStatus === 'approved').length;
-    const pendingApproval = products.filter((p) => p.moderationStatus === 'pending' || p.status === 'pending').length;
-    const lowStock = inventories.filter((i) => i.availableStock > 0 && i.availableStock <= i.lowStockThreshold).length;
-    const outOfStock = inventories.filter((i) => i.availableStock <= 0).length;
-    const expiringProducts = products.filter((p) => p.expiryDate && new Date(p.expiryDate) <= expiryCutoff).length +
-      inventories.filter((i) => i.batches?.some((b) => b.expiryDate && new Date(b.expiryDate) <= expiryCutoff)).length;
-
-    // Finance KPIs
-    const totalCommissionPaise = validAll.reduce((s, o) => s + (o.platformFeePaise || 0), 0);
-    const applicableTaxesPaise = validAll.reduce((s, o) => s + (o.taxPaise || 0), 0);
-    const completedSettlementPaise = settlements
-      .filter((s) => ['settled', 'reconciled'].includes(s.status))
-      .reduce((sum, s) => sum + (s.netPayablePaise || 0), 0);
-    const pendingSettlementPaise = settlements
-      .filter((s) => ['pending', 'processing'].includes(s.status))
-      .reduce((sum, s) => sum + (s.netPayablePaise || 0), 0);
-    const refundsPaise = refunds
-      .filter((r) => r.status === 'processed' || r.status === 'approved')
-      .reduce((s, r) => s + (r.amountPaise || 0), 0);
-    const availableBalancePaise = Math.max(0, netRevenuePaise - completedSettlementPaise - refundsPaise);
-
-    // Credit KPIs
-    const activeCreditAccts = creditAccounts.filter((a) => a.status === 'active');
-    const creditIssuedPaise = activeCreditAccts.reduce((s, a) => s + (a.creditLimitPaise || 0), 0);
-    const creditOutstandingPaise = creditAccounts.reduce((s, a) => s + (a.outstandingPaise || 0), 0);
-    const availableCreditCapacityPaise = Math.max(0, creditIssuedPaise - creditOutstandingPaise);
-    const amountCollectedPaise = creditTxns.filter((t) => t.type === 'repayment').reduce((s, t) => s + (t.amountPaise || 0), 0);
-    const overdueAmountPaise = creditAccounts
-      .filter((a) => a.outstandingPaise > 0 && a.nextDueDate && new Date(a.nextDueDate) < now)
-      .reduce((s, a) => s + (a.outstandingPaise || 0), 0);
-    const upcomingRepaymentsPaise = Math.max(0, creditOutstandingPaise - overdueAmountPaise);
-
-    // Build 8 real DB charts
-    const dailyMap = new Map<string, { date: string; salesPaise: number; netPaise: number; orders: number; pending: number; processing: number; dispatched: number; delivered: number; cancelled: number }>();
-    const monthlyMap = new Map<string, { month: string; grossPaise: number; commissionPaise: number; netPaise: number }>();
-    const retailerMap = new Map<string, { name: string; revenuePaise: number; orders: number }>();
-    const prodCategoryMap = new Map(
-      products.map((p) => [
-        String(p._id),
-        (p.categoryId as unknown as { name?: string })?.name || 'Wholesale Grocery',
-      ])
+    const dashboard = await buildWholesalerLiveDashboard(
+      actor.wholesaler._id,
+      req.query as Record<string, unknown>
     );
-    const categoryMap = new Map<string, { category: string; revenuePaise: number; qty: number }>();
-    const topProdMap = new Map<string, { name: string; sku: string; qty: number; revenuePaise: number }>();
-
-    for (const o of rangeOrders) {
-      const created = new Date((o as { createdAt?: Date }).createdAt || now);
-      const dayKey = created.toISOString().slice(0, 10);
-      const monthKey = created.toISOString().slice(0, 7);
-
-      const dRow = dailyMap.get(dayKey) || {
-        date: dayKey,
-        salesPaise: 0,
-        netPaise: 0,
-        orders: 0,
-        pending: 0,
-        processing: 0,
-        dispatched: 0,
-        delivered: 0,
-        cancelled: 0,
-      };
-      dRow.orders += 1;
-      if (o.status === 'pending') dRow.pending += 1;
-      else if (['accepted', 'confirmed', 'processing', 'packed', 'ready_for_pickup'].includes(o.status)) dRow.processing += 1;
-      else if (['dispatched', 'out_for_delivery'].includes(o.status)) dRow.dispatched += 1;
-      else if (o.status === 'delivered') dRow.delivered += 1;
-      else if (['cancelled', 'rejected'].includes(o.status)) dRow.cancelled += 1;
-
-      if (isValidOrder(o)) {
-        dRow.salesPaise += o.totalPaise || 0;
-        dRow.netPaise += o.sellerPayablePaise || o.totalPaise || 0;
-      }
-      dailyMap.set(dayKey, dRow);
-
-      if (isValidOrder(o)) {
-        const mRow = monthlyMap.get(monthKey) || { month: monthKey, grossPaise: 0, commissionPaise: 0, netPaise: 0 };
-        mRow.grossPaise += o.totalPaise || 0;
-        mRow.commissionPaise += o.platformFeePaise || 0;
-        mRow.netPaise += o.sellerPayablePaise || o.totalPaise || 0;
-        monthlyMap.set(monthKey, mRow);
-
-        const bObj = o.buyerId as { _id?: unknown; fullName?: string } | undefined;
-        const bKey = String(bObj?._id || o.buyerId);
-        const rRow = retailerMap.get(bKey) || { name: bObj?.fullName || 'Retailer', revenuePaise: 0, orders: 0 };
-        rRow.revenuePaise += o.totalPaise || 0;
-        rRow.orders += 1;
-        retailerMap.set(bKey, rRow);
-
-        for (const item of o.items) {
-          const cat = prodCategoryMap.get(String(item.productId)) || 'Wholesale Grocery';
-          const cRow = categoryMap.get(cat) || { category: cat, revenuePaise: 0, qty: 0 };
-          cRow.revenuePaise += item.lineTotalPaise || 0;
-          cRow.qty += item.quantity || 0;
-          categoryMap.set(cat, cRow);
-
-          const pKey = String(item.productId);
-          const pRow = topProdMap.get(pKey) || { name: item.name, sku: item.sku || '', qty: 0, revenuePaise: 0 };
-          pRow.qty += item.quantity || 0;
-          pRow.revenuePaise += item.lineTotalPaise || 0;
-          topProdMap.set(pKey, pRow);
-        }
-      }
-    }
-
-    const creditUtilChart = creditAccounts.slice(0, 10).map((a) => ({
-      name: (a.buyerId as unknown as { fullName?: string })?.fullName || 'Retailer',
-      limitPaise: a.creditLimitPaise || 0,
-      outstandingPaise: a.outstandingPaise || 0,
-    }));
-
-    const paymentModeMap = new Map<string, { mode: string; collectedPaise: number; pendingPaise: number }>();
-    for (const p of payments) {
-      const m = p.mode || 'upi';
-      const cur = paymentModeMap.get(m) || { mode: m.toUpperCase(), collectedPaise: 0, pendingPaise: 0 };
-      if (p.status === 'verified') cur.collectedPaise += p.amountPaise || 0;
-      else if (p.status === 'pending' || p.status === 'initiated') cur.pendingPaise += p.amountPaise || 0;
-      paymentModeMap.set(m, cur);
-    }
-
-    return ok(res, {
-      range,
-      from,
-      to,
-      stats: {
-        revenue: {
-          totalRevenuePaise,
-          todayRevenuePaise,
-          weeklyRevenuePaise,
-          monthlyRevenuePaise,
-          grossWholesaleSalesPaise: grossRangeSalesPaise,
-          netRevenuePaise,
-        },
-        retailers: {
-          totalRetailers,
-          activeRetailers,
-          newRetailers,
-          pendingRetailerRequests,
-          blockedRetailers,
-        },
-        orders: {
-          totalOrders: allOrders.length,
-          newOrders,
-          pendingAcceptance,
-          processing,
-          dispatched,
-          delivered,
-          cancelled,
-          returned: returns.length,
-        },
-        products: {
-          totalProducts: products.length,
-          activeProducts,
-          pendingApproval,
-          lowStock,
-          outOfStock,
-          expiringProducts,
-        },
-        finance: {
-          totalCommissionPaise,
-          applicableTaxesPaise,
-          pendingSettlementPaise,
-          completedSettlementPaise,
-          availableBalancePaise,
-          refundsPaise,
-        },
-        credit: {
-          creditIssuedPaise,
-          creditOutstandingPaise,
-          availableCreditCapacityPaise,
-          amountCollectedPaise,
-          overdueAmountPaise,
-          upcomingRepaymentsPaise,
-        },
-      },
-      charts: {
-        dailySales: Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date)),
-        monthlyRevenue: Array.from(monthlyMap.values()).sort((a, b) => a.month.localeCompare(b.month)),
-        orderTrends: Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date)),
-        retailerRevenue: Array.from(retailerMap.values()).sort((a, b) => b.revenuePaise - a.revenuePaise).slice(0, 10),
-        categorySales: Array.from(categoryMap.values()).sort((a, b) => b.revenuePaise - a.revenuePaise),
-        topProducts: Array.from(topProdMap.values()).sort((a, b) => b.revenuePaise - a.revenuePaise).slice(0, 10),
-        creditUtilization: creditUtilChart,
-        paymentCollection: Array.from(paymentModeMap.values()),
-      },
-    });
+    return ok(res, dashboard);
   })
 );
 
 // Export Dashboard Summary (CSV or Excel-compatible CSV/TSV)
 router.get(
-  '/erp/dashboard/export',
+  ['/dashboard/export', '/erp/dashboard/export'],
   authenticate,
   requireRole('wholesaler'),
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const actor = await resolveApprovedWholesalerActor(req, 'export');
-    const { from, to } = computeDateWindow(req.query as Record<string, unknown>);
+    const { from, to } = computeWholesalerDateWindow(req.query as Record<string, unknown>);
     const format = String(req.query.format || 'csv').toLowerCase();
     const sep = format === 'excel' ? '\t' : ',';
 
@@ -1355,6 +1075,15 @@ router.post(
       resourceId: job.jobRef,
       req,
       details: { totalRows: req.body.rows.length, successCount, errorCount: rowErrors.length },
+    });
+
+    await publishDomainEvent({
+      eventType: 'STOCK_UPDATED',
+      aggregateType: 'WholesalerImportJob',
+      aggregateId: String(job._id),
+      payload: { wholesalerId: String(w._id), operation: 'bulk_import', successCount },
+      targetRoles: ['super_admin'],
+      targetUserIds: [String(w.ownerId)],
     });
 
     return ok(res, { job, successCount, errorCount: rowErrors.length, rowErrors }, 'Bulk import executed', 201);
