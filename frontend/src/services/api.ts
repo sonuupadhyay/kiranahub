@@ -16,8 +16,11 @@ export const api = axios.create({
 const PUBLIC_ONBOARDING_PATHS = [
   '/auth/refresh',
   '/auth/login',
+  '/auth/admin/login',
   '/auth/register',
   '/auth/otp',
+  '/auth/forgot-password',
+  '/health',
   '/wholesalers/register',
   '/wholesalers/upload-kyc',
   '/wholesalers/verify-kyc-refs',
@@ -100,6 +103,15 @@ api.interceptors.request.use(async (config) => {
       config.timeout = 90000;
     } else if (url.includes('/register') || url.includes('/export') || url.includes('/documents')) {
       config.timeout = 120000;
+    } else if (
+      url.includes('/auth/admin/login') ||
+      url.includes('/auth/login') ||
+      url.includes('/auth/otp') ||
+      url.includes('/auth/refresh') ||
+      url.includes('/auth/forgot-password') ||
+      url.includes('/health')
+    ) {
+      config.timeout = 40000;
     }
   }
   config.headers['Accept-Language'] = state.language === 'hi' ? 'hi' : 'en';
@@ -162,10 +174,24 @@ export function getApiErrors(err: unknown): ApiValidationErrorItem[] {
   return [];
 }
 
+export function isTransientConnectionError(err: unknown): boolean {
+  const e = err as { code?: string; response?: { status?: number }; message?: string };
+  const status = e?.response?.status;
+  return (
+    e?.code === 'ECONNABORTED' ||
+    String(e?.message || '').toLowerCase().includes('timeout') ||
+    !e?.response ||
+    status === 502 ||
+    status === 503 ||
+    status === 504
+  );
+}
+
 export function getApiError(err: unknown, fallback = 'Something went wrong'): string {
   const e = err as {
     code?: string;
     response?: {
+      status?: number;
       data?: {
         message?: string;
         errors?: ApiValidationErrorItem[];
@@ -174,10 +200,14 @@ export function getApiError(err: unknown, fallback = 'Something went wrong'): st
     message?: string;
   };
   if (e?.code === 'ECONNABORTED' || String(e?.message || '').toLowerCase().includes('timeout')) {
-    return 'Request took longer than expected. Your entered details and uploaded documents are preserved — please retry.';
+    return 'Request timed out while waiting for the authentication server (cold start or slow network). Please retry.';
   }
-  if (!e?.response && String(e?.message || '').toLowerCase().includes('network error')) {
-    return 'Network connection interrupted. Your registration progress is saved — please retry.';
+  if (!e?.response) {
+    return 'Unable to connect to authentication server. Please verify your network connection and retry.';
+  }
+  const st = e.response.status;
+  if (st === 502 || st === 503 || st === 504) {
+    return e?.response?.data?.message || 'Authentication service is temporarily unavailable. Please retry in a moment.';
   }
   const structuredErrors = getApiErrors(err);
   if (structuredErrors.length > 0) {

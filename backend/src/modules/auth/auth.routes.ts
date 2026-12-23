@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
+import { logger } from '../../config/logger.js';
 import { Address, OTPRequest, RoleName, Session, User, UserRole } from '../../models/User.js';
 import { BusinessProfile, DeliveryPartner, Shop, Wholesaler } from '../../models/Business.js';
 import { AdminStaffAssignment } from '../../models/Enterprise.js';
@@ -95,13 +96,32 @@ function setRefreshCookie(res: Response, rawRefresh: string, rememberDevice = tr
   });
 }
 
+let cachedSecSettings: { data: { failedLoginMaxAttempts?: number; failedLoginLockoutMinutes?: number; maxActiveSessionsPerStaff?: number; sessionExpirationHours?: number } | null; expiresAt: number } = {
+  data: null,
+  expiresAt: 0,
+};
+
+async function getSecuritySettingsCached() {
+  if (env.NODE_ENV !== 'test' && cachedSecSettings.expiresAt > Date.now()) {
+    return cachedSecSettings.data;
+  }
+  const doc = await RbacSecuritySettings.findOne({ key: 'default' })
+    .select('failedLoginMaxAttempts failedLoginLockoutMinutes maxActiveSessionsPerStaff sessionExpirationHours')
+    .lean();
+  cachedSecSettings = {
+    data: doc,
+    expiresAt: Date.now() + 30_000,
+  };
+  return doc;
+}
+
 export async function createSessionTokens(
   user: { _id: unknown; activeRole: RoleName; roles: RoleName[]; tokenVersion?: number },
   req: Request,
   res?: Response,
   rememberDevice = true
 ) {
-  const sec = await RbacSecuritySettings.findOne({ key: 'default' }).lean();
+  const sec = await getSecuritySettingsCached();
   const maxSessions = sec?.maxActiveSessionsPerStaff || 5;
   const sessionHours = sec?.sessionExpirationHours || (rememberDevice ? 24 * 30 : 24);
   const accessToken = signAccessToken(user);
@@ -117,6 +137,7 @@ export async function createSessionTokens(
       revokedAt: { $exists: false },
       expiresAt: { $gt: new Date() },
     })
+      .select('_id')
       .sort({ createdAt: 1 })
       .lean();
     if (activeSessions.length >= maxSessions) {
@@ -124,17 +145,26 @@ export async function createSessionTokens(
       await Session.updateMany({ _id: { $in: oldestIds } }, { revokedAt: new Date() });
     }
   }
+  const meta = parseUserAgentMeta(req.headers['user-agent']);
   const sessDoc = await Session.create({
     userId: user._id,
     refreshTokenHash: sha256(rawRefresh),
     userAgent: req.headers['user-agent'],
+    deviceLabel: `${meta.browser} on ${meta.os} (${meta.device})`,
+    rememberDevice: Boolean(rememberDevice),
     ipAddress: req.ip,
     expiresAt,
   });
   if (res) {
     setRefreshCookie(res, rawRefresh, rememberDevice);
   }
-  return { accessToken, refreshToken: rawRefresh, sessionId: String(sessDoc._id) };
+  return {
+    accessToken,
+    refreshToken: rawRefresh,
+    sessionId: String(sessDoc._id),
+    rememberDevice: Boolean(rememberDevice),
+    sessionExpiresAt: expiresAt.toISOString(),
+  };
 }
 
 const otpReqSchema = z.object({
@@ -148,6 +178,8 @@ router.post(
   otpLimiter,
   validate(otpReqSchema),
   asyncHandler(async (req, res) => {
+    const startedAt = Date.now();
+    const requestId = (req as Request & { requestId?: string }).requestId;
     const { mobile, purpose, portal } = req.body;
     const cooldownSeconds = 60;
     const expiresInSeconds = 300; // 5 minutes
@@ -159,7 +191,10 @@ router.post(
         purpose,
         verifiedAt: { $exists: false },
         invalidatedAt: { $exists: false },
-      }).sort({ createdAt: -1 });
+      })
+        .select('createdAt')
+        .sort({ createdAt: -1 })
+        .lean();
       if (recent) {
         const elapsedSec = Math.floor((Date.now() - (recent as unknown as { createdAt: Date }).createdAt.getTime()) / 1000);
         if (elapsedSec < cooldownSeconds) {
@@ -173,14 +208,20 @@ router.post(
       }
     }
 
+    const tLookup = Date.now();
     let adminUserId: unknown = undefined;
     if (portal === 'admin') {
-      const user = await User.findOne({ mobile }).select('_id roles status activeRole');
+      const user = await User.findOne({ mobile }).select('_id roles status activeRole').lean();
       if (!user || user.status !== 'active' || (!user.roles.includes('super_admin') && !user.roles.includes('admin'))) {
+        logger.warn(
+          { requestId, portal, mobileLast4: mobile.slice(-4), lookupMs: Date.now() - tLookup },
+          'Admin OTP request rejected: unauthorized mobile'
+        );
         throw new AppError(403, 'Mobile number is not authorized for the Admin portal', 'ADMIN_ACCESS_DENIED');
       }
       adminUserId = user._id;
     }
+    const lookupMs = Date.now() - tLookup;
 
     // Invalidate any previous unused OTPs for this mobile & purpose
     await OTPRequest.updateMany(
@@ -196,19 +237,58 @@ router.post(
       expiresAt: new Date(Date.now() + expiresInSeconds * 1000),
     });
 
+    const tProvider = Date.now();
     const delivery = await otpAdapter.sendOtp(mobile, otpCode, purpose);
+    const providerMs = Date.now() - tProvider;
+
+    if (!delivery.delivered) {
+      await OTPRequest.updateOne({ _id: otpRecord._id }, { $set: { invalidatedAt: new Date() } });
+      logger.error(
+        {
+          requestId,
+          portal,
+          purpose,
+          mobileLast4: mobile.slice(-4),
+          provider: delivery.provider,
+          providerMs,
+          totalMs: Date.now() - startedAt,
+        },
+        'OTP delivery failed'
+      );
+      throw new AppError(
+        503,
+        delivery.reason || 'OTP delivery failed. Please retry or use password login.',
+        delivery.unconfigured ? 'OTP_PROVIDER_UNCONFIGURED' : 'OTP_DELIVERY_FAILED'
+      );
+    }
 
     if (portal === 'admin' && adminUserId) {
-      await recordAudit({
-        actorId: adminUserId as never,
-        actorRole: 'admin_otp_request',
-        action: 'ADMIN_OTP_GENERATED',
-        resourceType: 'OTPRequest',
-        resourceId: String(otpRecord._id),
-        details: { otpMode: env.OTP_MODE, purpose, mobileLast4: mobile.slice(-4) },
-        req,
+      setImmediate(() => {
+        recordAudit({
+          actorId: adminUserId as never,
+          actorRole: 'admin_otp_request',
+          action: 'ADMIN_OTP_GENERATED',
+          resourceType: 'OTPRequest',
+          resourceId: String(otpRecord._id),
+          details: { otpMode: env.OTP_MODE, purpose, mobileLast4: mobile.slice(-4), provider: delivery.provider },
+          req,
+        }).catch(() => undefined);
       });
     }
+
+    logger.info(
+      {
+        requestId,
+        portal: portal || 'public',
+        purpose,
+        mobileLast4: mobile.slice(-4),
+        provider: delivery.provider,
+        lookupMs,
+        providerMs,
+        totalMs: Date.now() - startedAt,
+      },
+      'OTP generated and dispatched'
+    );
 
     return ok(
       res,
@@ -390,7 +470,7 @@ export async function verifyPasswordWithLockout(
   req: Request,
   portal: 'admin' | 'public' = 'public'
 ) {
-  const sec = await RbacSecuritySettings.findOne({ key: 'default' }).lean();
+  const sec = await getSecuritySettingsCached();
   const maxAttempts = sec?.failedLoginMaxAttempts || 5;
   const lockoutMinutes = sec?.failedLoginLockoutMinutes || 15;
   if (user.lockedUntil && user.lockedUntil > new Date()) {
@@ -502,34 +582,54 @@ router.post(
   authLimiter,
   validate(loginSchema),
   asyncHandler(async (req, res) => {
+    const startedAt = Date.now();
+    const requestId = (req as Request & { requestId?: string }).requestId;
     const { mobile, password, otpCode, otpSessionId, rememberDevice } = req.body;
+    const authMethod = otpCode ? 'otp' : 'password';
+
+    const tLookup = Date.now();
     const user = await User.findOne({ mobile }).select('+passwordHash');
+    const lookupMs = Date.now() - tLookup;
+
     if (!user || ['deleted', 'suspended', 'blocked', 'rejected', 'inactive'].includes(user.status)) {
-      await logLoginEvent({
-        user,
-        mobile,
-        portal: 'admin',
-        loginStatus: user ? 'deactivated_attempt' : 'failed',
-        failureReason: user ? `Account status: ${user.status}` : 'Account not found',
-        req,
+      logger.warn(
+        { requestId, portal: 'admin', authMethod, mobileLast4: mobile.slice(-4), lookupMs, status: user?.status || 'not_found' },
+        'Admin login failed: invalid credentials or restricted account'
+      );
+      setImmediate(() => {
+        logLoginEvent({
+          user,
+          mobile,
+          portal: 'admin',
+          loginStatus: user ? 'deactivated_attempt' : 'failed',
+          failureReason: user ? `Account status: ${user.status}` : 'Account not found',
+          req,
+        }).catch(() => undefined);
       });
       throw new AppError(401, 'Invalid credentials or suspended admin account', 'INVALID_CREDENTIALS');
     }
 
     if (!user.roles.includes('super_admin') && !user.roles.includes('admin')) {
-      await logLoginEvent({ user, mobile, portal: 'admin', loginStatus: 'failed', failureReason: 'Non-admin role denied', req });
-      await recordAudit({
-        actorId: user._id,
-        actorRole: user.activeRole,
-        action: 'ADMIN_LOGIN_DENIED',
-        resourceType: 'User',
-        resourceId: String(user._id),
-        details: { reason: 'Non-admin user attempted admin login' },
-        req,
+      logger.warn(
+        { requestId, portal: 'admin', authMethod, userId: String(user._id), mobileLast4: mobile.slice(-4) },
+        'Admin login denied: missing admin role'
+      );
+      setImmediate(() => {
+        logLoginEvent({ user, mobile, portal: 'admin', loginStatus: 'failed', failureReason: 'Non-admin role denied', req }).catch(() => undefined);
+        recordAudit({
+          actorId: user._id,
+          actorRole: user.activeRole,
+          action: 'ADMIN_LOGIN_DENIED',
+          resourceType: 'User',
+          resourceId: String(user._id),
+          details: { reason: 'Non-admin user attempted admin login' },
+          req,
+        }).catch(() => undefined);
       });
       throw new AppError(403, 'Unauthorized: Account does not have Administrator privileges.', 'ADMIN_ACCESS_DENIED');
     }
 
+    const tVerify = Date.now();
     if (otpCode) {
       await verifyOtpOrThrow(mobile, 'login', otpCode, otpSessionId);
     } else if (password) {
@@ -537,10 +637,15 @@ router.post(
     } else {
       throw new AppError(400, 'Provide password or 6-digit OTP code', 'AUTH_INPUT_REQUIRED');
     }
+    const verifyMs = Date.now() - tVerify;
 
+    const tPerms = Date.now();
     const adminAccess = await resolveAdminPermissions(user);
+    const permMs = Date.now() - tPerms;
     if (adminAccess.permissions.length === 0) {
-      await logLoginEvent({ user, mobile, portal: 'admin', loginStatus: 'deactivated_attempt', failureReason: 'No active admin assignment or role deactivated', req });
+      setImmediate(() => {
+        logLoginEvent({ user, mobile, portal: 'admin', loginStatus: 'deactivated_attempt', failureReason: 'No active admin assignment or role deactivated', req }).catch(() => undefined);
+      });
       throw new AppError(403, 'No active admin permissions assigned to this account.', 'ADMIN_ACCESS_DENIED');
     }
 
@@ -549,23 +654,45 @@ router.post(
     user.failedLoginAttempts = 0;
     user.lockedUntil = undefined;
     user.lastLoginAt = new Date();
-    await user.save();
 
-    const [roleRecords, tokens] = await Promise.all([
-      UserRole.find({ userId: user._id }),
+    const tTokens = Date.now();
+    const [, roleRecords, tokens] = await Promise.all([
+      user.save(),
+      UserRole.find({ userId: user._id }).select('role approvalStatus').lean(),
       createSessionTokens(user, req, res, rememberDevice),
     ]);
+    const tokenMs = Date.now() - tTokens;
 
-    await logLoginEvent({ user, mobile: user.mobile, portal: 'admin', loginStatus: 'success', sessionId: tokens.sessionId, req });
+    logger.info(
+      {
+        requestId,
+        portal: 'admin',
+        authMethod,
+        userId: String(user._id),
+        staffRoleCode: adminAccess.staffRoleCode,
+        rememberDevice: Boolean(rememberDevice),
+        lookupMs,
+        verifyMs,
+        permMs,
+        tokenMs,
+        totalMs: Date.now() - startedAt,
+      },
+      'Admin login authenticated successfully'
+    );
 
-    await recordAudit({
-      actorId: user._id,
-      actorRole: adminAccess.staffRoleCode || targetAdminRole,
-      action: 'ADMIN_LOGIN_SUCCESS',
-      resourceType: 'User',
-      resourceId: String(user._id),
-      details: { method: otpCode ? 'otp' : 'password', rememberDevice, staffRoleCode: adminAccess.staffRoleCode },
-      req,
+    setImmediate(() => {
+      Promise.allSettled([
+        logLoginEvent({ user, mobile: user.mobile, portal: 'admin', loginStatus: 'success', sessionId: tokens.sessionId, req }),
+        recordAudit({
+          actorId: user._id,
+          actorRole: adminAccess.staffRoleCode || targetAdminRole,
+          action: 'ADMIN_LOGIN_SUCCESS',
+          resourceType: 'User',
+          resourceId: String(user._id),
+          details: { method: authMethod, rememberDevice, staffRoleCode: adminAccess.staffRoleCode },
+          req,
+        }),
+      ]).catch(() => undefined);
     });
 
     return ok(res, {
@@ -617,7 +744,7 @@ router.post(
       throw new AppError(401, 'User unavailable', 'USER_UNAVAILABLE');
     }
 
-    const tokens = await createSessionTokens(user, req, res, true);
+    const tokens = await createSessionTokens(user, req, res, session.rememberDevice ?? true);
     return ok(res, tokens, 'Token rotated');
   })
 );

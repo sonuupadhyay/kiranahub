@@ -28,6 +28,7 @@ import { WholesalerStatusPage } from './pages/wholesaler/WholesalerStatusPage';
 import { DeliveryDashboard } from './pages/delivery/DeliveryDashboard';
 import { AdminDashboard } from './pages/admin/AdminDashboard';
 import { AdminLoginPage } from './pages/admin/AdminLoginPage';
+import { api } from './services/api';
 import { useAppStore, RoleName } from './store/useAppStore';
 import { useRealtimeEvents } from './hooks/useRealtimeEvents';
 import { MouseGradientProvider } from './components/gradient/MouseGradientSystem';
@@ -94,7 +95,34 @@ function ProtectedRoute({
 
 function AdminProtectedRoute({ children }: { children: React.ReactNode }) {
   const user = useAppStore((s) => s.user);
-  if (!user) return <Navigate to="/admin/login" replace />;
+  const accessToken = useAppStore((s) => s.accessToken);
+  const logout = useAppStore((s) => s.logout);
+  const setAuth = useAppStore((s) => s.setAuth);
+  const verifiedOnceRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!user || !accessToken || verifiedOnceRef.current) return;
+    verifiedOnceRef.current = true;
+    api
+      .get('/auth/me', { timeout: 20000 })
+      .then((res) => {
+        const latestUser = res.data?.data?.user;
+        if (latestUser) {
+          const state = useAppStore.getState();
+          if (state.accessToken) {
+            setAuth({ accessToken: state.accessToken, refreshToken: state.refreshToken || undefined, user: latestUser });
+          }
+        }
+      })
+      .catch((err) => {
+        const st = (err as { response?: { status?: number } })?.response?.status;
+        if (st === 401 || st === 403) {
+          logout();
+        }
+      });
+  }, [user, accessToken, logout, setAuth]);
+
+  if (!user || !accessToken) return <Navigate to="/admin/login" replace />;
   if (!isAuthorizedAdminUser(user)) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-slate-900">

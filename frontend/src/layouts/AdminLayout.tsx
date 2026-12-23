@@ -724,7 +724,8 @@ export function AdminLayout({
 
   const handleLogout = async () => {
     try {
-      await api.post('/auth/logout');
+      const refreshToken = useAppStore.getState().refreshToken;
+      await api.post('/auth/logout', refreshToken ? { refreshToken } : {});
     } catch {
       // ignore
     }

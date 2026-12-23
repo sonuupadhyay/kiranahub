@@ -4,6 +4,7 @@ import http from 'http';
 import mongoose from 'mongoose';
 import { createApp } from '../app.js';
 import { connectDB } from '../config/db.js';
+import { env } from '../config/env.js';
 import { seedDatabase } from '../seeds/seed.js';
 import { signHmac } from '../utils/crypto.js';
 import { Category, Inventory, Product } from '../models/Catalog.js';
@@ -519,8 +520,43 @@ describe('8. Enterprise Admin Dual Auth (Password + OTP), Mobile 8319955741, Coo
 
     const unlockedLogin = await request(app)
       .post('/api/auth/admin/login')
-      .send({ mobile: '8319955741', password: 'NewSecurePassword@2026' });
+      .send({ mobile: '8319955741', password: 'NewSecurePassword@2026', rememberDevice: false });
     expect(unlockedLogin.status).toBe(200);
+    expect(unlockedLogin.body.data.rememberDevice).toBe(false);
+
+    // Non-remembered session refresh preserves non-persistent cookie policy (no Max-Age) and revoked refresh fails
+    const nonRemRefresh = await request(app)
+      .post('/api/auth/refresh')
+      .send({ refreshToken: unlockedLogin.body.data.refreshToken });
+    expect(nonRemRefresh.status).toBe(200);
+    expect(nonRemRefresh.body.data.rememberDevice).toBe(false);
+    const cookieStr = (nonRemRefresh.headers['set-cookie'] || []).join('; ');
+    expect(cookieStr).toContain('refreshToken=');
+    expect(cookieStr).not.toContain('Max-Age=');
+
+    // Logout with explicit refreshToken revokes session immediately (even cross-site without cookies)
+    const logoutRes = await request(app)
+      .post('/api/auth/logout')
+      .send({ refreshToken: nonRemRefresh.body.data.refreshToken });
+    expect(logoutRes.status).toBe(200);
+
+    const revokedRefreshAttempt = await request(app)
+      .post('/api/auth/refresh')
+      .send({ refreshToken: nonRemRefresh.body.data.refreshToken });
+    expect(revokedRefreshAttempt.status).toBe(401);
+
+    // 7. Live OTP mode without configured SMS provider must fail honestly (503) rather than faking delivery
+    const prevOtpMode = env.OTP_MODE;
+    env.OTP_MODE = 'live';
+    try {
+      const liveUnconf = await request(app)
+        .post('/api/auth/otp/request')
+        .send({ mobile: '8319955741', purpose: 'login', portal: 'admin' });
+      expect(liveUnconf.status).toBe(503);
+      expect(liveUnconf.body.code).toBe('OTP_PROVIDER_UNCONFIGURED');
+    } finally {
+      env.OTP_MODE = prevOtpMode;
+    }
   }, 20000);
 });
 

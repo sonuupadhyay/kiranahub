@@ -10,19 +10,96 @@ import { notificationService } from '../services/notifications.js';
  * In development (`OTP_MODE=mock`), returns a clearly marked devOtpPreview in API
  * response so local testing works without SMS credentials. Never exposed in production.
  */
+export interface OtpDeliveryResult {
+  delivered: boolean;
+  provider?: string;
+  unconfigured?: boolean;
+  reason?: string;
+  latencyMs?: number;
+  devModeHint?: string;
+  devOtp?: string;
+}
+
+/**
+ * 1. OTP PROVIDER ADAPTER
+ * In development/mock (`OTP_MODE=mock`), returns a clearly marked devOtpPreview in API
+ * response so testing works without SMS credentials. Never exposed when OTP_MODE=live
+ * or NODE_ENV=production.
+ */
 export const otpAdapter = {
-  async sendOtp(mobile: string, otpCode: string, purpose: string): Promise<{ delivered: boolean; devModeHint?: string; devOtp?: string }> {
+  async sendOtp(mobile: string, otpCode: string, purpose: string): Promise<OtpDeliveryResult> {
+    const startMs = Date.now();
     const isDevMock = env.NODE_ENV !== 'production' && env.OTP_MODE === 'mock';
     if (isDevMock) {
       return {
         delivered: true,
+        provider: 'dev_mock',
+        latencyMs: Date.now() - startMs,
         devModeHint: `[DEV MOCK OTP] ${otpCode} for ${purpose}`,
         devOtp: otpCode,
       };
     }
-    // Live SMS gateway hook would go here with provider API keys (never log or return raw OTP)
-    logger.info({ mobile: mobile.slice(-4), purpose }, 'Live OTP dispatch triggered');
-    return { delivered: true };
+
+    if (!env.SMS_PROVIDER_URL) {
+      logger.warn(
+        { mobileLast4: mobile.slice(-4), purpose, otpMode: env.OTP_MODE },
+        'Live OTP delivery skipped: SMS provider URL is not configured'
+      );
+      return {
+        delivered: false,
+        provider: 'unconfigured',
+        unconfigured: true,
+        latencyMs: Date.now() - startMs,
+        reason: 'SMS OTP provider is not configured on the server. Use Mobile + Password login or configure SMS credentials.',
+      };
+    }
+
+    try {
+      const resp = await fetch(env.SMS_PROVIDER_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(env.SMS_PROVIDER_API_KEY ? { Authorization: `Bearer ${env.SMS_PROVIDER_API_KEY}` } : {}),
+        },
+        body: JSON.stringify({
+          mobile,
+          otp: otpCode,
+          purpose,
+          ...(env.SMS_PROVIDER_SENDER_ID ? { senderId: env.SMS_PROVIDER_SENDER_ID } : {}),
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      const latencyMs = Date.now() - startMs;
+      if (!resp.ok) {
+        logger.error(
+          { mobileLast4: mobile.slice(-4), purpose, status: resp.status, latencyMs },
+          'SMS OTP provider returned non-2xx response'
+        );
+        return {
+          delivered: false,
+          provider: 'sms_webhook',
+          latencyMs,
+          reason: `SMS provider rejected OTP dispatch (HTTP ${resp.status}). Please retry or sign in with password.`,
+        };
+      }
+      logger.info({ mobileLast4: mobile.slice(-4), purpose, status: resp.status, latencyMs }, 'Live SMS OTP dispatched');
+      return { delivered: true, provider: 'sms_webhook', latencyMs };
+    } catch (err) {
+      const latencyMs = Date.now() - startMs;
+      const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+      logger.error(
+        { mobileLast4: mobile.slice(-4), purpose, isTimeout, latencyMs, errName: err instanceof Error ? err.name : 'UnknownError' },
+        'SMS OTP provider request failed'
+      );
+      return {
+        delivered: false,
+        provider: 'sms_webhook',
+        latencyMs,
+        reason: isTimeout
+          ? 'SMS provider timed out while sending OTP. Please retry or use password login.'
+          : 'Unable to reach SMS OTP provider. Please retry or use password login.',
+      };
+    }
   },
 };
 

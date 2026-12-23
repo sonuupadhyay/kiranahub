@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
@@ -15,8 +15,9 @@ import {
   Smartphone,
   Sparkles,
 } from 'lucide-react';
-import { api, getApiError } from '../../services/api';
+import { api, getApiError, isTransientConnectionError } from '../../services/api';
 import { AuthUser, useAppStore } from '../../store/useAppStore';
+import { isAuthorizedAdminUser } from '../../utils/portal';
 import { Button } from '../../components/ui/Primitives';
 import { LanguageSwitcher } from '../../components/LanguageSwitcher';
 import { useLanguage } from '../../hooks/useLanguage';
@@ -35,6 +36,8 @@ type OtpStage =
   | 'error';
 
 const SUPER_ADMIN_MOBILE = '8319955741';
+const ADMIN_TRUSTED_MOBILE_KEY = 'rashanhub_admin_trusted_mobile';
+const ADMIN_REMEMBER_PREF_KEY = 'rashanhub_admin_remember_pref';
 
 const ROLE_LANDING_TAB: Record<string, string> = {
   super_admin: 'overview',
@@ -58,8 +61,9 @@ function resolveLandingTab(user: AuthUser): string {
 
 export function AdminLoginPage() {
   const { t, isHindi } = useLanguage();
-  const { setAuth } = useAppStore();
+  const { setAuth, user, accessToken, logout } = useAppStore();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   const STAGE_TEXT: Record<OtpStage, string> = {
     idle: '',
@@ -75,10 +79,27 @@ export function AdminLoginPage() {
 
   const [viewMode, setViewMode] = useState<ViewMode>('login');
   const [method, setMethod] = useState<AuthMethod>('password');
-  const [mobile, setMobile] = useState('');
+  const [mobile, setMobile] = useState(() => {
+    try {
+      const pref = localStorage.getItem(ADMIN_REMEMBER_PREF_KEY);
+      if (pref === 'false') return '';
+      return localStorage.getItem(ADMIN_TRUSTED_MOBILE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberDevice, setRememberDevice] = useState(true);
+  const [rememberDevice, setRememberDevice] = useState(() => {
+    try {
+      return localStorage.getItem(ADMIN_REMEMBER_PREF_KEY) !== 'false';
+    } catch {
+      return true;
+    }
+  });
+
+  // Backend readiness pre-warm status
+  const [serverWarmState, setServerWarmState] = useState<'checking' | 'ready' | 'unavailable'>('checking');
 
   // OTP state
   const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
@@ -97,13 +118,49 @@ export function AdminLoginPage() {
   // Feedback & loading
   const [loading, setLoading] = useState(false);
   const [sendingOtp, setSendingOtp] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(() =>
+    searchParams.get('reason') === 'session_expired'
+      ? 'Session expired. Please authenticate again.'
+      : ''
+  );
+  const [recoverableAuthErr, setRecoverableAuthErr] = useState(false);
+  const [retryKind, setRetryKind] = useState<'password' | 'otp_request' | 'otp_verify' | null>(null);
   const [success, setSuccess] = useState('');
 
   const otpRefs = useRef<Array<HTMLInputElement | null>>([]);
   const otpRequestInFlightRef = useRef(false);
   const verifyInFlightRef = useRef(false);
+  const passwordLoginInFlightRef = useRef(false);
   const timersRef = useRef<number[]>([]);
+
+  // Redirect already-authenticated admins directly to dashboard (unless explicitly handling expired session)
+  useEffect(() => {
+    if (searchParams.get('reason') === 'session_expired') {
+      logout();
+      return;
+    }
+    if (user && accessToken && isAuthorizedAdminUser(user)) {
+      const tab = resolveLandingTab(user);
+      navigate(`/admin?tab=${tab}`, { replace: true });
+    }
+  }, [user, accessToken, navigate, searchParams, logout]);
+
+  // Pre-warm production authentication server immediately on login page mount
+  useEffect(() => {
+    let active = true;
+    setServerWarmState('checking');
+    api
+      .get('/health', { timeout: 35000 })
+      .then(() => {
+        if (active) setServerWarmState('ready');
+      })
+      .catch(() => {
+        if (active) setServerWarmState('unavailable');
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const scheduleTimeout = (fn: () => void, ms: number) => {
     const id = window.setTimeout(fn, ms);
@@ -153,6 +210,8 @@ export function AdminLoginPage() {
   const resetMessages = () => {
     setError('');
     setSuccess('');
+    setRecoverableAuthErr(false);
+    setRetryKind(null);
   };
 
   const resetOtpState = () => {
@@ -185,7 +244,19 @@ export function AdminLoginPage() {
       return;
     }
 
+    try {
+      localStorage.setItem(ADMIN_REMEMBER_PREF_KEY, String(rememberDevice));
+      if (rememberDevice) {
+        localStorage.setItem(ADMIN_TRUSTED_MOBILE_KEY, data.user.mobile);
+      } else {
+        localStorage.removeItem(ADMIN_TRUSTED_MOBILE_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+
     setAuth({ accessToken: data.accessToken, refreshToken: data.refreshToken, user: data.user });
+    setServerWarmState('ready');
     setOtpStage('success');
     setSuccess(`${t('admin:login.stages.success')} ${t('admin:login.stages.redirecting')}`);
     const tab = resolveLandingTab(data.user);
@@ -220,16 +291,23 @@ export function AdminLoginPage() {
     setOtpStage('verifying');
     setLoading(true);
     try {
-      const res = await api.post('/auth/admin/login', {
-        mobile: targetMobile,
-        otpCode: code,
-        ...(sessId ? { otpSessionId: sessId } : {}),
-        rememberDevice,
-      });
+      const res = await api.post(
+        '/auth/admin/login',
+        {
+          mobile: targetMobile,
+          otpCode: code,
+          ...(sessId ? { otpSessionId: sessId } : {}),
+          rememberDevice,
+        },
+        { timeout: 40000 }
+      );
       completeAdminAuth(res.data.data);
     } catch (err) {
       verifyInFlightRef.current = false;
       setOtpStage('error');
+      const transient = isTransientConnectionError(err);
+      setRecoverableAuthErr(transient);
+      if (transient) setRetryKind('otp_verify');
       const e = err as { response?: { data?: { code?: string; message?: string } } };
       const codeKey = e?.response?.data?.code;
       if (codeKey === 'OTP_EXPIRED') {
@@ -263,11 +341,15 @@ export function AdminLoginPage() {
     setOtpStage('generating');
 
     try {
-      const res = await api.post('/auth/otp/request', {
-        mobile: targetMobile,
-        purpose,
-        portal: 'admin',
-      });
+      const res = await api.post(
+        '/auth/otp/request',
+        {
+          mobile: targetMobile,
+          purpose,
+          portal: 'admin',
+        },
+        { timeout: 40000 }
+      );
       const payload = res.data.data as {
         otpSessionId?: string;
         expiresInSeconds?: number;
@@ -277,6 +359,7 @@ export function AdminLoginPage() {
       };
 
       const sessId = payload.otpSessionId || '';
+      setServerWarmState('ready');
       setOtpSessionId(sessId);
       setOtpSent(true);
       setResendCooldown(payload.resendCooldownSeconds ?? 60);
@@ -308,7 +391,10 @@ export function AdminLoginPage() {
       }
     } catch (err) {
       setOtpStage('error');
-      setError(getApiError(err, isHindi ? 'OTP जनरेट करने में विफल। पुनः प्रयास करें।' : 'Failed to generate OTP. Please try again.'));
+      const transient = isTransientConnectionError(err);
+      setRecoverableAuthErr(transient);
+      if (transient) setRetryKind('otp_request');
+      setError(getApiError(err, isHindi ? 'OTP डिलीवरी विफल। कृपया पुनः प्रयास करें।' : 'OTP delivery failed. Please retry or use password login.'));
     } finally {
       otpRequestInFlightRef.current = false;
       setSendingOtp(false);
@@ -322,11 +408,13 @@ export function AdminLoginPage() {
     }
     setMethod('otp');
     resetOtpState();
+    resetMessages();
     void handleRequestOtp('login', targetMobile);
   };
 
-  const handlePasswordLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handlePasswordLogin = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (passwordLoginInFlightRef.current || loading) return;
     resetMessages();
     if (!isValidMobile) {
       setError(t('common:states.invalidMobile'));
@@ -336,17 +424,26 @@ export function AdminLoginPage() {
       setError(isHindi ? 'कृपया अपना पासवर्ड दर्ज करें (न्यूनतम 6 अक्षर)।' : 'Please enter your administrator password (minimum 6 characters).');
       return;
     }
+    passwordLoginInFlightRef.current = true;
     setLoading(true);
     try {
-      const res = await api.post('/auth/admin/login', {
-        mobile: cleanMobile,
-        password,
-        rememberDevice,
-      });
+      const res = await api.post(
+        '/auth/admin/login',
+        {
+          mobile: cleanMobile,
+          password,
+          rememberDevice,
+        },
+        { timeout: 40000 }
+      );
       completeAdminAuth(res.data.data);
     } catch (err) {
-      setError(getApiError(err, isHindi ? 'लॉगिन विफल रहा। मोबाइल नंबर और पासवर्ड जांचें।' : 'Login failed. Check mobile number and password.'));
+      const transient = isTransientConnectionError(err);
+      setRecoverableAuthErr(transient);
+      if (transient) setRetryKind('password');
+      setError(getApiError(err, isHindi ? 'लॉगिन विफल रहा। मोबाइल नंबर और पासवर्ड जांचें।' : 'Invalid mobile number or password.'));
     } finally {
+      passwordLoginInFlightRef.current = false;
       setLoading(false);
     }
   };
@@ -487,6 +584,22 @@ export function AdminLoginPage() {
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-[11px] font-semibold tracking-wide text-blue-700">
               <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
               <span>{t('admin:login.portalBadge')}</span>
+              <span
+                className={`ml-1 inline-block w-2 h-2 rounded-full ${
+                  serverWarmState === 'ready'
+                    ? 'bg-emerald-500'
+                    : serverWarmState === 'checking'
+                    ? 'bg-amber-400 animate-pulse'
+                    : 'bg-rose-500'
+                }`}
+                title={
+                  serverWarmState === 'ready'
+                    ? 'Authentication server connected'
+                    : serverWarmState === 'checking'
+                    ? 'Connecting to authentication server...'
+                    : 'Authentication server unreachable — click Retry when logging in'
+                }
+              />
             </div>
             <div>
               <h1 className="text-2xl font-black tracking-tight text-slate-900">{t('admin:brand.title')}</h1>
@@ -498,10 +611,29 @@ export function AdminLoginPage() {
           {error && (
             <div
               role="alert"
-              className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-start gap-2 font-medium"
+              className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 space-y-2 font-medium"
             >
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-              <span>{error}</span>
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                <span className="flex-1">{error}</span>
+              </div>
+              {recoverableAuthErr && retryKind && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={loading || sendingOtp}
+                    onClick={() => {
+                      if (retryKind === 'password') void handlePasswordLogin();
+                      else if (retryKind === 'otp_request') void handleRequestOtp('login');
+                      else if (retryKind === 'otp_verify') void verifyOtpAndLogin();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold disabled:opacity-60"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    {isHindi ? 'पुनः प्रयास करें' : 'Retry Request'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

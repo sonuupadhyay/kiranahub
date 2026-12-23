@@ -207,6 +207,8 @@ export interface ISession extends Document {
   userId: Types.ObjectId;
   refreshTokenHash: string;
   userAgent?: string;
+  deviceLabel?: string;
+  rememberDevice?: boolean;
   ipAddress?: string;
   expiresAt: Date;
   revokedAt?: Date;
@@ -217,12 +219,15 @@ const sessionSchema = new Schema<ISession>(
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     refreshTokenHash: { type: String, required: true, unique: true },
     userAgent: String,
+    deviceLabel: String,
+    rememberDevice: { type: Boolean, default: true },
     ipAddress: String,
     expiresAt: { type: Date, required: true, index: { expireAfterSeconds: 0 } },
     revokedAt: Date,
   },
   { timestamps: true }
 );
+sessionSchema.index({ userId: 1, revokedAt: 1, expiresAt: 1, createdAt: 1 });
 
 export const Session = mongoose.model<ISession>('Session', sessionSchema);
 
@@ -252,6 +257,7 @@ const otpRequestSchema = new Schema<IOTPRequest>(
   },
   { timestamps: true }
 );
+otpRequestSchema.index({ mobile: 1, purpose: 1, createdAt: -1 });
 
 export const OTPRequest = mongoose.model<IOTPRequest>('OTPRequest', otpRequestSchema);
 

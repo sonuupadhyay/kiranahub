@@ -19,11 +19,14 @@ const envSchema = z.object({
   CORS_ORIGINS: z
     .string()
     .default(
-      'http://localhost:5173,http://127.0.0.1:5173,http://localhost:5175,http://127.0.0.1:5175,http://localhost:5176,http://127.0.0.1:5176,http://localhost:5177,http://127.0.0.1:5177,http://localhost:5178,http://127.0.0.1:5178,http://localhost:5179,http://127.0.0.1:5179,https://kiranahub-customer.vercel.app'
+      'http://localhost:5173,http://127.0.0.1:5173,http://localhost:5175,http://127.0.0.1:5175,http://localhost:5176,http://127.0.0.1:5176,http://localhost:5177,http://127.0.0.1:5177,http://localhost:5178,http://127.0.0.1:5178,http://localhost:5179,http://127.0.0.1:5179,https://kiranahub-customer.vercel.app,https://kiranahub-admin.vercel.app,https://kiranahub-wholesaler.vercel.app'
     ),
   SUPER_ADMIN_MOBILE: z.string().regex(/^[6-9]\d{9}$/).default('8319955741'),
   SUPER_ADMIN_PASSWORD: z.string().min(6).optional(),
   OTP_MODE: z.enum(['mock', 'live']).default('mock'),
+  SMS_PROVIDER_URL: z.string().url().optional(),
+  SMS_PROVIDER_API_KEY: z.string().min(4).optional(),
+  SMS_PROVIDER_SENDER_ID: z.string().max(16).optional(),
   PAYMENT_MODE: z.enum(['sandbox', 'live']).default('sandbox'),
   PAYMENT_WEBHOOK_SECRET: z.string().min(8).default('kiranasetu_dev_webhook_secret_xyz123'),
   LENDER_MODE: z.enum(['mock', 'live']).default('mock'),

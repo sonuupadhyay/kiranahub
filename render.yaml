@@ -23,7 +23,7 @@ services:
       - key: DATA_ENCRYPTION_KEY
         sync: false
       - key: CORS_ORIGINS
-        value: https://rashanhub-web.onrender.com,https://rashanhub-admin.onrender.com
+        value: https://kiranahub-admin.vercel.app,https://kiranahub-wholesaler.vercel.app,https://kiranahub-customer.vercel.app,https://rashanhub-web.onrender.com,https://rashanhub-admin.onrender.com
 
   # 2. Public Marketplace & B2C/B2B/Seller/Delivery Static SPA
   - type: web
