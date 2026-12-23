@@ -122,6 +122,20 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     });
   }
 
+  const errMsg = String(mongooseErr?.message || '');
+  const isTransientDbNet =
+    mongooseErr?.name === 'MongoNetworkError' ||
+    mongooseErr?.name === 'MongoServerSelectionError' ||
+    /ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|topology/i.test(errMsg);
+  if (isTransientDbNet) {
+    logger.warn({ err, path: req.path, method: req.method }, 'Transient database connectivity issue');
+    return res.status(503).json({
+      success: false,
+      code: 'DB_TEMPORARY_UNAVAILABLE',
+      message: 'Database connection was temporarily interrupted due to network change. Please retry in a moment.',
+    });
+  }
+
   logger.error({ err, path: req.path, method: req.method }, 'Unhandled server error');
   return res.status(500).json({
     success: false,

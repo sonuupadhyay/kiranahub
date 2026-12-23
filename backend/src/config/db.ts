@@ -7,10 +7,23 @@ let supportsTransactions = false;
 
 export async function connectDB(uri = env.MONGO_URI): Promise<typeof mongoose> {
   mongoose.set('strictQuery', true);
+  // Prefer reliable public DNS resolvers & IPv4 for Atlas SRV clusters on Windows networks
+  if (uri.startsWith('mongodb+srv://')) {
+    try {
+      dns.setDefaultResultOrder('ipv4first');
+      dns.setServers(['8.8.8.8', '1.1.1.1', '8.8.4.4']);
+    } catch {
+      // ignore if restricted by environment
+    }
+  }
   const opts = {
     maxPoolSize: 50,
     minPoolSize: 5,
-    serverSelectionTimeoutMS: 5000,
+    serverSelectionTimeoutMS: 15000,
+    connectTimeoutMS: 15000,
+    socketTimeoutMS: 45000,
+    heartbeatFrequencyMS: 10000,
+    family: 4,
   };
 
   let conn: typeof mongoose;

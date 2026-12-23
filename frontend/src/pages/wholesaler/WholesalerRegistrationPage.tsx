@@ -546,7 +546,8 @@ export function WholesalerRegistrationPage() {
         code?: string;
         response?: { status?: number; data?: { code?: string; field?: string; message?: string; details?: { field?: string } } };
       };
-      const isTimeoutOrNetwork = axErr?.code === 'ECONNABORTED' || !axErr?.response;
+      const status = axErr?.response?.status;
+      const isTimeoutOrNetwork = axErr?.code === 'ECONNABORTED' || !axErr?.response || (status !== undefined && status >= 500);
       if (isTimeoutOrNetwork) {
         // Verify whether backend completed persistence mid-flight using our idempotencyKey
         try {
