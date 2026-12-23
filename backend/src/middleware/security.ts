@@ -93,9 +93,14 @@ export function validate(schema: ZodSchema, source: 'body' | 'query' | 'params' 
 
 export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction) {
   if (err instanceof AppError) {
+    const field =
+      err.details && typeof err.details === 'object' && 'field' in err.details
+        ? (err.details as { field?: string }).field
+        : undefined;
     return res.status(err.statusCode).json({
       success: false,
       code: err.code,
+      ...(field ? { field } : {}),
       message: err.message,
       ...(err.details ? { details: err.details } : {}),
     });

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -91,7 +91,14 @@ export function WholesalerRegistrationPage() {
   const navigate = useNavigate();
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [err, setErr] = useState('');
+  const [conflictField, setConflictField] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `ws-reg-${crypto.randomUUID()}`
+      : `ws-reg-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  );
   const [uploadingSlot, setUploadingSlot] = useState<WholesalerDocSlot | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
 
@@ -285,14 +292,30 @@ export function WholesalerRegistrationPage() {
     setStep((s) => Math.min(5, s + 1) as 1 | 2 | 3 | 4 | 5);
   };
 
+  const resetConflictOnEdit = (editedField?: string) => {
+    if (err || conflictField) {
+      setErr('');
+      if (!editedField || conflictField === editedField) setConflictField('');
+      else setConflictField('');
+      setIdempotencyKey(
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? `ws-reg-${crypto.randomUUID()}`
+          : `ws-reg-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+      );
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || submitting) return;
     const v = validateStep(5);
     if (v) {
       setErr(v);
       return;
     }
     setErr('');
+    setConflictField('');
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const documentsPayload = (Object.entries(docs) as [WholesalerDocSlot, UploadedDoc | undefined][])
@@ -357,15 +380,50 @@ export function WholesalerRegistrationPage() {
         description: profile.description.trim(),
         termsAccepted: true as const,
         privacyAccepted: true as const,
+        idempotencyKey,
       };
 
-      const res = await api.post('/wholesalers/register', payload);
+      let resubmitHeaders: Record<string, string> | undefined;
+      try {
+        const pendingRaw = sessionStorage.getItem('rashanhub_ws_pending');
+        const parsedPending = pendingRaw ? JSON.parse(pendingRaw) : null;
+        if (parsedPending?.approvalStatus === 'rejected' && parsedPending?.resubmissionToken) {
+          resubmitHeaders = { 'x-kyc-token': String(parsedPending.resubmissionToken) };
+        }
+      } catch {
+        // ignore storage parse failure
+      }
+
+      const res = await api.post('/wholesalers/register', payload, {
+        ...(resubmitHeaders ? { headers: resubmitHeaders } : {}),
+      });
       const data = res.data.data;
+      if (!data?.wholesalerId && !data?.applicationId) {
+        throw new Error(isHindi ? 'पंजीकरण की पुष्टि प्राप्त नहीं हुई' : 'Backend registration confirmation was not returned');
+      }
       sessionStorage.setItem('rashanhub_ws_pending', JSON.stringify(data));
       navigate('/registration-status');
-    } catch (e) {
-      setErr(getApiError(e));
+    } catch (e: unknown) {
+      const respData = (e as { response?: { data?: { code?: string; field?: string; message?: string; details?: { field?: string } } } })?.response?.data;
+      const f = respData?.field || respData?.details?.field || '';
+      setConflictField(f);
+      if (isHindi && respData?.code === 'DUPLICATE_BUSINESS_REGISTRATION') {
+        setErr(
+          f === 'gstin'
+            ? 'इस सत्यापित GSTIN के साथ एक थोक पंजीकरण पहले से मौजूद है।'
+            : f === 'panNumber'
+            ? 'इस सत्यापित कंपनी PAN के साथ एक थोक पंजीकरण पहले से मौजूद है।'
+            : 'इस सत्यापित व्यावसायिक पहचान के लिए एक पंजीकरण पहले से मौजूद है।'
+        );
+      } else if (isHindi && respData?.code === 'DUPLICATE_MOBILE') {
+        setErr('यह व्यवसाय मोबाइल नंबर पहले से पंजीकृत है। कृपया लॉगिन करें या स्थिति जाँचें।');
+      } else if (isHindi && respData?.code === 'DUPLICATE_EMAIL') {
+        setErr('यह व्यवसाय ईमेल पहले से पंजीकृत है। कृपया लॉगिन करें या अन्य ईमेल दर्ज करें।');
+      } else {
+        setErr(getApiError(e));
+      }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -576,8 +634,17 @@ export function WholesalerRegistrationPage() {
         <Card className="backdrop-blur-2xl bg-white/95 border border-white rounded-3xl p-6 sm:p-8 shadow-lg">
           <form onSubmit={handleSubmit} className="space-y-6">
             {err && (
-              <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700">
-                {err}
+              <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700 flex flex-wrap items-center justify-between gap-2">
+                <span>{err}</span>
+                {['companyName', 'panNumber', 'gstin', 'email', 'mobile'].includes(conflictField) && step !== 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setStep(1)}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-rose-300 text-rose-800 hover:bg-rose-100 shrink-0"
+                  >
+                    {isHindi ? 'चरण 1 में सुधारें' : 'Edit in Step 1'}
+                  </button>
+                )}
               </div>
             )}
 
@@ -593,9 +660,12 @@ export function WholesalerRegistrationPage() {
                     <input
                       required
                       value={biz.companyName}
-                      onChange={(e) => setBiz({ ...biz, companyName: e.target.value })}
+                      onChange={(e) => {
+                        setBiz({ ...biz, companyName: e.target.value });
+                        resetConflictOnEdit('companyName');
+                      }}
                       placeholder={isHindi ? 'जैसे बंसल एग्रो एंड ग्रेन मिल्स' : 'e.g. Bansal Agro & Grain Mills Pvt Ltd'}
-                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm"
+                      className={`w-full h-11 px-3.5 rounded-xl border text-sm ${conflictField === 'companyName' ? 'border-rose-500 ring-2 ring-rose-500/20' : 'border-slate-300'}`}
                     />
                   </div>
                   <div>
@@ -644,9 +714,12 @@ export function WholesalerRegistrationPage() {
                     <input
                       maxLength={10}
                       value={biz.panNumber}
-                      onChange={(e) => setBiz({ ...biz, panNumber: e.target.value.toUpperCase() })}
+                      onChange={(e) => {
+                        setBiz({ ...biz, panNumber: e.target.value.toUpperCase() });
+                        resetConflictOnEdit('panNumber');
+                      }}
                       placeholder="ABCDE1234F"
-                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm uppercase font-mono"
+                      className={`w-full h-11 px-3.5 rounded-xl border text-sm uppercase font-mono ${conflictField === 'panNumber' ? 'border-rose-500 ring-2 ring-rose-500/20' : 'border-slate-300'}`}
                     />
                   </div>
                   <div>
@@ -656,9 +729,12 @@ export function WholesalerRegistrationPage() {
                     <input
                       maxLength={15}
                       value={biz.gstin}
-                      onChange={(e) => setBiz({ ...biz, gstin: e.target.value.toUpperCase() })}
+                      onChange={(e) => {
+                        setBiz({ ...biz, gstin: e.target.value.toUpperCase() });
+                        resetConflictOnEdit('gstin');
+                      }}
                       placeholder="Optional — leave blank if unregistered"
-                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm uppercase font-mono"
+                      className={`w-full h-11 px-3.5 rounded-xl border text-sm uppercase font-mono ${conflictField === 'gstin' ? 'border-rose-500 ring-2 ring-rose-500/20' : 'border-slate-300'}`}
                     />
                   </div>
                   <div>
@@ -667,9 +743,12 @@ export function WholesalerRegistrationPage() {
                       required
                       type="email"
                       value={biz.email}
-                      onChange={(e) => setBiz({ ...biz, email: e.target.value })}
+                      onChange={(e) => {
+                        setBiz({ ...biz, email: e.target.value });
+                        resetConflictOnEdit('email');
+                      }}
                       placeholder="orders@company.in"
-                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm"
+                      className={`w-full h-11 px-3.5 rounded-xl border text-sm ${conflictField === 'email' ? 'border-rose-500 ring-2 ring-rose-500/20' : 'border-slate-300'}`}
                     />
                   </div>
                   <div>
@@ -678,9 +757,12 @@ export function WholesalerRegistrationPage() {
                       required
                       maxLength={10}
                       value={biz.mobile}
-                      onChange={(e) => setBiz({ ...biz, mobile: e.target.value.replace(/\D/g, '') })}
+                      onChange={(e) => {
+                        setBiz({ ...biz, mobile: e.target.value.replace(/\D/g, '') });
+                        resetConflictOnEdit('mobile');
+                      }}
                       placeholder="10-digit Indian mobile"
-                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm font-mono"
+                      className={`w-full h-11 px-3.5 rounded-xl border text-sm font-mono ${conflictField === 'mobile' ? 'border-rose-500 ring-2 ring-rose-500/20' : 'border-slate-300'}`}
                     />
                   </div>
                   <div>

@@ -437,6 +437,8 @@ const registerWholesalerSchema = z.object({
     .optional(),
   termsAccepted: z.literal(true, { errorMap: () => ({ message: 'Accept Terms & Conditions to register' }) }),
   privacyAccepted: z.literal(true, { errorMap: () => ({ message: 'Accept Privacy Policy to register' }) }),
+  idempotencyKey: z.string().min(8).max(120).optional(),
+  applicationId: z.string().optional(),
 });
 
 router.post(
@@ -446,15 +448,23 @@ router.post(
   asyncHandler(async (req: Request, res: Response) => {
     const body = req.body as z.infer<typeof registerWholesalerSchema>;
 
+    // Normalize identifiers cleanly
+    const normalizedCompanyName = body.companyName.trim().replace(/\s+/g, ' ').toLowerCase();
+    const normalizedEmail = body.email.trim().toLowerCase();
+    const normalizedPan = body.panNumber?.trim().toUpperCase() || undefined;
+    const normalizedOwnerPan = body.ownerPanNumber?.trim().toUpperCase() || undefined;
+    const effectivePan = normalizedPan || normalizedOwnerPan;
+    const normalizedGstin = body.gstin?.trim().toUpperCase() || undefined;
+
     // Validate conditional tax/certification formats
-    if (body.panNumber && !/^[A-Z]{5}\d{4}[A-Z]$/.test(body.panNumber)) {
-      throw new AppError(400, 'Invalid Business PAN format (e.g. ABCDE1234F)', 'INVALID_PAN');
+    if (normalizedPan && !/^[A-Z]{5}\d{4}[A-Z]$/.test(normalizedPan)) {
+      throw new AppError(400, 'Invalid Business PAN format (e.g. ABCDE1234F)', 'INVALID_PAN', { field: 'panNumber' });
     }
-    if (body.ownerPanNumber && !/^[A-Z]{5}\d{4}[A-Z]$/.test(body.ownerPanNumber)) {
-      throw new AppError(400, 'Invalid Owner PAN format (e.g. ABCDE1234F)', 'INVALID_OWNER_PAN');
+    if (normalizedOwnerPan && !/^[A-Z]{5}\d{4}[A-Z]$/.test(normalizedOwnerPan)) {
+      throw new AppError(400, 'Invalid Owner PAN format (e.g. ABCDE1234F)', 'INVALID_OWNER_PAN', { field: 'ownerPanNumber' });
     }
-    if (body.gstin && !/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(body.gstin)) {
-      throw new AppError(400, 'Invalid 15-character GSTIN format', 'INVALID_GSTIN');
+    if (normalizedGstin && !/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(normalizedGstin)) {
+      throw new AppError(400, 'Invalid 15-character GSTIN format', 'INVALID_GSTIN', { field: 'gstin' });
     }
 
     const companyEntityTypes = new Set([
@@ -462,11 +472,15 @@ router.post(
       'Private Limited Company',
       'Public Limited Company',
     ]);
-    if (companyEntityTypes.has(body.registrationType) && !body.panNumber) {
-      throw new AppError(400, `Business PAN Number is required for ${body.registrationType}`, 'BUSINESS_PAN_REQUIRED');
+    if (companyEntityTypes.has(body.registrationType) && !normalizedPan) {
+      throw new AppError(400, `Business PAN Number is required for ${body.registrationType}`, 'BUSINESS_PAN_REQUIRED', {
+        field: 'panNumber',
+      });
     }
-    if (!body.panNumber && !body.ownerPanNumber) {
-      throw new AppError(400, 'Provide either Business PAN Number or Owner PAN Number for KYC', 'PAN_REQUIRED');
+    if (!effectivePan) {
+      throw new AppError(400, 'Provide either Business PAN Number or Owner PAN Number for KYC', 'PAN_REQUIRED', {
+        field: 'panNumber',
+      });
     }
 
     // Conditional FSSAI enforcement for food wholesalers
@@ -477,7 +491,8 @@ router.post(
         throw new AppError(
           400,
           'Valid 14-digit FSSAI Registration / License Number is required for food wholesale businesses',
-          'FSSAI_REQUIRED'
+          'FSSAI_REQUIRED',
+          { field: 'fssaiNumber' }
         );
       }
       if (!hasFssaiDoc) {
@@ -499,142 +514,375 @@ router.post(
       throw new AppError(400, 'Company / Business premise photograph is required', 'COMPANY_PHOTO_REQUIRED');
     }
 
-    // Duplicate registration checks
-    const normalizedEmail = body.email.trim().toLowerCase();
-    const existingMobileUser = await User.findOne({ mobile: body.mobile });
-    const existingWholesalerMobile = await Wholesaler.findOne({ mobile: body.mobile });
+    // 1. Idempotency replay guard (prevents duplicate submissions on double-click or network retry)
+    if (body.idempotencyKey) {
+      const existingReplay = await Wholesaler.findOne({ registrationIdempotencyKey: body.idempotencyKey });
+      if (existingReplay) {
+        const ownerUser = await User.findById(existingReplay.ownerId);
+        return ok(
+          res,
+          {
+            ...buildStatusPayload(existingReplay, true),
+            applicationId: String(existingReplay._id),
+            status: 'PENDING_VERIFICATION',
+            idempotentReplay: true,
+            user: ownerUser
+              ? {
+                  id: String(ownerUser._id),
+                  fullName: ownerUser.fullName,
+                  mobile: ownerUser.mobile,
+                  email: ownerUser.email,
+                  activeRole: 'wholesaler',
+                  roles: ownerUser.roles,
+                }
+              : undefined,
+          },
+          'Wholesale supplier registration submitted successfully and awaiting Admin verification.',
+          200
+        );
+      }
+    }
+
+    // 2. Authorized application resume / rejected-application resubmission detection
+    let resumeTarget: InstanceType<typeof Wholesaler> | null = null;
+    const hasAuthOrToken =
+      Boolean(req.headers['x-kyc-token']) ||
+      Boolean(req.headers.authorization?.startsWith('Bearer '));
+    if (hasAuthOrToken) {
+      try {
+        const actor = await resolveWholesalerOrResubmitActor(req);
+        const candidate = await Wholesaler.findOne({
+          $or: [{ ownerId: actor.userId }, ...(actor.wholesalerId ? [{ _id: actor.wholesalerId }] : [])],
+        });
+        if (
+          candidate &&
+          ['draft', 'pending', 'rejected', 'additional_docs_required'].includes(candidate.approvalStatus)
+        ) {
+          resumeTarget = candidate;
+        }
+      } catch {
+        // Invalid/expired token is ignored here; only verified tokens exclude existing records
+      }
+    } else {
+      // Allow legitimate owner of a REJECTED application to resubmit using matching mobile + verified password
+      const rejCandidate = await Wholesaler.findOne({
+        mobile: body.mobile,
+        approvalStatus: 'rejected',
+      }).sort({ updatedAt: -1 });
+      if (rejCandidate) {
+        const rejOwner = await User.findById(rejCandidate.ownerId).select('+passwordHash');
+        if (rejOwner && rejOwner.passwordHash && (await bcrypt.compare(body.password, rejOwner.passwordHash))) {
+          resumeTarget = rejCandidate;
+        }
+      }
+    }
+
+    const excludeWsId = resumeTarget?._id;
+    const excludeUserId = resumeTarget?.ownerId;
+    const activeWholesalerScope: Record<string, unknown> = {
+      ...(excludeWsId ? { _id: { $ne: excludeWsId } } : {}),
+      approvalStatus: { $ne: 'rejected' },
+    };
+
+    // 3. Authoritative duplicate business identity checks (PIN code NEVER triggers duplicate error)
+    const existingMobileUser = await User.findOne({
+      mobile: body.mobile,
+      ...(excludeUserId ? { _id: { $ne: excludeUserId } } : {}),
+    });
+    const existingWholesalerMobile = await Wholesaler.findOne({
+      ...activeWholesalerScope,
+      mobile: body.mobile,
+    });
     if (existingMobileUser || existingWholesalerMobile) {
       throw new AppError(
         409,
         'An account with this business mobile number already exists. Sign in or check registration status.',
-        'DUPLICATE_MOBILE'
+        'DUPLICATE_MOBILE',
+        { field: 'mobile' }
       );
     }
 
-    const existingEmail = await Wholesaler.findOne({ email: normalizedEmail });
+    const existingEmail = await Wholesaler.findOne({
+      ...activeWholesalerScope,
+      email: normalizedEmail,
+    });
     if (existingEmail) {
-      throw new AppError(409, 'A wholesale supplier with this business email is already registered.', 'DUPLICATE_EMAIL');
+      throw new AppError(
+        409,
+        'A wholesale supplier with this business email is already registered.',
+        'DUPLICATE_EMAIL',
+        { field: 'email' }
+      );
     }
 
-    if (body.gstin) {
-      const existingGstin = await Wholesaler.findOne({ gstin: body.gstin });
+    if (normalizedGstin) {
+      const existingGstin = await Wholesaler.findOne({
+        ...activeWholesalerScope,
+        gstin: normalizedGstin,
+      });
       if (existingGstin) {
-        throw new AppError(409, 'A wholesale supplier with this GSTIN is already registered.', 'DUPLICATE_GSTIN');
+        throw new AppError(
+          409,
+          'A registration for this verified GSTIN already exists.',
+          'DUPLICATE_BUSINESS_REGISTRATION',
+          { field: 'gstin' }
+        );
       }
     }
 
-    const existingCompanyPincode = await Wholesaler.findOne({
-      companyName: { $regex: new RegExp(`^${body.companyName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
-      pincode: body.pincode,
-    });
-    if (existingCompanyPincode) {
-      throw new AppError(
-        409,
-        'This company is already registered for this pincode.',
-        'DUPLICATE_WHOLESALER'
-      );
+    if (companyEntityTypes.has(body.registrationType) && normalizedPan) {
+      const existingCorporatePan = await Wholesaler.findOne({
+        ...activeWholesalerScope,
+        panNumber: normalizedPan,
+      });
+      if (existingCorporatePan) {
+        throw new AppError(
+          409,
+          'A registration for this verified company PAN already exists.',
+          'DUPLICATE_BUSINESS_REGISTRATION',
+          { field: 'panNumber' }
+        );
+      }
+    } else if (effectivePan) {
+      const existingSameBusinessIdentity = await Wholesaler.findOne({
+        ...activeWholesalerScope,
+        $or: [
+          { normalizedCompanyName, panNumber: effectivePan },
+          { normalizedCompanyName, 'ownerDetails.panNumber': effectivePan },
+        ],
+      });
+      if (existingSameBusinessIdentity) {
+        throw new AppError(
+          409,
+          'A registration for this verified business identity already exists.',
+          'DUPLICATE_BUSINESS_REGISTRATION',
+          { field: 'companyName' }
+        );
+      }
     }
 
     const passwordHash = await bcrypt.hash(body.password, 12);
-
-    // Enforce ONLY the 'wholesaler' role on registration
-    const user = await User.create({
-      fullName: body.ownerName.trim(),
-      mobile: body.mobile,
-      email: normalizedEmail,
-      passwordHash,
-      roles: ['wholesaler'] as RoleName[],
-      activeRole: 'wholesaler',
-      status: 'active',
-    });
-
-    await UserRole.create({
-      userId: user._id,
-      role: 'wholesaler',
-      approvalStatus: 'pending',
-    });
-
-    const slugBase = body.companyName
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)/g, '');
-    const slug = `${slugBase}-${Date.now().toString(36)}`;
-    const wholesalerCode = generateRef('WS');
-
     const servicePins = Array.from(new Set([body.pincode, ...body.serviceablePincodes]));
 
-    const wholesaler = await Wholesaler.create({
-      wholesalerCode,
-      ownerId: user._id,
-      companyName: body.companyName.trim(),
-      slug,
-      category: body.businessType,
-      businessType: body.businessType,
-      registrationType: body.registrationType,
-      wholesaleCategories: body.wholesaleCategories,
-      productsSupplied: body.productsSupplied,
-      brandsDistributed: body.brandsDistributed,
-      description: body.description.trim(),
-      mobile: body.mobile,
-      email: normalizedEmail,
-      panNumber: body.panNumber || body.ownerPanNumber || undefined,
-      panStatus: 'pending',
-      gstin: body.gstin || undefined,
-      fssaiNumber: body.fssaiNumber || undefined,
-      fssaiExpiryDate: body.fssaiExpiryDate ? new Date(body.fssaiExpiryDate) : undefined,
-      operatingSince: body.operatingSince,
-      address: body.address.trim(),
-      warehouseAddress: body.warehouseAddress?.trim() || body.address.trim(),
-      pincode: body.pincode,
-      district: body.district.trim(),
-      city: body.city.trim(),
-      state: body.state.trim(),
-      country: body.country.trim() || 'India',
-      serviceablePincodes: servicePins,
-      deliveryAvailable: body.deliveryAvailable,
-      deliveryRadiusKm: body.deliveryRadiusKm,
-      deliveryDays: body.deliveryDays,
-      warehouseLocations: body.warehouseLocations,
-      deliveryChargePaise: body.deliveryChargePaise,
-      freeDeliveryAbovePaise: body.freeDeliveryAbovePaise,
-      dispatchTimeHours: body.dispatchTimeHours,
-      minOrderPaise: body.minOrderPaise,
-      supplierCreditEnabled: true,
-      ...(body.bankDetails?.accountNumber
-        ? {
-            bankDetails: {
-              holderName: body.bankDetails.holderName,
-              bankName: body.bankDetails.bankName,
-              accountNumberMasked: `XXXX${body.bankDetails.accountNumber.slice(-4)}`,
-              accountNumberEncrypted: encryptSensitive(body.bankDetails.accountNumber),
-              ifscCode: body.bankDetails.ifscCode?.toUpperCase(),
-              branchName: body.bankDetails.branchName,
-              verified: false,
-              updatedAt: new Date(),
-            },
+    let user: InstanceType<typeof User>;
+    let wholesaler: InstanceType<typeof Wholesaler>;
+    let wholesalerCode: string;
+    const isResubmission = Boolean(resumeTarget);
+
+    try {
+      if (resumeTarget) {
+        const existingOwner = await User.findById(resumeTarget.ownerId);
+        if (!existingOwner) {
+          throw new AppError(404, 'Wholesaler owner account not found', 'NOT_FOUND');
+        }
+        existingOwner.fullName = body.ownerName.trim();
+        existingOwner.email = normalizedEmail;
+        existingOwner.passwordHash = passwordHash;
+        await existingOwner.save();
+        user = existingOwner;
+
+        await UserRole.updateOne(
+          { userId: user._id, role: 'wholesaler' },
+          { $set: { approvalStatus: 'pending' } },
+          { upsert: true }
+        );
+
+        wholesalerCode = resumeTarget.wholesalerCode || generateRef('WS');
+        resumeTarget.wholesalerCode = wholesalerCode;
+        resumeTarget.companyName = body.companyName.trim();
+        resumeTarget.normalizedCompanyName = normalizedCompanyName;
+        if (body.idempotencyKey) resumeTarget.registrationIdempotencyKey = body.idempotencyKey;
+        resumeTarget.category = body.businessType;
+        resumeTarget.businessType = body.businessType;
+        resumeTarget.registrationType = body.registrationType;
+        resumeTarget.wholesaleCategories = body.wholesaleCategories;
+        resumeTarget.productsSupplied = body.productsSupplied;
+        resumeTarget.brandsDistributed = body.brandsDistributed;
+        resumeTarget.description = body.description.trim();
+        resumeTarget.mobile = body.mobile;
+        resumeTarget.email = normalizedEmail;
+        resumeTarget.panNumber = effectivePan;
+        resumeTarget.panStatus = 'pending';
+        resumeTarget.gstin = normalizedGstin;
+        resumeTarget.fssaiNumber = body.fssaiNumber || undefined;
+        resumeTarget.fssaiExpiryDate = body.fssaiExpiryDate ? new Date(body.fssaiExpiryDate) : undefined;
+        resumeTarget.operatingSince = body.operatingSince;
+        resumeTarget.address = body.address.trim();
+        resumeTarget.warehouseAddress = body.warehouseAddress?.trim() || body.address.trim();
+        resumeTarget.pincode = body.pincode;
+        resumeTarget.district = body.district.trim();
+        resumeTarget.city = body.city.trim();
+        resumeTarget.state = body.state.trim();
+        resumeTarget.country = body.country.trim() || 'India';
+        resumeTarget.serviceablePincodes = servicePins;
+        resumeTarget.deliveryAvailable = body.deliveryAvailable;
+        resumeTarget.deliveryRadiusKm = body.deliveryRadiusKm;
+        resumeTarget.deliveryDays = body.deliveryDays;
+        resumeTarget.warehouseLocations = body.warehouseLocations;
+        resumeTarget.deliveryChargePaise = body.deliveryChargePaise;
+        resumeTarget.freeDeliveryAbovePaise = body.freeDeliveryAbovePaise;
+        resumeTarget.dispatchTimeHours = body.dispatchTimeHours;
+        resumeTarget.minOrderPaise = body.minOrderPaise;
+        resumeTarget.approvalStatus = 'pending';
+        resumeTarget.verificationStatus = 'pending';
+        resumeTarget.rejectionReason = undefined;
+        resumeTarget.requestedDocuments = [];
+        resumeTarget.ownerDetails = {
+          fullName: body.ownerName.trim(),
+          mobile: body.ownerMobile,
+          email: body.ownerEmail ? body.ownerEmail.trim().toLowerCase() : normalizedEmail,
+          panNumber: normalizedOwnerPan,
+          designation: body.ownerDesignation.trim(),
+          address: body.ownerAddress.trim(),
+          pincode: body.ownerPincode,
+          district: body.ownerDistrict.trim(),
+          city: body.ownerCity.trim(),
+          state: body.ownerState.trim(),
+        };
+        resumeTarget.documents = body.documents.map((doc) => ({
+          ...doc,
+          uploadedAt: new Date(),
+        })) as never;
+        resumeTarget.termsAcceptedAt = new Date();
+        resumeTarget.privacyAcceptedAt = new Date();
+        resumeTarget.submittedAt = new Date();
+        await resumeTarget.save();
+        wholesaler = resumeTarget;
+      } else {
+        // Enforce ONLY the 'wholesaler' role on registration
+        user = await User.create({
+          fullName: body.ownerName.trim(),
+          mobile: body.mobile,
+          email: normalizedEmail,
+          passwordHash,
+          roles: ['wholesaler'] as RoleName[],
+          activeRole: 'wholesaler',
+          status: 'active',
+        });
+
+        await UserRole.create({
+          userId: user._id,
+          role: 'wholesaler',
+          approvalStatus: 'pending',
+        });
+
+        const slugBase = body.companyName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/(^-|-$)/g, '') || 'wholesaler';
+        const slug = `${slugBase}-${generateRef('S').slice(-8).toLowerCase()}`;
+        wholesalerCode = generateRef('WS');
+
+        wholesaler = await Wholesaler.create({
+          wholesalerCode,
+          ownerId: user._id,
+          companyName: body.companyName.trim(),
+          normalizedCompanyName,
+          ...(body.idempotencyKey ? { registrationIdempotencyKey: body.idempotencyKey } : {}),
+          slug,
+          category: body.businessType,
+          businessType: body.businessType,
+          registrationType: body.registrationType,
+          wholesaleCategories: body.wholesaleCategories,
+          productsSupplied: body.productsSupplied,
+          brandsDistributed: body.brandsDistributed,
+          description: body.description.trim(),
+          mobile: body.mobile,
+          email: normalizedEmail,
+          panNumber: effectivePan,
+          panStatus: 'pending',
+          gstin: normalizedGstin,
+          fssaiNumber: body.fssaiNumber || undefined,
+          fssaiExpiryDate: body.fssaiExpiryDate ? new Date(body.fssaiExpiryDate) : undefined,
+          operatingSince: body.operatingSince,
+          address: body.address.trim(),
+          warehouseAddress: body.warehouseAddress?.trim() || body.address.trim(),
+          pincode: body.pincode,
+          district: body.district.trim(),
+          city: body.city.trim(),
+          state: body.state.trim(),
+          country: body.country.trim() || 'India',
+          serviceablePincodes: servicePins,
+          deliveryAvailable: body.deliveryAvailable,
+          deliveryRadiusKm: body.deliveryRadiusKm,
+          deliveryDays: body.deliveryDays,
+          warehouseLocations: body.warehouseLocations,
+          deliveryChargePaise: body.deliveryChargePaise,
+          freeDeliveryAbovePaise: body.freeDeliveryAbovePaise,
+          dispatchTimeHours: body.dispatchTimeHours,
+          minOrderPaise: body.minOrderPaise,
+          supplierCreditEnabled: true,
+          ...(body.bankDetails?.accountNumber
+            ? {
+                bankDetails: {
+                  holderName: body.bankDetails.holderName,
+                  bankName: body.bankDetails.bankName,
+                  accountNumberMasked: `XXXX${body.bankDetails.accountNumber.slice(-4)}`,
+                  accountNumberEncrypted: encryptSensitive(body.bankDetails.accountNumber),
+                  ifscCode: body.bankDetails.ifscCode?.toUpperCase(),
+                  branchName: body.bankDetails.branchName,
+                  verified: false,
+                  updatedAt: new Date(),
+                },
+              }
+            : {}),
+          approvalStatus: 'pending',
+          ownerDetails: {
+            fullName: body.ownerName.trim(),
+            mobile: body.ownerMobile,
+            email: body.ownerEmail ? body.ownerEmail.trim().toLowerCase() : normalizedEmail,
+            panNumber: normalizedOwnerPan,
+            designation: body.ownerDesignation.trim(),
+            address: body.ownerAddress.trim(),
+            pincode: body.ownerPincode,
+            district: body.ownerDistrict.trim(),
+            city: body.ownerCity.trim(),
+            state: body.ownerState.trim(),
+          },
+          documents: body.documents.map((doc) => ({
+            ...doc,
+            uploadedAt: new Date(),
+          })),
+          termsAcceptedAt: new Date(),
+          privacyAcceptedAt: new Date(),
+          submittedAt: new Date(),
+        });
+      }
+    } catch (err) {
+      const mErr = err as { code?: number; keyPattern?: Record<string, unknown> };
+      if (mErr?.code === 11000) {
+        if (mErr.keyPattern?.registrationIdempotencyKey && body.idempotencyKey) {
+          const replay = await Wholesaler.findOne({ registrationIdempotencyKey: body.idempotencyKey });
+          if (replay) {
+            return ok(
+              res,
+              {
+                ...buildStatusPayload(replay, true),
+                applicationId: String(replay._id),
+                status: 'PENDING_VERIFICATION',
+                idempotentReplay: true,
+              },
+              'Wholesale supplier registration submitted successfully and awaiting Admin verification.',
+              200
+            );
           }
-        : {}),
-      approvalStatus: 'pending',
-      ownerDetails: {
-        fullName: body.ownerName.trim(),
-        mobile: body.ownerMobile,
-        email: body.ownerEmail ? body.ownerEmail.trim().toLowerCase() : normalizedEmail,
-        panNumber: body.ownerPanNumber || undefined,
-        designation: body.ownerDesignation.trim(),
-        address: body.ownerAddress.trim(),
-        pincode: body.ownerPincode,
-        district: body.ownerDistrict.trim(),
-        city: body.ownerCity.trim(),
-        state: body.ownerState.trim(),
-      },
-      documents: body.documents.map((doc) => ({
-        ...doc,
-        uploadedAt: new Date(),
-      })),
-      termsAcceptedAt: new Date(),
-      privacyAcceptedAt: new Date(),
-      submittedAt: new Date(),
-    });
+        }
+        if (mErr.keyPattern?.gstin) {
+          throw new AppError(409, 'A registration for this verified GSTIN already exists.', 'DUPLICATE_BUSINESS_REGISTRATION', {
+            field: 'gstin',
+          });
+        }
+        if (mErr.keyPattern?.mobile) {
+          throw new AppError(
+            409,
+            'An account with this business mobile number already exists. Sign in or check registration status.',
+            'DUPLICATE_MOBILE',
+            { field: 'mobile' }
+          );
+        }
+      }
+      throw err;
+    }
 
     await notificationService.dispatch({
       userId: String(user._id),
@@ -644,12 +892,12 @@ router.post(
       metadata: { wholesalerId: String(wholesaler._id), wholesalerCode },
     });
 
-    await notifyAdminsWholesalerSubmission(wholesaler, false);
+    await notifyAdminsWholesalerSubmission(wholesaler, isResubmission);
 
     await recordAudit({
       actorId: String(user._id),
       actorRole: 'wholesaler',
-      action: 'WHOLESALER_REGISTERED',
+      action: isResubmission ? 'WHOLESALER_REGISTRATION_RESUBMITTED' : 'WHOLESALER_REGISTERED',
       resourceType: 'Wholesaler',
       resourceId: String(wholesaler._id),
       req,
@@ -666,6 +914,8 @@ router.post(
       res,
       {
         ...buildStatusPayload(wholesaler, true),
+        applicationId: String(wholesaler._id),
+        status: 'PENDING_VERIFICATION',
         user: {
           id: String(user._id),
           fullName: user.fullName,
@@ -676,7 +926,7 @@ router.post(
         },
       },
       'Wholesale supplier registration submitted successfully and awaiting Admin verification.',
-      201
+      isResubmission ? 200 : 201
     );
   })
 );

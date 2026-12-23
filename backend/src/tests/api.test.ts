@@ -8732,3 +8732,194 @@ describe('45. Live Wholesaler Dashboard Analytics — 18 KPIs, 8 Charts, Filters
     expect(pendingOrd && cancelledOrd).toBeTruthy();
   }, 60000);
 });
+
+describe('46. Wholesaler Registration Duplicate Business Identity, Same Pincode, Optional GSTIN, Idempotency & Resubmission', () => {
+  it('allows multiple distinct businesses in same pincode without false duplicate errors, allows absent GSTIN, enforces verified business identity duplicates, handles idempotent retries & rejected resubmissions', async () => {
+    const uniq = `${Date.now().toString().slice(-6)}`;
+    const pngBuffer = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    const upDoc = async (docType: string) => {
+      const up = await request(app)
+        .post('/api/wholesalers/upload-kyc')
+        .field('docType', docType)
+        .attach('file', pngBuffer, `${docType}.png`);
+      expect(up.status).toBe(201);
+      return {
+        docType,
+        name: up.body.data.name,
+        url: up.body.data.url,
+        fileKey: up.body.data.fileKey,
+        storageType: up.body.data.storageType,
+        mimeType: up.body.data.mimeType,
+        sizeBytes: up.body.data.sizeBytes,
+        previewUrl: up.body.data.previewUrl,
+      };
+    };
+    const [panProof, businessCertificate, companyPhoto, fssaiCertificate] = await Promise.all([
+      upDoc('panProof'),
+      upDoc('businessCertificate'),
+      upDoc('companyPhoto'),
+      upDoc('fssaiCertificate'),
+    ]);
+
+    const makePayload = (overrides: Record<string, unknown> = {}) => ({
+      companyName: `Reg46 Grain Supplies ${uniq}`,
+      businessType: 'Grocery Wholesaler',
+      registrationType: 'Sole Proprietorship',
+      panNumber: 'AABCR4601A',
+      email: `reg46a.${uniq}@rasahanhub.in`,
+      mobile: `9741${uniq}`,
+      password: 'Password@123',
+      address: 'Plot 10, Mandi Parisar, Bhopal',
+      pincode: '462001',
+      district: 'Bhopal',
+      city: 'Bhopal',
+      state: 'Madhya Pradesh',
+      country: 'India',
+      ownerName: `Mahesh Sahu ${uniq}`,
+      ownerMobile: `9741${uniq}`,
+      ownerAddress: 'Arera Colony',
+      ownerPincode: '462016',
+      ownerDistrict: 'Bhopal',
+      ownerCity: 'Bhopal',
+      ownerState: 'Madhya Pradesh',
+      fssaiNumber: '11424010004601',
+      fssaiExpiryDate: '2029-12-31',
+      documents: [panProof, businessCertificate, companyPhoto, fssaiCertificate],
+      wholesaleCategories: ['Rice', 'Pulses'],
+      serviceablePincodes: ['462001'],
+      deliveryAvailable: true,
+      dispatchTimeHours: 12,
+      minOrderPaise: 100000,
+      description: 'Valid wholesale grocery distributor in Bhopal 462001.',
+      termsAccepted: true,
+      privacyAccepted: true,
+      ...overrides,
+    });
+
+    // 1. First company registers in pincode 462001 WITHOUT optional GSTIN (idempotent retry supported)
+    const idemp1 = `ws46-idemp-${uniq}`;
+    const regA = await request(app).post('/api/wholesalers/register').send(makePayload({ idempotencyKey: idemp1 }));
+    expect(regA.status).toBe(201);
+    expect(regA.body.data.applicationId).toBeTruthy();
+    expect(regA.body.data.status).toBe('PENDING_VERIFICATION');
+    const wsAId = regA.body.data.wholesalerId as string;
+
+    // 2. Network retry / double-click with same idempotencyKey must replay existing record cleanly without 409
+    const replayA = await request(app).post('/api/wholesalers/register').send(makePayload({ idempotencyKey: idemp1 }));
+    expect(replayA.status).toBe(200);
+    expect(replayA.body.data.idempotentReplay).toBe(true);
+    expect(replayA.body.data.wholesalerId).toBe(wsAId);
+
+    // 3. Second distinct business with SAME PIN code 462001, absent GSTIN, and even identical trade name (different PAN/mobile/email) SUCCEEDS
+    const regB = await request(app)
+      .post('/api/wholesalers/register')
+      .send(
+        makePayload({
+          panNumber: 'AABCR4602B',
+          mobile: `9742${uniq}`,
+          ownerMobile: `9742${uniq}`,
+          email: `reg46b.${uniq}@rasahanhub.in`,
+          fssaiNumber: '11424010004602',
+          idempotencyKey: `ws46-idemp-b-${uniq}`,
+        })
+      );
+    expect(regB.status).toBe(201);
+
+    // 4. Third business with valid GSTIN & similar name in SAME pincode 462001 SUCCEEDS
+    const validGstin = `23AABCR${uniq.slice(-4).padStart(4, '0')}A1Z5`.replace(/^(.{7})(\d{4})/, '$11234');
+    // Construct valid 15-char GSTIN cleanly: 23 + AABCR + 4603 + C + 1Z5
+    const gstinC = '23AABCR4603C1Z5';
+    const regC = await request(app)
+      .post('/api/wholesalers/register')
+      .send(
+        makePayload({
+          companyName: `Reg46 Grain Supplies Traders ${uniq}`,
+          registrationType: 'Private Limited Company',
+          panNumber: 'AABCR4603C',
+          gstin: gstinC,
+          mobile: `9743${uniq}`,
+          ownerMobile: `9743${uniq}`,
+          email: `reg46c.${uniq}@rasahanhub.in`,
+          fssaiNumber: '11424010004603',
+        })
+      );
+    expect(regC.status).toBe(201);
+    expect(validGstin.length).toBe(15);
+
+    // 5. Genuine duplicate GSTIN must be blocked cleanly (structured DUPLICATE_BUSINESS_REGISTRATION)
+    const dupGstin = await request(app)
+      .post('/api/wholesalers/register')
+      .send(
+        makePayload({
+          companyName: `Another Company ${uniq}`,
+          panNumber: 'AABCR4604D',
+          gstin: gstinC,
+          mobile: `9744${uniq}`,
+          ownerMobile: `9744${uniq}`,
+          email: `reg46d.${uniq}@rasahanhub.in`,
+          fssaiNumber: '11424010004604',
+        })
+      );
+    expect(dupGstin.status).toBe(409);
+    expect(dupGstin.body.code).toBe('DUPLICATE_BUSINESS_REGISTRATION');
+    expect(dupGstin.body.field).toBe('gstin');
+
+    // 6. Genuine duplicate normalized company + PAN (with extra spaces/lowercase) blocked cleanly
+    const dupNorm = await request(app)
+      .post('/api/wholesalers/register')
+      .send(
+        makePayload({
+          companyName: `  reg46   grain supplies   ${uniq.toLowerCase()} `,
+          panNumber: 'AABCR4601A',
+          mobile: `9745${uniq}`,
+          ownerMobile: `9745${uniq}`,
+          email: `reg46e.${uniq}@rasahanhub.in`,
+          fssaiNumber: '11424010004605',
+        })
+      );
+    expect(dupNorm.status).toBe(409);
+    expect(dupNorm.body.code).toBe('DUPLICATE_BUSINESS_REGISTRATION');
+
+    // 7. Invalid PAN and invalid GSTIN formats rejected cleanly (400)
+    const badPan = await request(app).post('/api/wholesalers/register').send(makePayload({ panNumber: 'BADPAN' }));
+    expect(badPan.status).toBe(400);
+    expect(badPan.body.code).toBe('INVALID_PAN');
+
+    const badGstin = await request(app).post('/api/wholesalers/register').send(makePayload({ gstin: 'INVALIDGST123' }));
+    expect(badGstin.status).toBe(400);
+    expect(badGstin.body.code).toBe('INVALID_GSTIN');
+
+    // 8. Admin rejects Wholesaler A -> Wholesaler A resubmits same company/PAN/pincode/mobile cleanly without self-collision
+    const rejRes = await request(app)
+      .put(`/api/admin/wholesalers/${wsAId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'rejected', reason: 'Update premise photograph clearly' });
+    expect(rejRes.status).toBe(200);
+
+    const resubRes = await request(app)
+      .post('/api/wholesalers/register')
+      .send(makePayload({ description: 'Resubmitted with clearer premise photo in Bhopal 462001.' }));
+    expect(resubRes.status).toBe(200);
+    expect(resubRes.body.data.wholesalerId).toBe(wsAId);
+    expect(resubRes.body.data.approvalStatus).toBe('pending');
+
+    // 9. Unauthorized caller cannot exclude another company's application via forged applicationId
+    const spoofed = await request(app)
+      .post('/api/wholesalers/register')
+      .send(
+        makePayload({
+          applicationId: String(regC.body.data.wholesalerId),
+          companyName: `Reg46 Spoof Test ${uniq}`,
+          gstin: gstinC,
+          mobile: `9746${uniq}`,
+          ownerMobile: `9746${uniq}`,
+          email: `reg46f.${uniq}@rasahanhub.in`,
+        })
+      );
+    expect(spoofed.status).toBe(409);
+    expect(spoofed.body.code).toBe('DUPLICATE_BUSINESS_REGISTRATION');
+  }, 60000);
+});

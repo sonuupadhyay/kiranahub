@@ -519,6 +519,8 @@ export interface IWholesaler extends Document {
   wholesalerCode?: string;
   ownerId: Types.ObjectId;
   companyName: string;
+  normalizedCompanyName?: string;
+  registrationIdempotencyKey?: string;
   businessName?: string;
   businessRegistrationNumber?: string;
   companyLogoUrl?: string;
@@ -653,6 +655,8 @@ const wholesalerSchema = new Schema<IWholesaler>(
     wholesalerCode: { type: String, unique: true, sparse: true, trim: true, uppercase: true },
     ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     companyName: { type: String, required: true, trim: true },
+    normalizedCompanyName: { type: String, lowercase: true, trim: true, index: true },
+    registrationIdempotencyKey: { type: String, trim: true },
     businessName: { type: String, trim: true },
     businessRegistrationNumber: { type: String, trim: true },
     companyLogoUrl: String,
@@ -841,12 +845,31 @@ wholesalerSchema.pre('save', function (next) {
   if (cleanSet.size === 0 && /^\d{6}$/.test(normalizedPin)) {
     cleanSet.add(normalizedPin);
   }
+  if (typeof this.companyName === 'string') {
+    this.companyName = this.companyName.trim();
+    this.normalizedCompanyName = this.companyName.replace(/\s+/g, ' ').toLowerCase();
+  }
+  if (typeof this.gstin === 'string' && !this.gstin.trim()) {
+    this.gstin = undefined;
+  }
+  if (typeof this.panNumber === 'string' && !this.panNumber.trim()) {
+    this.panNumber = undefined;
+  }
   this.serviceablePincodes = Array.from(cleanSet);
   next();
 });
 
 wholesalerSchema.index({ companyName: 'text', category: 'text', businessType: 'text' });
 wholesalerSchema.index({ approvalStatus: 1, serviceablePincodes: 1 });
+wholesalerSchema.index({ registrationIdempotencyKey: 1 }, { unique: true, sparse: true });
+wholesalerSchema.index(
+  { gstin: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { gstin: { $type: 'string' }, approvalStatus: { $ne: 'rejected' } },
+  }
+);
+wholesalerSchema.index({ panNumber: 1, normalizedCompanyName: 1 });
 
 export const Wholesaler = mongoose.model<IWholesaler>('Wholesaler', wholesalerSchema);
 
