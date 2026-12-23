@@ -320,17 +320,64 @@ router.post(
       saved.storageType === 'cloudinary'
         ? saved.url
         : `/api/wholesalers/documents/file/${encodeURIComponent(saved.fileKey)}?token=${token}`;
+    const docUrl =
+      saved.storageType === 'cloudinary'
+        ? saved.url
+        : `/api/wholesalers/documents/file/${encodeURIComponent(saved.fileKey)}`;
 
     return ok(
       res,
       {
         ...saved,
+        url: docUrl,
         docType,
         previewUrl,
       },
       'Wholesaler KYC document uploaded securely',
       201
     );
+  })
+);
+
+// 1b. Verify saved draft KYC document references before restoration / submission
+router.post(
+  '/verify-kyc-refs',
+  apiLimiter,
+  asyncHandler(async (req: Request, res: Response) => {
+    const rawDocs = Array.isArray(req.body?.documents) ? req.body.documents : [];
+    const validDocTypes: string[] = [];
+    const missingDocTypes: string[] = [];
+
+    for (const raw of rawDocs) {
+      if (!raw || typeof raw !== 'object') continue;
+      const entry = raw as { docType?: unknown; fileKey?: unknown; storageType?: unknown; url?: unknown };
+      const docType = String(entry.docType || '').trim();
+      const fileKey = String(entry.fileKey || '').trim();
+      const storageType = String(entry.storageType || 'local_private');
+      if (!docType || !fileKey) continue;
+
+      if (storageType === 'cloudinary') {
+        if (typeof entry.url === 'string' && entry.url.startsWith('http')) {
+          validDocTypes.push(docType);
+        } else {
+          missingDocTypes.push(docType);
+        }
+        continue;
+      }
+
+      try {
+        const resolvedPath = resolvePrivateKycPath(fileKey);
+        if (fs.existsSync(resolvedPath)) {
+          validDocTypes.push(docType);
+        } else {
+          missingDocTypes.push(docType);
+        }
+      } catch {
+        missingDocTypes.push(docType);
+      }
+    }
+
+    return ok(res, { validDocTypes, missingDocTypes });
   })
 );
 
@@ -375,41 +422,50 @@ router.get(
 );
 
 // 3. Dedicated 5-step Wholesaler Supplier Registration
+const emptyToUndefined = (val: unknown) => {
+  if (val === null || val === undefined) return undefined;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    return trimmed.length === 0 ? undefined : trimmed;
+  }
+  return val;
+};
+
 const registerWholesalerSchema = z.object({
   // Step 1: Business Details
-  companyName: z.string().min(2).max(160),
+  companyName: z.string().trim().min(2, 'Company name must be at least 2 characters').max(160),
   businessType: z.enum(WHOLESALER_BUSINESS_TYPES),
   registrationType: z.enum(WHOLESALER_REGISTRATION_TYPES),
-  panNumber: z.string().trim().toUpperCase().optional(),
-  gstin: z.string().trim().toUpperCase().optional(),
-  email: z.string().email('Valid business email is required'),
+  panNumber: z.preprocess(emptyToUndefined, z.string().trim().toUpperCase().optional()),
+  gstin: z.preprocess(emptyToUndefined, z.string().trim().toUpperCase().optional()),
+  email: z.string().trim().email('Valid business email is required'),
   mobile: z.string().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit Indian business mobile number'),
   password: z.string().min(6, 'Password must be at least 6 characters'),
 
   // Step 2: Address Details
-  address: z.string().min(5, 'Complete business address is required'),
-  warehouseAddress: z.string().optional(),
+  address: z.string().trim().min(5, 'Complete business address is required'),
+  warehouseAddress: z.preprocess(emptyToUndefined, z.string().optional()),
   pincode: z.string().regex(/^\d{6}$/, 'Enter a valid 6-digit pincode'),
-  district: z.string().min(2, 'District is required'),
-  city: z.string().min(2, 'City is required'),
-  state: z.string().min(2, 'State is required'),
-  country: z.string().min(2).default('India'),
+  district: z.string().trim().min(2, 'District is required'),
+  city: z.string().trim().min(2, 'City is required'),
+  state: z.string().trim().min(2, 'State is required'),
+  country: z.preprocess(emptyToUndefined, z.string().trim().min(2).default('India')),
 
   // Step 3: Owner / Authorized Representative Details
-  ownerName: z.string().min(2, 'Owner / Representative full name is required'),
+  ownerName: z.string().trim().min(2, 'Owner / Representative full name is required'),
   ownerMobile: z.string().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit owner mobile number'),
-  ownerEmail: z.string().email('Enter a valid owner email address').optional().or(z.literal('')),
-  ownerPanNumber: z.string().trim().toUpperCase().optional().or(z.literal('')),
-  ownerDesignation: z.string().min(2).default('Owner / Proprietor'),
-  ownerAddress: z.string().min(5, 'Owner residential/contact address is required'),
+  ownerEmail: z.preprocess(emptyToUndefined, z.string().email('Enter a valid owner email address').optional()),
+  ownerPanNumber: z.preprocess(emptyToUndefined, z.string().trim().toUpperCase().optional()),
+  ownerDesignation: z.preprocess(emptyToUndefined, z.string().trim().min(2).default('Owner / Proprietor')),
+  ownerAddress: z.string().trim().min(5, 'Owner residential/contact address is required'),
   ownerPincode: z.string().regex(/^\d{6}$/, 'Enter a valid 6-digit owner pincode'),
-  ownerDistrict: z.string().min(2, 'Owner district is required'),
-  ownerCity: z.string().min(2, 'Owner city is required'),
-  ownerState: z.string().min(2, 'Owner state is required'),
+  ownerDistrict: z.string().trim().min(2, 'Owner district is required'),
+  ownerCity: z.string().trim().min(2, 'Owner city is required'),
+  ownerState: z.string().trim().min(2, 'Owner state is required'),
 
   // Step 4: Documents & FSSAI Certifications
-  fssaiNumber: z.string().trim().optional(),
-  fssaiExpiryDate: z.string().optional(),
+  fssaiNumber: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+  fssaiExpiryDate: z.preprocess(emptyToUndefined, z.string().optional()),
   documents: z.array(kycDocInputSchema).min(2, 'Upload required KYC and business certification documents'),
 
   // Step 5: Wholesale Profile & Submission
@@ -426,7 +482,7 @@ const registerWholesalerSchema = z.object({
   dispatchTimeHours: z.number().int().min(1).max(720).default(24),
   minOrderPaise: z.number().int().min(10000).default(250000),
   operatingSince: z.number().int().min(1900).max(new Date().getFullYear()).optional(),
-  description: z.string().min(10, 'Provide a brief wholesale business description').max(1000),
+  description: z.string().trim().min(10, 'Provide a brief wholesale business description').max(1000),
   bankDetails: z
     .object({
       holderName: z.string().optional(),
@@ -438,8 +494,8 @@ const registerWholesalerSchema = z.object({
     .optional(),
   termsAccepted: z.literal(true, { errorMap: () => ({ message: 'Accept Terms & Conditions to register' }) }),
   privacyAccepted: z.literal(true, { errorMap: () => ({ message: 'Accept Privacy Policy to register' }) }),
-  idempotencyKey: z.string().min(8).max(120).optional(),
-  applicationId: z.string().optional(),
+  idempotencyKey: z.preprocess(emptyToUndefined, z.string().min(8).max(120).optional()),
+  applicationId: z.preprocess(emptyToUndefined, z.string().optional()),
 });
 
 router.post(
@@ -466,6 +522,9 @@ router.post(
     }
     if (normalizedGstin && !/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(normalizedGstin)) {
       throw new AppError(400, 'Invalid 15-character GSTIN format', 'INVALID_GSTIN', { field: 'gstin' });
+    }
+    if (body.fssaiExpiryDate && Number.isNaN(new Date(body.fssaiExpiryDate).getTime())) {
+      throw new AppError(400, 'Invalid FSSAI expiry date format', 'INVALID_FSSAI_EXPIRY', { field: 'fssaiExpiryDate' });
     }
 
     const companyEntityTypes = new Set([
@@ -497,7 +556,9 @@ router.post(
         );
       }
       if (!hasFssaiDoc) {
-        throw new AppError(400, 'FSSAI Certificate upload is required for food wholesale businesses', 'FSSAI_DOC_REQUIRED');
+        throw new AppError(400, 'FSSAI Certificate upload is required for food wholesale businesses', 'FSSAI_DOC_REQUIRED', {
+          field: 'documents.fssaiCertificate',
+        });
       }
     }
 
@@ -506,13 +567,34 @@ router.post(
     const hasCompanyPhoto = body.documents.some((d) => d.docType === 'companyPhoto');
 
     if (!hasPanProof) {
-      throw new AppError(400, 'Business PAN Card / PAN Proof document is required', 'PAN_DOC_REQUIRED');
+      throw new AppError(400, 'Business PAN Card / PAN Proof document is required', 'PAN_DOC_REQUIRED', {
+        field: 'documents.panProof',
+      });
     }
     if (!hasBusinessCert) {
-      throw new AppError(400, 'Business Registration Certificate document is required', 'BUSINESS_CERT_REQUIRED');
+      throw new AppError(400, 'Business Registration Certificate document is required', 'BUSINESS_CERT_REQUIRED', {
+        field: 'documents.businessCertificate',
+      });
     }
     if (!hasCompanyPhoto) {
-      throw new AppError(400, 'Company / Business premise photograph is required', 'COMPANY_PHOTO_REQUIRED');
+      throw new AppError(400, 'Company / Business premise photograph is required', 'COMPANY_PHOTO_REQUIRED', {
+        field: 'documents.companyPhoto',
+      });
+    }
+
+    // Verify uploaded private storage references exist before saving registration
+    for (const doc of body.documents) {
+      if (doc.storageType === 'local_private') {
+        const resolved = resolvePrivateKycPath(doc.fileKey);
+        if (!fs.existsSync(resolved)) {
+          throw new AppError(
+            400,
+            `Uploaded document "${doc.name}" (${doc.docType}) was not found or expired in storage. Please re-upload it.`,
+            'INVALID_DOCUMENT_REFERENCE',
+            { field: `documents.${doc.docType}` }
+          );
+        }
+      }
     }
 
     // 1. Idempotency replay guard (prevents duplicate submissions on double-click or network retry)

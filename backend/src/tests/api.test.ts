@@ -8883,14 +8883,73 @@ describe('46. Wholesaler Registration Duplicate Business Identity, Same Pincode,
     expect(dupNorm.status).toBe(409);
     expect(dupNorm.body.code).toBe('DUPLICATE_BUSINESS_REGISTRATION');
 
-    // 7. Invalid PAN and invalid GSTIN formats rejected cleanly (400)
+    // 7. Field-level validation errors (PAN, GSTIN, password, categories, minOrder, description, terms, missing/invalid docs)
     const badPan = await request(app).post('/api/wholesalers/register').send(makePayload({ panNumber: 'BADPAN' }));
     expect(badPan.status).toBe(400);
     expect(badPan.body.code).toBe('INVALID_PAN');
+    expect(badPan.body.errors?.[0]?.field).toBe('panNumber');
 
     const badGstin = await request(app).post('/api/wholesalers/register').send(makePayload({ gstin: 'INVALIDGST123' }));
     expect(badGstin.status).toBe(400);
     expect(badGstin.body.code).toBe('INVALID_GSTIN');
+    expect(badGstin.body.errors?.[0]?.field).toBe('gstin');
+
+    const badPass = await request(app).post('/api/wholesalers/register').send(makePayload({ password: '' }));
+    expect(badPass.status).toBe(400);
+    expect(badPass.body.code).toBe('VALIDATION_ERROR');
+    expect(badPass.body.field).toBe('password');
+    expect(Array.isArray(badPass.body.errors)).toBe(true);
+    expect(badPass.body.errors[0].field).toBe('password');
+    expect(badPass.body.message).toContain('password');
+
+    const badCats = await request(app).post('/api/wholesalers/register').send(makePayload({ wholesaleCategories: [] }));
+    expect(badCats.status).toBe(400);
+    expect(badCats.body.errors?.[0]?.field).toBe('wholesaleCategories');
+
+    const badMinOrder = await request(app).post('/api/wholesalers/register').send(makePayload({ minOrderPaise: 5000 }));
+    expect(badMinOrder.status).toBe(400);
+    expect(badMinOrder.body.errors?.[0]?.field).toBe('minOrderPaise');
+
+    const badDesc = await request(app).post('/api/wholesalers/register').send(makePayload({ description: 'Too short' }));
+    expect(badDesc.status).toBe(400);
+    expect(badDesc.body.errors?.[0]?.field).toBe('description');
+
+    const badTerms = await request(app).post('/api/wholesalers/register').send(makePayload({ termsAccepted: false }));
+    expect(badTerms.status).toBe(400);
+    expect(badTerms.body.errors?.[0]?.field).toBe('termsAccepted');
+
+    const missingCompanyPhoto = await request(app)
+      .post('/api/wholesalers/register')
+      .send(makePayload({ documents: [panProof, businessCertificate, fssaiCertificate] }));
+    expect(missingCompanyPhoto.status).toBe(400);
+    expect(missingCompanyPhoto.body.code).toBe('COMPANY_PHOTO_REQUIRED');
+
+    const badDocRef = await request(app)
+      .post('/api/wholesalers/register')
+      .send(
+        makePayload({
+          documents: [
+            panProof,
+            businessCertificate,
+            fssaiCertificate,
+            { ...companyPhoto, fileKey: 'kyc_nonexistent_expired_ref.png' },
+          ],
+        })
+      );
+    expect(badDocRef.status).toBe(400);
+    expect(badDocRef.body.code).toBe('INVALID_DOCUMENT_REFERENCE');
+
+    const verifyRefsRes = await request(app)
+      .post('/api/wholesalers/verify-kyc-refs')
+      .send({
+        documents: [
+          { docType: 'panProof', fileKey: panProof.fileKey, storageType: panProof.storageType, url: panProof.url },
+          { docType: 'companyPhoto', fileKey: 'kyc_nonexistent_expired_ref.png', storageType: 'local_private', url: '/api/wholesalers/documents/file/kyc_nonexistent_expired_ref.png' },
+        ],
+      });
+    expect(verifyRefsRes.status).toBe(200);
+    expect(verifyRefsRes.body.data.validDocTypes).toContain('panProof');
+    expect(verifyRefsRes.body.data.missingDocTypes).toContain('companyPhoto');
 
     // 8. Admin rejects Wholesaler A -> Wholesaler A resubmits same company/PAN/pincode/mobile cleanly without self-collision
     const rejRes = await request(app)

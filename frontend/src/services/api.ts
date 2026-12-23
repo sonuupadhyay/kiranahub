@@ -20,6 +20,7 @@ const PUBLIC_ONBOARDING_PATHS = [
   '/auth/otp',
   '/wholesalers/register',
   '/wholesalers/upload-kyc',
+  '/wholesalers/verify-kyc-refs',
   '/wholesalers/registration-lookup',
   '/wholesalers/status',
   '/wholesalers/documents',
@@ -131,13 +132,58 @@ api.interceptors.response.use(
   }
 );
 
+export interface ApiValidationErrorItem {
+  field: string;
+  message: string;
+}
+
+export function getApiErrors(err: unknown): ApiValidationErrorItem[] {
+  const e = err as {
+    response?: {
+      data?: {
+        errors?: ApiValidationErrorItem[];
+        details?: Record<string, unknown>;
+      };
+    };
+  };
+  const data = e?.response?.data;
+  if (Array.isArray(data?.errors) && data.errors.length > 0) {
+    return data.errors.filter((item) => item && typeof item.message === 'string');
+  }
+  if (data?.details && typeof data.details === 'object' && !Array.isArray(data.details)) {
+    const out: ApiValidationErrorItem[] = [];
+    for (const [k, v] of Object.entries(data.details)) {
+      if (Array.isArray(v) && v.length > 0 && typeof v[0] === 'string') {
+        out.push({ field: k, message: v[0] });
+      }
+    }
+    return out;
+  }
+  return [];
+}
+
 export function getApiError(err: unknown, fallback = 'Something went wrong'): string {
-  const e = err as { code?: string; response?: { data?: { message?: string } }; message?: string };
+  const e = err as {
+    code?: string;
+    response?: {
+      data?: {
+        message?: string;
+        errors?: ApiValidationErrorItem[];
+      };
+    };
+    message?: string;
+  };
   if (e?.code === 'ECONNABORTED' || String(e?.message || '').toLowerCase().includes('timeout')) {
     return 'Request took longer than expected. Your entered details and uploaded documents are preserved — please retry.';
   }
   if (!e?.response && String(e?.message || '').toLowerCase().includes('network error')) {
     return 'Network connection interrupted. Your registration progress is saved — please retry.';
+  }
+  const structuredErrors = getApiErrors(err);
+  if (structuredErrors.length > 0) {
+    const baseMsg = e?.response?.data?.message;
+    if (baseMsg && baseMsg !== 'Validation failed') return baseMsg;
+    return structuredErrors.map((it) => (it.field ? `${it.field}: ${it.message}` : it.message)).join(' • ');
   }
   return e?.response?.data?.message || e?.message || fallback;
 }

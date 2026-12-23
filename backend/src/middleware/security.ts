@@ -76,13 +76,48 @@ export const couponApplyLimiter = rateLimit({
   message: { success: false, message: 'Too many coupon attempts. Please wait a minute before trying again.' },
 });
 
+export interface ValidationFieldError {
+  field: string;
+  message: string;
+}
+
 export function validate(schema: ZodSchema, source: 'body' | 'query' | 'params' = 'body') {
   return (req: Request, _res: Response, next: NextFunction) => {
     const result = schema.safeParse(req[source]);
     if (!result.success) {
-      return next(
-        new AppError(400, 'Validation failed', 'VALIDATION_ERROR', result.error.flatten().fieldErrors)
+      const errors: ValidationFieldError[] = result.error.issues.map((issue) => ({
+        field: issue.path.length > 0 ? issue.path.join('.') : source,
+        message: issue.message,
+      }));
+      const firstErr = errors[0];
+      const fieldErrors = result.error.flatten().fieldErrors;
+      const receivedFields =
+        req[source] && typeof req[source] === 'object' && !Array.isArray(req[source])
+          ? Object.keys(req[source] as Record<string, unknown>)
+          : [];
+
+      // Structured validation logging (field names & issue messages only; never log secrets/tokens/docs)
+      logger.warn(
+        {
+          path: req.originalUrl || req.path,
+          method: req.method,
+          source,
+          receivedFields,
+          errors,
+        },
+        'Request validation failed'
       );
+
+      const summaryMsg = firstErr
+        ? `Validation failed (${firstErr.field}): ${firstErr.message}`
+        : 'Validation failed';
+      const appErr = new AppError(400, summaryMsg, 'VALIDATION_ERROR', fieldErrors) as AppError & {
+        field?: string;
+        errors?: ValidationFieldError[];
+      };
+      if (firstErr?.field) appErr.field = firstErr.field;
+      appErr.errors = errors;
+      return next(appErr);
     }
     if (source === 'body') {
       req.body = result.data;
@@ -93,25 +128,77 @@ export function validate(schema: ZodSchema, source: 'body' | 'query' | 'params' 
 
 export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction) {
   if (err instanceof AppError) {
-    const field =
+    const extErr = err as AppError & { field?: string; errors?: ValidationFieldError[] };
+    const detailField =
       err.details && typeof err.details === 'object' && 'field' in err.details
         ? (err.details as { field?: string }).field
         : undefined;
+    const field = extErr.field || detailField;
+    const errors =
+      extErr.errors ||
+      (err.statusCode === 400 && field ? [{ field, message: err.message }] : undefined);
+
+    if (err.statusCode >= 400 && err.statusCode < 500) {
+      logger.warn(
+        {
+          path: req.originalUrl || req.path,
+          method: req.method,
+          statusCode: err.statusCode,
+          code: err.code,
+          field,
+          errors,
+          message: err.message,
+        },
+        'Client request error'
+      );
+    }
+
     return res.status(err.statusCode).json({
       success: false,
       code: err.code,
       ...(field ? { field } : {}),
+      ...(errors?.length ? { errors } : {}),
       message: err.message,
       ...(err.details ? { details: err.details } : {}),
     });
   }
 
-  const mongooseErr = err as { code?: number; name?: string; message?: string };
+  const mongooseErr = err as {
+    code?: number;
+    name?: string;
+    message?: string;
+    keyPattern?: Record<string, unknown>;
+    errors?: Record<string, { message?: string; path?: string }>;
+  };
   if (mongooseErr?.code === 11000) {
+    const duplicateFields = mongooseErr.keyPattern ? Object.keys(mongooseErr.keyPattern) : [];
+    logger.warn(
+      { path: req.originalUrl || req.path, method: req.method, duplicateFields },
+      'MongoDB duplicate key conflict'
+    );
     return res.status(409).json({
       success: false,
       code: 'DUPLICATE_RECORD',
+      ...(duplicateFields[0] ? { field: duplicateFields[0] } : {}),
       message: 'A record with the same unique identifier already exists.',
+    });
+  }
+  if (mongooseErr?.name === 'ValidationError' && mongooseErr.errors) {
+    const errors: ValidationFieldError[] = Object.entries(mongooseErr.errors).map(([field, val]) => ({
+      field: val?.path || field,
+      message: val?.message || 'Invalid value',
+    }));
+    const first = errors[0];
+    logger.warn(
+      { path: req.originalUrl || req.path, method: req.method, errors },
+      'Mongoose schema validation failed'
+    );
+    return res.status(400).json({
+      success: false,
+      code: 'VALIDATION_ERROR',
+      ...(first?.field ? { field: first.field } : {}),
+      errors,
+      message: first ? `Validation failed (${first.field}): ${first.message}` : 'Validation failed',
     });
   }
   if (mongooseErr?.name === 'CastError') {

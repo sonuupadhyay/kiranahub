@@ -16,7 +16,7 @@ import {
   UploadCloud,
   UserCheck,
 } from 'lucide-react';
-import { api, getApiError } from '../../services/api';
+import { api, getApiError, getApiErrors, type ApiValidationErrorItem } from '../../services/api';
 import { Button, Card } from '../../components/ui/Primitives';
 import { ServiceablePincodeInput } from '../../components/ui/ServiceablePincodeInput';
 import { useLanguage } from '../../hooks/useLanguage';
@@ -26,6 +26,7 @@ interface UploadedDoc {
   url: string;
   previewUrl: string;
   fileKey: string;
+  publicId?: string;
   storageType?: 'cloudinary' | 'local_private';
   mimeType: string;
   sizeBytes: number;
@@ -143,13 +144,67 @@ interface SavedRegistrationDraft {
   };
 }
 
+function isValidRestoredDoc(val: unknown): val is UploadedDoc {
+  if (!val || typeof val !== 'object') return false;
+  const d = val as Partial<UploadedDoc>;
+  return (
+    typeof d.fileKey === 'string' &&
+    d.fileKey.trim().length > 0 &&
+    typeof d.url === 'string' &&
+    d.url.trim().length > 0 &&
+    typeof d.mimeType === 'string' &&
+    d.mimeType.trim().length > 0 &&
+    typeof d.name === 'string' &&
+    d.name.trim().length > 0 &&
+    Number(d.sizeBytes) > 0
+  );
+}
+
 function loadSavedDraft(): SavedRegistrationDraft | null {
   try {
     const raw = localStorage.getItem(WS_DRAFT_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as SavedRegistrationDraft) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SavedRegistrationDraft;
+    const cleanStep =
+      parsed.step && [1, 2, 3, 4, 5].includes(parsed.step) ? parsed.step : 1;
+    const cleanDocs: Partial<Record<WholesalerDocSlot, UploadedDoc>> = {};
+    if (parsed.docs && typeof parsed.docs === 'object') {
+      for (const [k, v] of Object.entries(parsed.docs)) {
+        if (isValidRestoredDoc(v)) {
+          cleanDocs[k as WholesalerDocSlot] = {
+            ...v,
+            previewUrl: v.previewUrl || v.url,
+            storageType: v.storageType === 'cloudinary' ? 'cloudinary' : 'local_private',
+            sizeBytes: Math.max(1, Math.round(Number(v.sizeBytes))),
+          };
+        }
+      }
+    }
+    return {
+      ...parsed,
+      step: cleanStep,
+      docs: cleanDocs,
+    };
   } catch {
     return null;
   }
+}
+
+function resolveStepForField(field: string): 1 | 2 | 3 | 4 | 5 {
+  const f = field.split('.')[0];
+  if (['companyName', 'businessType', 'registrationType', 'panNumber', 'gstin', 'email', 'mobile', 'password'].includes(f)) {
+    return 1;
+  }
+  if (['address', 'warehouseAddress', 'pincode', 'district', 'city', 'state', 'country', 'serviceablePincodes'].includes(f)) {
+    return 2;
+  }
+  if (f.startsWith('owner')) {
+    return 3;
+  }
+  if (['fssaiNumber', 'fssaiExpiryDate', 'documents'].includes(f)) {
+    return 4;
+  }
+  return 5;
 }
 
 export function WholesalerRegistrationPage() {
@@ -159,6 +214,7 @@ export function WholesalerRegistrationPage() {
 
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(() => initialDraft.current?.step || 1);
   const [err, setErr] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<ApiValidationErrorItem[]>([]);
   const [recoverableNetworkErr, setRecoverableNetworkErr] = useState(false);
   const [draftRestoredBanner, setDraftRestoredBanner] = useState<boolean>(() =>
     Boolean(initialDraft.current?.biz?.companyName || Object.keys(initialDraft.current?.docs || {}).length > 0)
@@ -268,6 +324,51 @@ export function WholesalerRegistrationPage() {
     }
   }, [step, idempotencyKey, biz, addr, owner, fssai, docs, profile]);
 
+  // Verify restored draft KYC storage references on mount so expired/deleted files are not treated as valid
+  useEffect(() => {
+    const entries = Object.entries(docs) as [WholesalerDocSlot, UploadedDoc | undefined][];
+    const docsToCheck = entries
+      .filter(([, val]) => Boolean(val?.fileKey))
+      .map(([docType, val]) => ({
+        docType,
+        fileKey: val!.fileKey,
+        storageType: val!.storageType || 'local_private',
+        url: val!.url,
+      }));
+    if (docsToCheck.length === 0) return;
+
+    let cancelled = false;
+    api
+      .post('/wholesalers/verify-kyc-refs', { documents: docsToCheck }, { timeout: 15000 })
+      .then((res) => {
+        if (cancelled) return;
+        const missing = (res.data?.data?.missingDocTypes || []) as WholesalerDocSlot[];
+        if (missing.length > 0) {
+          setDocs((prev) => {
+            const next = { ...prev };
+            for (const slot of missing) {
+              delete next[slot];
+            }
+            return next;
+          });
+          setErr(
+            isHindi
+              ? `पुनर्स्थापित ड्राफ़्ट के कुछ दस्तावेज़ (${missing.join(', ')}) स्टोरेज में उपलब्ध नहीं हैं। कृपया चरण 4 में उन्हें पुनः अपलोड करें।`
+              : `Some restored draft documents (${missing.join(', ')}) are no longer available in storage. Please re-upload them in Step 4.`
+          );
+          setConflictField('documents');
+        }
+      })
+      .catch(() => {
+        // Non-blocking pre-check
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Run only once on mount for restored draft docs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const discardSavedDraft = () => {
     try {
       localStorage.removeItem(WS_DRAFT_STORAGE_KEY);
@@ -336,7 +437,9 @@ export function WholesalerRegistrationPage() {
 
   const validateStep = (targetStep: number): string | null => {
     if (targetStep === 1) {
-      if (biz.companyName.trim().length < 2) return 'Enter your Company / Wholesale Business Name';
+      if (biz.companyName.trim().length < 2 || biz.companyName.trim().length > 160) {
+        return 'Enter your Company / Wholesale Business Name (2–160 characters)';
+      }
       if (isCompanyType && !biz.panNumber.trim()) {
         return `Business PAN Number is required for ${biz.registrationType}`;
       }
@@ -348,54 +451,82 @@ export function WholesalerRegistrationPage() {
       }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(biz.email.trim())) return 'Enter a valid business email address';
       if (!/^[6-9]\d{9}$/.test(biz.mobile)) return 'Enter a valid 10-digit Indian business mobile number';
-      if (biz.password.length < 6) return 'Password must be at least 6 characters';
+      if (biz.password.length < 6) return 'Portal password must be at least 6 characters';
       if (biz.password !== biz.confirmPassword) return 'Passwords do not match';
     }
     if (targetStep === 2) {
-      if (addr.address.trim().length < 5) return 'Enter your complete business street address';
+      if (addr.address.trim().length < 5) return 'Enter your complete business street address (min 5 characters)';
       if (!/^\d{6}$/.test(addr.pincode)) return 'Enter a valid 6-digit business pincode';
       if (addr.district.trim().length < 2) return 'Enter your district name';
       if (addr.city.trim().length < 2) return 'Enter your city name';
       if (addr.state.trim().length < 2) return 'Enter your state name';
+      if (addr.country.trim().length < 2) return 'Enter your country name';
       if (!addr.sameWarehouse && addr.warehouseAddress.trim().length < 5) {
         return 'Enter your warehouse address or select Same as Business Address';
       }
-      if (addr.serviceablePincodes.length === 0) {
-        return 'Add at least one 6-digit serviceable delivery pincode';
+      const validPins = addr.serviceablePincodes.filter((p) => /^\d{6}$/.test(String(p).trim()));
+      if (validPins.length === 0) {
+        return 'Add at least one valid 6-digit serviceable delivery pincode';
       }
     }
     if (targetStep === 3) {
       if (owner.ownerName.trim().length < 2) return 'Enter Owner / Authorized Representative Full Name';
+      if (owner.ownerDesignation.trim().length < 2) return 'Select Owner / Representative Designation';
       const effectiveMobile = owner.sameContact ? biz.mobile : owner.ownerMobile;
       if (!/^[6-9]\d{9}$/.test(effectiveMobile)) return 'Enter a valid 10-digit owner mobile number';
+      const effectiveEmail = (owner.sameContact ? biz.email : owner.ownerEmail).trim();
+      if (effectiveEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(effectiveEmail)) {
+        return 'Enter a valid owner email address or leave blank';
+      }
       if (owner.ownerPanNumber.trim() && !/^[A-Z]{5}\d{4}[A-Z]$/.test(owner.ownerPanNumber.trim().toUpperCase())) {
         return 'Enter a valid 10-character Owner PAN';
       }
       if (!biz.panNumber.trim() && !owner.ownerPanNumber.trim()) {
         return 'Provide either Business PAN (Step 1) or Owner PAN (Step 3) for KYC verification';
       }
-      if (owner.ownerAddress.trim().length < 5) return 'Enter owner contact/residential address';
+      if (owner.ownerAddress.trim().length < 5) return 'Enter owner contact/residential address (min 5 characters)';
       if (!/^\d{6}$/.test(owner.ownerPincode)) return 'Enter a valid 6-digit owner pincode';
+      if (owner.ownerDistrict.trim().length < 2) return 'Enter owner district name';
+      if (owner.ownerCity.trim().length < 2) return 'Enter owner city name';
+      if (owner.ownerState.trim().length < 2) return 'Enter owner state name';
     }
     if (targetStep === 4) {
-      if (!docs.panProof) return 'Upload Business PAN Card / PAN Proof';
-      if (!docs.businessCertificate) return 'Upload Business Registration Certificate';
-      if (!docs.companyPhoto) return 'Upload Company / Business Premise Photograph';
+      if (!isValidRestoredDoc(docs.panProof)) return 'Upload Business PAN Card / PAN Proof';
+      if (!isValidRestoredDoc(docs.businessCertificate)) return 'Upload Business Registration Certificate';
+      if (!isValidRestoredDoc(docs.companyPhoto)) return 'Upload Company / Business Premise Photograph';
       if (isFoodBusiness) {
         if (!/^\d{14}$/.test(fssai.fssaiNumber.trim())) {
           return 'Enter a valid 14-digit FSSAI License / Registration Number for your food wholesale business';
         }
-        if (!docs.fssaiCertificate) {
+        if (!isValidRestoredDoc(docs.fssaiCertificate)) {
           return 'Upload your FSSAI Food License Certificate';
         }
+      }
+      if (fssai.fssaiExpiryDate && Number.isNaN(new Date(fssai.fssaiExpiryDate).getTime())) {
+        return 'Enter a valid FSSAI expiry date';
       }
     }
     if (targetStep === 5) {
       if (profile.wholesaleCategories.length === 0) return 'Select at least one wholesale product category';
-      if (addr.serviceablePincodes.length === 0) return 'Add at least one valid 6-digit serviceable pincode in Step 2';
-      if (profile.description.trim().length < 10) return 'Provide a brief business description (at least 10 characters)';
+      const validPins = addr.serviceablePincodes.filter((p) => /^\d{6}$/.test(String(p).trim()));
+      if (validPins.length === 0) return 'Add at least one valid 6-digit serviceable pincode in Step 2';
+      const dispatchHrs = Number(profile.dispatchTimeHours);
+      if (!Number.isFinite(dispatchHrs) || dispatchHrs < 1 || dispatchHrs > 720) {
+        return 'Dispatch time must be between 1 and 720 hours';
+      }
+      const minOrd = Number(profile.minOrderRupees);
+      if (!Number.isFinite(minOrd) || minOrd < 100) {
+        return 'Minimum order amount must be at least ₹100';
+      }
+      const sinceYr = Number(profile.operatingSince);
+      if (profile.operatingSince && (!Number.isInteger(sinceYr) || sinceYr < 1900 || sinceYr > new Date().getFullYear())) {
+        return `Established year must be between 1900 and ${new Date().getFullYear()}`;
+      }
+      if (profile.description.trim().length < 10 || profile.description.trim().length > 1000) {
+        return 'Provide a business description between 10 and 1000 characters';
+      }
       if (!profile.termsAccepted || !profile.privacyAccepted) {
-        return 'Accept both Terms & Conditions and Privacy Policy to submit registration';
+        return 'Accept both Terms & Conditions and Verification Authorization checkboxes to submit registration';
       }
     }
     return null;
@@ -424,8 +555,9 @@ export function WholesalerRegistrationPage() {
   };
 
   const resetConflictOnEdit = (editedField?: string) => {
-    if (err || conflictField) {
+    if (err || conflictField || fieldErrors.length > 0) {
       setErr('');
+      setFieldErrors([]);
       if (!editedField || conflictField === editedField) setConflictField('');
       else setConflictField('');
       setIdempotencyKey(
@@ -439,28 +571,53 @@ export function WholesalerRegistrationPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingRef.current || submitting) return;
-    const v = validateStep(5);
-    if (v) {
-      setErr(v);
-      return;
+
+    // Validate all 5 steps cleanly before sending to backend (prevents restored drafts missing password or earlier fields)
+    for (const checkStep of [1, 2, 3, 4, 5] as const) {
+      const v = validateStep(checkStep);
+      if (v) {
+        setFieldErrors([]);
+        if (checkStep === 1 && step === 5 && (biz.password.length < 6 || biz.password !== biz.confirmPassword) &&
+          (v.toLowerCase().includes('password'))) {
+          setConflictField('password');
+          setErr(v);
+          return;
+        }
+        setErr(checkStep === step ? v : `Step ${checkStep}: ${v}`);
+        if (checkStep !== step) {
+          setStep(checkStep);
+        }
+        return;
+      }
     }
+
     setErr('');
+    setFieldErrors([]);
     setConflictField('');
     setRecoverableNetworkErr(false);
     submittingRef.current = true;
     setSubmitting(true);
     try {
       const documentsPayload = (Object.entries(docs) as [WholesalerDocSlot, UploadedDoc | undefined][])
-        .filter(([, val]) => Boolean(val))
+        .filter(([, val]) => isValidRestoredDoc(val))
         .map(([docType, val]) => ({
           docType,
           name: val!.name,
           url: val!.url,
           fileKey: val!.fileKey,
+          ...(val!.publicId ? { publicId: val!.publicId } : {}),
           storageType: val!.storageType || 'local_private',
           mimeType: val!.mimeType,
-          sizeBytes: val!.sizeBytes,
+          sizeBytes: Math.max(1, Math.round(Number(val!.sizeBytes) || 0)),
         }));
+
+      const sanitizedServicePins = Array.from(
+        new Set(
+          [addr.pincode, ...addr.serviceablePincodes]
+            .map((p) => String(p).trim())
+            .filter((p) => /^\d{6}$/.test(p))
+        )
+      );
 
       const payload = {
         companyName: biz.companyName.trim(),
@@ -469,24 +626,24 @@ export function WholesalerRegistrationPage() {
         panNumber: biz.panNumber.trim().toUpperCase() || undefined,
         gstin: biz.gstin.trim().toUpperCase() || undefined,
         email: biz.email.trim().toLowerCase(),
-        mobile: biz.mobile,
+        mobile: biz.mobile.trim(),
         password: biz.password,
 
         address: addr.address.trim(),
-        warehouseAddress: addr.sameWarehouse ? addr.address.trim() : addr.warehouseAddress.trim(),
-        pincode: addr.pincode,
+        warehouseAddress: (addr.sameWarehouse ? addr.address : addr.warehouseAddress).trim(),
+        pincode: addr.pincode.trim(),
         district: addr.district.trim(),
         city: addr.city.trim(),
         state: addr.state.trim(),
         country: addr.country.trim() || 'India',
 
         ownerName: owner.ownerName.trim(),
-        ownerMobile: owner.sameContact ? biz.mobile : owner.ownerMobile,
-        ownerEmail: (owner.sameContact ? biz.email : owner.ownerEmail).trim() || undefined,
+        ownerMobile: (owner.sameContact ? biz.mobile : owner.ownerMobile).trim(),
+        ownerEmail: (owner.sameContact ? biz.email : owner.ownerEmail).trim().toLowerCase() || undefined,
         ownerPanNumber: owner.ownerPanNumber.trim().toUpperCase() || undefined,
-        ownerDesignation: owner.ownerDesignation.trim(),
+        ownerDesignation: owner.ownerDesignation.trim() || 'Owner / Proprietor',
         ownerAddress: owner.ownerAddress.trim(),
-        ownerPincode: owner.ownerPincode,
+        ownerPincode: owner.ownerPincode.trim(),
         ownerDistrict: owner.ownerDistrict.trim(),
         ownerCity: owner.ownerCity.trim(),
         ownerState: owner.ownerState.trim(),
@@ -495,7 +652,7 @@ export function WholesalerRegistrationPage() {
         fssaiExpiryDate: fssai.fssaiExpiryDate || undefined,
         documents: documentsPayload,
 
-        wholesaleCategories: profile.wholesaleCategories,
+        wholesaleCategories: profile.wholesaleCategories.map((c) => c.trim()).filter(Boolean),
         productsSupplied: profile.productsSuppliedText
           .split(',')
           .map((s) => s.trim())
@@ -504,14 +661,14 @@ export function WholesalerRegistrationPage() {
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean),
-        serviceablePincodes: addr.serviceablePincodes,
-        deliveryAvailable: profile.deliveryAvailable,
-        dispatchTimeHours: Number(profile.dispatchTimeHours) || 24,
-        minOrderPaise: Math.max(100, Number(profile.minOrderRupees) || 2500) * 100,
-        operatingSince: Number(profile.operatingSince) || undefined,
+        serviceablePincodes: sanitizedServicePins,
+        deliveryAvailable: Boolean(profile.deliveryAvailable),
+        dispatchTimeHours: Math.min(720, Math.max(1, Math.round(Number(profile.dispatchTimeHours) || 24))),
+        minOrderPaise: Math.max(10000, Math.round((Number(profile.minOrderRupees) || 2500) * 100)),
+        operatingSince: profile.operatingSince ? Math.round(Number(profile.operatingSince)) : undefined,
         description: profile.description.trim(),
-        termsAccepted: true as const,
-        privacyAccepted: true as const,
+        termsAccepted: Boolean(profile.termsAccepted) as true,
+        privacyAccepted: Boolean(profile.privacyAccepted) as true,
         idempotencyKey,
       };
 
@@ -544,7 +701,16 @@ export function WholesalerRegistrationPage() {
     } catch (e: unknown) {
       const axErr = e as {
         code?: string;
-        response?: { status?: number; data?: { code?: string; field?: string; message?: string; details?: { field?: string } } };
+        response?: {
+          status?: number;
+          data?: {
+            code?: string;
+            field?: string;
+            message?: string;
+            errors?: ApiValidationErrorItem[];
+            details?: { field?: string };
+          };
+        };
       };
       const status = axErr?.response?.status;
       const isTimeoutOrNetwork = axErr?.code === 'ECONNABORTED' || !axErr?.response || (status !== undefined && status >= 500);
@@ -573,7 +739,9 @@ export function WholesalerRegistrationPage() {
       }
 
       const respData = axErr?.response?.data;
-      const f = respData?.field || respData?.details?.field || '';
+      const parsedFieldErrors = getApiErrors(e);
+      setFieldErrors(parsedFieldErrors);
+      const f = respData?.field || respData?.details?.field || parsedFieldErrors[0]?.field || '';
       setConflictField(f);
       if (isHindi && respData?.code === 'DUPLICATE_BUSINESS_REGISTRATION') {
         setErr(
@@ -830,28 +998,41 @@ export function WholesalerRegistrationPage() {
             )}
 
             {err && (
-              <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700 flex flex-wrap items-center justify-between gap-2">
-                <span>{err}</span>
-                <div className="flex items-center gap-2 shrink-0">
-                  {recoverableNetworkErr && step === 5 && (
-                    <button
-                      type="submit"
-                      disabled={submitting}
-                      className="px-2.5 py-1 rounded-lg bg-blue-600 text-white hover:bg-blue-700"
-                    >
-                      {isHindi ? 'पुनः प्रयास करें' : 'Retry Submission'}
-                    </button>
-                  )}
-                  {['companyName', 'panNumber', 'gstin', 'email', 'mobile'].includes(conflictField) && step !== 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setStep(1)}
-                      className="px-2.5 py-1 rounded-lg bg-white border border-rose-300 text-rose-800 hover:bg-rose-100"
-                    >
-                      {isHindi ? 'चरण 1 में सुधारें' : 'Edit in Step 1'}
-                    </button>
-                  )}
+              <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{err}</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {recoverableNetworkErr && step === 5 && (
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="px-2.5 py-1 rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+                      >
+                        {isHindi ? 'पुनः प्रयास करें' : 'Retry Submission'}
+                      </button>
+                    )}
+                    {conflictField && resolveStepForField(conflictField) !== step && (
+                      <button
+                        type="button"
+                        onClick={() => setStep(resolveStepForField(conflictField))}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-rose-300 text-rose-800 hover:bg-rose-100"
+                      >
+                        {isHindi
+                          ? `चरण ${resolveStepForField(conflictField)} में सुधारें`
+                          : `Edit in Step ${resolveStepForField(conflictField)}`}
+                      </button>
+                    )}
+                  </div>
                 </div>
+                {fieldErrors.length > 1 && (
+                  <ul className="list-disc pl-5 space-y-0.5 text-[11px] font-semibold text-rose-700/90">
+                    {fieldErrors.map((fe, idx) => (
+                      <li key={`${fe.field}-${idx}`}>
+                        <span className="font-mono">{fe.field}</span>: {fe.message}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
 
@@ -1432,6 +1613,57 @@ export function WholesalerRegistrationPage() {
                     className="w-full p-3 rounded-xl border border-slate-300 text-sm"
                   />
                 </div>
+
+                {/* Password verification card on Step 5 when draft was restored without password */}
+                {(draftRestoredBanner || biz.password.length < 6 || biz.password !== biz.confirmPassword) && (
+                  <div className="p-4 rounded-2xl bg-amber-50/80 border border-amber-200 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-extrabold text-amber-950 flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5 text-amber-700" />
+                        {isHindi
+                          ? 'सुरक्षा सत्यापन: पंजीकरण सबमिट करने के लिए पोर्टल पासवर्ड दर्ज करें'
+                          : 'Security Check: Enter Portal Password to Submit'}
+                      </div>
+                      <span className="text-[11px] font-bold text-amber-800">
+                        {isHindi ? 'ड्राफ़्ट में पासवर्ड सहेजा नहीं जाता' : 'Passwords are never stored in browser drafts'}
+                      </span>
+                    </div>
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Portal Password *</label>
+                        <input
+                          required
+                          type="password"
+                          minLength={6}
+                          value={biz.password}
+                          onChange={(e) => {
+                            setBiz({ ...biz, password: e.target.value });
+                            resetConflictOnEdit('password');
+                          }}
+                          placeholder="Min 6 characters"
+                          className={`w-full h-10 px-3 rounded-xl border text-sm bg-white ${
+                            conflictField === 'password' ? 'border-rose-500 ring-2 ring-rose-500/20' : 'border-slate-300'
+                          }`}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Confirm Password *</label>
+                        <input
+                          required
+                          type="password"
+                          minLength={6}
+                          value={biz.confirmPassword}
+                          onChange={(e) => {
+                            setBiz({ ...biz, confirmPassword: e.target.value });
+                            resetConflictOnEdit('password');
+                          }}
+                          placeholder="Re-enter password"
+                          className="w-full h-10 px-3 rounded-xl border border-slate-300 text-sm bg-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Review Summary */}
                 <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 grid sm:grid-cols-2 gap-3 text-xs">
