@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import multer from 'multer';
 import { z } from 'zod';
+import { logger } from '../../config/logger.js';
 import { env } from '../../config/env.js';
 import { Wholesaler } from '../../models/Business.js';
 import { Category, Inventory, Product, QuantityPriceSlab } from '../../models/Catalog.js';
@@ -129,7 +130,7 @@ function issueWholesalerResubmissionToken(wholesalerId: string, userId: string):
   return jwt.sign(
     { sub: userId, wholesalerId, purpose: 'ws_kyc_resubmit' },
     env.JWT_ACCESS_SECRET,
-    { expiresIn: '2h' }
+    { expiresIn: '24h' }
   );
 }
 
@@ -584,16 +585,38 @@ router.post(
       approvalStatus: { $ne: 'rejected' },
     };
 
-    // 3. Authoritative duplicate business identity checks (PIN code NEVER triggers duplicate error)
-    const existingMobileUser = await User.findOne({
-      mobile: body.mobile,
-      ...(excludeUserId ? { _id: { $ne: excludeUserId } } : {}),
-    });
-    const existingWholesalerMobile = await Wholesaler.findOne({
-      ...activeWholesalerScope,
-      mobile: body.mobile,
-    });
-    if (existingMobileUser || existingWholesalerMobile) {
+    // 3. Single parallel duplicate business identity check (PIN code NEVER triggers duplicate error)
+    const businessOrClauses: Record<string, unknown>[] = [
+      { mobile: body.mobile },
+      { email: normalizedEmail },
+    ];
+    if (normalizedGstin) businessOrClauses.push({ gstin: normalizedGstin });
+    if (companyEntityTypes.has(body.registrationType) && normalizedPan) {
+      businessOrClauses.push({ panNumber: normalizedPan });
+    } else if (effectivePan) {
+      businessOrClauses.push(
+        { normalizedCompanyName, panNumber: effectivePan },
+        { normalizedCompanyName, 'ownerDetails.panNumber': effectivePan }
+      );
+    }
+
+    const [existingMobileUser, conflictingWholesalers] = await Promise.all([
+      User.findOne({
+        mobile: body.mobile,
+        ...(excludeUserId ? { _id: { $ne: excludeUserId } } : {}),
+      })
+        .select('_id')
+        .lean(),
+      Wholesaler.find({
+        ...activeWholesalerScope,
+        $or: businessOrClauses,
+      })
+        .select('_id mobile email gstin panNumber normalizedCompanyName ownerDetails.panNumber')
+        .limit(5)
+        .lean(),
+    ]);
+
+    if (existingMobileUser || conflictingWholesalers.some((cw) => cw.mobile === body.mobile)) {
       throw new AppError(
         409,
         'An account with this business mobile number already exists. Sign in or check registration status.',
@@ -601,12 +624,7 @@ router.post(
         { field: 'mobile' }
       );
     }
-
-    const existingEmail = await Wholesaler.findOne({
-      ...activeWholesalerScope,
-      email: normalizedEmail,
-    });
-    if (existingEmail) {
+    if (conflictingWholesalers.some((cw) => (cw.email || '').toLowerCase() === normalizedEmail)) {
       throw new AppError(
         409,
         'A wholesale supplier with this business email is already registered.',
@@ -614,54 +632,45 @@ router.post(
         { field: 'email' }
       );
     }
-
-    if (normalizedGstin) {
-      const existingGstin = await Wholesaler.findOne({
-        ...activeWholesalerScope,
-        gstin: normalizedGstin,
-      });
-      if (existingGstin) {
-        throw new AppError(
-          409,
-          'A registration for this verified GSTIN already exists.',
-          'DUPLICATE_BUSINESS_REGISTRATION',
-          { field: 'gstin' }
-        );
-      }
+    if (normalizedGstin && conflictingWholesalers.some((cw) => (cw.gstin || '').toUpperCase() === normalizedGstin)) {
+      throw new AppError(
+        409,
+        'A registration for this verified GSTIN already exists.',
+        'DUPLICATE_BUSINESS_REGISTRATION',
+        { field: 'gstin' }
+      );
+    }
+    if (
+      companyEntityTypes.has(body.registrationType) &&
+      normalizedPan &&
+      conflictingWholesalers.some((cw) => (cw.panNumber || '').toUpperCase() === normalizedPan)
+    ) {
+      throw new AppError(
+        409,
+        'A registration for this verified company PAN already exists.',
+        'DUPLICATE_BUSINESS_REGISTRATION',
+        { field: 'panNumber' }
+      );
+    }
+    if (
+      !companyEntityTypes.has(body.registrationType) &&
+      effectivePan &&
+      conflictingWholesalers.some(
+        (cw) =>
+          cw.normalizedCompanyName === normalizedCompanyName &&
+          ((cw.panNumber || '').toUpperCase() === effectivePan ||
+            (cw.ownerDetails?.panNumber || '').toUpperCase() === effectivePan)
+      )
+    ) {
+      throw new AppError(
+        409,
+        'A registration for this verified business identity already exists.',
+        'DUPLICATE_BUSINESS_REGISTRATION',
+        { field: 'companyName' }
+      );
     }
 
-    if (companyEntityTypes.has(body.registrationType) && normalizedPan) {
-      const existingCorporatePan = await Wholesaler.findOne({
-        ...activeWholesalerScope,
-        panNumber: normalizedPan,
-      });
-      if (existingCorporatePan) {
-        throw new AppError(
-          409,
-          'A registration for this verified company PAN already exists.',
-          'DUPLICATE_BUSINESS_REGISTRATION',
-          { field: 'panNumber' }
-        );
-      }
-    } else if (effectivePan) {
-      const existingSameBusinessIdentity = await Wholesaler.findOne({
-        ...activeWholesalerScope,
-        $or: [
-          { normalizedCompanyName, panNumber: effectivePan },
-          { normalizedCompanyName, 'ownerDetails.panNumber': effectivePan },
-        ],
-      });
-      if (existingSameBusinessIdentity) {
-        throw new AppError(
-          409,
-          'A registration for this verified business identity already exists.',
-          'DUPLICATE_BUSINESS_REGISTRATION',
-          { field: 'companyName' }
-        );
-      }
-    }
-
-    const passwordHash = await bcrypt.hash(body.password, 12);
+    const passwordHash = await bcrypt.hash(body.password, 10);
     const servicePins = Array.from(new Set([body.pincode, ...body.serviceablePincodes]));
 
     let user: InstanceType<typeof User>;
@@ -884,30 +893,35 @@ router.post(
       throw err;
     }
 
-    await notificationService.dispatch({
-      userId: String(user._id),
-      event: 'WHOLESALER_REGISTRATION_RECEIVED',
-      title: `Wholesale Registration Received (${wholesalerCode})`,
-      message: `Your application for ${wholesaler.companyName} is under admin verification. You will be notified once approved.`,
-      metadata: { wholesalerId: String(wholesaler._id), wholesalerCode },
-    });
-
-    await notifyAdminsWholesalerSubmission(wholesaler, isResubmission);
-
-    await recordAudit({
-      actorId: String(user._id),
-      actorRole: 'wholesaler',
-      action: isResubmission ? 'WHOLESALER_REGISTRATION_RESUBMITTED' : 'WHOLESALER_REGISTERED',
-      resourceType: 'Wholesaler',
-      resourceId: String(wholesaler._id),
-      req,
-      details: {
-        wholesalerCode,
-        companyName: wholesaler.companyName,
-        businessType: wholesaler.businessType,
-        registrationType: wholesaler.registrationType,
-        pincode: wholesaler.pincode,
-      },
+    // Run notifications & audit logs asynchronously after persistence so HTTP 201 returns fast
+    setImmediate(() => {
+      Promise.allSettled([
+        notificationService.dispatch({
+          userId: String(user._id),
+          event: 'WHOLESALER_REGISTRATION_RECEIVED',
+          title: `Wholesale Registration Received (${wholesalerCode})`,
+          message: `Your application for ${wholesaler.companyName} is under admin verification. You will be notified once approved.`,
+          metadata: { wholesalerId: String(wholesaler._id), wholesalerCode },
+        }),
+        notifyAdminsWholesalerSubmission(wholesaler, isResubmission),
+        recordAudit({
+          actorId: String(user._id),
+          actorRole: 'wholesaler',
+          action: isResubmission ? 'WHOLESALER_REGISTRATION_RESUBMITTED' : 'WHOLESALER_REGISTERED',
+          resourceType: 'Wholesaler',
+          resourceId: String(wholesaler._id),
+          req,
+          details: {
+            wholesalerCode,
+            companyName: wholesaler.companyName,
+            businessType: wholesaler.businessType,
+            registrationType: wholesaler.registrationType,
+            pincode: wholesaler.pincode,
+          },
+        }),
+      ]).catch((bgErr) => {
+        logger.warn({ err: bgErr, wholesalerId: String(wholesaler._id) }, 'Post-registration notification/audit dispatch error');
+      });
     });
 
     return ok(
@@ -928,6 +942,28 @@ router.post(
       'Wholesale supplier registration submitted successfully and awaiting Admin verification.',
       isResubmission ? 200 : 201
     );
+  })
+);
+
+// 3b. Idempotency recovery lookup if network dropped mid-flight after submission
+router.get(
+  '/registration-lookup',
+  apiLimiter,
+  asyncHandler(async (req: Request, res: Response) => {
+    const idempotencyKey = String(req.query.idempotencyKey || '').trim();
+    if (idempotencyKey.length < 8) {
+      throw new AppError(400, 'Valid idempotencyKey is required', 'VALIDATION_ERROR');
+    }
+    const wholesaler = await Wholesaler.findOne({ registrationIdempotencyKey: idempotencyKey });
+    if (!wholesaler) {
+      throw new AppError(404, 'Registration application not found for key', 'NOT_FOUND');
+    }
+    return ok(res, {
+      ...buildStatusPayload(wholesaler, true),
+      applicationId: String(wholesaler._id),
+      status: 'PENDING_VERIFICATION',
+      idempotentReplay: true,
+    });
   })
 );
 

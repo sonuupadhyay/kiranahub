@@ -9,9 +9,28 @@ export const API_BASE_URL =
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 15000,
+  timeout: 30000,
   withCredentials: true,
 });
+
+const PUBLIC_ONBOARDING_PATHS = [
+  '/auth/refresh',
+  '/auth/login',
+  '/auth/register',
+  '/auth/otp',
+  '/wholesalers/register',
+  '/wholesalers/upload-kyc',
+  '/wholesalers/registration-lookup',
+  '/wholesalers/status',
+  '/wholesalers/documents',
+  '/wholesalers/login',
+  '/wholesalers/send-otp',
+  '/wholesalers/verify-otp',
+];
+
+function isPublicOnboardingUrl(url: string): boolean {
+  return PUBLIC_ONBOARDING_PATHS.some((p) => url.includes(p));
+}
 
 let refreshPromise: Promise<string | null> | null = null;
 
@@ -36,7 +55,7 @@ async function refreshSessionToken(): Promise<string | null> {
       .post(
         `${API_BASE_URL}/auth/refresh`,
         { refreshToken },
-        { withCredentials: true }
+        { withCredentials: true, timeout: 30000 }
       )
       .then((r) => {
         const { accessToken: nextAccess, refreshToken: nextRefresh } = r.data.data;
@@ -50,8 +69,11 @@ async function refreshSessionToken(): Promise<string | null> {
         }
         return nextAccess as string;
       })
-      .catch(() => {
-        useAppStore.getState().logout();
+      .catch((err) => {
+        const st = err?.response?.status;
+        if (st === 401 || st === 403) {
+          useAppStore.getState().logout();
+        }
         return null;
       })
       .finally(() => {
@@ -64,13 +86,20 @@ async function refreshSessionToken(): Promise<string | null> {
 api.interceptors.request.use(async (config) => {
   let state = useAppStore.getState();
   const url = String(config.url || '');
-  const isAuthEndpoint = url.includes('/auth/refresh') || url.includes('/auth/login');
-  if (!isAuthEndpoint && state.accessToken && state.refreshToken && isJwtExpiringSoon(state.accessToken)) {
+  const skipAuthRefresh = isPublicOnboardingUrl(url);
+  if (!skipAuthRefresh && state.accessToken && state.refreshToken && isJwtExpiringSoon(state.accessToken, 60_000)) {
     await refreshSessionToken();
     state = useAppStore.getState();
   }
-  if (state.accessToken) {
+  if (state.accessToken && !url.includes('/wholesalers/register') && !url.includes('/wholesalers/upload-kyc')) {
     config.headers.Authorization = `Bearer ${state.accessToken}`;
+  }
+  if (config.timeout === 30000 || config.timeout === undefined) {
+    if (url.includes('/upload')) {
+      config.timeout = 90000;
+    } else if (url.includes('/register') || url.includes('/export') || url.includes('/documents')) {
+      config.timeout = 120000;
+    }
   }
   config.headers['Accept-Language'] = state.language === 'hi' ? 'hi' : 'en';
   return config;
@@ -80,7 +109,13 @@ api.interceptors.response.use(
   (res) => res,
   async (error) => {
     const original = error.config;
-    if (error.response?.status === 401 && !original?._retry && useAppStore.getState().refreshToken) {
+    const url = String(original?.url || '');
+    if (
+      error.response?.status === 401 &&
+      !original?._retry &&
+      !isPublicOnboardingUrl(url) &&
+      useAppStore.getState().refreshToken
+    ) {
       original._retry = true;
       try {
         const newToken = await refreshSessionToken();
@@ -89,7 +124,7 @@ api.interceptors.response.use(
           return api(original);
         }
       } catch {
-        useAppStore.getState().logout();
+        // handled inside refreshSessionToken
       }
     }
     return Promise.reject(error);
@@ -97,7 +132,13 @@ api.interceptors.response.use(
 );
 
 export function getApiError(err: unknown, fallback = 'Something went wrong'): string {
-  const e = err as { response?: { data?: { message?: string } }; message?: string };
+  const e = err as { code?: string; response?: { data?: { message?: string } }; message?: string };
+  if (e?.code === 'ECONNABORTED' || String(e?.message || '').toLowerCase().includes('timeout')) {
+    return 'Request took longer than expected. Your entered details and uploaded documents are preserved — please retry.';
+  }
+  if (!e?.response && String(e?.message || '').toLowerCase().includes('network error')) {
+    return 'Network connection interrupted. Your registration progress is saved — please retry.';
+  }
   return e?.response?.data?.message || e?.message || fallback;
 }
 

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -86,83 +86,213 @@ const STEP_LABELS = [
   { id: 5, title: 'Wholesale Profile', icon: Truck },
 ] as const;
 
+const WS_DRAFT_STORAGE_KEY = 'rashanhub_ws_reg_draft_v1';
+
+interface SavedRegistrationDraft {
+  step?: 1 | 2 | 3 | 4 | 5;
+  idempotencyKey?: string;
+  biz?: Omit<
+    {
+      companyName: string;
+      businessType: (typeof WHOLESALER_BUSINESS_TYPES)[number];
+      registrationType: (typeof WHOLESALER_REGISTRATION_TYPES)[number];
+      panNumber: string;
+      gstin: string;
+      email: string;
+      mobile: string;
+    },
+    never
+  >;
+  addr?: {
+    address: string;
+    pincode: string;
+    district: string;
+    city: string;
+    state: string;
+    country: string;
+    sameWarehouse: boolean;
+    warehouseAddress: string;
+    serviceablePincodes: string[];
+  };
+  owner?: {
+    sameContact: boolean;
+    ownerName: string;
+    ownerDesignation: string;
+    ownerMobile: string;
+    ownerEmail: string;
+    ownerPanNumber: string;
+    ownerAddress: string;
+    ownerPincode: string;
+    ownerDistrict: string;
+    ownerCity: string;
+    ownerState: string;
+  };
+  fssai?: { fssaiNumber: string; fssaiExpiryDate: string };
+  docs?: Partial<Record<WholesalerDocSlot, UploadedDoc>>;
+  profile?: {
+    wholesaleCategories: string[];
+    productsSuppliedText: string;
+    brandsDistributedText: string;
+    deliveryAvailable: boolean;
+    dispatchTimeHours: number;
+    minOrderRupees: number;
+    operatingSince: number;
+    description: string;
+    termsAccepted: boolean;
+    privacyAccepted: boolean;
+  };
+}
+
+function loadSavedDraft(): SavedRegistrationDraft | null {
+  try {
+    const raw = localStorage.getItem(WS_DRAFT_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as SavedRegistrationDraft) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function WholesalerRegistrationPage() {
   const { t, isHindi, language } = useLanguage();
   const navigate = useNavigate();
-  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
+  const initialDraft = useRef<SavedRegistrationDraft | null>(loadSavedDraft());
+
+  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(() => initialDraft.current?.step || 1);
   const [err, setErr] = useState('');
+  const [recoverableNetworkErr, setRecoverableNetworkErr] = useState(false);
+  const [draftRestoredBanner, setDraftRestoredBanner] = useState<boolean>(() =>
+    Boolean(initialDraft.current?.biz?.companyName || Object.keys(initialDraft.current?.docs || {}).length > 0)
+  );
   const [conflictField, setConflictField] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    initialDraft.current?.idempotencyKey ||
+    (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? `ws-reg-${crypto.randomUUID()}`
-      : `ws-reg-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+      : `ws-reg-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`)
   );
   const [uploadingSlot, setUploadingSlot] = useState<WholesalerDocSlot | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
 
   // Step 1: Business Details
-  const [biz, setBiz] = useState({
-    companyName: '',
-    businessType: 'Grocery Wholesaler' as (typeof WHOLESALER_BUSINESS_TYPES)[number],
-    registrationType: 'Sole Proprietorship' as (typeof WHOLESALER_REGISTRATION_TYPES)[number],
-    panNumber: '',
-    gstin: '',
-    email: '',
-    mobile: '',
+  const [biz, setBiz] = useState(() => ({
+    companyName: initialDraft.current?.biz?.companyName || '',
+    businessType: (initialDraft.current?.biz?.businessType || 'Grocery Wholesaler') as (typeof WHOLESALER_BUSINESS_TYPES)[number],
+    registrationType: (initialDraft.current?.biz?.registrationType || 'Sole Proprietorship') as (typeof WHOLESALER_REGISTRATION_TYPES)[number],
+    panNumber: initialDraft.current?.biz?.panNumber || '',
+    gstin: initialDraft.current?.biz?.gstin || '',
+    email: initialDraft.current?.biz?.email || '',
+    mobile: initialDraft.current?.biz?.mobile || '',
     password: '',
     confirmPassword: '',
-  });
+  }));
 
   // Step 2: Address Details
-  const [addr, setAddr] = useState({
-    address: '',
-    pincode: '462001',
-    district: 'Bhopal',
-    city: 'Bhopal',
-    state: 'Madhya Pradesh',
-    country: 'India',
-    sameWarehouse: true,
-    warehouseAddress: '',
-    serviceablePincodes: ['462001'] as string[],
-  });
+  const [addr, setAddr] = useState(() => ({
+    address: initialDraft.current?.addr?.address || '',
+    pincode: initialDraft.current?.addr?.pincode || '462001',
+    district: initialDraft.current?.addr?.district || 'Bhopal',
+    city: initialDraft.current?.addr?.city || 'Bhopal',
+    state: initialDraft.current?.addr?.state || 'Madhya Pradesh',
+    country: initialDraft.current?.addr?.country || 'India',
+    sameWarehouse: initialDraft.current?.addr?.sameWarehouse ?? true,
+    warehouseAddress: initialDraft.current?.addr?.warehouseAddress || '',
+    serviceablePincodes: initialDraft.current?.addr?.serviceablePincodes?.length
+      ? initialDraft.current.addr.serviceablePincodes
+      : ['462001'],
+  }));
 
   // Step 3: Owner / Authorized Representative Details
-  const [owner, setOwner] = useState({
-    sameContact: true,
-    ownerName: '',
-    ownerDesignation: 'Owner / Proprietor',
-    ownerMobile: '',
-    ownerEmail: '',
-    ownerPanNumber: '',
-    ownerAddress: '',
-    ownerPincode: '462001',
-    ownerDistrict: 'Bhopal',
-    ownerCity: 'Bhopal',
-    ownerState: 'Madhya Pradesh',
-  });
+  const [owner, setOwner] = useState(() => ({
+    sameContact: initialDraft.current?.owner?.sameContact ?? true,
+    ownerName: initialDraft.current?.owner?.ownerName || '',
+    ownerDesignation: initialDraft.current?.owner?.ownerDesignation || 'Owner / Proprietor',
+    ownerMobile: initialDraft.current?.owner?.ownerMobile || '',
+    ownerEmail: initialDraft.current?.owner?.ownerEmail || '',
+    ownerPanNumber: initialDraft.current?.owner?.ownerPanNumber || '',
+    ownerAddress: initialDraft.current?.owner?.ownerAddress || '',
+    ownerPincode: initialDraft.current?.owner?.ownerPincode || '462001',
+    ownerDistrict: initialDraft.current?.owner?.ownerDistrict || 'Bhopal',
+    ownerCity: initialDraft.current?.owner?.ownerCity || 'Bhopal',
+    ownerState: initialDraft.current?.owner?.ownerState || 'Madhya Pradesh',
+  }));
 
   // Step 4: Documents & FSSAI Certifications
-  const [fssai, setFssai] = useState({
-    fssaiNumber: '',
-    fssaiExpiryDate: '',
-  });
-  const [docs, setDocs] = useState<Partial<Record<WholesalerDocSlot, UploadedDoc>>>({});
+  const [fssai, setFssai] = useState(() => ({
+    fssaiNumber: initialDraft.current?.fssai?.fssaiNumber || '',
+    fssaiExpiryDate: initialDraft.current?.fssai?.fssaiExpiryDate || '',
+  }));
+  const [docs, setDocs] = useState<Partial<Record<WholesalerDocSlot, UploadedDoc>>>(
+    () => initialDraft.current?.docs || {}
+  );
 
   // Step 5: Wholesale Profile & Consent
-  const [profile, setProfile] = useState({
-    wholesaleCategories: ['Grocery', 'Atta & Flour', 'Rice'] as string[],
-    productsSuppliedText: 'Basmati Rice, Chakki Atta, Toor Dal, Mustard Oil',
-    brandsDistributedText: 'Bansal Mills, Malwa Pulses, Daawat Pro',
-    deliveryAvailable: true,
-    dispatchTimeHours: 12,
-    minOrderRupees: 2500,
-    operatingSince: 2016,
-    description: '',
-    termsAccepted: false,
-    privacyAccepted: false,
-  });
+  const [profile, setProfile] = useState(() => ({
+    wholesaleCategories: initialDraft.current?.profile?.wholesaleCategories || (['Grocery', 'Atta & Flour', 'Rice'] as string[]),
+    productsSuppliedText: initialDraft.current?.profile?.productsSuppliedText || 'Basmati Rice, Chakki Atta, Toor Dal, Mustard Oil',
+    brandsDistributedText: initialDraft.current?.profile?.brandsDistributedText || 'Bansal Mills, Malwa Pulses, Daawat Pro',
+    deliveryAvailable: initialDraft.current?.profile?.deliveryAvailable ?? true,
+    dispatchTimeHours: initialDraft.current?.profile?.dispatchTimeHours ?? 12,
+    minOrderRupees: initialDraft.current?.profile?.minOrderRupees ?? 2500,
+    operatingSince: initialDraft.current?.profile?.operatingSince ?? 2016,
+    description: initialDraft.current?.profile?.description || '',
+    termsAccepted: initialDraft.current?.profile?.termsAccepted ?? false,
+    privacyAccepted: initialDraft.current?.profile?.privacyAccepted ?? false,
+  }));
+
+  // Auto-persist non-credential draft data + vault references so page reload or network drop never loses progress
+  useEffect(() => {
+    try {
+      const safeDraft: SavedRegistrationDraft = {
+        step,
+        idempotencyKey,
+        biz: {
+          companyName: biz.companyName,
+          businessType: biz.businessType,
+          registrationType: biz.registrationType,
+          panNumber: biz.panNumber,
+          gstin: biz.gstin,
+          email: biz.email,
+          mobile: biz.mobile,
+        },
+        addr,
+        owner,
+        fssai,
+        docs,
+        profile,
+      };
+      localStorage.setItem(WS_DRAFT_STORAGE_KEY, JSON.stringify(safeDraft));
+    } catch {
+      // ignore storage quota error
+    }
+  }, [step, idempotencyKey, biz, addr, owner, fssai, docs, profile]);
+
+  const discardSavedDraft = () => {
+    try {
+      localStorage.removeItem(WS_DRAFT_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    setDraftRestoredBanner(false);
+    setStep(1);
+    setErr('');
+    setConflictField('');
+    setRecoverableNetworkErr(false);
+    setBiz({
+      companyName: '',
+      businessType: 'Grocery Wholesaler',
+      registrationType: 'Sole Proprietorship',
+      panNumber: '',
+      gstin: '',
+      email: '',
+      mobile: '',
+      password: '',
+      confirmPassword: '',
+    });
+    setDocs({});
+    setFssai({ fssaiNumber: '', fssaiExpiryDate: '' });
+  };
 
   const isCompanyType = [
     'Limited Liability Partnership (LLP)',
@@ -186,6 +316,7 @@ export function WholesalerRegistrationPage() {
       formData.append('docType', slot);
       formData.append('file', file);
       const res = await api.post('/wholesalers/upload-kyc', formData, {
+        timeout: 90000,
         headers: { 'Content-Type': 'multipart/form-data' },
         onUploadProgress: (evt) => {
           if (evt.total) {
@@ -315,6 +446,7 @@ export function WholesalerRegistrationPage() {
     }
     setErr('');
     setConflictField('');
+    setRecoverableNetworkErr(false);
     submittingRef.current = true;
     setSubmitting(true);
     try {
@@ -395,16 +527,51 @@ export function WholesalerRegistrationPage() {
       }
 
       const res = await api.post('/wholesalers/register', payload, {
+        timeout: 120000,
         ...(resubmitHeaders ? { headers: resubmitHeaders } : {}),
       });
       const data = res.data.data;
       if (!data?.wholesalerId && !data?.applicationId) {
         throw new Error(isHindi ? 'पंजीकरण की पुष्टि प्राप्त नहीं हुई' : 'Backend registration confirmation was not returned');
       }
+      try {
+        localStorage.removeItem(WS_DRAFT_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
       sessionStorage.setItem('rashanhub_ws_pending', JSON.stringify(data));
       navigate('/registration-status');
     } catch (e: unknown) {
-      const respData = (e as { response?: { data?: { code?: string; field?: string; message?: string; details?: { field?: string } } } })?.response?.data;
+      const axErr = e as {
+        code?: string;
+        response?: { status?: number; data?: { code?: string; field?: string; message?: string; details?: { field?: string } } };
+      };
+      const isTimeoutOrNetwork = axErr?.code === 'ECONNABORTED' || !axErr?.response;
+      if (isTimeoutOrNetwork) {
+        // Verify whether backend completed persistence mid-flight using our idempotencyKey
+        try {
+          const recoveryRes = await api.get('/wholesalers/registration-lookup', {
+            params: { idempotencyKey },
+            timeout: 20000,
+          });
+          const recData = recoveryRes.data?.data;
+          if (recData?.applicationId || recData?.wholesalerId) {
+            try {
+              localStorage.removeItem(WS_DRAFT_STORAGE_KEY);
+            } catch {
+              // ignore
+            }
+            sessionStorage.setItem('rashanhub_ws_pending', JSON.stringify(recData));
+            navigate('/registration-status');
+            return;
+          }
+        } catch {
+          // Not persisted yet; keep form intact and expose safe retry
+        }
+        setRecoverableNetworkErr(true);
+      }
+
+      const respData = axErr?.response?.data;
       const f = respData?.field || respData?.details?.field || '';
       setConflictField(f);
       if (isHindi && respData?.code === 'DUPLICATE_BUSINESS_REGISTRATION') {
@@ -633,18 +800,57 @@ export function WholesalerRegistrationPage() {
         {/* Form Body */}
         <Card className="backdrop-blur-2xl bg-white/95 border border-white rounded-3xl p-6 sm:p-8 shadow-lg">
           <form onSubmit={handleSubmit} className="space-y-6">
+            {draftRestoredBanner && (
+              <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200 text-xs font-bold text-sky-900 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  {isHindi
+                    ? 'आपका सहेजा गया ड्राफ़्ट पुनर्स्थापित किया गया है (सुरक्षा हेतु केवल पासवर्ड पुनः दर्ज करें)।'
+                    : 'Saved registration draft restored — your entered business details & uploaded documents are intact (re-enter password for security).'}
+                </span>
+                <button
+                  type="button"
+                  onClick={discardSavedDraft}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-sky-300 text-sky-800 hover:bg-sky-100 shrink-0"
+                >
+                  {isHindi ? 'नया शुरू करें' : 'Discard Draft'}
+                </button>
+              </div>
+            )}
+
+            {submitting && (
+              <div className="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 text-xs font-bold text-blue-900 flex items-center gap-2">
+                <span className="w-3.5 h-3.5 rounded-full border-2 border-blue-600 border-t-transparent animate-spin shrink-0" />
+                <span>
+                  {isHindi
+                    ? 'आपका थोक पंजीकरण और KYC दस्तावेज़ सुरक्षित रूप से सबमिट किए जा रहे हैं... कृपया प्रतीक्षा करें।'
+                    : 'Submitting your wholesale registration & verifying KYC documents... Please wait.'}
+                </span>
+              </div>
+            )}
+
             {err && (
               <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700 flex flex-wrap items-center justify-between gap-2">
                 <span>{err}</span>
-                {['companyName', 'panNumber', 'gstin', 'email', 'mobile'].includes(conflictField) && step !== 1 && (
-                  <button
-                    type="button"
-                    onClick={() => setStep(1)}
-                    className="px-2.5 py-1 rounded-lg bg-white border border-rose-300 text-rose-800 hover:bg-rose-100 shrink-0"
-                  >
-                    {isHindi ? 'चरण 1 में सुधारें' : 'Edit in Step 1'}
-                  </button>
-                )}
+                <div className="flex items-center gap-2 shrink-0">
+                  {recoverableNetworkErr && step === 5 && (
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="px-2.5 py-1 rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+                    >
+                      {isHindi ? 'पुनः प्रयास करें' : 'Retry Submission'}
+                    </button>
+                  )}
+                  {['companyName', 'panNumber', 'gstin', 'email', 'mobile'].includes(conflictField) && step !== 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setStep(1)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-rose-300 text-rose-800 hover:bg-rose-100"
+                    >
+                      {isHindi ? 'चरण 1 में सुधारें' : 'Edit in Step 1'}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 

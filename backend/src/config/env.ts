@@ -14,7 +14,7 @@ const envSchema = z.object({
   MONGO_URI: z.string().min(1).default('mongodb://127.0.0.1:27017/kiranasetu_dev'),
   JWT_ACCESS_SECRET: z.string().min(16).default('kiranasetu_dev_access_secret_9a8b7c6d5e4f3a2b1c'),
   JWT_REFRESH_SECRET: z.string().min(16).default('kiranasetu_dev_refresh_secret_1c2b3a4f5e6d7c8b9a'),
-  JWT_ACCESS_TTL: z.string().default('15m'),
+  JWT_ACCESS_TTL: z.string().default('30m'),
   JWT_REFRESH_TTL_DAYS: z.coerce.number().int().positive().default(7),
   CORS_ORIGINS: z
     .string()

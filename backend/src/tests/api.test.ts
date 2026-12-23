@@ -8906,7 +8906,33 @@ describe('46. Wholesaler Registration Duplicate Business Identity, Same Pincode,
     expect(resubRes.body.data.wholesalerId).toBe(wsAId);
     expect(resubRes.body.data.approvalStatus).toBe('pending');
 
-    // 9. Unauthorized caller cannot exclude another company's application via forged applicationId
+    // 9. Recovery lookup endpoint returns application cleanly for idempotencyKey without leaking private records
+    const lookupOk = await request(app)
+      .get(`/api/wholesalers/registration-lookup?idempotencyKey=${encodeURIComponent(idemp1)}`);
+    expect(lookupOk.status).toBe(200);
+    expect(lookupOk.body.data.applicationId).toBe(wsAId);
+    expect(lookupOk.body.data.status).toBe('PENDING_VERIFICATION');
+
+    const lookupMiss = await request(app)
+      .get('/api/wholesalers/registration-lookup?idempotencyKey=nonexistent-key-12345');
+    expect(lookupMiss.status).toBe(404);
+
+    // 10. Public registration succeeds even if caller carries a stale/expired Bearer token from an old session
+    const regStaleToken = await request(app)
+      .post('/api/wholesalers/register')
+      .set('Authorization', 'Bearer expired.invalid.jwt.token')
+      .send(
+        makePayload({
+          panNumber: 'AABCR4605E',
+          mobile: `9747${uniq}`,
+          ownerMobile: `9747${uniq}`,
+          email: `reg46stale.${uniq}@rasahanhub.in`,
+          fssaiNumber: '11424010004606',
+        })
+      );
+    expect(regStaleToken.status).toBe(201);
+
+    // 11. Unauthorized caller cannot exclude another company's application via forged applicationId
     const spoofed = await request(app)
       .post('/api/wholesalers/register')
       .send(
