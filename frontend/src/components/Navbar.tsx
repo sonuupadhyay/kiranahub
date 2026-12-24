@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ChevronDown,
   MapPin,
@@ -36,6 +36,8 @@ const ROLE_DASHBOARD_MAP: Record<RoleName, { path: string }> = {
 
 export function Navbar() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const isAuthRoute = ['/login', '/register', '/forgot-password'].includes(location.pathname);
   const { t, isHindi } = useLanguage();
   const {
     user,
@@ -295,14 +297,14 @@ export function Navbar() {
       </div>
 
       <header className="sticky top-0 z-40 rh-topbar-fade backdrop-blur-md border-b border-blue-100/70 shadow-[0_4px_18px_rgba(37,99,235,0.04)]">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           {/* Logo + Location */}
-          <div className="flex items-center gap-3.5">
+          <div className="flex items-center gap-3">
             <Link to="/" className="flex items-center shrink-0 group" aria-label="RashanHub Home">
               <img
                 src="/images/rashanhub-logo.png?v=3d"
                 alt="RashanHub"
-                className="h-16 sm:h-[70px] w-auto object-contain drop-shadow-[0_6px_12px_rgba(15,23,42,0.18)] group-hover:scale-[1.04] group-hover:-translate-y-0.5 transition-all duration-300"
+                className="h-11 sm:h-14 lg:h-[66px] w-auto object-contain drop-shadow-[0_6px_12px_rgba(15,23,42,0.18)] group-hover:scale-[1.04] group-hover:-translate-y-0.5 transition-all duration-300"
               />
             </Link>
 
@@ -331,7 +333,11 @@ export function Navbar() {
           </div>
 
           {/* Search Bar */}
-          <div className="relative flex-1 min-w-[220px] max-w-lg order-3 lg:order-2 w-full lg:w-auto">
+          <div
+            className={`relative flex-1 min-w-[200px] max-w-lg order-3 lg:order-2 w-full lg:w-auto ${
+              isAuthRoute ? 'hidden lg:block' : ''
+            }`}
+          >
             <form onSubmit={handleSearchSubmit} className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
@@ -680,7 +686,7 @@ export function Navbar() {
             ) : (
               <Link
                 to="/login"
-                className="px-4 py-2 rounded-xl text-sm font-bold text-slate-800 hover:bg-surface border border-slate-200"
+                className="px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold text-slate-800 hover:bg-surface border border-slate-200 whitespace-nowrap"
               >
                 {t('common:nav.login')}
               </Link>
@@ -689,7 +695,7 @@ export function Navbar() {
             {CURRENT_PORTAL === 'wholesaler' ? (
               <Link
                 to="/register"
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-sm transition-colors"
+                className="flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-sm transition-colors whitespace-nowrap"
               >
                 {t('common:nav.registerSupplier')}
               </Link>

@@ -187,7 +187,7 @@ function PortalCoverWrapper({ children }: { children: React.ReactNode }) {
   return (
     <div
       data-rh-glow="hero"
-      className="relative min-h-[calc(100vh-88px)] flex items-center py-10 px-4 sm:px-6 overflow-hidden bg-white"
+      className="relative min-h-[calc(100vh-88px)] flex items-start lg:items-center py-5 sm:py-8 lg:py-10 px-3.5 sm:px-6 overflow-x-hidden bg-white"
       style={{
         backgroundImage: `url('/images/portal-login-cover.jpg')`,
         backgroundSize: 'cover',
@@ -387,9 +387,9 @@ export function LoginPage() {
 
   return (
     <PortalCoverWrapper>
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-        {/* Left Editorial Cover Column */}
-        <div className="lg:col-span-7 space-y-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-10 items-center">
+        {/* Left Editorial Cover Column (shown below form on compact mobile so Login stays front-and-center) */}
+        <div className="lg:col-span-7 space-y-5 order-2 lg:order-1">
           <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-slate-950 leading-[1.06]">
             {cover.headline}
             <span className="block bg-gradient-to-r from-sky-600 via-blue-600 to-blue-700 bg-clip-text text-transparent">
@@ -428,62 +428,62 @@ export function LoginPage() {
         </div>
 
         {/* Right Floating Glassmorphism Sign-In Card */}
-        <div className="lg:col-span-5">
-          <Card className="backdrop-blur-2xl bg-white/92 border border-white rounded-3xl shadow-[0_24px_65px_-14px_rgba(30,58,138,0.16)] ring-1 ring-sky-100 p-6 sm:p-8 space-y-5">
+        <div className="lg:col-span-5 order-1 lg:order-2">
+          <Card className="backdrop-blur-2xl bg-gradient-to-b from-white/96 via-white/94 to-sky-50/60 border border-white rounded-3xl shadow-[0_24px_65px_-14px_rgba(30,58,138,0.16)] ring-1 ring-sky-100/90 p-5 sm:p-8 space-y-4 sm:space-y-5">
             <div className="text-center space-y-2">
-              <div className="inline-flex items-center justify-center px-3.5 py-1.5 rounded-2xl bg-sky-50/80 border border-sky-100">
+              <div className="inline-flex items-center justify-center px-3.5 py-1.5 rounded-2xl bg-sky-50/90 border border-sky-100 shadow-xs">
                 <img
                   src="/images/rashanhub-logo.png?v=3d"
                   alt="RashanHub"
-                  className="h-10 w-auto object-contain"
+                  className="h-9 sm:h-10 w-auto object-contain"
                 />
               </div>
               <div>
                 <Badge tone="blue">{translateRole(CURRENT_PORTAL, t).toUpperCase()}</Badge>
               </div>
-              <h2 className="text-2xl font-black text-slate-900">
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900 leading-snug tracking-tight">
                 {isHindi ? `${translateRole(CURRENT_PORTAL, t)} में साइन इन करें` : `Sign in to ${portalMeta.label}`}
               </h2>
-              <p className="text-xs text-slate-500">{t('customer:auth.signInSubtitle')}</p>
+              <p className="text-xs text-slate-500 leading-relaxed">{t('customer:auth.signInSubtitle')}</p>
             </div>
 
-            <div className="flex bg-slate-100/90 p-1 rounded-xl border border-slate-200/80">
+            <div className="flex bg-slate-100/90 p-1 rounded-xl border border-slate-200/80 gap-1">
               <button
                 type="button"
                 onClick={() => setAuthTab('password')}
-                className={`flex-1 py-2 text-xs font-bold rounded-lg inline-flex items-center justify-center gap-1.5 transition-all ${
+                className={`flex-1 py-2.5 px-2 text-xs font-bold rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all ${
                   authTab === 'password'
                     ? 'bg-gradient-to-r from-blue-600 to-blue-700 text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
                 }`}
               >
-                <KeyRound className="w-3.5 h-3.5" /> {t('customer:auth.passwordTab')}
+                <KeyRound className="w-3.5 h-3.5 shrink-0" /> {t('customer:auth.passwordTab')}
               </button>
               <button
                 type="button"
                 onClick={() => setAuthTab('otp')}
-                className={`flex-1 py-2 text-xs font-bold rounded-lg inline-flex items-center justify-center gap-1.5 transition-all ${
+                className={`flex-1 py-2.5 px-2 text-xs font-bold rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all ${
                   authTab === 'otp'
                     ? 'bg-gradient-to-r from-blue-600 to-blue-700 text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
                 }`}
               >
-                <Smartphone className="w-3.5 h-3.5" /> {t('customer:auth.otpTab')}
+                <Smartphone className="w-3.5 h-3.5 shrink-0" /> {t('customer:auth.otpTab')}
               </button>
             </div>
 
             <form onSubmit={handleLogin} autoComplete="off" className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   {CURRENT_PORTAL === 'wholesaler' && authTab === 'password'
                     ? isHindi
                       ? 'मोबाइल नंबर या ईमेल पता'
                       : 'Mobile Number or Email Address'
                     : t('customer:auth.mobileLabel')}
                 </label>
-                <div className="flex items-center border border-slate-300 rounded-xl bg-white overflow-hidden focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-500/20">
+                <div className="flex items-center h-11 border border-slate-300 rounded-xl bg-white overflow-hidden focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-500/20 transition">
                   {!(CURRENT_PORTAL === 'wholesaler' && authTab === 'password') && (
-                    <span className="px-3 py-2.5 text-xs font-bold text-slate-500 bg-slate-50 border-r border-slate-200">
+                    <span className="h-full flex items-center px-3 text-xs font-bold text-slate-500 bg-slate-50 border-r border-slate-200 select-none">
                       +91
                     </span>
                   )}
@@ -502,7 +502,7 @@ export function LoginPage() {
                       )
                     }
                     required
-                    className="w-full px-3 py-2.5 text-sm font-semibold outline-none bg-transparent"
+                    className="w-full h-full px-3 text-sm font-semibold outline-none bg-transparent"
                     placeholder={
                       CURRENT_PORTAL === 'wholesaler' && authTab === 'password'
                         ? isHindi
@@ -516,7 +516,7 @@ export function LoginPage() {
 
               {authTab === 'password' ? (
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">{t('customer:auth.passwordLabel')}</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">{t('customer:auth.passwordLabel')}</label>
                   <div className="relative">
                     <input
                       name="rashanhub_password"
@@ -526,7 +526,7 @@ export function LoginPage() {
                       onChange={(e) => setPassword(e.target.value)}
                       required
                       placeholder={t('customer:auth.passwordPlaceholder')}
-                      className="w-full px-3.5 py-2.5 pr-10 border border-slate-300 rounded-xl text-sm bg-white"
+                      className="w-full h-11 px-3.5 pr-10 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/20 transition"
                     />
                     <button
                       type="button"
@@ -539,8 +539,8 @@ export function LoginPage() {
                   </div>
                 </div>
               ) : (
-                <div className="space-y-2">
-                  <div className="flex gap-2">
+                <div className="space-y-2.5">
+                  <div className="flex items-center gap-2">
                     <input
                       type="text"
                       inputMode="numeric"
@@ -555,37 +555,44 @@ export function LoginPage() {
                       }}
                       required
                       placeholder={isHindi ? '6 अंकों का OTP दर्ज करें' : 'Enter 6-digit OTP'}
-                      className="flex-1 px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-bold tracking-widest bg-white"
+                      className="flex-1 min-w-0 h-11 px-3.5 border border-slate-300 rounded-xl text-sm font-bold tracking-[0.18em] bg-white focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/20 transition"
                     />
-                    <Button type="button" variant="outline" loading={sendingOtp} onClick={() => void requestOtp()}>
-                      {t('customer:auth.sendOtpBtn')}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      loading={sendingOtp}
+                      onClick={() => void requestOtp()}
+                      className="h-11 px-3.5 sm:px-4 whitespace-nowrap shrink-0 text-xs font-extrabold rounded-xl"
+                    >
+                      <span className="sm:hidden">{isHindi ? 'OTP भेजें' : 'Send OTP'}</span>
+                      <span className="hidden sm:inline">{t('customer:auth.sendOtpBtn')}</span>
                     </Button>
                   </div>
                   {otpStatusMsg && (
-                    <p className="text-xs font-bold text-blue-800 bg-blue-50 p-2 rounded-lg border border-blue-200">
+                    <p className="text-xs font-bold text-blue-800 bg-blue-50 px-3 py-2 rounded-xl border border-blue-200">
                       {otpStatusMsg}
                     </p>
                   )}
                   {devOtpHint && (
-                    <p className="text-xs font-bold text-amber-800 bg-amber-50 p-2 rounded-lg border border-amber-200">
+                    <p className="text-xs font-bold text-amber-800 bg-amber-50 px-3 py-2 rounded-xl border border-amber-200 text-center">
                       {devOtpHint}
                     </p>
                   )}
                 </div>
               )}
 
-              {error && <p className="text-xs font-bold text-rose-600 bg-rose-50 p-2.5 rounded-xl">{error}</p>}
+              {error && <p className="text-xs font-bold text-rose-600 bg-rose-50 px-3 py-2.5 rounded-xl border border-rose-200">{error}</p>}
 
-              <Button type="submit" loading={loading} className="w-full" size="lg">
+              <Button type="submit" loading={loading} className="w-full h-11 rounded-xl shadow-md shadow-blue-600/20" size="lg">
                 {t('customer:auth.signInBtn')}
               </Button>
             </form>
 
-            <div className="flex items-center justify-between text-xs text-slate-600 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 pt-2 border-t border-slate-100">
               <Link to="/register" className="font-bold text-blue-600 hover:underline">
                 {t('customer:auth.newUser')}
               </Link>
-              <Link to="/forgot-password" className="hover:underline">
+              <Link to="/forgot-password" className="font-semibold text-slate-600 hover:text-blue-600 hover:underline">
                 {t('customer:auth.forgotPassword')}
               </Link>
             </div>
