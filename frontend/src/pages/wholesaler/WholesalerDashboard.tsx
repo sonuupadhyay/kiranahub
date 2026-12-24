@@ -16,6 +16,7 @@ import { WholesalerLogisticsPromosReportsModule } from './modules/WholesalerLogi
 import { WholesalerSecurityModule } from './modules/WholesalerSecurityModule';
 
 const TAB_ALIASES: Record<string, string> = {
+  products: 'inventory',
   service_areas: 'profile',
   payments: 'finance',
   documents: 'onboarding',
@@ -75,7 +76,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
       type: 'product' as const,
       title: p.name,
       subtitle: `${p.brand} · SKU ${p.sku}`,
-      tab: 'products',
+      tab: 'inventory',
     }));
     const orderHits = (orders as Array<{ orderNumber: string; status: string; buyerId?: { fullName?: string } }>).map((o) => ({
       type: 'order' as const,
@@ -98,7 +99,6 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
     return {
       orders: ordStats.pendingOrders || undefined,
       inventory: prodStats.lowStock || undefined,
-      products: prodStats.totalProducts || undefined,
     };
   }, [dashData]);
 
@@ -120,9 +120,9 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
       {(activeTab === 'onboarding' || activeTab === 'profile') && (
         <WholesalerOnboardingProfileModule mode={activeTab} notify={notify} />
       )}
-      {(activeTab === 'products' || activeTab === 'bulk_import') && (
+      {activeTab === 'bulk_import' && (
         <WholesalerProductsPricingModule
-          mode={activeTab}
+          mode="bulk_import"
           initialSearch={navFilter.productsSearch}
           notify={notify}
         />

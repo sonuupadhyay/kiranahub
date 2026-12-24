@@ -221,7 +221,7 @@ function AppPortalRouter() {
               />
               <Route
                 path="/products"
-                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="products" /></ProtectedRoute>}
+                element={<Navigate to="/dashboard/wholesaler" replace />}
               />
               <Route
                 path="/inventory"

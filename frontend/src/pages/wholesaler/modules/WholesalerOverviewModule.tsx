@@ -500,7 +500,7 @@ export function WholesalerOverviewModule({
             badgeText={liveBadge}
             tone="indigo"
             icon={<Boxes className="w-4 h-4" />}
-            onClick={() => navigate('products', { productsSearch: '' })}
+            onClick={() => navigate('inventory', { inventoryStock: 'all' })}
           />
           <KpiCardButton
             title={isHindi ? '12. कम स्टॉक' : '12. Low Stock'}
@@ -831,7 +831,7 @@ export function WholesalerOverviewModule({
                 6. {isHindi ? 'सर्वाधिक बिकने वाले उत्पाद' : 'Top-Selling Wholesale Products'}
               </h3>
               <p className="text-[11px] text-slate-500">
-                {isHindi ? 'उत्पाद विवरण खोलने के लिए किसी भी SKU पर क्लिक करें' : 'Click any product row to open in Product Management'}
+                {isHindi ? 'इन्वेंटरी प्रबंधन खोलने के लिए किसी भी SKU पर क्लिक करें' : 'Click any product row to open Inventory Management'}
               </p>
             </div>
             <div className="inline-flex rounded-xl bg-slate-100 p-0.5 text-[11px] font-bold">
@@ -878,7 +878,7 @@ export function WholesalerOverviewModule({
                   <button
                     key={p.productId}
                     type="button"
-                    onClick={() => navigate('products', { productsSearch: p.sku || p.name })}
+                    onClick={() => navigate('inventory', { inventoryStock: 'all' })}
                     className="w-full p-2 rounded-xl border border-slate-100 hover:border-blue-300 hover:bg-blue-50/40 flex items-center justify-between gap-2 text-left transition"
                   >
                     <div className="flex items-center gap-2 min-w-0">
