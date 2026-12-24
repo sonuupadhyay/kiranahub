@@ -409,7 +409,59 @@ function AppPortalRouter() {
               />
               <Route
                 path="/orders"
-                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="orders" /></ProtectedRoute>}
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="orders_all" /></ProtectedRoute>}
+              />
+              <Route
+                path="/b2b-orders"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="orders_all" /></ProtectedRoute>}
+              />
+              <Route
+                path="/b2b-orders/all"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="orders_all" /></ProtectedRoute>}
+              />
+              <Route
+                path="/b2b-orders/new"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="orders_new" /></ProtectedRoute>}
+              />
+              <Route
+                path="/b2b-orders/pending-acceptance"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="orders_pending_acceptance" /></ProtectedRoute>}
+              />
+              <Route
+                path="/b2b-orders/accepted"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="orders_accepted" /></ProtectedRoute>}
+              />
+              <Route
+                path="/b2b-orders/processing"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="orders_processing" /></ProtectedRoute>}
+              />
+              <Route
+                path="/b2b-orders/packed"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="orders_packed" /></ProtectedRoute>}
+              />
+              <Route
+                path="/b2b-orders/ready-for-dispatch"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="orders_ready_for_dispatch" /></ProtectedRoute>}
+              />
+              <Route
+                path="/b2b-orders/dispatched"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="orders_dispatched" /></ProtectedRoute>}
+              />
+              <Route
+                path="/b2b-orders/delivered"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="orders_delivered" /></ProtectedRoute>}
+              />
+              <Route
+                path="/b2b-orders/partially-delivered"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="orders_partially_delivered" /></ProtectedRoute>}
+              />
+              <Route
+                path="/b2b-orders/cancelled"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="orders_cancelled" /></ProtectedRoute>}
+              />
+              <Route
+                path="/b2b-orders/returns"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="orders_returns" /></ProtectedRoute>}
               />
               <Route
                 path="/rfqs"

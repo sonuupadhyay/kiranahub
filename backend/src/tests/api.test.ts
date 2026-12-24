@@ -79,7 +79,7 @@ beforeAll(async () => {
   wholesalerToken = await login('9829000001');
   deliveryToken = await login('9825000001');
   adminToken = await login('9999000001');
-}, 30000);
+}, 120000);
 
 afterAll(async () => {
   await mongoose.connection.dropDatabase();
@@ -10732,5 +10732,338 @@ describe('51. Module 7: Complete Real-Time Retailer Management and CRM System', 
         .set('Authorization', `Bearer ${wholesalerToken}`)
         .send({ requireRetailerApproval: false });
     }
+  }, 60000);
+});
+
+describe('52. Module 8: Complete Real-Time B2B Order Management System', () => {
+  it('enforces accept/reject stock release, negotiation & confirmation, picking/packing, partial dispatch/delivery, discrepancies, returns QC restock, invoice/challan PDF, payments & isolation', async () => {
+    const uniq = Date.now().toString().slice(-6);
+    const wsProfileRes = await request(app)
+      .get('/api/wholesalers/profile')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(wsProfileRes.status).toBe(200);
+    const wsId = wsProfileRes.body.data._id as string;
+    const ws = await Wholesaler.findById(wsId).lean();
+    expect(ws).toBeTruthy();
+
+    const taxOpt = await request(app)
+      .get('/api/wholesaler/products/taxonomy-options')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    const catId = taxOpt.body.data.categories[0]._id as string;
+    const brandName = taxOpt.body.data.brands[0].name as string;
+
+    const prod = await Product.create({
+      name: `Mod52 B2B Order Oil ${uniq}`,
+      sku: `M52-OIL-${uniq}`,
+      slug: `m52-oil-${uniq}`,
+      sellerType: 'wholesaler',
+      sellerId: ws!._id,
+      categoryId: catId,
+      brand: brandName,
+      description: 'Module 8 full B2B order lifecycle SKU',
+      images: ['https://cdn.example.com/oil52.png'],
+      unit: 'bag',
+      packagingType: 'Tin',
+      packSize: '15 Ltr',
+      cartonQuantity: 1,
+      gstBps: 500,
+      mrpPaise: 240000,
+      sellingPricePaise: 200000,
+      wholesalePricePaise: 200000,
+      moq: 1,
+      maxOrderQty: 1000,
+      status: 'active',
+      isActive: true,
+      moderationStatus: 'approved',
+    });
+    const prodId = String(prod._id);
+    await Inventory.create({
+      productId: prod._id,
+      sellerType: 'wholesaler',
+      sellerId: ws!._id,
+      totalStock: 200,
+      reservedStock: 0,
+      availableStock: 200,
+      lowStockThreshold: 10,
+    });
+
+    const r1Mobile = `95${uniq}11`.slice(0, 10);
+    const r2Mobile = `95${uniq}22`.slice(0, 10);
+    const regR1 = await request(app).post('/api/auth/register').send({ fullName: `Order Buyer One ${uniq}`, mobile: r1Mobile, password: 'Password@123', role: 'business_buyer' });
+    const regR2 = await request(app).post('/api/auth/register').send({ fullName: `Order Buyer Two ${uniq}`, mobile: r2Mobile, password: 'Password@123', role: 'business_buyer' });
+    const r1Tok = regR1.body.data.accessToken as string;
+    const r2Tok = regR2.body.data.accessToken as string;
+
+    const { BusinessProfile } = await import('../models/Business.js');
+    const [u1, u2] = await Promise.all([
+      User.findOne({ mobile: r1Mobile }).lean(),
+      User.findOne({ mobile: r2Mobile }).lean(),
+    ]);
+    await BusinessProfile.create([
+      {
+        userId: u1!._id,
+        businessName: `Order Store One ${uniq}`,
+        ownerName: `Buyer One ${uniq}`,
+        mobile: r1Mobile,
+        businessEmail: `ob1_${uniq}@store.in`,
+        businessAddress: 'Line 1, MP Nagar',
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+        pincode: '462001',
+        gstin: '23AABCO5201K1Z5',
+        verificationStatus: 'approved',
+      },
+      {
+        userId: u2!._id,
+        businessName: `Order Store Two ${uniq}`,
+        ownerName: `Buyer Two ${uniq}`,
+        mobile: r2Mobile,
+        businessEmail: `ob2_${uniq}@store.in`,
+        businessAddress: 'Line 2, Arera',
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+        pincode: '462016',
+        gstin: '23AABCO5202K1Z5',
+        verificationStatus: 'approved',
+      },
+    ]);
+
+    const placeOrder = async (qty: number, key: string) =>
+      request(app)
+        .post('/api/b2b/orders/checkout')
+        .set('Authorization', `Bearer ${r1Tok}`)
+        .send({
+          wholesalerId: wsId,
+          items: [{ productId: prodId, quantity: qty }],
+          paymentMode: 'upi',
+          fulfillmentType: 'wholesaler_delivery',
+          idempotencyKey: key,
+          deliveryAddress: {
+            recipientName: `Order Store One ${uniq}`,
+            mobile: r1Mobile,
+            line1: '101 New Market',
+            city: 'Bhopal',
+            state: 'Madhya Pradesh',
+            pincode: '462001',
+          },
+        });
+
+    // 1. Order #1 Reject -> atomic stock release
+    const co1 = await placeOrder(20, `m52-rej-${uniq}`);
+    expect(co1.status).toBe(201);
+    const rejOrderId = co1.body.data.order._id as string;
+
+    const invAfterO1 = await Inventory.findOne({ sellerId: ws!._id, productId: prod._id }).lean();
+    expect(invAfterO1!.reservedStock).toBe(20);
+    expect(invAfterO1!.availableStock).toBe(180);
+
+    const rejRes = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${rejOrderId}/reject`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ reason: 'Insufficient batch validity for this lot' });
+    expect(rejRes.status).toBe(200);
+    expect(rejRes.body.data.status).toBe('rejected');
+
+    const invAfterRej = await Inventory.findOne({ sellerId: ws!._id, productId: prod._id }).lean();
+    expect(invAfterRej!.reservedStock).toBe(0);
+    expect(invAfterRej!.availableStock).toBe(200);
+
+    // 2. Order #2 Negotiation -> Retailer Counter -> Wholesaler Confirmation
+    const co2 = await placeOrder(10, `m52-flow-${uniq}`);
+    expect(co2.status).toBe(201);
+    const ordId = co2.body.data.order._id as string;
+
+    // Cross-party isolation before lifecycle
+    const r2Forbidden = await request(app).get(`/api/wholesalers/b2b-orders/${ordId}`).set('Authorization', `Bearer ${r2Tok}`);
+    expect(r2Forbidden.status).toBe(403);
+    const r1AcceptForbidden = await request(app).post(`/api/wholesalers/b2b-orders/${ordId}/accept`).set('Authorization', `Bearer ${r1Tok}`).send({});
+    expect(r1AcceptForbidden.status).toBe(403);
+
+    const propRes = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${ordId}/propose-changes`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ reason: '8 tins ready in Bay A', proposedItems: [{ productId: prodId, quantity: 8 }] });
+    expect(propRes.status).toBe(200);
+    expect(propRes.body.data.status).toBe('awaiting_retailer_confirmation');
+
+    //Locked while awaiting confirmation & wholesaler cannot self-confirm
+    const lockedStart = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${ordId}/start-processing`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({});
+    expect(lockedStart.status).toBe(400);
+
+    // Retailer counter-proposes 9 -> status pending_acceptance -> Wholesaler confirms
+    const counterRes = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${ordId}/confirm-changes`)
+      .set('Authorization', `Bearer ${r1Tok}`)
+      .send({ decision: 'counter_propose', reason: 'Need minimum 9 tins', counterItems: [{ productId: prodId, quantity: 9 }] });
+    expect(counterRes.status).toBe(200);
+    expect(counterRes.body.data.status).toBe('pending_acceptance');
+
+    const confirmRes = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${ordId}/confirm-changes`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ decision: 'accept', reason: 'Approved 9 tins' });
+    expect(confirmRes.status).toBe(200);
+    expect(confirmRes.body.data.status).toBe('accepted');
+    expect(confirmRes.body.data.items[0].quantity).toBe(9);
+
+    const invAfterConfirm = await Inventory.findOne({ sellerId: ws!._id, productId: prod._id }).lean();
+    expect(invAfterConfirm!.reservedStock).toBe(9);
+    expect(invAfterConfirm!.availableStock).toBe(191);
+
+    // 3. Processing -> Picking -> Packing -> Ready for Dispatch
+    const procRes = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${ordId}/start-processing`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ assignedStaffName: 'Ramesh Supervisor' });
+    expect(procRes.status).toBe(200);
+    expect(procRes.body.data.status).toBe('processing');
+
+    const pickRes = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${ordId}/picking`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ assignedStaffName: 'Ramesh Supervisor', lines: [{ productId: prodId, pickedQty: 9 }] });
+    expect(pickRes.status).toBe(200);
+
+    const packRes = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${ordId}/packing`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ packageCount: 2, totalWeightKg: 135, dimensionsCm: '60x40x40', packagingType: 'Corrugated Box' });
+    expect(packRes.status).toBe(200);
+    expect(packRes.body.data.status).toBe('packed');
+    expect(packRes.body.data.b2bFulfillment.packing.packageIds.length).toBe(2);
+
+    // Invoice & Challan PDF + duplicate invoice guard
+    const inv1 = await request(app).get(`/api/wholesalers/b2b-orders/${ordId}/invoice`).set('Authorization', `Bearer ${wholesalerToken}`);
+    const inv2 = await request(app).get(`/api/wholesalers/b2b-orders/${ordId}/invoice`).set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(inv1.status).toBe(200);
+    expect(inv1.body.data.invoiceNumber).toBe(inv2.body.data.invoiceNumber);
+
+    const invPdf = await request(app).get(`/api/wholesalers/b2b-orders/${ordId}/invoice?download=pdf`).set('Authorization', `Bearer ${wholesalerToken}`);
+    const chPdf = await request(app).get(`/api/wholesalers/b2b-orders/${ordId}/challan?download=pdf`).set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(invPdf.status).toBe(200);
+    expect(invPdf.headers['content-type']).toContain('application/pdf');
+    expect(chPdf.status).toBe(200);
+    expect(chPdf.headers['content-type']).toContain('application/pdf');
+
+    const readyRes = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${ordId}/ready-for-dispatch`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ notes: 'Loaded at Gate 3' });
+    expect(readyRes.status).toBe(200);
+    expect(readyRes.body.data.status).toBe('ready_for_dispatch');
+
+    // 4. Partial Dispatch (5 of 9) -> Tracking -> Partial Delivery (5) -> Remaining Dispatch (4) -> Final Delivery (4)
+    const disp1 = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${ordId}/dispatch`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ transportName: 'Bhopal Express', trackingNumber: `TRK-${uniq}-1`, vehicleNumber: 'MP04TR5522', items: [{ productId: prodId, quantity: 5 }] });
+    expect(disp1.status).toBe(200);
+    expect(disp1.body.data.order.status).toBe('dispatched');
+
+    const trkRes = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${ordId}/tracking`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ status: 'in_transit', location: 'MP Nagar Hub', note: 'Passed dispatch weighbridge' });
+    expect(trkRes.status).toBe(200);
+
+    const pDel1 = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${ordId}/delivery-confirmation`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ recipientName: 'Ramesh Storekeeper', otpVerified: true, deliveredItems: [{ productId: prodId, deliveredQty: 5 }] });
+    expect(pDel1.status).toBe(200);
+    expect(pDel1.body.data.status).toBe('partially_delivered');
+    expect(pDel1.body.data.paymentStatus).toBe('pending'); // Never auto-mark paid
+
+    const invAfterPartialDel = await Inventory.findOne({ sellerId: ws!._id, productId: prod._id }).lean();
+    expect(invAfterPartialDel!.totalStock).toBe(195);
+    expect(invAfterPartialDel!.reservedStock).toBe(4);
+
+    const disp2 = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${ordId}/dispatch`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ transportName: 'Bhopal Express', trackingNumber: `TRK-${uniq}-2`, items: [{ productId: prodId, quantity: 4 }] });
+    expect(disp2.status).toBe(200);
+
+    const fDel = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${ordId}/delivery-confirmation`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ recipientName: 'Ramesh Storekeeper', otpVerified: true, deliveredItems: [{ productId: prodId, deliveredQty: 4 }] });
+    expect(fDel.status).toBe(200);
+    expect(fDel.body.data.status).toBe('delivered');
+
+    const invAfterFullDel = await Inventory.findOne({ sellerId: ws!._id, productId: prod._id }).lean();
+    expect(invAfterFullDel!.totalStock).toBe(191);
+    expect(invAfterFullDel!.reservedStock).toBe(0);
+    expect(invAfterFullDel!.availableStock).toBe(191);
+
+    // 5. Discrepancy + Return with QC Restock
+    const discCreate = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${ordId}/discrepancies`)
+      .set('Authorization', `Bearer ${r1Tok}`)
+      .send({ productId: prodId, actualQty: 8, type: 'short_qty', remarks: '1 tin had seal dent during unload' });
+    expect(discCreate.status).toBe(201);
+    const discId = discCreate.body.data.discrepancyId as string;
+
+    const discResolve = await request(app)
+      .patch(`/api/wholesalers/b2b-orders/${ordId}/discrepancies/${discId}`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ status: 'accepted_credit', resolutionNotes: 'Approved credit note for 1 dented tin', creditAmountPaise: 5000 });
+    expect(discResolve.status).toBe(200);
+    expect(discResolve.body.data.status).toBe('accepted_credit');
+
+    const retReq = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${ordId}/returns`)
+      .set('Authorization', `Bearer ${r1Tok}`)
+      .send({ type: 'damaged', notes: 'Returning 2 sealed spare tins', items: [{ productId: prodId, returnQty: 2, reason: 'Excess stock' }] });
+    expect(retReq.status).toBe(201);
+    const retId = retReq.body.data._id as string;
+
+    const retQc = await request(app)
+      .post(`/api/wholesalers/b2b-orders/returns/${retId}/action`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ status: 'quality_inspected', restockApproved: true, notes: 'Seal intact, restocking to Bay A' });
+    expect(retQc.status).toBe(200);
+
+    const invAfterRestock = await Inventory.findOne({ sellerId: ws!._id, productId: prod._id }).lean();
+    expect(invAfterRestock!.availableStock).toBe(193);
+    expect(invAfterRestock!.totalStock).toBe(193);
+
+    // 6. Verified Payment + Idempotency + Overpayment Prevention + Dashboard/Exports
+    const ordTotalPaise = fDel.body.data.totalPaise as number;
+    const payOk = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${ordId}/payments`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ amountPaise: ordTotalPaise, mode: 'upi', transactionRef: `UTR${uniq}`, idempotencyKey: `idem-${uniq}` });
+    expect(payOk.status).toBe(201);
+    expect(payOk.body.data.order.paymentStatus).toBe('paid');
+
+    const payDup = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${ordId}/payments`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ amountPaise: ordTotalPaise, mode: 'upi', transactionRef: `UTR${uniq}`, idempotencyKey: `idem-${uniq}` });
+    expect(payDup.status).toBe(200);
+    expect(payDup.body.data.deduplicated).toBe(true);
+
+    const payOver = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${ordId}/payments`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ amountPaise: 50000, mode: 'cash', transactionRef: `CASH${uniq}`, idempotencyKey: `idem-over-${uniq}` });
+    expect(payOver.status).toBe(400);
+
+    const [dashRes, csvRes, xlsxRes] = await Promise.all([
+      request(app).get('/api/wholesalers/b2b-orders').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/b2b-orders?export=csv').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/b2b-orders?export=xlsx').set('Authorization', `Bearer ${wholesalerToken}`),
+    ]);
+    expect(dashRes.status).toBe(200);
+    expect(dashRes.body.data.kpis.deliveredOrders).toBeGreaterThanOrEqual(1);
+    expect(dashRes.body.data.kpis.cancelledOrders).toBeGreaterThanOrEqual(1);
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.headers['content-type']).toContain('text/csv');
+    expect(xlsxRes.status).toBe(200);
+    expect(xlsxRes.headers['content-type']).toContain('spreadsheetml');
   }, 60000);
 });

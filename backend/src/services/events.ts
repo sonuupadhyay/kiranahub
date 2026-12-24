@@ -159,7 +159,24 @@ export type DomainEventType =
   | 'retailer_credit_disabled'
   | 'retailer_order_created'
   | 'retailer_payment_received'
-  | 'retailer_credit_repaid';
+  | 'retailer_credit_repaid'
+  | 'b2b_order.created'
+  | 'b2b_order.accepted'
+  | 'b2b_order.rejected'
+  | 'b2b_order.change_proposed'
+  | 'b2b_order.change_confirmed'
+  | 'b2b_order.processing_started'
+  | 'b2b_order.packed'
+  | 'b2b_order.ready_for_dispatch'
+  | 'b2b_order.dispatched'
+  | 'b2b_order.tracking_updated'
+  | 'b2b_order.delivered'
+  | 'b2b_order.partially_delivered'
+  | 'b2b_order.discrepancy_reported'
+  | 'b2b_order.return_requested'
+  | 'b2b_order.return_updated'
+  | 'b2b_order.payment_updated'
+  | 'b2b_order.closed';
 
 interface AuthedSocket {
   ws: WebSocket;

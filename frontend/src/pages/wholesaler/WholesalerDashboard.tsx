@@ -25,6 +25,10 @@ import {
   RetailerSubmenuMode,
   WholesalerRetailersModule,
 } from './modules/WholesalerRetailersModule';
+import {
+  B2bOrderSubmenuMode,
+  WholesalerB2bOrdersModule,
+} from './modules/WholesalerB2bOrdersModule';
 import { WholesalerOrdersRfqsModule } from './modules/WholesalerOrdersRfqsModule';
 import { WholesalerCreditFinanceInvoicesModule } from './modules/WholesalerCreditFinanceInvoicesModule';
 import { WholesalerLogisticsPromosReportsModule } from './modules/WholesalerLogisticsPromosReportsModule';
@@ -35,6 +39,7 @@ const TAB_ALIASES: Record<string, string> = {
   pricing: 'pricing_dashboard',
   inventory: 'inventory_dashboard',
   retailers: 'retailers_dashboard',
+  orders: 'orders_all',
   service_areas: 'profile',
   payments: 'finance',
   documents: 'onboarding',
@@ -201,7 +206,15 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
           notify={notify}
         />
       )}
-      {(activeTab === 'orders' || activeTab === 'rfqs' || activeTab === 'returns') && (
+      {activeTab.startsWith('orders_') && (
+        <WholesalerB2bOrdersModule
+          mode={activeTab as B2bOrderSubmenuMode}
+          initialStatusFilter={navFilter.ordersStatus}
+          onNavigateTab={(next) => setActiveTab(resolveTab(next))}
+          notify={notify}
+        />
+      )}
+      {(activeTab === 'rfqs' || activeTab === 'returns') && (
         <WholesalerOrdersRfqsModule
           mode={activeTab}
           initialStatusFilter={navFilter.ordersStatus}

@@ -39,12 +39,14 @@ export const Cart = mongoose.model<ICart>('Cart', cartSchema);
 export const ORDER_STATUSES = [
   'pending',
   'pending_acceptance',
+  'awaiting_retailer_confirmation',
   'accepted',
   'rejected',
   'confirmed',
   'processing',
   'packed',
   'ready_for_pickup',
+  'ready_for_dispatch',
   'dispatched',
   'out_for_delivery',
   'partially_delivered',
@@ -73,11 +75,16 @@ export interface IOrder extends Document {
     packSize: string;
     imageUrl?: string;
     quantity: number;
+    variantId?: string;
+    warehouseId?: Types.ObjectId;
+    batchNo?: string;
     acceptedQty?: number;
+    pickedQty?: number;
     packedQty?: number;
     dispatchedQty?: number;
     deliveredQty?: number;
     returnedQty?: number;
+    cancelledQty?: number;
     unitPricePaise: number;
     discountPaise?: number;
     gstBps: number;
@@ -258,6 +265,63 @@ export interface IOrder extends Document {
       notes?: string;
       isPartial?: boolean;
     };
+    picking?: {
+      assignedStaffId?: Types.ObjectId;
+      assignedStaffName?: string;
+      warehouseId?: Types.ObjectId;
+      warehouseName?: string;
+      startedAt?: Date;
+      completedAt?: Date;
+      notes?: string;
+      lines?: { productId: Types.ObjectId; warehouseId?: Types.ObjectId; batchNo?: string; pickedQty: number }[];
+    };
+    negotiationHistory?: {
+      action: 'proposed' | 'confirmed' | 'rejected' | 'counter_proposed';
+      reason: string;
+      proposedDeliveryAt?: Date;
+      proposedItems?: { productId: Types.ObjectId; quantity: number; unitPricePaise: number }[];
+      actorId?: Types.ObjectId;
+      actorRole?: string;
+      timestamp: Date;
+    }[];
+    stockReservations?: {
+      productId: Types.ObjectId;
+      variantId?: string;
+      warehouseId?: Types.ObjectId;
+      batchNo?: string;
+      reservedQty: number;
+      reservedAt: Date;
+      expiresAt?: Date;
+      status: 'reserved' | 'committed' | 'released' | 'expired';
+    }[];
+    discrepancies?: {
+      discrepancyId: string;
+      productId: Types.ObjectId;
+      productName?: string;
+      expectedQty: number;
+      actualQty: number;
+      discrepancyQty: number;
+      type: 'short_qty' | 'excess_qty' | 'damaged' | 'wrong_product' | 'expired' | 'missing' | 'incorrect_batch';
+      evidenceUrls?: string[];
+      remarks?: string;
+      reportedBy: Types.ObjectId;
+      reportedByRole?: string;
+      status: 'reported' | 'under_review' | 'evidence_requested' | 'accepted_replacement' | 'accepted_credit' | 'accepted_refund' | 'rejected';
+      resolutionNotes?: string;
+      resolvedBy?: Types.ObjectId;
+      resolvedAt?: Date;
+      createdAt: Date;
+    }[];
+    orderDocuments?: {
+      docId: string;
+      name: string;
+      docType: string;
+      url: string;
+      uploadedBy?: Types.ObjectId;
+      createdAt: Date;
+    }[];
+    closedAt?: Date;
+    closedBy?: Types.ObjectId;
   };
   createdAt?: Date;
   updatedAt?: Date;
@@ -282,11 +346,16 @@ const orderSchema = new Schema<IOrder>(
         packSize: String,
         imageUrl: String,
         quantity: { type: Number, required: true, min: 1 },
+        variantId: String,
+        warehouseId: { type: Schema.Types.ObjectId, ref: 'WholesalerWarehouse' },
+        batchNo: String,
         acceptedQty: Number,
+        pickedQty: Number,
         packedQty: Number,
         dispatchedQty: Number,
         deliveredQty: Number,
         returnedQty: Number,
+        cancelledQty: Number,
         unitPricePaise: { type: Number, required: true },
         discountPaise: { type: Number, default: 0 },
         gstBps: { type: Number, default: 0 },
@@ -458,6 +527,10 @@ const orderSchema = new Schema<IOrder>(
         packageCount: Number,
         totalWeightKg: Number,
         dimensionsCm: String,
+        packagingType: String,
+        packageIds: [String],
+        damagedOrMissingNotes: String,
+        packedByName: String,
         packagingNotes: String,
         packedAt: Date,
         packedConfirmedBy: { type: Schema.Types.ObjectId, ref: 'User' },
@@ -491,6 +564,75 @@ const orderSchema = new Schema<IOrder>(
         notes: String,
         isPartial: Boolean,
       },
+      picking: {
+        assignedStaffId: { type: Schema.Types.ObjectId, ref: 'User' },
+        assignedStaffName: String,
+        warehouseId: { type: Schema.Types.ObjectId, ref: 'WholesalerWarehouse' },
+        warehouseName: String,
+        startedAt: Date,
+        completedAt: Date,
+        notes: String,
+        lines: [{ productId: Schema.Types.ObjectId, warehouseId: Schema.Types.ObjectId, batchNo: String, pickedQty: Number }],
+      },
+      negotiationHistory: [
+        {
+          action: { type: String, enum: ['proposed', 'confirmed', 'rejected', 'counter_proposed'] },
+          reason: String,
+          proposedDeliveryAt: Date,
+          proposedItems: [{ productId: Schema.Types.ObjectId, quantity: Number, unitPricePaise: Number }],
+          actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+          actorRole: String,
+          timestamp: { type: Date, default: Date.now },
+        },
+      ],
+      stockReservations: [
+        {
+          productId: Schema.Types.ObjectId,
+          variantId: String,
+          warehouseId: Schema.Types.ObjectId,
+          batchNo: String,
+          reservedQty: Number,
+          reservedAt: Date,
+          expiresAt: Date,
+          status: { type: String, enum: ['reserved', 'committed', 'released', 'expired'], default: 'reserved' },
+        },
+      ],
+      discrepancies: [
+        {
+          discrepancyId: String,
+          productId: Schema.Types.ObjectId,
+          productName: String,
+          expectedQty: Number,
+          actualQty: Number,
+          discrepancyQty: Number,
+          type: { type: String, enum: ['short_qty', 'excess_qty', 'damaged', 'wrong_product', 'expired', 'missing', 'incorrect_batch'] },
+          evidenceUrls: [String],
+          remarks: String,
+          reportedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+          reportedByRole: String,
+          status: {
+            type: String,
+            enum: ['reported', 'under_review', 'evidence_requested', 'accepted_replacement', 'accepted_credit', 'accepted_refund', 'rejected'],
+            default: 'reported',
+          },
+          resolutionNotes: String,
+          resolvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+          resolvedAt: Date,
+          createdAt: { type: Date, default: Date.now },
+        },
+      ],
+      orderDocuments: [
+        {
+          docId: String,
+          name: String,
+          docType: String,
+          url: String,
+          uploadedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+          createdAt: { type: Date, default: Date.now },
+        },
+      ],
+      closedAt: Date,
+      closedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     },
   },
   { timestamps: true }

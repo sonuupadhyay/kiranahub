@@ -1473,6 +1473,15 @@ router.post(
             targetUserIds: [String(req.user!._id), String(wholesaler.ownerId)],
           });
 
+          await publishDomainEvent({
+            eventType: 'b2b_order.created',
+            aggregateType: 'Order',
+            aggregateId: String(order._id),
+            payload: { orderNumber, orderType: 'b2b', totalPaise, wholesalerId: wholesalerIdStr, status: order.status },
+            targetRoles: ['super_admin', 'operations_manager'],
+            targetUserIds: [String(req.user!._id), String(wholesaler.ownerId)],
+          }).catch(() => {});
+
           await recordRetailerActivity({
             wholesalerId: wholesaler._id,
             buyerId: req.user!._id,

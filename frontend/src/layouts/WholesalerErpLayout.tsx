@@ -126,6 +126,21 @@ export const WHOLESALER_RETAILER_SUBMENUS: WholesalerNavSubItem[] = [
   { id: 'retailers_settings' },
 ];
 
+export const WHOLESALER_B2B_ORDER_SUBMENUS: WholesalerNavSubItem[] = [
+  { id: 'orders_all' },
+  { id: 'orders_new' },
+  { id: 'orders_pending_acceptance' },
+  { id: 'orders_accepted' },
+  { id: 'orders_processing' },
+  { id: 'orders_packed' },
+  { id: 'orders_ready_for_dispatch' },
+  { id: 'orders_dispatched' },
+  { id: 'orders_delivered' },
+  { id: 'orders_partially_delivered' },
+  { id: 'orders_cancelled' },
+  { id: 'orders_returns' },
+];
+
 export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
   { id: 'overview', sectionKey: 'core', icon: <LayoutDashboard className="w-4 h-4" /> },
   {
@@ -152,10 +167,15 @@ export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
     icon: <Users className="w-4 h-4" />,
     children: WHOLESALER_RETAILER_SUBMENUS,
   },
+  {
+    id: 'orders',
+    sectionKey: 'core',
+    icon: <Package className="w-4 h-4" />,
+    children: WHOLESALER_B2B_ORDER_SUBMENUS,
+  },
   { id: 'onboarding', sectionKey: 'core', icon: <ShieldCheck className="w-4 h-4" /> },
   { id: 'profile', sectionKey: 'core', icon: <Building2 className="w-4 h-4" /> },
   { id: 'bulk_import', sectionKey: 'catalog', icon: <FileSpreadsheet className="w-4 h-4" /> },
-  { id: 'orders', sectionKey: 'trade', icon: <Package className="w-4 h-4" /> },
   { id: 'rfqs', sectionKey: 'trade', icon: <ClipboardCheck className="w-4 h-4" /> },
   { id: 'returns', sectionKey: 'trade', icon: <RotateCcw className="w-4 h-4" /> },
   { id: 'credit', sectionKey: 'finance', icon: <BookOpen className="w-4 h-4" /> },
@@ -215,6 +235,7 @@ export function WholesalerErpLayout({
     pricing: activeTab.startsWith('pricing'),
     inventory: activeTab.startsWith('inventory'),
     retailers: activeTab.startsWith('retailers'),
+    orders: activeTab.startsWith('orders'),
   }));
   const prevTabRef = useRef(activeTab);
   useEffect(() => {
@@ -229,6 +250,9 @@ export function WholesalerErpLayout({
     }
     if (!prevTabRef.current.startsWith('retailers') && activeTab.startsWith('retailers')) {
       setOpenAccordions((prev) => ({ ...prev, retailers: true }));
+    }
+    if (!prevTabRef.current.startsWith('orders') && activeTab.startsWith('orders')) {
+      setOpenAccordions((prev) => ({ ...prev, orders: true }));
     }
     prevTabRef.current = activeTab;
   }, [activeTab]);
