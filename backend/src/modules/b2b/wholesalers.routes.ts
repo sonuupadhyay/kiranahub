@@ -37,6 +37,7 @@ import wholesalerInventoryRoutes from './wholesalerInventory.routes.js';
 import { executeStockInWorkflow } from '../../services/wholesaleInventoryEngine.js';
 import wholesalerPricingRoutes from './wholesalerPricing.routes.js';
 import wholesalerProductManagementRoutes from './wholesalerProductManagement.routes.js';
+import wholesalerRetailerCrmRoutes from './wholesalerRetailerCrm.routes.js';
 import wholesalerSecurityRoutes from './wholesalerSecurity.routes.js';
 
 const router = Router();
@@ -1770,6 +1771,9 @@ router.use('/pricing', wholesalerPricingRoutes);
 
 // Complete Module 6 Wholesaler Inventory Management APIs (/api/wholesaler/inventory & /api/wholesalers/inventory)
 router.use('/inventory', wholesalerInventoryRoutes);
+
+// Complete Module 7 Wholesaler Retailer CRM APIs (/api/wholesaler/retailers & /api/wholesalers/retailers)
+router.use('/retailers', wholesalerRetailerCrmRoutes);
 
 // Categories list helper for Wholesaler Product Management
 router.get(

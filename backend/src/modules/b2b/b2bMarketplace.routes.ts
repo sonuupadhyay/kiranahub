@@ -36,6 +36,7 @@ import {
 } from '../../services/commissions.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { notificationService } from '../../services/notifications.js';
+import { assertRetailerEligibleForWholesaler, recordRetailerActivity } from '../../services/retailerCrmService.js';
 import {
   evaluateB2BCartPromotions,
   getRetailerContext,
@@ -191,9 +192,25 @@ router.get(
       accountStatus: { $nin: ['blocked', 'suspended', 'inactive'] },
       ...(pincode ? { serviceablePincodes: pincode } : {}),
     })
-      .select('_id')
+      .select('_id requireRetailerApproval')
       .lean();
-    const wsFilterIds: Types.ObjectId[] = serviceableWs.map((w) => w._id);
+    const buyerRels = req.user?._id
+      ? await RetailerRelationship.find({
+          buyerId: req.user._id,
+          wholesalerId: { $in: serviceableWs.map((w) => w._id) },
+        })
+          .select('wholesalerId status')
+          .lean()
+      : [];
+    const relByWs = new Map(buyerRels.map((r) => [String(r.wholesalerId), r.status]));
+    const wsFilterIds: Types.ObjectId[] = serviceableWs
+      .filter((w) => {
+        const relStatus = relByWs.get(String(w._id));
+        if (relStatus === 'blocked' || relStatus === 'rejected') return false;
+        if (w.requireRetailerApproval && (!relStatus || !['approved', 'active'].includes(relStatus))) return false;
+        return true;
+      })
+      .map((w) => w._id);
 
     const inactiveMasterIds = await MasterProduct.distinct('_id', {
       $or: [
@@ -841,6 +858,12 @@ router.post(
     if (!ws) {
       throw new AppError(400, 'Wholesaler is currently inactive', 'WHOLESALER_INACTIVE');
     }
+    await assertRetailerEligibleForWholesaler({
+      wholesalerId: ws._id,
+      buyerId: req.user!._id,
+      companyName: ws.companyName,
+      requireRetailerApproval: ws.requireRetailerApproval,
+    });
     if (pincode && !(ws.serviceablePincodes || []).includes(pincode)) {
       throw new AppError(
         400,
@@ -1039,20 +1062,12 @@ router.post(
           ) {
             throw new AppError(400, 'Selected wholesaler is currently unavailable', 'WHOLESALER_UNAVAILABLE');
           }
-          const rel = await RetailerRelationship.findOne({
+          await assertRetailerEligibleForWholesaler({
             wholesalerId: wholesaler._id,
             buyerId: req.user!._id,
-          }).lean();
-          if (rel && (rel.status === 'blocked' || rel.status === 'rejected')) {
-            throw new AppError(403, `Ordering restricted by ${wholesaler.companyName}`, 'RETAILER_BLOCKED');
-          }
-          if (wholesaler.requireRetailerApproval && (!rel || !['approved', 'active'].includes(rel.status))) {
-            throw new AppError(
-              403,
-              `${wholesaler.companyName} requires retailer trade approval before placing bulk orders.`,
-              'RETAILER_APPROVAL_REQUIRED'
-            );
-          }
+            companyName: wholesaler.companyName,
+            requireRetailerApproval: wholesaler.requireRetailerApproval,
+          });
           if (
             body.fulfillmentType !== 'self_pickup' &&
             address?.pincode &&
@@ -1457,6 +1472,25 @@ router.post(
             targetRoles: ['super_admin', 'operations_manager'],
             targetUserIds: [String(req.user!._id), String(wholesaler.ownerId)],
           });
+
+          await recordRetailerActivity({
+            wholesalerId: wholesaler._id,
+            buyerId: req.user!._id,
+            eventType: 'retailer_order_created',
+            title: `B2B Order Placed: ${orderNumber}`,
+            description: `Order total ₹${(totalPaise / 100).toFixed(2)} via ${body.paymentMode}.`,
+            sourceType: 'B2BOrder',
+            sourceRef: orderNumber,
+            actorId: req.user!._id,
+          }).catch(() => {});
+
+          await publishDomainEvent({
+            eventType: 'retailer_order_created',
+            aggregateType: 'Order',
+            aggregateId: String(order._id),
+            targetUserIds: [String(req.user!._id), String(wholesaler.ownerId)],
+            payload: { wholesalerId: wholesalerIdStr, orderNumber, totalPaise },
+          }).catch(() => {});
 
           createdOrders.push(order);
         }
@@ -1992,6 +2026,15 @@ router.post(
     if (!ws || ws.approvalStatus !== 'approved') {
       throw new AppError(404, 'Wholesaler not found', 'NOT_FOUND');
     }
+    const existingRel = await RetailerRelationship.findOne({ wholesalerId: ws._id, buyerId: req.user!._id }).lean();
+    if (existingRel && existingRel.status === 'blocked') {
+      throw new AppError(
+        403,
+        `Trade access is currently blocked by ${ws.companyName}. Contact wholesaler or support to unblock.`,
+        'RETAILER_BLOCKED'
+      );
+    }
+
     const [bp, sh] = await Promise.all([
       BusinessProfile.findOne({ userId: req.user!._id }).lean(),
       Shop.findOne({ ownerId: req.user!._id }).lean(),
@@ -1999,22 +2042,58 @@ router.post(
     const rel = await RetailerRelationship.findOneAndUpdate(
       { wholesalerId: ws._id, buyerId: req.user!._id },
       {
-        wholesalerId: ws._id,
-        buyerId: req.user!._id,
-        shopId: sh?._id,
-        businessProfileId: bp?._id,
-        businessName: bp?.businessName || sh?.name || `${req.user!.fullName} Store`,
-        ownerName: bp?.ownerName || req.user!.fullName,
-        mobile: req.user!.mobile,
-        email: bp?.businessEmail || req.user!.email,
-        address: bp?.businessAddress || sh?.address || '',
-        pincode: bp?.pincode || sh?.pincode || '',
-        gstin: bp?.gstin || '',
-        status: 'pending',
-        notes: req.body.notes,
+        $set: {
+          wholesalerId: ws._id,
+          buyerId: req.user!._id,
+          shopId: sh?._id,
+          businessProfileId: bp?._id,
+          businessName: bp?.businessName || sh?.name || `${req.user!.fullName} Store`,
+          ownerName: bp?.ownerName || req.user!.fullName,
+          mobile: req.user!.mobile,
+          email: bp?.businessEmail || req.user!.email,
+          address: bp?.businessAddress || sh?.address || '',
+          city: bp?.city || 'Bhopal',
+          state: bp?.state || 'Madhya Pradesh',
+          pincode: bp?.pincode || sh?.pincode || '',
+          gstin: bp?.gstin || '',
+          status: 'pending',
+          onboardingStage: 'requested',
+          notes: req.body.notes,
+        },
+        $push: {
+          approvalHistory: {
+            action: 'requested',
+            status: 'pending',
+            actorId: req.user!._id,
+            actorName: req.user!.fullName,
+            reason: req.body.notes || 'Retailer submitted trade request',
+            timestamp: new Date(),
+          },
+        },
       },
       { upsert: true, new: true }
     );
+
+    await recordRetailerActivity({
+      wholesalerId: ws._id,
+      retailerId: rel._id,
+      buyerId: req.user!._id,
+      eventType: 'retailer_connection_requested',
+      title: 'New Retailer Connection Request',
+      description: req.body.notes || `${rel.businessName} requested trade access.`,
+      sourceType: 'RetailerRequest',
+      sourceRef: rel.retailerCode || String(rel._id),
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+    }).catch(() => {});
+
+    await publishDomainEvent({
+      eventType: 'retailer_connection_requested',
+      aggregateType: 'RetailerRelationship',
+      aggregateId: String(rel._id),
+      targetUserIds: [String(req.user!._id), String(ws.ownerId)],
+      payload: { wholesalerId: String(ws._id), retailerId: String(rel._id), businessName: rel.businessName },
+    }).catch(() => {});
 
     await notificationService.dispatch({
       userId: String(ws.ownerId),

@@ -10463,3 +10463,274 @@ describe('50. Module 6: Complete Real-Time Inventory Management System', () => {
     expect(unauthInv.status).toBe(403);
   }, 60000);
 });
+
+describe('51. Module 7: Complete Real-Time Retailer Management and CRM System', () => {
+  it('enforces retailer onboarding request/approve/reject/info-request, complete CRM profile, private price-list isolation, credit limit/enable/disable debt preservation, repayment, inactive/block restrictions, unblock, CSV/XLSX export & cross-tenant isolation', async () => {
+    const uniq = `${Date.now().toString().slice(-6)}`;
+    const wsProfileRes = await request(app)
+      .get('/api/wholesalers/profile')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(wsProfileRes.status).toBe(200);
+    const wsId = wsProfileRes.body.data._id as string;
+
+    // Enable strict retailer approval policy temporarily to verify restricted wholesale access & public catalogue hiding
+    await request(app)
+      .put('/api/wholesaler/retailers/settings')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ requireRetailerApproval: true, autoActivateOnApprove: true, restrictOrderingWhenInactive: true });
+
+    try {
+      const taxOpt = await request(app)
+        .get('/api/wholesaler/products/taxonomy-options')
+        .set('Authorization', `Bearer ${wholesalerToken}`);
+      const catId = taxOpt.body.data.categories[0]._id as string;
+      const brandName = taxOpt.body.data.brands[0].name as string;
+
+      const prod = await Product.create({
+        name: `Mod51 CRM Rice ${uniq}`,
+        sku: `M51-RICE-${uniq}`,
+        slug: `m51-rice-${uniq}`,
+        sellerType: 'wholesaler',
+        sellerId: wsId,
+        categoryId: catId,
+        brand: brandName,
+        description: 'Module 7 restricted retailer CRM test SKU',
+        images: ['https://cdn.example.com/rice51.png'],
+        unit: 'bag',
+        packagingType: 'Bag',
+        packSize: '25 KG',
+        cartonQuantity: 1,
+        gstBps: 500,
+        mrpPaise: 150000,
+        sellingPricePaise: 110000,
+        wholesalePricePaise: 110000,
+        moq: 1,
+        maxOrderQty: 1000,
+        status: 'active',
+        isActive: true,
+        moderationStatus: 'approved',
+      });
+      await Inventory.create({
+        productId: prod._id,
+        sellerType: 'wholesaler',
+        sellerId: wsId,
+        totalStock: 200,
+        reservedStock: 0,
+        availableStock: 200,
+        lowStockThreshold: 10,
+      });
+      const prodId = String(prod._id);
+
+      // Register 2 independent business_buyer retailers: R1 (to approve/activate) and R2 (to reject & test isolation)
+      const r1Mobile = `96${uniq}11`.slice(0, 10);
+      const r2Mobile = `96${uniq}22`.slice(0, 10);
+      const regR1 = await request(app).post('/api/auth/register').send({ fullName: `CRM Retailer One ${uniq}`, mobile: r1Mobile, password: 'Password@123', role: 'business_buyer' });
+      const regR2 = await request(app).post('/api/auth/register').send({ fullName: `CRM Retailer Two ${uniq}`, mobile: r2Mobile, password: 'Password@123', role: 'business_buyer' });
+      expect([200, 201]).toContain(regR1.status);
+      expect([200, 201]).toContain(regR2.status);
+      const r1Tok = regR1.body.data.accessToken as string;
+      const r2Tok = regR2.body.data.accessToken as string;
+
+      const { BusinessProfile } = await import('../models/Business.js');
+      const [u1, u2] = await Promise.all([
+        User.findOne({ mobile: r1Mobile }).lean(),
+        User.findOne({ mobile: r2Mobile }).lean(),
+      ]);
+      await BusinessProfile.create([
+        {
+          userId: u1!._id,
+          businessName: `CRM Kirana One ${uniq}`,
+          ownerName: `Owner One ${uniq}`,
+          mobile: r1Mobile,
+          businessEmail: `r1_${uniq}@store.in`,
+          businessAddress: 'Plot 11, MP Nagar',
+          city: 'Bhopal',
+          state: 'Madhya Pradesh',
+          pincode: '462001',
+          gstin: '23AABCR5101K1Z5',
+          verificationStatus: 'approved',
+        },
+        {
+          userId: u2!._id,
+          businessName: `CRM Kirana Two ${uniq}`,
+          ownerName: `Owner Two ${uniq}`,
+          mobile: r2Mobile,
+          businessEmail: `r2_${uniq}@store.in`,
+          businessAddress: 'Plot 22, Kolar Road',
+          city: 'Bhopal',
+          state: 'Madhya Pradesh',
+          pincode: '462042',
+          verificationStatus: 'approved',
+        },
+      ]);
+
+      // R1 (unapproved under strict policy) CANNOT view restricted wholesale product or request private quote yet
+      const r1HiddenProd = await request(app).get(`/api/b2b/products?wholesalerId=${wsId}`).set('Authorization', `Bearer ${r1Tok}`);
+      expect(r1HiddenProd.status).toBe(200);
+      expect(r1HiddenProd.body.data.items.some((x: { _id: string }) => x._id === prodId)).toBe(false);
+
+      const r1QuoteBlocked = await request(app).post('/api/pricing/quote').set('Authorization', `Bearer ${r1Tok}`).send({ productId: prodId, quantity: 2 });
+      expect(r1QuoteBlocked.status).toBe(403);
+      expect(r1QuoteBlocked.body.code).toBe('RETAILER_APPROVAL_REQUIRED');
+
+      // 1. Both Retailers send connection requests
+      const req1 = await request(app).post('/api/b2b/retailers/request-access').set('Authorization', `Bearer ${r1Tok}`).send({ wholesalerId: wsId, notes: 'Weekly bulk rice supply' });
+      const req2 = await request(app).post('/api/b2b/retailers/request-access').set('Authorization', `Bearer ${r2Tok}`).send({ wholesalerId: wsId, notes: 'Request from R2' });
+      expect(req1.status).toBe(201);
+      expect(req2.status).toBe(201);
+      const r1RelId = req1.body.data._id as string;
+      const r2RelId = req2.body.data._id as string;
+
+      // Wholesaler sees both in Requests Queue
+      const queueRes = await request(app).get('/api/wholesaler/retailers/requests').set('Authorization', `Bearer ${wholesalerToken}`);
+      expect(queueRes.status).toBe(200);
+      expect(queueRes.body.data.some((r: { _id: string }) => r._id === r1RelId)).toBe(true);
+      expect(queueRes.body.data.some((r: { _id: string }) => r._id === r2RelId)).toBe(true);
+
+      // Request info -> Approve & Activate R1; Reject R2 with mandatory reason
+      const infoRes = await request(app).post(`/api/wholesaler/retailers/requests/${r1RelId}/request-info`).set('Authorization', `Bearer ${wholesalerToken}`).send({ message: 'Please verify store pincode' });
+      expect(infoRes.status).toBe(200);
+      expect(infoRes.body.data.onboardingStage).toBe('info_requested');
+
+      const appR1 = await request(app).post(`/api/wholesaler/retailers/requests/${r1RelId}/approve`).set('Authorization', `Bearer ${wholesalerToken}`).send({ activateImmediately: true, notes: 'Verified Bhopal store' });
+      expect(appR1.status).toBe(200);
+      expect(appR1.body.data.status).toBe('active');
+
+      const rejR2 = await request(app).post(`/api/wholesaler/retailers/requests/${r2RelId}/reject`).set('Authorization', `Bearer ${wholesalerToken}`).send({ reason: 'Outside trade zone' });
+      expect(rejR2.status).toBe(200);
+      expect(rejR2.body.data.status).toBe('rejected');
+
+      // 2. R1 can now access restricted products & receive Retailer-Specific Price List (R2 remains blocked from R1's private prices)
+      const plAssign = await request(app)
+        .post(`/api/wholesaler/retailers/${r1RelId}/price-list`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ priceListName: `Gold Tier ${uniq}`, items: [{ productId: prodId, unitPricePaise: 96000, minOrderQty: 1 }] });
+      expect(plAssign.status).toBe(200);
+
+      const qR1 = await request(app).post('/api/pricing/quote').set('Authorization', `Bearer ${r1Tok}`).send({ productId: prodId, quantity: 2 });
+      expect(qR1.status).toBe(200);
+      expect(qR1.body.data.finalUnitPricePaise).toBe(96000);
+      expect(qR1.body.data.pricingType).toBe('retailer_specific');
+
+      const qR2 = await request(app).post('/api/pricing/quote').set('Authorization', `Bearer ${r2Tok}`).send({ productId: prodId, quantity: 2 });
+      expect(qR2.status).toBe(403);
+
+      // 3. Assign Credit Limit to R1 -> Order on Credit -> Disable Credit (preserves outstanding!) -> Re-enable -> Repay
+      const credAssign = await request(app)
+        .post(`/api/wholesaler/retailers/${r1RelId}/credit-limit`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ creditLimitPaise: 2000000, durationDays: 30, reason: 'Initial 30d credit line', enableCredit: true });
+      expect(credAssign.status).toBe(200);
+      const credAcctId = credAssign.body.data._id as string;
+
+      // R1 places bulk order on supplier_credit via /api/b2b/orders/checkout
+      const r1Order = await request(app)
+        .post('/api/b2b/orders/checkout')
+        .set('Authorization', `Bearer ${r1Tok}`)
+        .send({
+          wholesalerId: wsId,
+          items: [{ productId: prodId, quantity: 6 }],
+          paymentMode: 'supplier_credit',
+          fulfillmentType: 'buyer_pickup',
+          deliveryAddress: { recipientName: `R1 ${uniq}`, mobile: r1Mobile, line1: 'MP Nagar', pincode: '462001', city: 'Bhopal', state: 'Madhya Pradesh' },
+          idempotencyKey: `M51-ORD-${uniq}-${Date.now()}`,
+        });
+      expect(r1Order.status).toBe(201);
+      const orderTotal = r1Order.body.data.order.totalPaise as number;
+      expect(orderTotal).toBeGreaterThan(0);
+
+      // Disable R1 credit -> Outstanding balance MUST stay intact! And new credit checkout is rejected
+      const credDisable = await request(app)
+        .patch(`/api/wholesaler/retailers/${r1RelId}/credit-status`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ enabled: false, reason: 'Hold credit until settlement' });
+      expect(credDisable.status).toBe(200);
+      expect(credDisable.body.data.status).toBe('blocked');
+      expect(credDisable.body.data.outstandingPaise).toBe(orderTotal);
+
+      const blockedCredOrd = await request(app)
+        .post('/api/b2b/orders/checkout')
+        .set('Authorization', `Bearer ${r1Tok}`)
+        .send({
+          wholesalerId: wsId,
+          items: [{ productId: prodId, quantity: 6 }],
+          paymentMode: 'supplier_credit',
+          fulfillmentType: 'buyer_pickup',
+          deliveryAddress: { recipientName: `R1 ${uniq}`, mobile: r1Mobile, line1: 'MP Nagar', pincode: '462001', city: 'Bhopal', state: 'Madhya Pradesh' },
+          idempotencyKey: `M51-BLKCRED-${uniq}-${Date.now()}`,
+        });
+      expect(blockedCredOrd.status).toBe(403);
+
+      // Repay partial balance -> Outstanding updates cleanly
+      const repayRes = await request(app)
+        .post(`/api/wholesalers/erp/credit/${credAcctId}/repayment`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ amountPaise: 50000, paymentMethod: 'upi', paymentReference: `UTR51-${uniq}` });
+      expect(repayRes.status).toBe(201);
+      expect(repayRes.body.data.account.outstandingPaise).toBe(orderTotal - 50000);
+
+      // 4. Inactive & Blocked checks + Prevent blocked retailer from re-requesting via API + Unblock recovery
+      await request(app).patch(`/api/wholesaler/retailers/${r1RelId}/status`).set('Authorization', `Bearer ${wholesalerToken}`).send({ status: 'inactive', reason: 'Seasonal pause' });
+      const ordWhileInactive = await request(app)
+        .post('/api/b2b/orders/checkout')
+        .set('Authorization', `Bearer ${r1Tok}`)
+        .send({
+          wholesalerId: wsId,
+          items: [{ productId: prodId, quantity: 1 }],
+          paymentMode: 'upi',
+          fulfillmentType: 'buyer_pickup',
+          deliveryAddress: { recipientName: `R1 ${uniq}`, mobile: r1Mobile, line1: 'MP Nagar', pincode: '462001', city: 'Bhopal', state: 'Madhya Pradesh' },
+          idempotencyKey: `M51-INACT-${uniq}`,
+        });
+      expect(ordWhileInactive.status).toBe(403);
+      expect(ordWhileInactive.body.code).toBe('RETAILER_INACTIVE');
+
+      const blkR1 = await request(app).patch(`/api/wholesaler/retailers/${r1RelId}/status`).set('Authorization', `Bearer ${wholesalerToken}`).send({ status: 'blocked', reason: 'Dispute hold' });
+      expect(blkR1.status).toBe(200);
+
+      // Blocked retailer cannot bypass block via /request-access!
+      const bypassReq = await request(app).post('/api/b2b/retailers/request-access').set('Authorization', `Bearer ${r1Tok}`).send({ wholesalerId: wsId });
+      expect(bypassReq.status).toBe(403);
+      expect(bypassReq.body.code).toBe('RETAILER_BLOCKED');
+
+      // Outstanding & order history remain preserved even while blocked!
+      const profBlocked = await request(app).get(`/api/wholesaler/retailers/${r1RelId}`).set('Authorization', `Bearer ${wholesalerToken}`);
+      expect(profBlocked.status).toBe(200);
+      expect(profBlocked.body.data.summary.outstandingPaise).toBe(orderTotal - 50000);
+      expect(profBlocked.body.data.orders.length).toBeGreaterThanOrEqual(1);
+      expect(profBlocked.body.data.purchases.length).toBeGreaterThanOrEqual(1);
+      expect(profBlocked.body.data.activities.length).toBeGreaterThanOrEqual(4);
+
+      // Unblock R1 -> regains access
+      const unblk = await request(app).patch(`/api/wholesaler/retailers/${r1RelId}/status`).set('Authorization', `Bearer ${wholesalerToken}`).send({ status: 'active', reason: 'Dispute resolved' });
+      expect(unblk.status).toBe(200);
+      const qAfterUnblk = await request(app).post('/api/pricing/quote').set('Authorization', `Bearer ${r1Tok}`).send({ productId: prodId, quantity: 2 });
+      expect(qAfterUnblk.status).toBe(200);
+
+      // 5. CRM Dashboard, Submenu Lists, Exports & Non-Wholesaler Isolation
+      const [crmDash, crmPurch, crmPay, crmOrd, crmAct, crmCsv, unauthCrm] = await Promise.all([
+        request(app).get('/api/wholesaler/retailers').set('Authorization', `Bearer ${wholesalerToken}`),
+        request(app).get('/api/wholesaler/retailers/purchases').set('Authorization', `Bearer ${wholesalerToken}`),
+        request(app).get('/api/wholesaler/retailers/payments').set('Authorization', `Bearer ${wholesalerToken}`),
+        request(app).get('/api/wholesaler/retailers/orders').set('Authorization', `Bearer ${wholesalerToken}`),
+        request(app).get('/api/wholesaler/retailers/activity').set('Authorization', `Bearer ${wholesalerToken}`),
+        request(app).get('/api/wholesaler/retailers?export=csv').set('Authorization', `Bearer ${wholesalerToken}`),
+        request(app).get('/api/wholesaler/retailers').set('Authorization', `Bearer ${r1Tok}`),
+      ]);
+      expect(crmDash.status).toBe(200);
+      expect(crmDash.body.data.kpis.totalRetailers).toBeGreaterThanOrEqual(2);
+      expect(crmPurch.status).toBe(200);
+      expect(crmPay.status).toBe(200);
+      expect(crmOrd.status).toBe(200);
+      expect(crmAct.status).toBe(200);
+      expect(crmCsv.status).toBe(200);
+      expect(crmCsv.headers['content-type']).toContain('text/csv');
+      expect(unauthCrm.status).toBe(403);
+    } finally {
+      await request(app)
+        .put('/api/wholesaler/retailers/settings')
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ requireRetailerApproval: false });
+    }
+  }, 60000);
+});

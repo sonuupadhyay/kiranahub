@@ -89,6 +89,21 @@ export interface ISupplierCreditAccount extends Document {
   durationDays: number;
   status: 'pending' | 'active' | 'rejected' | 'blocked';
   nextDueDate?: Date;
+  effectiveFrom?: Date;
+  expiresAt?: Date;
+  limitAssignedReason?: string;
+  disabledAt?: Date;
+  disabledReason?: string;
+  limitHistory?: Array<{
+    previousLimitPaise: number;
+    newLimitPaise: number;
+    effectiveFrom?: Date;
+    expiresAt?: Date;
+    reason?: string;
+    assignedBy?: Types.ObjectId;
+    assignedByName?: string;
+    timestamp: Date;
+  }>;
   approvedBy?: Types.ObjectId;
   approvedAt?: Date;
 }
@@ -102,6 +117,23 @@ const supplierCreditAccountSchema = new Schema<ISupplierCreditAccount>(
     durationDays: { type: Number, default: 30 },
     status: { type: String, enum: ['pending', 'active', 'rejected', 'blocked'], default: 'pending', index: true },
     nextDueDate: Date,
+    effectiveFrom: Date,
+    expiresAt: Date,
+    limitAssignedReason: String,
+    disabledAt: Date,
+    disabledReason: String,
+    limitHistory: [
+      {
+        previousLimitPaise: Number,
+        newLimitPaise: Number,
+        effectiveFrom: Date,
+        expiresAt: Date,
+        reason: String,
+        assignedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+        assignedByName: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
     approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     approvedAt: Date,
   },

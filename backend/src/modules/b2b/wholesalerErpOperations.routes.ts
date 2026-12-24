@@ -40,6 +40,7 @@ import {
 } from '../../models/WholesalerErp.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { notificationService } from '../../services/notifications.js';
+import { recordRetailerActivity } from '../../services/retailerCrmService.js';
 import { commitReservedStockAtomic, releaseInventoryAtomic } from '../orders/b2c.routes.js';
 import { generateRef } from '../../utils/crypto.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
@@ -753,6 +754,26 @@ router.post(
       targetRoles: ['wholesaler', 'business_buyer', 'super_admin'],
       payload: { accountId: String(acct._id), outstandingPaise: acct.outstandingPaise, txnRef },
     });
+
+    await recordRetailerActivity({
+      wholesalerId: actor.wholesaler._id,
+      buyerId: acct.buyerId,
+      eventType: 'retailer_credit_repaid',
+      title: `Credit Repayment Recorded: ₹${(req.body.amountPaise / 100).toFixed(2)}`,
+      description: `Remaining outstanding: ₹${(acct.outstandingPaise / 100).toFixed(2)}.`,
+      sourceType: 'CreditRepayment',
+      sourceRef: txnRef,
+      actorId: actor.actorId,
+      actorName: actor.actorName,
+    }).catch(() => {});
+
+    await publishDomainEvent({
+      eventType: 'retailer_credit_repaid',
+      aggregateType: 'SupplierCreditAccount',
+      aggregateId: String(acct._id),
+      targetUserIds: [String(acct.buyerId), String(actor.wholesaler.ownerId)],
+      payload: { wholesalerId: String(actor.wholesaler._id), outstandingPaise: acct.outstandingPaise, txnRef },
+    }).catch(() => {});
 
     return ok(res, { account: acct, transaction: txn }, 'Repayment recorded in credit ledger', 201);
   })

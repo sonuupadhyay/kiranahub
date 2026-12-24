@@ -5,6 +5,7 @@ import { Wholesaler } from '../../models/Business.js';
 import { Inventory, Product } from '../../models/Catalog.js';
 import { authenticate, AuthenticatedRequest, optionalAuth } from '../../middleware/auth.js';
 import { validate } from '../../middleware/security.js';
+import { assertRetailerEligibleForWholesaler } from '../../services/retailerCrmService.js';
 import { resolveAuthoritativeWholesaleQuote } from '../../services/wholesalePricingEngine.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 
@@ -41,11 +42,17 @@ router.post(
       approvalStatus: 'approved',
       accountStatus: { $nin: ['blocked', 'suspended', 'inactive'] },
     })
-      .select('_id serviceablePincodes')
+      .select('_id companyName requireRetailerApproval serviceablePincodes')
       .lean();
     if (!ws) {
       throw new AppError(403, 'Wholesaler is currently unavailable', 'WHOLESALER_UNAVAILABLE');
     }
+    await assertRetailerEligibleForWholesaler({
+      wholesalerId: ws._id,
+      buyerId: req.user?._id,
+      companyName: ws.companyName,
+      requireRetailerApproval: ws.requireRetailerApproval,
+    });
 
     const [quote, inv] = await Promise.all([
       resolveAuthoritativeWholesaleQuote({
@@ -132,6 +139,15 @@ router.post(
       }).lean();
       if (!product) {
         throw new AppError(404, `Approved wholesale product ${row.productId} not found`, 'PRODUCT_NOT_FOUND');
+      }
+      const wsDoc = await Wholesaler.findById(product.sellerId).select('_id companyName requireRetailerApproval').lean();
+      if (wsDoc) {
+        await assertRetailerEligibleForWholesaler({
+          wholesalerId: wsDoc._id,
+          buyerId: req.user!._id,
+          companyName: wsDoc.companyName,
+          requireRetailerApproval: wsDoc.requireRetailerApproval,
+        });
       }
       const moq = product.moq || 1;
       const maxQty = product.maxOrderQty || 500000;

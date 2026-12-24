@@ -145,7 +145,21 @@ export type DomainEventType =
   | 'inventory_transfer_dispatched'
   | 'inventory_transfer_received'
   | 'inventory_transfer_completed'
-  | 'inventory_ledger_created';
+  | 'inventory_ledger_created'
+  | 'retailer_connection_requested'
+  | 'retailer_request_approved'
+  | 'retailer_request_rejected'
+  | 'retailer_activated'
+  | 'retailer_deactivated'
+  | 'retailer_blocked'
+  | 'retailer_unblocked'
+  | 'retailer_price_list_assigned'
+  | 'retailer_credit_limit_updated'
+  | 'retailer_credit_enabled'
+  | 'retailer_credit_disabled'
+  | 'retailer_order_created'
+  | 'retailer_payment_received'
+  | 'retailer_credit_repaid';
 
 interface AuthedSocket {
   ws: WebSocket;

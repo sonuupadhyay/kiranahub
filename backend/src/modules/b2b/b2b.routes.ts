@@ -21,6 +21,7 @@ import { notificationAdapter, paymentGatewayAdapter } from '../../integrations/a
 import { calculateOrderCommission } from '../../services/commissions.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { checkLocationServiceability } from '../../services/locationService.js';
+import { assertRetailerEligibleForWholesaler } from '../../services/retailerCrmService.js';
 import { resolveAuthoritativeWholesaleQuote } from '../../services/wholesalePricingEngine.js';
 import { commitReservedStockAtomic, releaseInventoryAtomic, reserveInventoryAtomic } from '../orders/b2c.routes.js';
 import { Types } from 'mongoose';
@@ -308,6 +309,12 @@ router.post(
     if (!wholesaler || wholesaler.approvalStatus !== 'approved') {
       throw new AppError(404, 'Wholesaler unavailable', 'WHOLESALER_UNAVAILABLE');
     }
+    await assertRetailerEligibleForWholesaler({
+      wholesalerId: wholesaler._id,
+      buyerId: req.user!._id,
+      companyName: wholesaler.companyName,
+      requireRetailerApproval: wholesaler.requireRetailerApproval,
+    });
 
     const locSvc = await checkLocationServiceability({
       pincode: body.deliveryAddress.pincode,

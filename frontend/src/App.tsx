@@ -345,7 +345,67 @@ function AppPortalRouter() {
               />
               <Route
                 path="/retailers"
-                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="retailers" /></ProtectedRoute>}
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="retailers_dashboard" /></ProtectedRoute>}
+              />
+              <Route
+                path="/retailers/all"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="retailers_all" /></ProtectedRoute>}
+              />
+              <Route
+                path="/retailers/requests"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="retailers_requests" /></ProtectedRoute>}
+              />
+              <Route
+                path="/retailers/pending"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="retailers_pending" /></ProtectedRoute>}
+              />
+              <Route
+                path="/retailers/approved"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="retailers_approved" /></ProtectedRoute>}
+              />
+              <Route
+                path="/retailers/active"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="retailers_active" /></ProtectedRoute>}
+              />
+              <Route
+                path="/retailers/inactive"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="retailers_inactive" /></ProtectedRoute>}
+              />
+              <Route
+                path="/retailers/blocked"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="retailers_blocked" /></ProtectedRoute>}
+              />
+              <Route
+                path="/retailers/profiles"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="retailers_profiles" /></ProtectedRoute>}
+              />
+              <Route
+                path="/retailers/price-lists"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="retailers_price_lists" /></ProtectedRoute>}
+              />
+              <Route
+                path="/retailers/credit"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="retailers_credit" /></ProtectedRoute>}
+              />
+              <Route
+                path="/retailers/purchases"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="retailers_purchases" /></ProtectedRoute>}
+              />
+              <Route
+                path="/retailers/payments"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="retailers_payments" /></ProtectedRoute>}
+              />
+              <Route
+                path="/retailers/orders"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="retailers_orders" /></ProtectedRoute>}
+              />
+              <Route
+                path="/retailers/activity"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="retailers_activity" /></ProtectedRoute>}
+              />
+              <Route
+                path="/retailers/settings"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="retailers_settings" /></ProtectedRoute>}
               />
               <Route
                 path="/orders"

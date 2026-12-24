@@ -15,6 +15,7 @@ export const WHOLESALER_STAFF_PERMISSIONS = [
 export type WholesalerStaffPermission = (typeof WHOLESALER_STAFF_PERMISSIONS)[number];
 
 export interface IRetailerRelationship extends Document {
+  retailerCode?: string;
   wholesalerId: Types.ObjectId;
   buyerId: Types.ObjectId;
   shopId?: Types.ObjectId;
@@ -24,17 +25,51 @@ export interface IRetailerRelationship extends Document {
   mobile: string;
   email?: string;
   address?: string;
+  city?: string;
+  state?: string;
   pincode?: string;
   gstin?: string;
   status: 'pending' | 'approved' | 'rejected' | 'active' | 'inactive' | 'blocked';
+  onboardingStage?: 'requested' | 'pending_review' | 'info_requested' | 'approved' | 'rejected';
   priceListName?: string;
   notes?: string;
   approvedBy?: Types.ObjectId;
   approvedAt?: Date;
+  rejectedBy?: Types.ObjectId;
+  rejectedAt?: Date;
+  rejectionReason?: string;
+  infoRequestedAt?: Date;
+  infoRequestMessage?: string;
+  activatedBy?: Types.ObjectId;
+  activatedAt?: Date;
+  inactivatedBy?: Types.ObjectId;
+  inactivatedAt?: Date;
+  inactivityReason?: string;
+  blockedBy?: Types.ObjectId;
+  blockedByName?: string;
+  blockedAt?: Date;
+  blockingReason?: string;
+  approvalHistory?: Array<{
+    action: string;
+    status: string;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    reason?: string;
+    timestamp: Date;
+  }>;
+  statusHistory?: Array<{
+    previousStatus?: string;
+    status: string;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    reason?: string;
+    timestamp: Date;
+  }>;
 }
 
 const retailerRelationshipSchema = new Schema<IRetailerRelationship>(
   {
+    retailerCode: { type: String, trim: true, index: true },
     wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
     buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     shopId: { type: Schema.Types.ObjectId, ref: 'Shop' },
@@ -44,6 +79,8 @@ const retailerRelationshipSchema = new Schema<IRetailerRelationship>(
     mobile: { type: String, required: true, trim: true },
     email: { type: String, trim: true, lowercase: true },
     address: String,
+    city: { type: String, default: '' },
+    state: { type: String, default: '' },
     pincode: { type: String, index: true },
     gstin: { type: String, uppercase: true, trim: true },
     status: {
@@ -52,19 +89,136 @@ const retailerRelationshipSchema = new Schema<IRetailerRelationship>(
       default: 'pending',
       index: true,
     },
+    onboardingStage: {
+      type: String,
+      enum: ['requested', 'pending_review', 'info_requested', 'approved', 'rejected'],
+      default: 'requested',
+      index: true,
+    },
     priceListName: { type: String, default: 'Standard Wholesale' },
     notes: String,
     approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     approvedAt: Date,
+    rejectedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    rejectedAt: Date,
+    rejectionReason: String,
+    infoRequestedAt: Date,
+    infoRequestMessage: String,
+    activatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    activatedAt: Date,
+    inactivatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    inactivatedAt: Date,
+    inactivityReason: String,
+    blockedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    blockedByName: String,
+    blockedAt: Date,
+    blockingReason: String,
+    approvalHistory: [
+      {
+        action: String,
+        status: String,
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        reason: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
+    statusHistory: [
+      {
+        previousStatus: String,
+        status: String,
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        reason: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
   },
   { timestamps: true }
 );
+retailerRelationshipSchema.pre('validate', function (next) {
+  if (!this.retailerCode) {
+    this.retailerCode = `RET-${Date.now().toString(36).toUpperCase().slice(-5)}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+  }
+  next();
+});
 retailerRelationshipSchema.index({ wholesalerId: 1, buyerId: 1 }, { unique: true });
 retailerRelationshipSchema.index({ wholesalerId: 1, status: 1, createdAt: -1 });
+retailerRelationshipSchema.index({ wholesalerId: 1, city: 1, pincode: 1 });
 
 export const RetailerRelationship = mongoose.model<IRetailerRelationship>(
   'RetailerRelationship',
   retailerRelationshipSchema
+);
+
+export interface IRetailerActivity extends Document {
+  wholesalerId: Types.ObjectId;
+  retailerId: Types.ObjectId;
+  buyerId: Types.ObjectId;
+  eventType: string;
+  title: string;
+  description?: string;
+  sourceType: string;
+  sourceRef: string;
+  metadata?: Record<string, unknown>;
+  actorId?: Types.ObjectId;
+  actorName?: string;
+  actorRole?: string;
+}
+
+const retailerActivitySchema = new Schema<IRetailerActivity>(
+  {
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    retailerId: { type: Schema.Types.ObjectId, ref: 'RetailerRelationship', required: true, index: true },
+    buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    eventType: { type: String, required: true, index: true },
+    title: { type: String, required: true },
+    description: String,
+    sourceType: { type: String, required: true },
+    sourceRef: { type: String, required: true, index: true },
+    metadata: { type: Schema.Types.Mixed },
+    actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+    actorName: String,
+    actorRole: String,
+  },
+  { timestamps: true }
+);
+retailerActivitySchema.index({ wholesalerId: 1, createdAt: -1 });
+retailerActivitySchema.index({ wholesalerId: 1, buyerId: 1, createdAt: -1 });
+
+export const RetailerActivity = mongoose.model<IRetailerActivity>(
+  'RetailerActivity',
+  retailerActivitySchema
+);
+
+export interface IWholesalerRetailerSettings extends Document {
+  wholesalerId: Types.ObjectId;
+  requireRetailerApproval: boolean;
+  autoActivateOnApprove: boolean;
+  requireCreditApproval: boolean;
+  defaultCreditDays: number;
+  restrictOrderingWhenInactive: boolean;
+  maskRetailerGstinForStaff: boolean;
+  updatedBy?: Types.ObjectId;
+}
+
+const wholesalerRetailerSettingsSchema = new Schema<IWholesalerRetailerSettings>(
+  {
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, unique: true },
+    requireRetailerApproval: { type: Boolean, default: false },
+    autoActivateOnApprove: { type: Boolean, default: true },
+    requireCreditApproval: { type: Boolean, default: false },
+    defaultCreditDays: { type: Number, default: 30, min: 1, max: 180 },
+    restrictOrderingWhenInactive: { type: Boolean, default: true },
+    maskRetailerGstinForStaff: { type: Boolean, default: false },
+    updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+
+export const WholesalerRetailerSettings = mongoose.model<IWholesalerRetailerSettings>(
+  'WholesalerRetailerSettings',
+  wholesalerRetailerSettingsSchema
 );
 
 export type WholesaleDocType =
