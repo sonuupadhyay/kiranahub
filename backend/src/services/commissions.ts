@@ -93,6 +93,17 @@ export function validateNonOverlappingCommissionTiers(tiers: TierDefinition[]): 
 export async function getOrCreateCommissionSettings() {
   const existing = await CommissionGlobalSettings.findOne({ key: 'default' }).lean();
   if (existing) return existing;
+  try {
+    const doc = await CommissionGlobalSettings.findOneAndUpdate(
+      { key: 'default' },
+      { $setOnInsert: { key: 'default' } },
+      { upsert: true, new: true }
+    ).lean();
+    if (doc) return doc;
+  } catch {
+    const retry = await CommissionGlobalSettings.findOne({ key: 'default' }).lean();
+    if (retry) return retry;
+  }
   const created = await CommissionGlobalSettings.create({ key: 'default' });
   return created.toObject();
 }

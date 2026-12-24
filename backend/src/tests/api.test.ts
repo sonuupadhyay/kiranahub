@@ -11418,3 +11418,331 @@ describe('53. Module 9: Complete Real-Time Retailer Credit / Udhaar Management S
     }
   }, 60000);
 });
+
+describe('54. Module 10: Invoice & Tax Management (GST, Series, Proforma, Credit/Debit Notes, Partial Reconciliation, PDF & RBAC)', () => {
+  it('validates GSTIN & HSN rules, intra/inter-state CGST/SGST/IGST, concurrent unique invoice series, proforma conversion, notes, partial payment reconciliation, cancellation rules, PDF & RBAC', async () => {
+    const uniq = Date.now().toString().slice(-6);
+    const wsProfileRes = await request(app).get('/api/wholesalers/profile').set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(wsProfileRes.status).toBe(200);
+    const wsId = wsProfileRes.body.data._id as string;
+    const ws = await Wholesaler.findById(wsId).lean();
+
+    const taxOpt = await request(app).get('/api/wholesaler/products/taxonomy-options').set('Authorization', `Bearer ${wholesalerToken}`);
+    const catId = taxOpt.body.data.categories[0]._id as string;
+    const brandName = taxOpt.body.data.brands[0].name as string;
+
+    const prod = await Product.create({
+      name: `Mod54 GST Sugar ${uniq}`,
+      sku: `M54-SUG-${uniq}`,
+      slug: `m54-sug-${uniq}`,
+      sellerType: 'wholesaler',
+      sellerId: ws!._id,
+      categoryId: catId,
+      brand: brandName,
+      hsnCode: '1701',
+      description: 'Module 10 GST invoice SKU',
+      images: ['https://cdn.example.com/sug54.png'],
+      unit: 'bag',
+      packagingType: 'Bag',
+      packSize: '50 KG',
+      cartonQuantity: 1,
+      gstBps: 500,
+      mrpPaise: 250000,
+      sellingPricePaise: 200000,
+      wholesalePricePaise: 200000,
+      moq: 1,
+      maxOrderQty: 500,
+      status: 'active',
+      isActive: true,
+      moderationStatus: 'approved',
+    });
+    const prodId = String(prod._id);
+    await Inventory.create({ productId: prod._id, sellerType: 'wholesaler', sellerId: ws!._id, totalStock: 200, reservedStock: 0, availableStock: 200, lowStockThreshold: 10 });
+
+    const r1Mobile = `93${uniq}11`.slice(0, 10);
+    const r2Mobile = `93${uniq}22`.slice(0, 10);
+    const [regR1, regR2] = await Promise.all([
+      request(app).post('/api/auth/register').send({ fullName: `Inv Buyer One ${uniq}`, mobile: r1Mobile, password: 'Password@123', role: 'business_buyer' }),
+      request(app).post('/api/auth/register').send({ fullName: `Inv Buyer Two ${uniq}`, mobile: r2Mobile, password: 'Password@123', role: 'business_buyer' }),
+    ]);
+    const r1Tok = regR1.body.data.accessToken as string;
+    const r2Tok = regR2.body.data.accessToken as string;
+    const { BusinessProfile } = await import('../models/Business.js');
+    const [u1, u2] = await Promise.all([User.findOne({ mobile: r1Mobile }).lean(), User.findOne({ mobile: r2Mobile }).lean()]);
+    await BusinessProfile.create([
+      { userId: u1!._id, businessName: `Inv Store MP ${uniq}`, ownerName: 'Buyer MP', mobile: r1Mobile, businessEmail: `inv1_${uniq}@store.in`, businessAddress: 'MP Nagar', city: 'Bhopal', state: 'Madhya Pradesh', pincode: '462001', gstin: '23AABCI5401K1Z5', verificationStatus: 'approved' },
+      { userId: u2!._id, businessName: `Inv Store MH ${uniq}`, ownerName: 'Buyer MH', mobile: r2Mobile, businessEmail: `inv2_${uniq}@store.in`, businessAddress: 'Pune Hub', city: 'Bhopal', state: 'Maharashtra', pincode: '462001', gstin: '27AABCI5402K1Z5', verificationStatus: 'approved' },
+    ]);
+
+    // 1. GST Validation + HSN Master
+    const badGst = await request(app)
+      .patch('/api/wholesalers/invoices/tax/config')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ supplierGstin: 'INVALID-GSTIN' });
+    expect(badGst.status).toBe(400);
+
+    const okGst = await request(app)
+      .patch('/api/wholesalers/invoices/tax/config')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ supplierGstin: '23AABCR5400K1Z5', state: 'Madhya Pradesh', registrationType: 'regular', settings: { blockIssueOnMissingHsn: true } });
+    expect(okGst.status).toBe(200);
+
+    // 2. Intra-State Order (Madhya Pradesh -> CGST + SGST) vs Inter-State Order (Maharashtra -> IGST)
+    const checkout = (tok: string, stateName: string, key: string) =>
+      request(app)
+        .post('/api/b2b/orders/checkout')
+        .set('Authorization', `Bearer ${tok}`)
+        .send({
+          wholesalerId: wsId,
+          items: [{ productId: prodId, quantity: 2 }],
+          paymentMode: 'upi',
+          fulfillmentType: 'buyer_pickup',
+          idempotencyKey: key,
+          deliveryAddress: { recipientName: `Buyer ${stateName}`, mobile: r1Mobile, line1: '101 Trade Rd', city: 'Bhopal', state: stateName, pincode: '462001' },
+        });
+
+    const [coIntra, coInter] = await Promise.all([
+      checkout(r1Tok, 'Madhya Pradesh', `m54-intra-${uniq}`),
+      checkout(r2Tok, 'Maharashtra', `m54-inter-${uniq}`),
+    ]);
+    expect(coIntra.status, JSON.stringify(coIntra.body)).toBe(201);
+    expect(coInter.status, JSON.stringify(coInter.body)).toBe(201);
+    const intraOrderId = coIntra.body.data.order._id as string;
+    const interOrderId = coInter.body.data.order._id as string;
+
+    // 3. Concurrency-Safe Proforma Numbering + Non-Posting Rule + Conversion after Accept
+    const [pi1, pi2] = await Promise.all([
+      request(app).post('/api/wholesalers/invoices/proforma').set('Authorization', `Bearer ${wholesalerToken}`).send({ orderId: intraOrderId, validityDays: 15 }),
+      request(app).post('/api/wholesalers/invoices/proforma').set('Authorization', `Bearer ${wholesalerToken}`).send({ orderId: interOrderId, validityDays: 15 }),
+    ]);
+    expect(pi1.status).toBe(201);
+    expect(pi2.status).toBe(201);
+    expect(pi1.body.data.invoiceNumber).not.toBe(pi2.body.data.invoiceNumber);
+    expect(pi1.body.data.outstandingPaise).toBe(0);
+
+    // Converting before accept must fail (400); accept intraOrder -> convert succeeds
+    const preConv = await request(app).post(`/api/wholesalers/invoices/proforma/${pi1.body.data._id}/convert`).set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(preConv.status).toBe(400);
+
+    await request(app).post(`/api/wholesalers/b2b-orders/${intraOrderId}/accept`).set('Authorization', `Bearer ${wholesalerToken}`).send({});
+    await request(app).post(`/api/wholesalers/b2b-orders/${interOrderId}/accept`).set('Authorization', `Bearer ${wholesalerToken}`).send({});
+
+    const convRes = await request(app).post(`/api/wholesalers/invoices/proforma/${pi1.body.data._id}/convert`).set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(convRes.status).toBe(201);
+    const intraInvId = convRes.body.data._id as string;
+    expect(convRes.body.data.supplyType).toBe('intra_state');
+    expect(convRes.body.data.cgstPaise).toBeGreaterThan(0);
+    expect(convRes.body.data.sgstPaise).toBeGreaterThan(0);
+    expect(convRes.body.data.igstPaise).toBe(0);
+
+    const interInvRes = await request(app).post('/api/wholesalers/invoices/tax-invoice').set('Authorization', `Bearer ${wholesalerToken}`).send({ orderId: interOrderId });
+    expect(interInvRes.status).toBe(201);
+    const interInvId = interInvRes.body.data._id as string;
+    expect(interInvRes.body.data.supplyType).toBe('inter_state');
+    expect(interInvRes.body.data.igstPaise).toBeGreaterThan(0);
+    expect(interInvRes.body.data.cgstPaise).toBe(0);
+
+    // 4. Credit Note, Debit Note, Partial Reconciliation, Cancellation Guard, PDF & RBAC
+    const cnRes = await request(app)
+      .post('/api/wholesalers/invoices/credit-notes')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ originalInvoiceId: intraInvId, reason: 'Post-billing commercial discount', taxableAdjustmentPaise: 50000, gstRateBps: 500, approveImmediately: true });
+    expect(cnRes.status).toBe(201);
+
+    const dnRes = await request(app)
+      .post('/api/wholesalers/invoices/debit-notes')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ originalInvoiceId: intraInvId, reason: 'Special cold-chain handling fee', taxableAdjustmentPaise: 20000, gstRateBps: 500 });
+    expect(dnRes.status).toBe(201);
+
+    // Partial payment reconciliation + idempotency
+    const recRes = await request(app)
+      .post(`/api/wholesalers/invoices/${intraInvId}/payments`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ amountPaise: 100000, sourceType: 'manual_verified', sourceRef: `UTR-M54-${uniq}`, idempotencyKey: `m54-pay-${uniq}` });
+    expect(recRes.status).toBe(201);
+    expect(recRes.body.data.invoice.paymentStatus).toBe('partially_paid');
+
+    // Paid/reconciled invoice cannot be cancelled (400); unpaid inter-state invoice can be cancelled (200)
+    const cancelPaid = await request(app).post(`/api/wholesalers/invoices/${intraInvId}/cancel`).set('Authorization', `Bearer ${wholesalerToken}`).send({ reason: 'Attempt invalid cancel' });
+    expect(cancelPaid.status).toBe(400);
+    const cancelUnpaid = await request(app).post(`/api/wholesalers/invoices/${interInvId}/cancel`).set('Authorization', `Bearer ${wholesalerToken}`).send({ reason: 'Order modified before dispatch' });
+    expect(cancelUnpaid.status).toBe(200);
+    expect(cancelUnpaid.body.data.status).toBe('cancelled');
+
+    // Cross-party PDF & Detail RBAC (R2 blocked from R1 invoice!)
+    const [r2Forbid, r1Pdf, sendRes, gstRepRes, dashRes] = await Promise.all([
+      request(app).get(`/api/wholesalers/invoices/${intraInvId}/pdf`).set('Authorization', `Bearer ${r2Tok}`),
+      request(app).get(`/api/wholesalers/invoices/${intraInvId}/pdf`).set('Authorization', `Bearer ${r1Tok}`),
+      request(app).post(`/api/wholesalers/invoices/${intraInvId}/send`).set('Authorization', `Bearer ${wholesalerToken}`).send({ channel: 'in_app' }),
+      request(app).get('/api/wholesalers/invoices/reports/gst').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/invoices/dashboard').set('Authorization', `Bearer ${wholesalerToken}`),
+    ]);
+    expect(r2Forbid.status).toBe(403);
+    expect(r1Pdf.status).toBe(200);
+    expect(r1Pdf.headers['content-type']).toContain('application/pdf');
+    expect(sendRes.status).toBe(200);
+    expect(gstRepRes.status).toBe(200);
+    expect(dashRes.status).toBe(200);
+  }, 60000);
+});
+
+describe('55. Module 11: Delivery & Logistics (Warehouse Selection, Charges, Split Partial Dispatches, Challan Sync, POD, Exceptions & Isolation)', () => {
+  it('enforces warehouse eligibility, delivery charge calculation, split partial dispatches, tracking timeline, POD upload, failed exception reschedule, atomic stock commit & RBAC', async () => {
+    const uniq = Date.now().toString().slice(-6);
+    const wsProfileRes = await request(app).get('/api/wholesalers/profile').set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(wsProfileRes.status).toBe(200);
+    const wsId = wsProfileRes.body.data._id as string;
+    const ws = await Wholesaler.findById(wsId).lean();
+
+    const taxOpt = await request(app).get('/api/wholesaler/products/taxonomy-options').set('Authorization', `Bearer ${wholesalerToken}`);
+    const catId = taxOpt.body.data.categories[0]._id as string;
+    const brandName = taxOpt.body.data.brands[0].name as string;
+
+    const prod = await Product.create({
+      name: `Mod55 Logistics Dal ${uniq}`,
+      sku: `M55-DAL-${uniq}`,
+      slug: `m55-dal-${uniq}`,
+      sellerType: 'wholesaler',
+      sellerId: ws!._id,
+      categoryId: catId,
+      brand: brandName,
+      description: 'Module 11 split logistics SKU',
+      images: ['https://cdn.example.com/dal55.png'],
+      unit: 'bag',
+      packagingType: 'Bag',
+      packSize: '30 KG',
+      cartonQuantity: 1,
+      gstBps: 500,
+      mrpPaise: 240000,
+      sellingPricePaise: 200000,
+      wholesalePricePaise: 200000,
+      moq: 1,
+      maxOrderQty: 500,
+      status: 'active',
+      isActive: true,
+      moderationStatus: 'approved',
+    });
+    const prodId = String(prod._id);
+    await Inventory.create({ productId: prod._id, sellerType: 'wholesaler', sellerId: ws!._id, totalStock: 100, reservedStock: 0, availableStock: 100, lowStockThreshold: 10 });
+
+    const r1Mobile = `92${uniq}11`.slice(0, 10);
+    const r2Mobile = `92${uniq}22`.slice(0, 10);
+    const [regR1, regR2] = await Promise.all([
+      request(app).post('/api/auth/register').send({ fullName: `Log Buyer One ${uniq}`, mobile: r1Mobile, password: 'Password@123', role: 'business_buyer' }),
+      request(app).post('/api/auth/register').send({ fullName: `Log Buyer Two ${uniq}`, mobile: r2Mobile, password: 'Password@123', role: 'business_buyer' }),
+    ]);
+    expect(regR1.status, JSON.stringify(regR1.body)).toBe(201);
+    expect(regR2.status, JSON.stringify(regR2.body)).toBe(201);
+    const r1Tok = regR1.body.data.accessToken as string;
+    const r2Tok = regR2.body.data.accessToken as string;
+    const { BusinessProfile } = await import('../models/Business.js');
+    const [u1, u2] = await Promise.all([User.findOne({ mobile: r1Mobile }).lean(), User.findOne({ mobile: r2Mobile }).lean()]);
+    await BusinessProfile.create([
+      { userId: u1!._id, businessName: `Log Mart One ${uniq}`, ownerName: 'Log Buyer 1', mobile: r1Mobile, businessEmail: `log1_${uniq}@mart.in`, businessAddress: '25 Zone 2', city: 'Bhopal', state: 'Madhya Pradesh', pincode: '462001', gstin: '23AABCL5501K1Z5', verificationStatus: 'approved' },
+      { userId: u2!._id, businessName: `Log Mart Two ${uniq}`, ownerName: 'Log Buyer 2', mobile: r2Mobile, businessEmail: `log2_${uniq}@mart.in`, businessAddress: '12 Arera Colony', city: 'Bhopal', state: 'Madhya Pradesh', pincode: '462001', gstin: '23AABCL5502K1Z5', verificationStatus: 'approved' },
+    ]);
+
+    // 1. Place & Accept 10-unit B2B Order (reservedStock=10, availableStock=90)
+    const ordRes = await request(app)
+      .post('/api/b2b/orders/checkout')
+      .set('Authorization', `Bearer ${r1Tok}`)
+      .send({
+        wholesalerId: wsId,
+        items: [{ productId: prodId, quantity: 10 }],
+        paymentMode: 'upi',
+        fulfillmentType: 'wholesaler_delivery',
+        idempotencyKey: `m55-ord-${uniq}`,
+        deliveryAddress: { recipientName: 'Log Mart', mobile: r1Mobile, line1: '25 Zone 2', city: 'Bhopal', state: 'Madhya Pradesh', pincode: '462001' },
+      });
+    expect(ordRes.status, JSON.stringify(ordRes.body)).toBe(201);
+    const ordId = ordRes.body.data.order._id as string;
+    await request(app).post(`/api/wholesalers/b2b-orders/${ordId}/accept`).set('Authorization', `Bearer ${wholesalerToken}`).send({});
+
+    // 2. Delivery Charge Rule & Calculation + Eligible Warehouses
+    const [whRes, ruleRes] = await Promise.all([
+      request(app).get(`/api/wholesalers/logistics/warehouses?orderId=${ordId}`).set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).post('/api/wholesalers/logistics/charges/rules').set('Authorization', `Bearer ${wholesalerToken}`).send({ ruleName: `Bhopal PIN ${uniq}`, ruleType: 'pincode', pincode: '462001', baseChargePaise: 25000, freeAbovePaise: 5000000 }),
+    ]);
+    expect(whRes.status).toBe(200);
+    expect(ruleRes.status).toBe(201);
+    const calcRes = await request(app).post('/api/wholesalers/logistics/charges/calculate').set('Authorization', `Bearer ${wholesalerToken}`).send({ orderId: ordId, weightKg: 300 });
+    expect(calcRes.status).toBe(200);
+    expect(calcRes.body.data.chargePaise).toBeGreaterThanOrEqual(0);
+
+    // 3. Split Dispatch #1 (6 of 10 units) -> Dispatch -> Module 10 Challan Auto-Generated & Duplicate Challan Blocked (409)
+    const a1 = await request(app)
+      .post(`/api/wholesalers/logistics/deliveries/${ordId}/assign`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ transportType: 'own_fleet', transportProvider: 'MP Express', vehicleNumber: 'MP04DL1122', driverName: 'Sunil Yadav', packageCount: 3, totalWeightKg: 180, items: [{ productId: prodId, quantity: 6 }] });
+    expect(a1.status).toBe(201);
+    const dsp1 = a1.body.data.dispatchId as string;
+
+    // Unauthorized R2 cannot view R1 dispatch
+    const r2Deny = await request(app).get(`/api/wholesalers/logistics/deliveries/${dsp1}`).set('Authorization', `Bearer ${r2Tok}`);
+    expect(r2Deny.status).toBe(403);
+
+    const ship1 = await request(app)
+      .post(`/api/wholesalers/logistics/deliveries/${dsp1}/dispatch`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ generateChallan: true, notes: 'First lot dispatched' });
+    expect(ship1.status).toBe(200);
+    expect(ship1.body.data.challan.invoiceNumber).toBeTruthy();
+
+    // Duplicate challan blocked for same dispatchId (409)
+    const dupCh = await request(app)
+      .post('/api/wholesalers/invoices/challan')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ orderId: ordId, dispatchId: dsp1 });
+    expect(dupCh.status).toBe(409);
+
+    // Tracking & POD Upload & Delivery Confirmation #1 -> Order becomes partially_delivered & stock commits 6
+    await request(app).post(`/api/wholesalers/logistics/deliveries/${dsp1}/tracking-events`).set('Authorization', `Bearer ${wholesalerToken}`).send({ eventType: 'in_transit', location: 'MP Nagar Gate', remarks: 'Cleared gate check' });
+    const podRes = await request(app).post(`/api/wholesalers/logistics/deliveries/${dsp1}/proof`).set('Authorization', `Bearer ${wholesalerToken}`).send({ documentType: 'photo', fileUrl: `https://cdn.example.com/pod-${uniq}.jpg` });
+    expect(podRes.status).toBe(201);
+
+    const conf1 = await request(app)
+      .post(`/api/wholesalers/logistics/deliveries/${dsp1}/confirm`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ receiverName: 'Raju Storekeeper', otpVerified: true });
+    expect(conf1.status).toBe(200);
+    expect(conf1.body.data.orderStatus).toBe('partially_delivered');
+
+    // Duplicate delivery confirmation blocked (400)
+    const confDup = await request(app).post(`/api/wholesalers/logistics/deliveries/${dsp1}/confirm`).set('Authorization', `Bearer ${wholesalerToken}`).send({ receiverName: 'Dup' });
+    expect(confDup.status).toBe(400);
+
+    const invAfterPart = await Inventory.findOne({ sellerId: ws!._id, productId: prod._id }).lean();
+    expect(invAfterPart!.totalStock).toBe(94);
+    expect(invAfterPart!.reservedStock).toBe(4);
+
+    // 4. Split Dispatch #2 (remaining 4 units) -> Exception -> Reschedule -> Confirm #2 -> Delivered (totalStock=90, reserved=0)
+    const a2 = await request(app)
+      .post(`/api/wholesalers/logistics/deliveries/${ordId}/assign`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ transportType: 'own_fleet', transportProvider: 'MP Express', items: [{ productId: prodId, quantity: 4 }] });
+    expect(a2.status).toBe(201);
+    const dsp2 = a2.body.data.dispatchId as string;
+
+    await request(app).post(`/api/wholesalers/logistics/deliveries/${dsp2}/dispatch`).set('Authorization', `Bearer ${wholesalerToken}`).send({ generateChallan: true });
+    const excRes = await request(app).post(`/api/wholesalers/logistics/deliveries/${dsp2}/exception`).set('Authorization', `Bearer ${wholesalerToken}`).send({ reason: 'Shop closed during lunch', action: 'reschedule' });
+    expect(excRes.status).toBe(200);
+
+    const conf2 = await request(app).post(`/api/wholesalers/logistics/deliveries/${dsp2}/confirm`).set('Authorization', `Bearer ${wholesalerToken}`).send({ receiverName: 'Raju Storekeeper', otpVerified: true });
+    expect(conf2.status).toBe(200);
+    expect(conf2.body.data.orderStatus).toBe('delivered');
+
+    const invAfterAll = await Inventory.findOne({ sellerId: ws!._id, productId: prod._id }).lean();
+    expect(invAfterAll!.totalStock).toBe(90);
+    expect(invAfterAll!.reservedStock).toBe(0);
+
+    const [dashRes, csvRes] = await Promise.all([
+      request(app).get('/api/wholesalers/logistics/dashboard').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/logistics/dashboard?export=csv').set('Authorization', `Bearer ${wholesalerToken}`),
+    ]);
+    expect(dashRes.status).toBe(200);
+    expect(dashRes.body.data.kpis.delivered).toBeGreaterThanOrEqual(2);
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.headers['content-type']).toContain('text/csv');
+  }, 60000);
+});

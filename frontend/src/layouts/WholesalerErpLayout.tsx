@@ -162,6 +162,49 @@ export const WHOLESALER_CREDIT_SUBMENUS: WholesalerNavSubItem[] = [
   { id: 'credit_notifications' },
 ];
 
+export const WHOLESALER_INVOICE_SUBMENUS: WholesalerNavSubItem[] = [
+  { id: 'invoices_dashboard' },
+  { id: 'invoices_all' },
+  { id: 'invoices_tax' },
+  { id: 'invoices_proforma' },
+  { id: 'invoices_challans' },
+  { id: 'invoices_credit_notes' },
+  { id: 'invoices_debit_notes' },
+  { id: 'invoices_gst' },
+  { id: 'invoices_series' },
+  { id: 'invoices_pending' },
+  { id: 'invoices_paid' },
+  { id: 'invoices_unpaid' },
+  { id: 'invoices_partial' },
+  { id: 'invoices_overdue' },
+  { id: 'invoices_cancelled' },
+  { id: 'invoices_templates' },
+  { id: 'invoices_reports' },
+  { id: 'invoices_settings' },
+];
+
+export const WHOLESALER_LOGISTICS_SUBMENUS: WholesalerNavSubItem[] = [
+  { id: 'logistics_dashboard' },
+  { id: 'logistics_all' },
+  { id: 'logistics_pending' },
+  { id: 'logistics_warehouse' },
+  { id: 'logistics_assign' },
+  { id: 'logistics_transport' },
+  { id: 'logistics_charges' },
+  { id: 'logistics_ready' },
+  { id: 'logistics_dispatch' },
+  { id: 'logistics_dispatched' },
+  { id: 'logistics_tracking' },
+  { id: 'logistics_in_transit' },
+  { id: 'logistics_delivered' },
+  { id: 'logistics_partial' },
+  { id: 'logistics_failed' },
+  { id: 'logistics_confirm' },
+  { id: 'logistics_pod' },
+  { id: 'logistics_history' },
+  { id: 'logistics_settings' },
+];
+
 export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
   { id: 'overview', sectionKey: 'core', icon: <LayoutDashboard className="w-4 h-4" /> },
   {
@@ -200,13 +243,23 @@ export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
     icon: <BookOpen className="w-4 h-4" />,
     children: WHOLESALER_CREDIT_SUBMENUS,
   },
+  {
+    id: 'invoices',
+    sectionKey: 'core',
+    icon: <FileText className="w-4 h-4" />,
+    children: WHOLESALER_INVOICE_SUBMENUS,
+  },
+  {
+    id: 'logistics',
+    sectionKey: 'core',
+    icon: <Truck className="w-4 h-4" />,
+    children: WHOLESALER_LOGISTICS_SUBMENUS,
+  },
   { id: 'onboarding', sectionKey: 'core', icon: <ShieldCheck className="w-4 h-4" /> },
   { id: 'profile', sectionKey: 'core', icon: <Building2 className="w-4 h-4" /> },
   { id: 'bulk_import', sectionKey: 'catalog', icon: <FileSpreadsheet className="w-4 h-4" /> },
   { id: 'rfqs', sectionKey: 'trade', icon: <ClipboardCheck className="w-4 h-4" /> },
   { id: 'returns', sectionKey: 'trade', icon: <RotateCcw className="w-4 h-4" /> },
-  { id: 'invoices', sectionKey: 'finance', icon: <FileText className="w-4 h-4" /> },
-  { id: 'logistics', sectionKey: 'finance', icon: <Truck className="w-4 h-4" /> },
   { id: 'finance', sectionKey: 'finance', icon: <Wallet className="w-4 h-4" /> },
   { id: 'commissions', sectionKey: 'finance', icon: <Percent className="w-4 h-4" /> },
   { id: 'promotions', sectionKey: 'growth', icon: <ReceiptIndianRupee className="w-4 h-4" /> },
@@ -263,6 +316,8 @@ export function WholesalerErpLayout({
     retailers: activeTab.startsWith('retailers'),
     orders: activeTab.startsWith('orders'),
     credit: activeTab.startsWith('credit'),
+    invoices: activeTab.startsWith('invoices'),
+    logistics: activeTab.startsWith('logistics'),
   }));
   const prevTabRef = useRef(activeTab);
   useEffect(() => {
@@ -283,6 +338,12 @@ export function WholesalerErpLayout({
     }
     if (!prevTabRef.current.startsWith('credit') && activeTab.startsWith('credit')) {
       setOpenAccordions((prev) => ({ ...prev, credit: true }));
+    }
+    if (!prevTabRef.current.startsWith('invoices') && activeTab.startsWith('invoices')) {
+      setOpenAccordions((prev) => ({ ...prev, invoices: true }));
+    }
+    if (!prevTabRef.current.startsWith('logistics') && activeTab.startsWith('logistics')) {
+      setOpenAccordions((prev) => ({ ...prev, logistics: true }));
     }
     prevTabRef.current = activeTab;
   }, [activeTab]);

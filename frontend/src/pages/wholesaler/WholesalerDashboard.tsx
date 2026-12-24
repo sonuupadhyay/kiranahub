@@ -33,6 +33,14 @@ import {
   CreditSubmenuMode,
   WholesalerCreditModule,
 } from './modules/WholesalerCreditModule';
+import {
+  InvoiceSubmenuMode,
+  WholesalerInvoicesModule,
+} from './modules/WholesalerInvoicesModule';
+import {
+  LogisticsSubmenuMode,
+  WholesalerLogisticsModule,
+} from './modules/WholesalerLogisticsModule';
 import { WholesalerOrdersRfqsModule } from './modules/WholesalerOrdersRfqsModule';
 import { WholesalerCreditFinanceInvoicesModule } from './modules/WholesalerCreditFinanceInvoicesModule';
 import { WholesalerLogisticsPromosReportsModule } from './modules/WholesalerLogisticsPromosReportsModule';
@@ -45,13 +53,15 @@ const TAB_ALIASES: Record<string, string> = {
   retailers: 'retailers_dashboard',
   orders: 'orders_all',
   credit: 'credit_dashboard',
+  invoices: 'invoices_dashboard',
+  logistics: 'logistics_dashboard',
   service_areas: 'profile',
   payments: 'finance',
   documents: 'onboarding',
   settlements: 'finance',
-  supplier_credit: 'credit',
+  supplier_credit: 'credit_dashboard',
   contracts: 'retailers',
-  deliveries: 'logistics',
+  deliveries: 'logistics_all',
 };
 
 export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: string }) {
@@ -234,9 +244,21 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
           notify={notify}
         />
       )}
-      {(activeTab === 'invoices' ||
-        activeTab === 'finance' ||
-        activeTab === 'commissions') && (
+      {activeTab.startsWith('invoices_') && (
+        <WholesalerInvoicesModule
+          mode={activeTab as InvoiceSubmenuMode}
+          onNavigateTab={(next) => setActiveTab(resolveTab(next))}
+          notify={notify}
+        />
+      )}
+      {activeTab.startsWith('logistics_') && (
+        <WholesalerLogisticsModule
+          mode={activeTab as LogisticsSubmenuMode}
+          onNavigateTab={(next) => setActiveTab(resolveTab(next))}
+          notify={notify}
+        />
+      )}
+      {(activeTab === 'finance' || activeTab === 'commissions') && (
         <WholesalerCreditFinanceInvoicesModule
           mode={activeTab}
           initialCreditFilter={navFilter.creditFilter}
@@ -244,8 +266,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
         />
       )}
       {activeTab === 'security' && <WholesalerSecurityModule notify={notify} />}
-      {(activeTab === 'logistics' ||
-        activeTab === 'promotions' ||
+      {(activeTab === 'promotions' ||
         activeTab === 'reports' ||
         activeTab === 'growth' ||
         activeTab === 'staff' ||

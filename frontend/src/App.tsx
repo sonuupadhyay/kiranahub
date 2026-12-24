@@ -545,11 +545,103 @@ function AppPortalRouter() {
               />
               <Route
                 path="/invoices"
-                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices" /></ProtectedRoute>}
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices_dashboard" /></ProtectedRoute>}
+              />
+              <Route
+                path="/invoices/all"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices_all" /></ProtectedRoute>}
+              />
+              <Route
+                path="/invoices/tax"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices_tax" /></ProtectedRoute>}
+              />
+              <Route
+                path="/invoices/proforma"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices_proforma" /></ProtectedRoute>}
+              />
+              <Route
+                path="/invoices/challans"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices_challans" /></ProtectedRoute>}
+              />
+              <Route
+                path="/invoices/credit-notes"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices_credit_notes" /></ProtectedRoute>}
+              />
+              <Route
+                path="/invoices/debit-notes"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices_debit_notes" /></ProtectedRoute>}
+              />
+              <Route
+                path="/invoices/gst"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices_gst" /></ProtectedRoute>}
+              />
+              <Route
+                path="/invoices/series"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices_series" /></ProtectedRoute>}
+              />
+              <Route
+                path="/invoices/pending"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices_pending" /></ProtectedRoute>}
+              />
+              <Route
+                path="/invoices/paid"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices_paid" /></ProtectedRoute>}
+              />
+              <Route
+                path="/invoices/unpaid"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices_unpaid" /></ProtectedRoute>}
+              />
+              <Route
+                path="/invoices/partial"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices_partial" /></ProtectedRoute>}
+              />
+              <Route
+                path="/invoices/overdue"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices_overdue" /></ProtectedRoute>}
+              />
+              <Route
+                path="/invoices/cancelled"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices_cancelled" /></ProtectedRoute>}
+              />
+              <Route
+                path="/invoices/templates"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices_templates" /></ProtectedRoute>}
+              />
+              <Route
+                path="/invoices/reports"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices_reports" /></ProtectedRoute>}
+              />
+              <Route
+                path="/invoices/settings"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="invoices_settings" /></ProtectedRoute>}
               />
               <Route
                 path="/logistics"
-                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="logistics" /></ProtectedRoute>}
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="logistics_dashboard" /></ProtectedRoute>}
+              />
+              <Route
+                path="/logistics/all"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="logistics_all" /></ProtectedRoute>}
+              />
+              <Route
+                path="/logistics/pending"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="logistics_pending" /></ProtectedRoute>}
+              />
+              <Route
+                path="/logistics/warehouses"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="logistics_warehouse" /></ProtectedRoute>}
+              />
+              <Route
+                path="/logistics/charges"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="logistics_charges" /></ProtectedRoute>}
+              />
+              <Route
+                path="/logistics/tracking"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="logistics_tracking" /></ProtectedRoute>}
+              />
+              <Route
+                path="/logistics/settings"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="logistics_settings" /></ProtectedRoute>}
               />
               <Route
                 path="/finance"

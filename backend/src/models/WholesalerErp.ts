@@ -267,15 +267,53 @@ export interface IWholesaleInvoice extends Document {
     cgstPaise: number;
     sgstPaise: number;
     igstPaise: number;
+    cessPaise?: number;
     lineTotalPaise: number;
   }[];
   subtotalPaise: number;
+  discountPaise?: number;
   cgstPaise: number;
   sgstPaise: number;
   igstPaise: number;
+  cessPaise?: number;
   taxPaise: number;
   deliveryPaise: number;
+  otherChargesPaise?: number;
+  roundingAdjustmentPaise?: number;
   totalPaise: number;
+  amountPaidPaise?: number;
+  outstandingPaise?: number;
+  creditAppliedPaise?: number;
+  paymentStatus?: 'unpaid' | 'partially_paid' | 'paid' | 'overdue' | 'cancelled';
+  paymentTerms?: string;
+  dueDate?: Date;
+  validityDate?: Date;
+  supplyType?: 'intra_state' | 'inter_state';
+  placeOfSupply?: string;
+  reverseCharge?: boolean;
+  taxClassification?: 'taxable' | 'exempt' | 'nil_rated' | 'mixed';
+  shippingAddress?: string;
+  originalInvoiceId?: Types.ObjectId;
+  originalInvoiceNumber?: string;
+  convertedFromProformaId?: Types.ObjectId;
+  convertedToTaxInvoiceId?: Types.ObjectId;
+  dispatchId?: string;
+  reason?: string;
+  approvalStatus?: 'pending' | 'approved' | 'rejected';
+  approvedBy?: Types.ObjectId;
+  approvedAt?: Date;
+  cancelledAt?: Date;
+  cancelledBy?: Types.ObjectId;
+  cancellationReason?: string;
+  templateCode?: string;
+  sendHistory?: Array<{
+    channel: string;
+    recipient: string;
+    status: string;
+    sentAt: Date;
+    failureReason?: string;
+  }>;
+  supportingDocuments?: Array<{ name: string; url: string }>;
   notes?: string;
   status: 'draft' | 'issued' | 'sent' | 'cancelled';
   sentAt?: Date;
@@ -329,16 +367,67 @@ const wholesaleInvoiceSchema = new Schema<IWholesaleInvoice>(
         cgstPaise: Number,
         sgstPaise: Number,
         igstPaise: Number,
+        cessPaise: { type: Number, default: 0 },
         lineTotalPaise: Number,
       },
     ],
     subtotalPaise: { type: Number, required: true },
+    discountPaise: { type: Number, default: 0 },
     cgstPaise: { type: Number, default: 0 },
     sgstPaise: { type: Number, default: 0 },
     igstPaise: { type: Number, default: 0 },
+    cessPaise: { type: Number, default: 0 },
     taxPaise: { type: Number, default: 0 },
     deliveryPaise: { type: Number, default: 0 },
+    otherChargesPaise: { type: Number, default: 0 },
+    roundingAdjustmentPaise: { type: Number, default: 0 },
     totalPaise: { type: Number, required: true },
+    amountPaidPaise: { type: Number, default: 0 },
+    outstandingPaise: { type: Number, default: 0 },
+    creditAppliedPaise: { type: Number, default: 0 },
+    paymentStatus: {
+      type: String,
+      enum: ['unpaid', 'partially_paid', 'paid', 'overdue', 'cancelled'],
+      default: 'unpaid',
+      index: true,
+    },
+    paymentTerms: String,
+    dueDate: { type: Date, index: true },
+    validityDate: Date,
+    supplyType: { type: String, enum: ['intra_state', 'inter_state'], default: 'intra_state' },
+    placeOfSupply: String,
+    reverseCharge: { type: Boolean, default: false },
+    taxClassification: { type: String, enum: ['taxable', 'exempt', 'nil_rated', 'mixed'], default: 'taxable' },
+    shippingAddress: String,
+    originalInvoiceId: { type: Schema.Types.ObjectId, ref: 'WholesaleInvoice', index: true },
+    originalInvoiceNumber: String,
+    convertedFromProformaId: { type: Schema.Types.ObjectId, ref: 'WholesaleInvoice' },
+    convertedToTaxInvoiceId: { type: Schema.Types.ObjectId, ref: 'WholesaleInvoice' },
+    dispatchId: { type: String, index: true },
+    reason: String,
+    approvalStatus: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'approved' },
+    approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    approvedAt: Date,
+    cancelledAt: Date,
+    cancelledBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    cancellationReason: String,
+    templateCode: String,
+    sendHistory: {
+      type: [
+        {
+          channel: String,
+          recipient: String,
+          status: String,
+          sentAt: { type: Date, default: Date.now },
+          failureReason: String,
+        },
+      ],
+      default: [],
+    },
+    supportingDocuments: {
+      type: [{ name: String, url: String }],
+      default: [],
+    },
     notes: String,
     status: { type: String, enum: ['draft', 'issued', 'sent', 'cancelled'], default: 'issued', index: true },
     sentAt: Date,
