@@ -40,6 +40,7 @@ import {
 } from '../../models/WholesalerErp.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { notificationService } from '../../services/notifications.js';
+import { commitReservedStockAtomic, releaseInventoryAtomic } from '../orders/b2c.routes.js';
 import { generateRef } from '../../utils/crypto.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { buildCsvBuffer, buildPdfBuffer, buildXlsxBuffer } from '../../utils/reportExporters.js';
@@ -1708,29 +1709,17 @@ router.patch(
       throw new AppError(400, `Cannot transition B2B order from "${prevStatus}" to "${nextStatus}"`, 'INVALID_ORDER_TRANSITION');
     }
 
-    if (nextStatus === 'rejected') {
-      // Release any reserved stock safely
+    if (nextStatus === 'rejected' || nextStatus === 'cancelled') {
+      // Release any reserved stock atomically with auditable ledger entry
       for (const item of order.items) {
-        const inv = await Inventory.findOne({ sellerType: 'wholesaler', sellerId: w._id, productId: item.productId });
-        if (inv && inv.reservedStock >= item.quantity) {
-          inv.reservedStock -= item.quantity;
-          inv.availableStock = Math.max(0, inv.totalStock - inv.reservedStock);
-          await inv.save();
-          await StockMovement.create({
-            inventoryId: inv._id,
-            sellerId: w._id,
-            productId: item.productId,
-            type: 'release',
-            deltaQty: item.quantity,
-            previousStock: inv.totalStock,
-            updatedStock: inv.totalStock,
-            referenceType: 'B2BOrderRejected',
-            referenceId: order.orderNumber,
-            notes: req.body.note || `Released reserved stock for rejected order ${order.orderNumber}`,
-            createdBy: actor.actorId,
-            staffMemberName: actor.actorName,
-          });
-        }
+        await releaseInventoryAtomic({
+          sellerId: w._id,
+          productId: item.productId,
+          qty: item.quantity,
+          actorId: actor.actorId,
+          referenceType: nextStatus === 'cancelled' ? 'B2BOrderCancelled' : 'B2BOrderRejected',
+          referenceId: order.orderNumber,
+        });
       }
     }
 
@@ -1739,9 +1728,26 @@ router.patch(
       order.set('b2bFulfillment.acceptedAt', new Date());
       order.set('b2bFulfillment.acceptedBy', actor.actorId);
     }
-    if (nextStatus === 'delivered') {
+    if (nextStatus === 'delivered' && prevStatus !== 'delivered') {
+      for (const item of order.items) {
+        await commitReservedStockAtomic({
+          sellerId: w._id,
+          productId: item.productId,
+          qty: item.quantity,
+          actorId: actor.actorId,
+          referenceType: 'B2BOrderDelivered',
+          referenceId: order.orderNumber,
+        });
+      }
       order.set('b2bFulfillment.deliveryConfirmation.deliveredAt', new Date());
       if (order.paymentMode === 'cash') order.paymentStatus = 'paid';
+      await publishDomainEvent({
+        eventType: 'inventory_stock_out',
+        aggregateType: 'Order',
+        aggregateId: String(order._id),
+        targetRoles: ['wholesaler', 'super_admin'],
+        payload: { wholesalerId: String(w._id), orderNumber: order.orderNumber },
+      }).catch(() => {});
     }
     order.statusHistory = order.statusHistory || [];
     order.statusHistory.push({

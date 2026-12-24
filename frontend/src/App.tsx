@@ -285,7 +285,63 @@ function AppPortalRouter() {
               />
               <Route
                 path="/inventory"
-                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory" /></ProtectedRoute>}
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory_dashboard" /></ProtectedRoute>}
+              />
+              <Route
+                path="/inventory/current"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory_current" /></ProtectedRoute>}
+              />
+              <Route
+                path="/inventory/add"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory_add" /></ProtectedRoute>}
+              />
+              <Route
+                path="/inventory/adjustments"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory_adjustments" /></ProtectedRoute>}
+              />
+              <Route
+                path="/inventory/stock-in"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory_stock_in" /></ProtectedRoute>}
+              />
+              <Route
+                path="/inventory/stock-out"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory_stock_out" /></ProtectedRoute>}
+              />
+              <Route
+                path="/inventory/batches"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory_batches" /></ProtectedRoute>}
+              />
+              <Route
+                path="/inventory/expiry"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory_expiry" /></ProtectedRoute>}
+              />
+              <Route
+                path="/inventory/low-stock"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory_low_stock" /></ProtectedRoute>}
+              />
+              <Route
+                path="/inventory/out-of-stock"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory_out_of_stock" /></ProtectedRoute>}
+              />
+              <Route
+                path="/inventory/warehouses"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory_warehouse" /></ProtectedRoute>}
+              />
+              <Route
+                path="/inventory/transfers"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory_transfer" /></ProtectedRoute>}
+              />
+              <Route
+                path="/inventory/ledger"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory_ledger" /></ProtectedRoute>}
+              />
+              <Route
+                path="/inventory/movements"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory_movements" /></ProtectedRoute>}
+              />
+              <Route
+                path="/inventory/settings"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory_settings" /></ProtectedRoute>}
               />
               <Route
                 path="/retailers"

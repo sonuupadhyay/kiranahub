@@ -33,6 +33,8 @@ import { createSessionTokens, verifyOtpOrThrow, verifyPasswordWithLockout } from
 import { resolveApprovedWholesalerActor } from './wholesalerAuthHelper.js';
 import wholesalerErpCatalogRoutes from './wholesalerErpCatalog.routes.js';
 import wholesalerErpOperationsRoutes from './wholesalerErpOperations.routes.js';
+import wholesalerInventoryRoutes from './wholesalerInventory.routes.js';
+import { executeStockInWorkflow } from '../../services/wholesaleInventoryEngine.js';
 import wholesalerPricingRoutes from './wholesalerPricing.routes.js';
 import wholesalerProductManagementRoutes from './wholesalerProductManagement.routes.js';
 import wholesalerSecurityRoutes from './wholesalerSecurity.routes.js';
@@ -1766,6 +1768,9 @@ router.use('/products', wholesalerProductManagementRoutes);
 // Complete Module 5 Wholesaler Price Management APIs (/api/wholesaler/pricing & /api/wholesalers/pricing)
 router.use('/pricing', wholesalerPricingRoutes);
 
+// Complete Module 6 Wholesaler Inventory Management APIs (/api/wholesaler/inventory & /api/wholesalers/inventory)
+router.use('/inventory', wholesalerInventoryRoutes);
+
 // Categories list helper for Wholesaler Product Management
 router.get(
   '/categories',
@@ -1951,6 +1956,7 @@ router.patch(
     z.object({
       status: z.enum(['approved', 'rejected', 'replacement_dispatched', 'resolved']),
       resolutionNotes: z.string().min(2).optional(),
+      restockItems: z.boolean().optional(),
     })
   ),
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
@@ -1960,6 +1966,35 @@ router.patch(
 
     ret.status = req.body.status;
     if (req.body.resolutionNotes) ret.resolutionNotes = req.body.resolutionNotes;
+
+    const shouldRestock =
+      !ret.stockRestored &&
+      req.body.status === 'resolved' &&
+      (req.body.restockItems === true || ret.type === 'return');
+    if (shouldRestock && Array.isArray(ret.items) && ret.items.length > 0) {
+      let restoredAny = false;
+      for (const item of ret.items) {
+        if (item.restockable === false || (item.returnQty || 0) <= 0) continue;
+        await executeStockInWorkflow({
+          wholesalerId: w._id,
+          productId: String(item.productId),
+          quantity: item.returnQty,
+          sourceType: 'return_receipt',
+          sourceRef: ret.returnNumber,
+          remarks: `Return receipt from B2B claim ${ret.returnNumber} (Order ${ret.orderNumber})`,
+          requireVerification: false,
+          idempotencyKey: `B2B_RET_${ret._id}_${item.productId}`,
+          actorId: req.user!._id,
+          actorName: req.user!.fullName || 'Wholesaler',
+        });
+        restoredAny = true;
+      }
+      if (restoredAny) {
+        ret.stockRestored = true;
+        ret.restockReferenceId = ret.returnNumber;
+      }
+    }
+
     await ret.save();
 
     await notificationService.dispatch({

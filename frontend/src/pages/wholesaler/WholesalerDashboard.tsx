@@ -17,6 +17,10 @@ import {
   WholesalerPricingModule,
 } from './modules/WholesalerPricingModule';
 import { WholesalerInventoryWarehouseModule } from './modules/WholesalerInventoryWarehouseModule';
+import {
+  InventorySubmenuMode,
+  WholesalerInventoryModule,
+} from './modules/WholesalerInventoryModule';
 import { WholesalerRetailersModule } from './modules/WholesalerRetailersModule';
 import { WholesalerOrdersRfqsModule } from './modules/WholesalerOrdersRfqsModule';
 import { WholesalerCreditFinanceInvoicesModule } from './modules/WholesalerCreditFinanceInvoicesModule';
@@ -26,6 +30,7 @@ import { WholesalerSecurityModule } from './modules/WholesalerSecurityModule';
 const TAB_ALIASES: Record<string, string> = {
   products: 'products_all',
   pricing: 'pricing_dashboard',
+  inventory: 'inventory_dashboard',
   service_areas: 'profile',
   payments: 'finance',
   documents: 'onboarding',
@@ -157,6 +162,14 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
           notify={notify}
         />
       )}
+      {activeTab.startsWith('inventory_') && (
+        <WholesalerInventoryModule
+          mode={activeTab as InventorySubmenuMode}
+          initialStockFilter={navFilter.inventoryStock === 'low' ? 'low_stock' : navFilter.inventoryStock === 'out' ? 'out_of_stock' : undefined}
+          onNavigateTab={(next) => setActiveTab(resolveTab(next))}
+          notify={notify}
+        />
+      )}
       {(activeTab === 'onboarding' || activeTab === 'profile') && (
         <WholesalerOnboardingProfileModule mode={activeTab} notify={notify} />
       )}
@@ -167,9 +180,9 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
           notify={notify}
         />
       )}
-      {(activeTab === 'inventory' || activeTab === 'warehouses') && (
+      {activeTab === 'warehouses' && (
         <WholesalerInventoryWarehouseModule
-          mode={activeTab}
+          mode="warehouses"
           initialStockFilter={navFilter.inventoryStock}
           notify={notify}
         />

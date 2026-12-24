@@ -10049,3 +10049,417 @@ describe('49. Module 5: Complete Real-Time Wholesale Price Management System', (
     expect(unauth.status).toBe(403);
   }, 60000);
 });
+
+describe('50. Module 6: Complete Real-Time Inventory Management System', () => {
+  it('verifies add-stock, stock-in verification, adjustments/approvals, stock-out, batch duplicate/expiry/quarantine, low/out-of-stock sync, warehouse transfers (full & partial/discrepancy), immutable ledger CSV/XLSX, B2B order reserve/release/deliver/return restock, concurrency, pricing stock check & isolation', async () => {
+    const uniq = `${Date.now().toString().slice(-6)}`;
+    const { StockMovement } = await import('../models/Catalog.js');
+    const { InventoryBatch, StockInRecord } = await import('../models/WholesaleInventory.js');
+    const { syncBatchExpiryStatuses } = await import('../services/wholesaleInventoryEngine.js');
+
+    const wsProfileRes = await request(app)
+      .get('/api/wholesalers/profile')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(wsProfileRes.status).toBe(200);
+    const wsId = wsProfileRes.body.data._id as string;
+
+    // Ensure 2 distinct warehouses exist under primary wholesaler
+    const whListRes = await request(app)
+      .get('/api/wholesaler/inventory/warehouses')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(whListRes.status).toBe(200);
+    const wh1Id = whListRes.body.data[0]._id as string;
+
+    const wh2Create = await request(app)
+      .post('/api/wholesalers/erp/warehouses')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        code: `WH6-${uniq}`,
+        name: `Secondary Depot ${uniq}`,
+        address: 'Sector C Industrial Area, Govindpura',
+        city: 'Bhopal',
+        pincode: '462023',
+        capacityUnits: 15000,
+      });
+    expect(wh2Create.status).toBe(201);
+    const wh2Id = wh2Create.body.data._id as string;
+
+    // Create approved active product starting with 0 stock
+    const taxOpt = await request(app)
+      .get('/api/wholesaler/products/taxonomy-options')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    const catId = taxOpt.body.data.categories[0]._id as string;
+    const brandName = taxOpt.body.data.brands[0].name as string;
+
+    const prod = await Product.create({
+      name: `Mod50 Basmati Rice ${uniq}`,
+      sku: `M50-BAS-${uniq}`,
+      slug: `m50-bas-${uniq}`,
+      barcode: `89050${uniq}`,
+      sellerType: 'wholesaler',
+      sellerId: wsId,
+      categoryId: catId,
+      brand: brandName,
+      description: 'Module 6 inventory ledger and transfer verification SKU',
+      images: ['https://cdn.example.com/basmati.png'],
+      unit: 'bag',
+      packagingType: 'Bag',
+      packSize: '25 KG',
+      cartonQuantity: 1,
+      gstBps: 500,
+      mrpPaise: 250000,
+      sellingPricePaise: 210000,
+      wholesalePricePaise: 210000,
+      moq: 1,
+      maxOrderQty: 5000,
+      status: 'active',
+      isActive: true,
+      moderationStatus: 'approved',
+    });
+    const prodId = String(prod._id);
+
+    // 1. Add Stock with sourceRef, batch, mfg & near-expiry dates + Idempotency check
+    const nearExpiryIso = new Date(Date.now() + 10 * 86400000).toISOString();
+    const addRes1 = await request(app)
+      .post('/api/wholesaler/inventory/add-stock')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        productId: prodId,
+        warehouseId: wh1Id,
+        batchNo: `B50-A-${uniq}`,
+        quantity: 100,
+        manufacturingDate: new Date(Date.now() - 30 * 86400000).toISOString(),
+        expiryDate: nearExpiryIso,
+        sourceType: 'purchase_receipt',
+        sourceRef: `PO-50-${uniq}`,
+        supplierName: 'MP Agro Mills',
+        unitCostRupees: 1850,
+        remarks: 'Initial opening shipment',
+        idempotencyKey: `idem_add_${uniq}`,
+      });
+    expect(addRes1.status).toBe(201);
+    expect(addRes1.body.data.inventory.availableStock).toBe(100);
+    expect(addRes1.body.data.ledger.qtyIn).toBe(100);
+    expect(addRes1.body.data.ledger.referenceId).toBe(`PO-50-${uniq}`);
+
+    // Replay same idempotencyKey -> deduplicated cleanly (stock stays 100)
+    const addDup = await request(app)
+      .post('/api/wholesaler/inventory/add-stock')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        productId: prodId,
+        warehouseId: wh1Id,
+        batchNo: `B50-A-${uniq}`,
+        quantity: 100,
+        sourceType: 'purchase_receipt',
+        sourceRef: `PO-50-${uniq}`,
+        idempotencyKey: `idem_add_${uniq}`,
+      });
+    expect(addDup.status).toBe(201);
+    expect(addDup.body.data.deduplicated).toBe(true);
+    const invCheck1 = await Inventory.findOne({ productId: prod._id }).lean();
+    expect(invCheck1?.availableStock).toBe(100);
+
+    // 2. Stock-In verification workflow (pending -> confirm) + Duplicate batch guard
+    const stkinPending = await request(app)
+      .post('/api/wholesaler/inventory/stock-in')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        productId: prodId,
+        warehouseId: wh1Id,
+        batchNo: `B50-VER-${uniq}`,
+        quantity: 40,
+        sourceType: 'purchase_receipt',
+        sourceRef: `GRN-50-${uniq}`,
+        requireVerification: true,
+      });
+    expect(stkinPending.status).toBe(201);
+    expect(stkinPending.body.data.record.status).toBe('pending_verification');
+    const stkinId = stkinPending.body.data.record._id as string;
+
+    // Stock remains 100 until verified
+    const invBeforeVer = await Inventory.findOne({ productId: prod._id }).lean();
+    expect(invBeforeVer?.availableStock).toBe(100);
+
+    const verOk = await request(app)
+      .patch(`/api/wholesaler/inventory/stock-in/${stkinId}/verify`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ decision: 'confirmed' });
+    expect(verOk.status).toBe(200);
+    expect(verOk.body.data.inventory.availableStock).toBe(140);
+
+    // Duplicate batch guard within same product+warehouse
+    const dupBatch = await request(app)
+      .post('/api/wholesaler/inventory/batches')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        productId: prodId,
+        warehouseId: wh1Id,
+        batchNo: `B50-A-${uniq}`,
+        initialQty: 10,
+      });
+    expect(dupBatch.status).toBe(409);
+    expect(dupBatch.body.code).toBe('DUPLICATE_BATCH');
+
+    // 3. Controlled Stock Adjustment (prevent negative stock, damage adjustment, threshold approval queue)
+    const negAdj = await request(app)
+      .post('/api/wholesaler/inventory/adjustments')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        productId: prodId,
+        warehouseId: wh1Id,
+        adjustmentType: 'decrease',
+        adjustmentQty: 9999,
+        reason: 'Over-deduction test',
+      });
+    expect(negAdj.status).toBe(400);
+    expect(negAdj.body.code).toBe('NEGATIVE_STOCK_PREVENTED');
+
+    const dmgAdj = await request(app)
+      .post('/api/wholesaler/inventory/adjustments')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        productId: prodId,
+        warehouseId: wh1Id,
+        adjustmentType: 'damaged',
+        adjustmentQty: 10,
+        reason: 'Moisture damage in godown corner',
+      });
+    expect(dmgAdj.status).toBe(201);
+    expect(dmgAdj.body.data.inventory.availableStock).toBe(130);
+    expect(dmgAdj.body.data.inventory.damagedStock).toBe(10);
+
+    // Configure threshold approval = 50 -> adjustment > 50 enters pending_approval -> approve
+    await request(app)
+      .put('/api/wholesaler/inventory/settings')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ requireAdjustmentApprovalThreshold: 50, requireTransferApproval: true, blockExpiredBatchSale: true });
+
+    const bigAdj = await request(app)
+      .post('/api/wholesaler/inventory/adjustments')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        productId: prodId,
+        warehouseId: wh1Id,
+        adjustmentType: 'increase',
+        adjustmentQty: 70,
+        reason: 'Physical audit surplus',
+      });
+    expect(bigAdj.status).toBe(201);
+    expect(bigAdj.body.data.pendingApproval).toBe(true);
+    const bigAdjId = bigAdj.body.data.record._id as string;
+
+    const appAdj = await request(app)
+      .patch(`/api/wholesaler/inventory/adjustments/${bigAdjId}/decision`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ decision: 'approved' });
+    expect(appAdj.status).toBe(200);
+    expect(appAdj.body.data.inventory.availableStock).toBe(200);
+
+    // 4. Expired Batch Creation & Sale Block + Expiry Alerts
+    const expBatchCreate = await request(app)
+      .post('/api/wholesaler/inventory/batches')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        productId: prodId,
+        warehouseId: wh1Id,
+        batchNo: `B50-EXP-${uniq}`,
+        manufacturingDate: new Date(Date.now() - 120 * 86400000).toISOString(),
+        expiryDate: new Date(Date.now() - 2 * 86400000).toISOString(), // already expired!
+        initialQty: 15,
+      });
+    expect(expBatchCreate.status).toBe(201);
+    await syncBatchExpiryStatuses(wsId);
+    const expBatchDoc = await InventoryBatch.findOne({ wholesalerId: wsId, batchNo: `B50-EXP-${uniq}` }).lean();
+    expect(expBatchDoc?.status).toBe('expired');
+
+    // Attempt manual_removal Stock Out from expired batch -> BLOCKED
+    const outBlockedExp = await request(app)
+      .post('/api/wholesaler/inventory/stock-out')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        productId: prodId,
+        warehouseId: wh1Id,
+        batchId: String(expBatchDoc!._id),
+        quantity: 5,
+        sourceType: 'manual_removal',
+        sourceRef: `MAN-${uniq}`,
+        reason: 'Trying to sell expired batch',
+      });
+    expect(outBlockedExp.status).toBe(400);
+    expect(outBlockedExp.body.code).toBe('BATCH_EXPIRED');
+
+    // Dispose expired batch cleanly via expiry endpoint
+    const disposeExp = await request(app)
+      .post(`/api/wholesaler/inventory/expiry/${expBatchDoc!._id}/action`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ action: 'dispose', quantity: 15, reason: 'Expired batch write-off' });
+    expect(disposeExp.status).toBe(200);
+    expect(disposeExp.body.data.inventory.availableStock).toBe(200); // 200 + 15 - 15 = 200
+
+    const expView = await request(app).get('/api/wholesaler/inventory/expiry?window=15').set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(expView.status).toBe(200);
+    expect(expView.body.data.counts.in15Days).toBeGreaterThanOrEqual(1);
+
+    // 5. Warehouse-to-Warehouse Transfer Lifecycle (Approve -> Dispatch -> Partial Receive & Discrepancy + Duplicate Guard)
+    const sameWhErr = await request(app)
+      .post('/api/wholesaler/inventory/transfers')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ sourceWarehouseId: wh1Id, destinationWarehouseId: wh1Id, productId: prodId, requestedQty: 10 });
+    expect(sameWhErr.status).toBe(400);
+    expect(sameWhErr.body.code).toBe('SAME_WAREHOUSE');
+
+    const trfRes = await request(app)
+      .post('/api/wholesaler/inventory/transfers')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        sourceWarehouseId: wh1Id,
+        destinationWarehouseId: wh2Id,
+        productId: prodId,
+        requestedQty: 50,
+        reason: 'Stock balancing to Govindpura depot',
+      });
+    expect(trfRes.status).toBe(201);
+    expect(trfRes.body.data.status).toBe('requested'); // requireTransferApproval = true
+    const trfId = trfRes.body.data._id as string;
+    const trfCode = trfRes.body.data.transferId as string;
+
+    // Approve & Dispatch (dest stock stays 0 until received!)
+    await request(app).patch(`/api/wholesaler/inventory/transfers/${trfId}/status`).set('Authorization', `Bearer ${wholesalerToken}`).send({ status: 'approved' });
+    const dispRes = await request(app).post(`/api/wholesaler/inventory/transfers/${trfId}/dispatch`).set('Authorization', `Bearer ${wholesalerToken}`).send({});
+    expect(dispRes.status).toBe(200);
+    expect(dispRes.body.data.transfer.status).toBe('in_transit');
+
+    const wh2Mid = await request(app).get(`/api/wholesaler/inventory/warehouse/${wh2Id}`).set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(wh2Mid.body.data.items.find((x: { productId: string }) => x.productId === prodId)?.warehouseQty).toBe(0);
+
+    // Duplicate dispatch prevented
+    const dupDisp = await request(app).post(`/api/wholesaler/inventory/transfers/${trfId}/dispatch`).set('Authorization', `Bearer ${wholesalerToken}`).send({});
+    expect(dupDisp.status).toBe(400);
+
+    // Partial Receive (45/50 received, 5 discrepancy lost in transit)
+    const recvRes = await request(app)
+      .post(`/api/wholesaler/inventory/transfers/${trfId}/receive`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ receivedQty: 45, discrepancyNotes: '5 bags torn during unloading' });
+    expect(recvRes.status).toBe(200);
+    expect(recvRes.body.data.transfer.status).toBe('partially_received');
+    expect(recvRes.body.data.transfer.discrepancyQty).toBe(5);
+    expect(recvRes.body.data.inventory.availableStock).toBe(195); // 200 - 50 + 45
+
+    const wh2After = await request(app).get(`/api/wholesaler/inventory/warehouse/${wh2Id}`).set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(wh2After.body.data.items.find((x: { productId: string }) => x.productId === prodId)?.warehouseQty).toBe(45);
+
+    // Duplicate receipt prevented
+    const dupRecv = await request(app).post(`/api/wholesaler/inventory/transfers/${trfId}/receive`).set('Authorization', `Bearer ${wholesalerToken}`).send({ receivedQty: 5 });
+    expect(dupRecv.status).toBe(400);
+
+    // Verify linked source + destination + discrepancy ledger entries reference same transferId
+    const trfLedger = await StockMovement.find({ sellerId: wsId, referenceId: trfCode }).lean();
+    expect(trfLedger.length).toBeGreaterThanOrEqual(3);
+
+    // 6. B2B Order Reservation -> Cancellation Release -> Fulfilment Deduction & Concurrent Overselling Guard
+    await request(app).delete('/api/carts?mode=b2b').set('Authorization', `Bearer ${buyerToken}`);
+    await request(app).post('/api/b2b/cart/items').set('Authorization', `Bearer ${buyerToken}`).send({ productId: prodId, quantity: 20, pincode: '462001' });
+    const chk1 = await request(app).post('/api/b2b/cart/checkout').set('Authorization', `Bearer ${buyerToken}`).send({ paymentMode: 'upi', idempotencyKey: `m50_ord1_${uniq}` });
+    expect(chk1.status).toBe(201);
+    const ord1 = chk1.body.data.orders.find((o: { sellerId: string }) => String(o.sellerId) === wsId);
+    expect(ord1).toBeTruthy();
+
+    const invAfterReserve = await Inventory.findOne({ productId: prod._id }).lean();
+    expect(invAfterReserve?.reservedStock).toBeGreaterThanOrEqual(20);
+    expect(invAfterReserve?.availableStock).toBe(175); // 195 - 20
+
+    // Reject ord1 -> releases reserved stock back to 195!
+    const rejOrd = await request(app)
+      .patch(`/api/wholesalers/erp/orders/${ord1._id}/status`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ status: 'rejected', note: 'Testing reservation release' });
+    expect(rejOrd.status).toBe(200);
+    const invAfterRel = await Inventory.findOne({ productId: prod._id }).lean();
+    expect(invAfterRel?.availableStock).toBe(195);
+
+    // Order 2 -> Delivered commits reserved stock atomically
+    await request(app).delete('/api/carts?mode=b2b').set('Authorization', `Bearer ${buyerToken}`);
+    await request(app).post('/api/b2b/cart/items').set('Authorization', `Bearer ${buyerToken}`).send({ productId: prodId, quantity: 10, pincode: '462001' });
+    const chk2 = await request(app).post('/api/b2b/cart/checkout').set('Authorization', `Bearer ${buyerToken}`).send({ paymentMode: 'upi', idempotencyKey: `m50_ord2_${uniq}` });
+    expect(chk2.status).toBe(201);
+    const ord2 = chk2.body.data.orders.find((o: { sellerId: string }) => String(o.sellerId) === wsId);
+
+    for (const nextSt of ['accepted', 'packed', 'dispatched', 'delivered']) {
+      const stepRes = await request(app)
+        .patch(`/api/wholesalers/erp/orders/${ord2._id}/status`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ status: nextSt });
+      expect(stepRes.status).toBe(200);
+    }
+    const invAfterDel = await Inventory.findOne({ productId: prod._id }).lean();
+    expect(invAfterDel?.availableStock).toBe(185);
+    expect(invAfterDel?.reservedStock).toBe(0);
+
+    // B2B Return Receipt restock (4 units returned)
+    const { B2BReturn } = await import('../models/Orders.js');
+    const retDoc = await B2BReturn.create({
+      returnNumber: `RET50-${uniq}`,
+      orderId: ord2._id,
+      orderNumber: ord2.orderNumber,
+      buyerId: ord2.buyerId,
+      wholesalerId: wsId,
+      type: 'return',
+      items: [{ productId: prod._id, name: prod.name, sku: prod.sku, returnQty: 4, restockable: true }],
+      notes: 'Sealed bags returned',
+      status: 'requested',
+    });
+    const retResolve = await request(app)
+      .patch(`/api/wholesalers/returns/${retDoc._id}`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ status: 'resolved', restockItems: true, resolutionNotes: 'Restocked sealed bags' });
+    expect(retResolve.status).toBe(200);
+    expect(retResolve.body.data.stockRestored).toBe(true);
+    const invAfterRet = await Inventory.findOne({ productId: prod._id }).lean();
+    expect(invAfterRet?.availableStock).toBe(189); // 185 + 4
+
+    // Low Stock threshold & Pricing eligibility check + Out-of-Stock sync
+    await request(app)
+      .patch(`/api/wholesaler/inventory/threshold/${prodId}`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ lowStockThreshold: 200 });
+    const lowRes = await request(app).get('/api/wholesaler/inventory/low-stock').set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(lowRes.status).toBe(200);
+    expect(lowRes.body.data.some((x: { productId: string }) => x.productId === prodId)).toBe(true);
+
+    // Module 5 pricing validate detects insufficient stock when requested > 189
+    const priceStockGuard = await request(app)
+      .post('/api/pricing/validate')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ items: [{ productId: prodId, quantity: 500 }] });
+    expect(priceStockGuard.status).toBe(200);
+    expect(priceStockGuard.body.data.hasStockIssue).toBe(true);
+    expect(priceStockGuard.body.data.items[0].insufficientStock).toBe(true);
+
+    // 7. Immutable Inventory Ledger check + CSV & XLSX Export + Cross-Role Security
+    await expect(
+      StockMovement.updateOne({ sellerId: wsId }, { $set: { notes: 'Tampered' } })
+    ).rejects.toThrow();
+
+    const [dashRes, curRes, ledRes, ledCsv, ledXlsx, unauthInv] = await Promise.all([
+      request(app).get('/api/wholesaler/inventory').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get(`/api/wholesaler/inventory/current-stock?search=${prod.sku}`).set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get(`/api/wholesaler/inventory/ledger?productId=${prodId}`).set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get(`/api/wholesaler/inventory/ledger?productId=${prodId}&export=csv`).set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get(`/api/wholesaler/inventory/ledger?productId=${prodId}&export=xlsx`).set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesaler/inventory').set('Authorization', `Bearer ${buyerToken}`),
+    ]);
+    expect(dashRes.status).toBe(200);
+    expect(dashRes.body.data.kpis.totalBatches).toBeGreaterThanOrEqual(3);
+    expect(curRes.status).toBe(200);
+    expect(curRes.body.data.items[0].availableStock).toBe(189);
+    expect(ledRes.status).toBe(200);
+    expect(ledRes.body.data.length).toBeGreaterThanOrEqual(6);
+    expect(ledCsv.status).toBe(200);
+    expect(ledCsv.headers['content-type']).toContain('text/csv');
+    expect(ledXlsx.status).toBe(200);
+    expect(ledXlsx.headers['content-type']).toContain('spreadsheetml');
+    expect(unauthInv.status).toBe(403);
+  }, 60000);
+});

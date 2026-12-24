@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import { Types } from 'mongoose';
 import { z } from 'zod';
 import { Wholesaler } from '../../models/Business.js';
-import { Product } from '../../models/Catalog.js';
+import { Inventory, Product } from '../../models/Catalog.js';
 import { authenticate, AuthenticatedRequest, optionalAuth } from '../../middleware/auth.js';
 import { validate } from '../../middleware/security.js';
 import { resolveAuthoritativeWholesaleQuote } from '../../services/wholesalePricingEngine.js';
@@ -47,14 +47,18 @@ router.post(
       throw new AppError(403, 'Wholesaler is currently unavailable', 'WHOLESALER_UNAVAILABLE');
     }
 
-    const quote = await resolveAuthoritativeWholesaleQuote({
-      product,
-      buyerId: req.user?._id,
-      variantId: req.body.variantId,
-      quantity: req.body.quantity,
-      pincode: req.body.pincode,
-      includePromoAndBulkRules: true,
-    });
+    const [quote, inv] = await Promise.all([
+      resolveAuthoritativeWholesaleQuote({
+        product,
+        buyerId: req.user?._id,
+        variantId: req.body.variantId,
+        quantity: req.body.quantity,
+        pincode: req.body.pincode,
+        includePromoAndBulkRules: true,
+      }),
+      Inventory.findOne({ sellerId: product.sellerId, productId: product._id }).select('availableStock').lean(),
+    ]);
+    const availableStock = inv?.availableStock ?? 0;
 
     // Redact internal references for public/untrusted callers
     return ok(res, {
@@ -64,6 +68,9 @@ router.post(
       applicableRuleId: quote.applicableRuleId,
       pricingType: quote.pricingType,
       requestedQuantity: quote.requestedQuantity,
+      availableStock,
+      inStock: availableStock > 0,
+      eligibleForRequestedQty: availableStock >= req.body.quantity,
       applicableSlab: quote.currentSlab,
       nextSlab: quote.nextSlab,
       slabs: quote.slabs,
@@ -106,6 +113,7 @@ router.post(
     let taxPaise = 0;
     let totalPaise = 0;
     let priceChanged = false;
+    let hasStockIssue = false;
 
     for (const row of req.body.items as Array<{
       productId: string;
@@ -134,14 +142,20 @@ router.post(
         throw new AppError(400, `${product.name}: maximum order quantity is ${maxQty}`, 'MAX_ORDER_QTY_EXCEEDED');
       }
 
-      const quote = await resolveAuthoritativeWholesaleQuote({
-        product,
-        buyerId: req.user!._id,
-        variantId: row.variantId,
-        quantity: row.quantity,
-        pincode: req.body.pincode,
-        includePromoAndBulkRules: true,
-      });
+      const [quote, inv] = await Promise.all([
+        resolveAuthoritativeWholesaleQuote({
+          product,
+          buyerId: req.user!._id,
+          variantId: row.variantId,
+          quantity: row.quantity,
+          pincode: req.body.pincode,
+          includePromoAndBulkRules: true,
+        }),
+        Inventory.findOne({ sellerId: product.sellerId, productId: product._id }).select('availableStock').lean(),
+      ]);
+      const availableStock = inv?.availableStock ?? 0;
+      const insufficientStock = availableStock < row.quantity;
+      if (insufficientStock) hasStockIssue = true;
 
       const changed =
         typeof row.expectedUnitPricePaise === 'number' && row.expectedUnitPricePaise !== quote.finalUnitPricePaise;
@@ -159,6 +173,8 @@ router.post(
         pricingType: quote.pricingType,
         applicableRuleId: quote.applicableRuleId,
         requestedQuantity: quote.requestedQuantity,
+        availableStock,
+        insufficientStock,
         applicableSlab: quote.currentSlab,
         baseUnitPricePaise: quote.baseUnitPricePaise,
         finalUnitPricePaise: quote.finalUnitPricePaise,
@@ -177,6 +193,7 @@ router.post(
       res,
       {
         priceChanged,
+        hasStockIssue,
         requiresConfirmation: priceChanged,
         items: validatedItems,
         subtotalPaise,
@@ -184,7 +201,11 @@ router.post(
         totalPaise,
         currency: 'INR',
       },
-      priceChanged ? 'One or more item prices changed since cart view; confirm updated pricing.' : 'Prices verified'
+      hasStockIssue
+        ? 'Insufficient stock available for one or more items.'
+        : priceChanged
+          ? 'One or more item prices changed since cart view; confirm updated pricing.'
+          : 'Prices verified'
     );
   })
 );

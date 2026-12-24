@@ -130,7 +130,22 @@ export type DomainEventType =
   | 'PAYMENT_REVERSED'
   | 'WHOLESALER_SECURITY_UPDATED'
   | 'SESSION_REVOKED'
-  | 'SECURITY_ALERT';
+  | 'SECURITY_ALERT'
+  | 'inventory_stock_added'
+  | 'inventory_stock_adjusted'
+  | 'inventory_stock_in'
+  | 'inventory_stock_out'
+  | 'inventory_batch_created'
+  | 'inventory_batch_updated'
+  | 'inventory_expiry_alert'
+  | 'inventory_low_stock'
+  | 'inventory_out_of_stock'
+  | 'inventory_transfer_requested'
+  | 'inventory_transfer_approved'
+  | 'inventory_transfer_dispatched'
+  | 'inventory_transfer_received'
+  | 'inventory_transfer_completed'
+  | 'inventory_ledger_created';
 
 interface AuthedSocket {
   ws: WebSocket;

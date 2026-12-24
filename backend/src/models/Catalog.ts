@@ -787,19 +787,32 @@ inventorySchema.index({ sellerId: 1, productId: 1 }, { unique: true });
 export const Inventory = mongoose.model<IInventory>('Inventory', inventorySchema);
 
 export interface IStockMovement extends Document {
+  ledgerEntryId: string;
+  transactionId: string;
   inventoryId: Types.ObjectId;
   sellerId: Types.ObjectId;
   productId: Types.ObjectId;
+  variantId?: string;
   warehouseId?: Types.ObjectId;
   warehouseName?: string;
+  batchId?: Types.ObjectId;
   type: 'stock_in' | 'stock_out' | 'reserve' | 'release' | 'sale' | 'return' | 'damaged' | 'expired' | 'adjustment' | 'transfer';
+  movementType?: string;
   deltaQty: number;
+  qtyIn?: number;
+  qtyOut?: number;
+  unit?: string;
   previousStock?: number;
   updatedStock?: number;
+  previousQty?: number;
+  newQty?: number;
   batchNo?: string;
   expiryDate?: Date;
   referenceType?: string;
   referenceId?: string;
+  relatedOrderId?: Types.ObjectId;
+  relatedTransferId?: Types.ObjectId;
+  idempotencyKey?: string;
   notes?: string;
   createdBy: Types.ObjectId;
   staffMemberName?: string;
@@ -807,28 +820,78 @@ export interface IStockMovement extends Document {
 
 const stockMovementSchema = new Schema<IStockMovement>(
   {
+    ledgerEntryId: { type: String, index: true },
+    transactionId: { type: String, index: true },
     inventoryId: { type: Schema.Types.ObjectId, ref: 'Inventory', required: true, index: true },
     sellerId: { type: Schema.Types.ObjectId, required: true, index: true },
-    productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
-    warehouseId: { type: Schema.Types.ObjectId, ref: 'WholesalerWarehouse' },
+    productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true, index: true },
+    variantId: { type: String, index: true },
+    warehouseId: { type: Schema.Types.ObjectId, ref: 'WholesalerWarehouse', index: true },
     warehouseName: String,
+    batchId: { type: Schema.Types.ObjectId, ref: 'InventoryBatch', index: true },
     type: {
       type: String,
       enum: ['stock_in', 'stock_out', 'reserve', 'release', 'sale', 'return', 'damaged', 'expired', 'adjustment', 'transfer'],
       required: true,
+      index: true,
     },
+    movementType: { type: String, index: true },
     deltaQty: { type: Number, required: true },
+    qtyIn: { type: Number, default: 0, min: 0 },
+    qtyOut: { type: Number, default: 0, min: 0 },
+    unit: String,
     previousStock: Number,
     updatedStock: Number,
+    previousQty: Number,
+    newQty: Number,
     batchNo: String,
     expiryDate: Date,
     referenceType: String,
-    referenceId: String,
+    referenceId: { type: String, index: true },
+    relatedOrderId: { type: Schema.Types.ObjectId, ref: 'Order', index: true },
+    relatedTransferId: { type: Schema.Types.ObjectId, ref: 'StockTransfer', index: true },
+    idempotencyKey: { type: String, sparse: true },
     notes: String,
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     staffMemberName: String,
   },
   { timestamps: true }
+);
+
+stockMovementSchema.pre('validate', function (next) {
+  if (!this.ledgerEntryId) {
+    this.ledgerEntryId = `LED-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+  }
+  if (!this.transactionId) {
+    this.transactionId = this.referenceId || `TXN-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  }
+  if (this.qtyIn === undefined || this.qtyOut === undefined) {
+    this.qtyIn = this.deltaQty > 0 ? this.deltaQty : 0;
+    this.qtyOut = this.deltaQty < 0 ? Math.abs(this.deltaQty) : 0;
+  }
+  if (this.previousQty === undefined && this.previousStock !== undefined) this.previousQty = this.previousStock;
+  if (this.newQty === undefined && this.updatedStock !== undefined) this.newQty = this.updatedStock;
+  if (!this.movementType) this.movementType = this.type;
+  next();
+});
+
+const rejectLedgerMutation = function (next: (err?: Error) => void) {
+  next(new Error('Inventory ledger entries are strictly append-only and cannot be edited or deleted'));
+};
+stockMovementSchema.pre('updateOne', rejectLedgerMutation);
+stockMovementSchema.pre('updateMany', rejectLedgerMutation);
+stockMovementSchema.pre('findOneAndUpdate', rejectLedgerMutation);
+stockMovementSchema.pre('deleteOne', rejectLedgerMutation);
+stockMovementSchema.pre('deleteMany', rejectLedgerMutation);
+stockMovementSchema.pre('findOneAndDelete', rejectLedgerMutation);
+
+stockMovementSchema.index({ sellerId: 1, createdAt: -1 });
+stockMovementSchema.index({ sellerId: 1, productId: 1, createdAt: -1 });
+stockMovementSchema.index({ sellerId: 1, warehouseId: 1, createdAt: -1 });
+stockMovementSchema.index({ sellerId: 1, type: 1, createdAt: -1 });
+stockMovementSchema.index(
+  { sellerId: 1, idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } }
 );
 
 export const StockMovement = mongoose.model<IStockMovement>('StockMovement', stockMovementSchema);

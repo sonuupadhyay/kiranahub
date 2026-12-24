@@ -89,6 +89,24 @@ export const WHOLESALER_PRICING_SUBMENUS: WholesalerNavSubItem[] = [
   { id: 'pricing_settings' },
 ];
 
+export const WHOLESALER_INVENTORY_SUBMENUS: WholesalerNavSubItem[] = [
+  { id: 'inventory_dashboard' },
+  { id: 'inventory_current' },
+  { id: 'inventory_add' },
+  { id: 'inventory_adjustments' },
+  { id: 'inventory_stock_in' },
+  { id: 'inventory_stock_out' },
+  { id: 'inventory_batches' },
+  { id: 'inventory_expiry' },
+  { id: 'inventory_low_stock' },
+  { id: 'inventory_out_of_stock' },
+  { id: 'inventory_warehouse' },
+  { id: 'inventory_transfer' },
+  { id: 'inventory_ledger' },
+  { id: 'inventory_movements' },
+  { id: 'inventory_settings' },
+];
+
 export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
   { id: 'overview', sectionKey: 'core', icon: <LayoutDashboard className="w-4 h-4" /> },
   {
@@ -103,10 +121,15 @@ export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
     icon: <IndianRupee className="w-4 h-4" />,
     children: WHOLESALER_PRICING_SUBMENUS,
   },
+  {
+    id: 'inventory',
+    sectionKey: 'core',
+    icon: <Boxes className="w-4 h-4" />,
+    children: WHOLESALER_INVENTORY_SUBMENUS,
+  },
   { id: 'onboarding', sectionKey: 'core', icon: <ShieldCheck className="w-4 h-4" /> },
   { id: 'profile', sectionKey: 'core', icon: <Building2 className="w-4 h-4" /> },
   { id: 'bulk_import', sectionKey: 'catalog', icon: <FileSpreadsheet className="w-4 h-4" /> },
-  { id: 'inventory', sectionKey: 'catalog', icon: <Boxes className="w-4 h-4" /> },
   { id: 'retailers', sectionKey: 'trade', icon: <Users className="w-4 h-4" /> },
   { id: 'orders', sectionKey: 'trade', icon: <Package className="w-4 h-4" /> },
   { id: 'rfqs', sectionKey: 'trade', icon: <ClipboardCheck className="w-4 h-4" /> },
@@ -166,6 +189,7 @@ export function WholesalerErpLayout({
   const [openAccordions, setOpenAccordions] = useState<Record<string, boolean>>(() => ({
     products: activeTab.startsWith('products'),
     pricing: activeTab.startsWith('pricing'),
+    inventory: activeTab.startsWith('inventory'),
   }));
   const prevTabRef = useRef(activeTab);
   useEffect(() => {
@@ -174,6 +198,9 @@ export function WholesalerErpLayout({
     }
     if (!prevTabRef.current.startsWith('pricing') && activeTab.startsWith('pricing')) {
       setOpenAccordions((prev) => ({ ...prev, pricing: true }));
+    }
+    if (!prevTabRef.current.startsWith('inventory') && activeTab.startsWith('inventory')) {
+      setOpenAccordions((prev) => ({ ...prev, inventory: true }));
     }
     prevTabRef.current = activeTab;
   }, [activeTab]);
