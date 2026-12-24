@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { CheckCircle2, Eye, EyeOff, KeyRound, ShieldCheck, Smartphone, Sparkles } from 'lucide-react';
+import { CheckCircle2, Eye, EyeOff, KeyRound, ShieldCheck, Smartphone } from 'lucide-react';
 import { api, getApiError } from '../../services/api';
 import { useAppStore, RoleName } from '../../store/useAppStore';
 import { Button, Card, Badge } from '../../components/ui/Primitives';
@@ -390,11 +390,6 @@ export function LoginPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
         {/* Left Editorial Cover Column */}
         <div className="lg:col-span-7 space-y-5">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/95 border border-sky-200/80 text-blue-800 text-xs font-extrabold shadow-xs">
-            <Sparkles className="w-3.5 h-3.5 text-[#eab308]" />
-            <span>{cover.eyebrow}</span>
-          </div>
-
           <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-slate-950 leading-[1.06]">
             {cover.headline}
             <span className="block bg-gradient-to-r from-sky-600 via-blue-600 to-blue-700 bg-clip-text text-transparent">
