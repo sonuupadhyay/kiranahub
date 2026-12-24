@@ -25,9 +25,20 @@ import { csvCell, resolveApprovedWholesalerActor } from './wholesalerAuthHelper.
 const router = Router();
 
 async function getOrCreateLogisticsSettings(wholesalerId: Types.ObjectId) {
-  let s = await WholesalerLogisticsSettings.findOne({ wholesalerId });
-  if (!s) s = await WholesalerLogisticsSettings.create({ wholesalerId });
-  return s;
+  const existing = await WholesalerLogisticsSettings.findOne({ wholesalerId });
+  if (existing) return existing;
+  try {
+    const doc = await WholesalerLogisticsSettings.findOneAndUpdate(
+      { wholesalerId },
+      { $setOnInsert: { wholesalerId } },
+      { upsert: true, new: true }
+    );
+    if (doc) return doc;
+  } catch {
+    const retry = await WholesalerLogisticsSettings.findOne({ wholesalerId });
+    if (retry) return retry;
+  }
+  return WholesalerLogisticsSettings.create({ wholesalerId });
 }
 
 async function emitDeliveryEvent(params: {

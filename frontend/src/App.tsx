@@ -645,11 +645,67 @@ function AppPortalRouter() {
               />
               <Route
                 path="/finance"
-                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance" /></ProtectedRoute>}
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance_dashboard" /></ProtectedRoute>}
+              />
+              <Route
+                path="/finance/revenue"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance_revenue" /></ProtectedRoute>}
+              />
+              <Route
+                path="/finance/commission"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance_commission" /></ProtectedRoute>}
+              />
+              <Route
+                path="/finance/taxes"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance_taxes" /></ProtectedRoute>}
+              />
+              <Route
+                path="/finance/net-payable"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance_net_payable" /></ProtectedRoute>}
+              />
+              <Route
+                path="/finance/pending-settlement"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance_pending_settlement" /></ProtectedRoute>}
+              />
+              <Route
+                path="/finance/completed-settlement"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance_completed_settlement" /></ProtectedRoute>}
+              />
+              <Route
+                path="/finance/refunds"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance_refunds" /></ProtectedRoute>}
+              />
+              <Route
+                path="/finance/transactions"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance_transactions" /></ProtectedRoute>}
+              />
+              <Route
+                path="/finance/bank-accounts"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance_bank_accounts" /></ProtectedRoute>}
+              />
+              <Route
+                path="/finance/payouts"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance_payouts" /></ProtectedRoute>}
+              />
+              <Route
+                path="/finance/payout-history"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance_payout_history" /></ProtectedRoute>}
+              />
+              <Route
+                path="/finance/ledger"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance_ledger" /></ProtectedRoute>}
+              />
+              <Route
+                path="/finance/reports"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance_reports" /></ProtectedRoute>}
+              />
+              <Route
+                path="/finance/settings"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance_settings" /></ProtectedRoute>}
               />
               <Route
                 path="/payments"
-                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance" /></ProtectedRoute>}
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="finance_transactions" /></ProtectedRoute>}
               />
               <Route
                 path="/promotions"

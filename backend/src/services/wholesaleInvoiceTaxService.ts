@@ -19,11 +19,34 @@ export function getCurrentFinancialYear(): string {
 }
 
 export async function getOrCreateTaxConfig(wholesalerId: Types.ObjectId): Promise<ITaxConfiguration> {
-  let cfg = await TaxConfiguration.findOne({ wholesalerId });
-  if (cfg) return cfg;
+  const existing = await TaxConfiguration.findOne({ wholesalerId });
+  if (existing) return existing;
 
   const w = await Wholesaler.findById(wholesalerId).lean();
-  cfg = await TaxConfiguration.create({
+  try {
+    const doc = await TaxConfiguration.findOneAndUpdate(
+      { wholesalerId },
+      {
+        $setOnInsert: {
+          wholesalerId,
+          supplierGstin: w?.gstin || '',
+          legalName: w?.companyName || 'Wholesaler Business',
+          registeredAddress: w?.warehouseAddress || w?.address || '',
+          state: w?.state || 'Madhya Pradesh',
+          stateCode: w?.gstin && w.gstin.length >= 2 ? w.gstin.slice(0, 2) : '23',
+          registrationType: w?.gstin ? 'regular' : 'unregistered',
+          gstVerified: Boolean(w?.gstin),
+          placeOfSupplyDefault: w?.state || 'Madhya Pradesh',
+        },
+      },
+      { upsert: true, new: true }
+    );
+    if (doc) return doc;
+  } catch {
+    const retry = await TaxConfiguration.findOne({ wholesalerId });
+    if (retry) return retry;
+  }
+  return TaxConfiguration.create({
     wholesalerId,
     supplierGstin: w?.gstin || '',
     legalName: w?.companyName || 'Wholesaler Business',
@@ -34,7 +57,6 @@ export async function getOrCreateTaxConfig(wholesalerId: Types.ObjectId): Promis
     gstVerified: Boolean(w?.gstin),
     placeOfSupplyDefault: w?.state || 'Madhya Pradesh',
   });
-  return cfg;
 }
 
 /**

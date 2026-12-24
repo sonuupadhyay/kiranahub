@@ -219,7 +219,25 @@ export type DomainEventType =
   | 'delivery.failed'
   | 'delivery.rescheduled'
   | 'delivery.proof_uploaded'
-  | 'delivery.confirmation_received';
+  | 'delivery.confirmation_received'
+  | 'finance.transaction.created'
+  | 'finance.transaction.updated'
+  | 'finance.payment.received'
+  | 'finance.payment.failed'
+  | 'finance.commission.calculated'
+  | 'finance.tax.calculated'
+  | 'finance.settlement.calculated'
+  | 'finance.settlement.approved'
+  | 'finance.settlement.processing'
+  | 'finance.settlement.completed'
+  | 'finance.settlement.failed'
+  | 'finance.refund.requested'
+  | 'finance.refund.completed'
+  | 'finance.payout.initiated'
+  | 'finance.payout.completed'
+  | 'finance.payout.failed'
+  | 'finance.bank_account.updated'
+  | 'finance.bank_account.verified';
 
 interface AuthedSocket {
   ws: WebSocket;

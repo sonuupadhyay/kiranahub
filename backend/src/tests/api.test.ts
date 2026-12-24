@@ -11746,3 +11746,321 @@ describe('55. Module 11: Delivery & Logistics (Warehouse Selection, Charges, Spl
     expect(csvRes.headers['content-type']).toContain('text/csv');
   }, 60000);
 });
+
+describe('56. Module 12: Finance & Payout (Revenue vs Cash vs Credit Separation, Commission, Taxes, Net Payable, Settlement Lock, Encrypted Bank, Payout Idempotency/Retry/Webhook, Refunds, Ledger & Isolation)', () => {
+  it('verifies end-to-end financial reconciliation, security/RBAC, atomic payouts, refunds, ledger, reports & tenant isolation', async () => {
+    const uniq = Date.now().toString().slice(-6);
+    const wsProfileRes = await request(app).get('/api/wholesalers/profile').set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(wsProfileRes.status).toBe(200);
+    const wsId = wsProfileRes.body.data._id as string;
+    const ws = await Wholesaler.findById(wsId).lean();
+
+    const taxOpt = await request(app).get('/api/wholesaler/products/taxonomy-options').set('Authorization', `Bearer ${wholesalerToken}`);
+    const catId = taxOpt.body.data.categories[0]._id as string;
+    const brandName = taxOpt.body.data.brands[0].name as string;
+
+    const prod = await Product.create({
+      name: `Mod56 Finance Ghee ${uniq}`,
+      sku: `M56-GHEE-${uniq}`,
+      slug: `m56-ghee-${uniq}`,
+      sellerType: 'wholesaler',
+      sellerId: ws!._id,
+      categoryId: catId,
+      brand: brandName,
+      hsnCode: '0405',
+      description: 'Module 12 finance reconciliation SKU',
+      images: ['https://cdn.example.com/ghee56.png'],
+      unit: 'bag',
+      packagingType: 'Bag',
+      packSize: '15 KG',
+      cartonQuantity: 1,
+      gstBps: 1200,
+      mrpPaise: 300000,
+      sellingPricePaise: 250000,
+      wholesalePricePaise: 250000,
+      moq: 1,
+      maxOrderQty: 500,
+      status: 'active',
+      isActive: true,
+      moderationStatus: 'approved',
+    });
+    const prodId = String(prod._id);
+    await Inventory.create({ productId: prod._id, sellerType: 'wholesaler', sellerId: ws!._id, totalStock: 200, reservedStock: 0, availableStock: 200, lowStockThreshold: 10 });
+
+    const bMobile = `91${uniq}11`.slice(0, 10);
+    const regB = await request(app).post('/api/auth/register').send({
+      fullName: `Fin Buyer ${uniq}`,
+      mobile: bMobile,
+      password: 'Password@123',
+      role: 'business_buyer',
+    });
+    expect(regB.status, JSON.stringify(regB.body)).toBe(201);
+    const bTok = regB.body.data.accessToken as string;
+    const { BusinessProfile } = await import('../models/Business.js');
+    const buyerUser = await User.findOne({ mobile: bMobile }).lean();
+    await BusinessProfile.create({
+      userId: buyerUser!._id,
+      businessName: `Fin Mart ${uniq}`,
+      ownerName: 'Fin Buyer',
+      mobile: bMobile,
+      businessEmail: `fin_${uniq}@mart.in`,
+      businessAddress: 'Trade Hub',
+      city: 'Bhopal',
+      state: 'Madhya Pradesh',
+      pincode: '462001',
+      gstin: '23AABCF5601K1Z5',
+      verificationStatus: 'approved',
+    });
+
+    // Enable configurable Commission GST (18%) + TDS (1%) for calculation validation
+    const setRes = await request(app)
+      .patch('/api/wholesalers/finance/settings')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        accountingBasis: 'delivered_orders',
+        gstOnCommissionEnabled: true,
+        commissionGstBps: 1800,
+        taxDeductionEnabled: true,
+        tdsRateBps: 100,
+        tcsRateBps: 0,
+        minPayoutThresholdPaise: 10000,
+        autoCreditNoteOnCompletedRefund: true,
+      });
+    expect(setRes.status).toBe(200);
+
+    // 1. Prepaid UPI Order (delivered & verified paid) vs Unverified Order vs Cancelled Order vs Credit Order
+    const placeOrder = (paymentMode: string, key: string) =>
+      request(app)
+        .post('/api/b2b/orders/checkout')
+        .set('Authorization', `Bearer ${bTok}`)
+        .send({
+          wholesalerId: wsId,
+          items: [{ productId: prodId, quantity: 2 }],
+          paymentMode,
+          fulfillmentType: 'wholesaler_delivery',
+          idempotencyKey: key,
+          deliveryAddress: { recipientName: 'Fin Mart', mobile: bMobile, line1: '99 Market Rd', city: 'Bhopal', state: 'Madhya Pradesh', pincode: '462001' },
+        });
+
+    const [coPaid, coPending, coCancel] = await Promise.all([
+      placeOrder('upi', `m56-paid-${uniq}`),
+      placeOrder('upi', `m56-pend-${uniq}`),
+      placeOrder('upi', `m56-canc-${uniq}`),
+    ]);
+    expect(coPaid.status).toBe(201);
+    expect(coPending.status).toBe(201);
+    expect(coCancel.status).toBe(201);
+
+    const paidOrdId = coPaid.body.data.order._id as string;
+    const paidOrderPay = coPaid.body.data.paymentAction;
+    const cancelOrdId = coCancel.body.data.order._id as string;
+
+    // Verify payment server-side for Paid order only; leave Pending unverified; cancel Cancelled order
+    const verPay = await request(app)
+      .post('/api/payments/verify')
+      .set('Authorization', `Bearer ${bTok}`)
+      .send({
+        paymentRef: paidOrderPay.paymentRef,
+        gatewayOrderId: paidOrderPay.gateway.gatewayOrderId,
+        gatewayPaymentId: `gw_pay_${uniq}`,
+        sandboxSimulateSuccess: true,
+      });
+    expect(verPay.status).toBe(200);
+
+    await request(app).post(`/api/wholesalers/b2b-orders/${paidOrdId}/accept`).set('Authorization', `Bearer ${wholesalerToken}`).send({});
+    await request(app).post(`/api/wholesalers/b2b-orders/${cancelOrdId}/reject`).set('Authorization', `Bearer ${wholesalerToken}`).send({ reason: 'Out of window' });
+
+    // Deliver Paid order via Logistics module so it enters delivered_orders & Tax Invoice
+    const dspRes = await request(app)
+      .post(`/api/wholesalers/logistics/deliveries/${paidOrdId}/assign`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ transportType: 'own_fleet', items: [{ productId: prodId, quantity: 2 }] });
+    expect(dspRes.status).toBe(201);
+    const dspId = dspRes.body.data.dispatchId as string;
+    await request(app).post(`/api/wholesalers/logistics/deliveries/${dspId}/dispatch`).set('Authorization', `Bearer ${wholesalerToken}`).send({});
+    await request(app).post(`/api/wholesalers/logistics/deliveries/${dspId}/confirm`).set('Authorization', `Bearer ${wholesalerToken}`).send({ receiverName: 'Fin Buyer', otpVerified: true });
+
+    const invGen = await request(app)
+      .post('/api/wholesalers/invoices/tax-invoice')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ orderId: paidOrdId });
+    expect([200, 201]).toContain(invGen.status);
+
+    // Approve supplier credit limit & place a supplier_credit delivered order -> excluded from cash collected / cash settlement!
+    const credLimitRes = await request(app)
+      .post('/api/wholesalers/credit/requests')
+      .set('Authorization', `Bearer ${bTok}`)
+      .send({ wholesalerId: wsId, requestedLimitPaise: 5000000, businessJustification: 'Credit test' });
+    if (credLimitRes.status === 201) {
+      await request(app)
+        .post(`/api/wholesalers/credit/requests/${credLimitRes.body.data._id}/approve`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ approvedLimitPaise: 5000000 });
+    }
+    const coCredit = await placeOrder('supplier_credit', `m56-cred-${uniq}`);
+    if (coCredit.status === 201) {
+      const cOrdId = coCredit.body.data.order._id as string;
+      await request(app).post(`/api/wholesalers/b2b-orders/${cOrdId}/accept`).set('Authorization', `Bearer ${wholesalerToken}`).send({});
+      const dC = await request(app).post(`/api/wholesalers/logistics/deliveries/${cOrdId}/assign`).set('Authorization', `Bearer ${wholesalerToken}`).send({ transportType: 'own_fleet', items: [{ productId: prodId, quantity: 2 }] });
+      if (dC.status === 201) {
+        await request(app).post(`/api/wholesalers/logistics/deliveries/${dC.body.data.dispatchId}/dispatch`).set('Authorization', `Bearer ${wholesalerToken}`).send({});
+        await request(app).post(`/api/wholesalers/logistics/deliveries/${dC.body.data.dispatchId}/confirm`).set('Authorization', `Bearer ${wholesalerToken}`).send({ receiverName: 'Fin Buyer', otpVerified: true });
+      }
+    }
+
+    // 2. Dashboard, Revenue, Commission, Taxes & Net Payable Checks
+    const [dashRes, revRes, commRes, taxRes, npRes] = await Promise.all([
+      request(app).get('/api/wholesalers/finance/dashboard?range=today').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/finance/revenue').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/finance/commission').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/finance/taxes').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/finance/net-payable').set('Authorization', `Bearer ${wholesalerToken}`),
+    ]);
+    expect(dashRes.status).toBe(200);
+    expect(dashRes.body.data.kpis.grossRevenuePaise).toBeGreaterThanOrEqual(500000);
+    expect(dashRes.body.data.kpis.processingTransactionsCount).toBeGreaterThanOrEqual(1);
+    expect(dashRes.body.data.kpis.unverifiedPaymentsExcludedPaise).toBeGreaterThan(0);
+    expect(revRes.status).toBe(200);
+    expect(commRes.status).toBe(200);
+    expect(taxRes.status).toBe(200);
+    expect(taxRes.body.data.commissionTaxPaise).toBeGreaterThanOrEqual(0);
+    expect(npRes.status).toBe(200);
+    expect(npRes.body.data.breakdown.doubleDeductionPrevented).toBe(true);
+    expect(npRes.body.data.breakdown.eligibleOrderIds).toContain(paidOrdId);
+
+    // 3. Bank Account Encryption, RBAC Verification & Critical Edit Re-Verification
+    const badBank = await request(app)
+      .post('/api/wholesalers/finance/bank-accounts')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ holderName: 'X', bankName: 'SBI', accountNumber: '1234567890', confirmAccountNumber: '0000000000', ifscCode: 'SBIN0001234' });
+    expect(badBank.status).toBe(400);
+
+    const addBank = await request(app)
+      .post('/api/wholesalers/finance/bank-accounts')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        holderName: `Fin Supplier ${uniq}`,
+        bankName: 'State Bank of India',
+        accountNumber: `99887766${uniq}`,
+        confirmAccountNumber: `99887766${uniq}`,
+        ifscCode: 'SBIN0001234',
+        branchName: 'MP Nagar Bhopal',
+        isPrimary: true,
+      });
+    expect(addBank.status).toBe(201);
+    expect(addBank.body.data.accountNumberEncrypted).toBeUndefined();
+    expect(addBank.body.data.accountNumberMasked).toContain(uniq.slice(-4));
+    expect(addBank.body.data.accountNumberMasked).not.toContain('99887766');
+    expect(addBank.body.data.verificationStatus).toBe('pending');
+    const bankId = addBank.body.data._id as string;
+
+    // Wholesaler cannot force-verify own bank account (403); request -> Admin verifies (200)
+    const selfVerify = await request(app)
+      .post(`/api/wholesalers/finance/bank-accounts/${bankId}/verify`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ status: 'verified' });
+    expect(selfVerify.status).toBe(403);
+
+    await request(app).post(`/api/wholesalers/finance/bank-accounts/${bankId}/request-verification`).set('Authorization', `Bearer ${wholesalerToken}`).send({});
+    const admVerify = await request(app)
+      .post(`/api/wholesalers/finance/bank-accounts/${bankId}/verify`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'verified', verificationMethod: 'penny_drop', notes: 'Penny drop matched' });
+    expect(admVerify.status).toBe(200);
+    expect(admVerify.body.data.verificationStatus).toBe('verified');
+
+    // Editing critical bank details invalidates verification until re-verified
+    const editBank = await request(app)
+      .patch(`/api/wholesalers/finance/bank-accounts/${bankId}`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ ifscCode: 'HDFC0000123' });
+    expect(editBank.status).toBe(200);
+    expect(editBank.body.data.verificationStatus).toBe('reverification_required');
+
+    // 4. Settlement Calculation, Unverified Bank Guard, Approval & Payout Concurrency/Webhook
+    const [stl1, stl2] = await Promise.all([
+      request(app).post('/api/wholesalers/finance/settlements/calculate').set('Authorization', `Bearer ${wholesalerToken}`).send({ orderIds: [paidOrdId] }),
+      request(app).post('/api/wholesalers/finance/settlements/calculate').set('Authorization', `Bearer ${wholesalerToken}`).send({ orderIds: [paidOrdId] }),
+    ]);
+    const okStl = [stl1, stl2].find((r) => r.status === 201);
+    const conflictStl = [stl1, stl2].find((r) => r.status !== 201);
+    expect(okStl).toBeTruthy();
+    expect([400, 409]).toContain(conflictStl!.status);
+    const stlId = okStl!.body.data._id as string;
+
+    // Approval & payout blocked while bank requires re-verification
+    const blockedAppr = await request(app).post(`/api/wholesalers/finance/settlements/${stlId}/approve`).set('Authorization', `Bearer ${wholesalerToken}`).send({ bankAccountId: bankId });
+    expect(blockedAppr.status).toBe(400);
+
+    await request(app).post(`/api/wholesalers/finance/bank-accounts/${bankId}/verify`).set('Authorization', `Bearer ${adminToken}`).send({ status: 'verified', verificationMethod: 'penny_drop' });
+    const apprStl = await request(app).post(`/api/wholesalers/finance/settlements/${stlId}/approve`).set('Authorization', `Bearer ${wholesalerToken}`).send({ bankAccountId: bankId });
+    expect(apprStl.status).toBe(200);
+
+    // Concurrent payouts on same settlement: only one succeeds, second blocked (409)
+    const [po1, po2] = await Promise.all([
+      request(app).post('/api/wholesalers/finance/payouts').set('Authorization', `Bearer ${wholesalerToken}`).send({ settlementId: stlId, payoutMethod: 'neft' }),
+      request(app).post('/api/wholesalers/finance/payouts').set('Authorization', `Bearer ${wholesalerToken}`).send({ settlementId: stlId, payoutMethod: 'neft' }),
+    ]);
+    const okPo = [po1, po2].find((r) => r.status === 201);
+    const dupPo = [po1, po2].find((r) => r.status !== 201);
+    expect(okPo).toBeTruthy();
+    expect(okPo!.body.data.payout.status).toBe('initiated');
+    expect([400, 409]).toContain(dupPo!.status);
+    const payoutDoc = okPo!.body.data.payout;
+
+    // Unsigned webhook rejected (401); simulate fail -> retry -> signed webhook complete
+    const badWh = await request(app).post('/api/wholesalers/finance/payouts/webhook').send({ payoutId: payoutDoc.payoutId, status: 'completed', utrNumber: `UTR${uniq}99` });
+    expect(badWh.status).toBe(401);
+
+    await request(app).post(`/api/wholesalers/finance/payouts/${payoutDoc._id}/action`).set('Authorization', `Bearer ${adminToken}`).send({ action: 'fail', reason: 'NPCI timeout' });
+    const retryRes = await request(app).post(`/api/wholesalers/finance/payouts/${payoutDoc._id}/action`).set('Authorization', `Bearer ${wholesalerToken}`).send({ action: 'retry' });
+    expect(retryRes.status).toBe(200);
+
+    const whPayload = { payoutId: payoutDoc.payoutId, status: 'completed', utrNumber: `UTR${uniq}88` };
+    const whSig = signHmac(JSON.stringify(whPayload));
+    const goodWh = await request(app).post('/api/wholesalers/finance/payouts/webhook').set('x-gateway-signature', whSig).send(whPayload);
+    expect(goodWh.status).toBe(200);
+    expect(goodWh.body.data.status).toBe('completed');
+
+    // 5. Partial Refund Workflow + Auto Credit Note + Commission Reversal + Over-Refund Guard
+    const overRef = await request(app)
+      .post('/api/wholesalers/finance/refunds')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ orderId: paidOrdId, amountPaise: 99999999, refundCategory: 'partial_refund', reason: 'Over refund attempt' });
+    expect(overRef.status).toBe(400);
+
+    const rfdRes = await request(app)
+      .post('/api/wholesalers/finance/refunds')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ orderId: paidOrdId, amountPaise: 50000, refundCategory: 'approved_return_refund', reason: '2 tins damaged in transit' });
+    expect(rfdRes.status).toBe(201);
+    const rfdId = rfdRes.body.data._id as string;
+
+    await request(app).post(`/api/wholesalers/finance/refunds/${rfdId}/transition`).set('Authorization', `Bearer ${wholesalerToken}`).send({ status: 'approved' });
+    const rfdProc = await request(app).post(`/api/wholesalers/finance/refunds/${rfdId}/transition`).set('Authorization', `Bearer ${wholesalerToken}`).send({ status: 'processed' });
+    expect(rfdProc.status).toBe(200);
+    expect(rfdProc.body.data.status).toBe('processed');
+    expect(rfdProc.body.data.creditNoteId).toBeTruthy();
+
+    // 6. Ledger, Settlement PDF, Payout Receipt PDF & All 10 Reports + Tenant Isolation
+    const [ldgRes, stlPdf, poPdf, repRes, revXlsx, unauthWs] = await Promise.all([
+      request(app).get('/api/wholesalers/finance/ledger').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get(`/api/wholesalers/finance/settlements/${stlId}/pdf`).set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get(`/api/wholesalers/finance/payouts/${payoutDoc._id}/receipt`).set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/finance/reports?reportType=net_payable&format=json').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/finance/revenue?export=xlsx').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/finance/dashboard').set('Authorization', `Bearer ${bTok}`),
+    ]);
+    expect(ldgRes.status).toBe(200);
+    expect(ldgRes.body.data.entries.length).toBeGreaterThanOrEqual(3);
+    expect(stlPdf.status).toBe(200);
+    expect(stlPdf.headers['content-type']).toContain('application/pdf');
+    expect(poPdf.status).toBe(200);
+    expect(poPdf.headers['content-type']).toContain('application/pdf');
+    expect(repRes.status).toBe(200);
+    expect(revXlsx.status).toBe(200);
+    expect(revXlsx.headers['content-type']).toContain('spreadsheetml');
+    expect(unauthWs.status).toBe(403);
+  }, 60000);
+});
+

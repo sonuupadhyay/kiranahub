@@ -41,6 +41,10 @@ import {
   LogisticsSubmenuMode,
   WholesalerLogisticsModule,
 } from './modules/WholesalerLogisticsModule';
+import {
+  FinanceSubmenuMode,
+  WholesalerFinanceModule,
+} from './modules/WholesalerFinanceModule';
 import { WholesalerOrdersRfqsModule } from './modules/WholesalerOrdersRfqsModule';
 import { WholesalerCreditFinanceInvoicesModule } from './modules/WholesalerCreditFinanceInvoicesModule';
 import { WholesalerLogisticsPromosReportsModule } from './modules/WholesalerLogisticsPromosReportsModule';
@@ -55,10 +59,11 @@ const TAB_ALIASES: Record<string, string> = {
   credit: 'credit_dashboard',
   invoices: 'invoices_dashboard',
   logistics: 'logistics_dashboard',
+  finance: 'finance_dashboard',
   service_areas: 'profile',
-  payments: 'finance',
+  payments: 'finance_transactions',
   documents: 'onboarding',
-  settlements: 'finance',
+  settlements: 'finance_pending_settlement',
   supplier_credit: 'credit_dashboard',
   contracts: 'retailers',
   deliveries: 'logistics_all',
@@ -258,9 +263,16 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
           notify={notify}
         />
       )}
-      {(activeTab === 'finance' || activeTab === 'commissions') && (
+      {activeTab.startsWith('finance_') && (
+        <WholesalerFinanceModule
+          mode={activeTab as FinanceSubmenuMode}
+          onNavigateTab={(next) => setActiveTab(resolveTab(next))}
+          notify={notify}
+        />
+      )}
+      {activeTab === 'commissions' && (
         <WholesalerCreditFinanceInvoicesModule
-          mode={activeTab}
+          mode="commissions"
           initialCreditFilter={navFilter.creditFilter}
           notify={notify}
         />

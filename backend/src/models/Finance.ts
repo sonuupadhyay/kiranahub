@@ -468,7 +468,16 @@ export interface IRefund extends Document {
   paymentId: Types.ObjectId;
   orderId: Types.ObjectId;
   requesterId?: Types.ObjectId;
+  wholesalerId?: Types.ObjectId;
   returnId?: Types.ObjectId;
+  creditNoteId?: Types.ObjectId;
+  refundCategory?:
+    | 'full_refund'
+    | 'partial_refund'
+    | 'approved_return_refund'
+    | 'cancelled_order_refund'
+    | 'duplicate_payment_refund'
+    | 'manual_adjustment';
   idempotencyKey?: string;
   paymentMethod?: string;
   originalTransactionRef?: string;
@@ -500,7 +509,21 @@ const refundSchema = new Schema<IRefund>(
     paymentId: { type: Schema.Types.ObjectId, ref: 'Payment', required: true, index: true },
     orderId: { type: Schema.Types.ObjectId, ref: 'Order', required: true, index: true },
     requesterId: { type: Schema.Types.ObjectId, ref: 'User', index: true },
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', index: true },
     returnId: { type: Schema.Types.ObjectId, ref: 'OrderReturn' },
+    creditNoteId: { type: Schema.Types.ObjectId, ref: 'WholesaleInvoice' },
+    refundCategory: {
+      type: String,
+      enum: [
+        'full_refund',
+        'partial_refund',
+        'approved_return_refund',
+        'cancelled_order_refund',
+        'duplicate_payment_refund',
+        'manual_adjustment',
+      ],
+      default: 'full_refund',
+    },
     idempotencyKey: { type: String, sparse: true, unique: true },
     paymentMethod: String,
     originalTransactionRef: String,
@@ -537,13 +560,33 @@ export interface ISettlement extends Document {
   orderIds: Types.ObjectId[];
   grossPaise: number;
   platformFeePaise: number;
+  commissionTaxPaise?: number;
   chargesPaise?: number;
   taxDeductionPaise?: number;
+  otherDeductionsPaise?: number;
+  priorAdjustmentPaise?: number;
   refundDeductionPaise: number;
   netPayablePaise: number;
   status: 'pending' | 'processing' | 'settled' | 'reconciled' | 'failed' | 'reversed' | 'on_hold';
+  approvalStatus?:
+    | 'pending_calculation'
+    | 'calculated'
+    | 'pending_approval'
+    | 'approved'
+    | 'processing'
+    | 'on_hold'
+    | 'failed'
+    | 'completed'
+    | 'cancelled';
+  idempotencyKey?: string;
   utrNumber?: string;
   settledAt?: Date;
+  expectedSettlementDate?: Date;
+  bankAccountId?: Types.ObjectId;
+  approvedBy?: Types.ObjectId;
+  approvedByName?: string;
+  approvedAt?: Date;
+  calculationSnapshot?: Record<string, unknown>;
   holdReason?: string;
   holdPlacedBy?: Types.ObjectId;
   holdPlacedAt?: Date;
@@ -573,8 +616,11 @@ const settlementSchema = new Schema<ISettlement>(
     orderIds: [{ type: Schema.Types.ObjectId, ref: 'Order' }],
     grossPaise: { type: Number, required: true },
     platformFeePaise: { type: Number, default: 0 },
+    commissionTaxPaise: { type: Number, default: 0 },
     chargesPaise: { type: Number, default: 0 },
     taxDeductionPaise: { type: Number, default: 0 },
+    otherDeductionsPaise: { type: Number, default: 0 },
+    priorAdjustmentPaise: { type: Number, default: 0 },
     refundDeductionPaise: { type: Number, default: 0 },
     netPayablePaise: { type: Number, required: true },
     status: {
@@ -583,8 +629,31 @@ const settlementSchema = new Schema<ISettlement>(
       default: 'pending',
       index: true,
     },
+    approvalStatus: {
+      type: String,
+      enum: [
+        'pending_calculation',
+        'calculated',
+        'pending_approval',
+        'approved',
+        'processing',
+        'on_hold',
+        'failed',
+        'completed',
+        'cancelled',
+      ],
+      default: 'pending_approval',
+      index: true,
+    },
+    idempotencyKey: { type: String, unique: true, sparse: true },
     utrNumber: String,
     settledAt: Date,
+    expectedSettlementDate: Date,
+    bankAccountId: { type: Schema.Types.ObjectId, ref: 'WholesalerBankAccount' },
+    approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    approvedByName: String,
+    approvedAt: Date,
+    calculationSnapshot: Schema.Types.Mixed,
     holdReason: String,
     holdPlacedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     holdPlacedAt: Date,
@@ -614,8 +683,27 @@ export const Settlement = mongoose.model<ISettlement>('Settlement', settlementSc
 
 export interface IFinancialLedgerEntry extends Document {
   entryRef: string;
-  domain: 'payment' | 'refund' | 'settlement' | 'shopkeeper_credit' | 'supplier_credit' | 'lender';
+  domain:
+    | 'payment'
+    | 'refund'
+    | 'settlement'
+    | 'shopkeeper_credit'
+    | 'supplier_credit'
+    | 'lender'
+    | 'commission'
+    | 'tax'
+    | 'payout'
+    | 'manual_adjustment';
   accountId: string;
+  wholesalerId?: Types.ObjectId;
+  orderId?: Types.ObjectId;
+  invoiceNumber?: string;
+  settlementId?: Types.ObjectId;
+  payoutId?: Types.ObjectId;
+  sourceModule?: string;
+  reversedEntryRef?: string;
+  createdBy?: Types.ObjectId;
+  createdByName?: string;
   debitPaise: number;
   creditPaise: number;
   referenceType: string;
@@ -630,11 +718,31 @@ const financialLedgerEntrySchema = new Schema<IFinancialLedgerEntry>(
     entryRef: { type: String, required: true, unique: true },
     domain: {
       type: String,
-      enum: ['payment', 'refund', 'settlement', 'shopkeeper_credit', 'supplier_credit', 'lender'],
+      enum: [
+        'payment',
+        'refund',
+        'settlement',
+        'shopkeeper_credit',
+        'supplier_credit',
+        'lender',
+        'commission',
+        'tax',
+        'payout',
+        'manual_adjustment',
+      ],
       required: true,
       index: true,
     },
     accountId: { type: String, required: true, index: true },
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', index: true },
+    orderId: { type: Schema.Types.ObjectId, ref: 'Order', index: true },
+    invoiceNumber: String,
+    settlementId: { type: Schema.Types.ObjectId, ref: 'Settlement', index: true },
+    payoutId: { type: Schema.Types.ObjectId, ref: 'WholesalePayout', index: true },
+    sourceModule: String,
+    reversedEntryRef: String,
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    createdByName: String,
     debitPaise: { type: Number, default: 0, min: 0 },
     creditPaise: { type: Number, default: 0, min: 0 },
     referenceType: { type: String, required: true },
