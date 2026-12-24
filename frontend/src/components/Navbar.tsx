@@ -568,25 +568,7 @@ export function Navbar() {
           {/* Mode Toggle + Language + Auth + Cart */}
           <div className="flex items-center gap-2 order-2 lg:order-3">
             <LanguageSwitcher />
-            {CURRENT_PORTAL === 'wholesaler' ? (
-              <div className="hidden md:flex items-center gap-1 bg-surface p-1 rounded-xl border border-slate-200 text-xs font-bold">
-                <Link to="/dashboard" className="px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-blue-50 hover:text-blue-700">
-                  {t('common:nav.dashboard')}
-                </Link>
-                <Link to="/products" className="px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-blue-50 hover:text-blue-700">
-                  {t('common:nav.products')}
-                </Link>
-                <Link to="/inventory" className="px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-blue-50 hover:text-blue-700">
-                  {t('common:nav.inventory')}
-                </Link>
-                <Link to="/orders" className="px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-blue-50 hover:text-blue-700">
-                  {t('common:nav.orders')}
-                </Link>
-                <Link to="/registration-status" className="px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-blue-50 hover:text-blue-700">
-                  {t('common:nav.kycStatus')}
-                </Link>
-              </div>
-            ) : isBusinessPortal ? (
+            {isBusinessPortal ? (
               <div className="hidden sm:flex bg-surface p-1 rounded-xl border border-slate-200">
                 <button
                   type="button"
