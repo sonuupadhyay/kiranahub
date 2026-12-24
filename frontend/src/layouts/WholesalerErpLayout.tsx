@@ -2,38 +2,16 @@ import React, { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
-  BarChart3,
   Bell,
-  BookOpen,
-  Boxes,
-  Building2,
   ChevronDown,
-  ClipboardCheck,
-  FileCheck2,
-  FileSpreadsheet,
-  FileText,
   HelpCircle,
-  LayoutDashboard,
   LogOut,
   Menu,
-  Package,
   PanelLeftClose,
   PanelLeftOpen,
-  Percent,
-  ReceiptIndianRupee,
   RefreshCcw,
-  RotateCcw,
-  ScrollText,
   Search,
-  Settings,
-  ShieldCheck,
-  Tag,
-  TrendingUp,
-  Truck,
   UserCircle2,
-  Users,
-  Wallet,
-  Warehouse,
   Wifi,
   WifiOff,
   X,
@@ -51,32 +29,7 @@ export interface WholesalerNavItem {
   icon: React.ReactNode;
 }
 
-export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
-  { id: 'overview', sectionKey: 'core', icon: <LayoutDashboard className="w-4 h-4" /> },
-  { id: 'onboarding', sectionKey: 'core', icon: <ShieldCheck className="w-4 h-4" /> },
-  { id: 'profile', sectionKey: 'core', icon: <Building2 className="w-4 h-4" /> },
-  { id: 'products', sectionKey: 'catalog', icon: <Tag className="w-4 h-4" /> },
-  { id: 'bulk_import', sectionKey: 'catalog', icon: <FileSpreadsheet className="w-4 h-4" /> },
-  { id: 'inventory', sectionKey: 'catalog', icon: <Boxes className="w-4 h-4" /> },
-  { id: 'retailers', sectionKey: 'trade', icon: <Users className="w-4 h-4" /> },
-  { id: 'orders', sectionKey: 'trade', icon: <Package className="w-4 h-4" /> },
-  { id: 'rfqs', sectionKey: 'trade', icon: <ClipboardCheck className="w-4 h-4" /> },
-  { id: 'returns', sectionKey: 'trade', icon: <RotateCcw className="w-4 h-4" /> },
-  { id: 'credit', sectionKey: 'finance', icon: <BookOpen className="w-4 h-4" /> },
-  { id: 'invoices', sectionKey: 'finance', icon: <FileText className="w-4 h-4" /> },
-  { id: 'logistics', sectionKey: 'finance', icon: <Truck className="w-4 h-4" /> },
-  { id: 'finance', sectionKey: 'finance', icon: <Wallet className="w-4 h-4" /> },
-  { id: 'commissions', sectionKey: 'finance', icon: <Percent className="w-4 h-4" /> },
-  { id: 'promotions', sectionKey: 'growth', icon: <ReceiptIndianRupee className="w-4 h-4" /> },
-  { id: 'reports', sectionKey: 'growth', icon: <BarChart3 className="w-4 h-4" /> },
-  { id: 'growth', sectionKey: 'growth', icon: <TrendingUp className="w-4 h-4" /> },
-  { id: 'staff', sectionKey: 'ops', icon: <FileCheck2 className="w-4 h-4" /> },
-  { id: 'warehouses', sectionKey: 'ops', icon: <Warehouse className="w-4 h-4" /> },
-  { id: 'notifications', sectionKey: 'ops', icon: <Bell className="w-4 h-4" /> },
-  { id: 'support', sectionKey: 'ops', icon: <HelpCircle className="w-4 h-4" /> },
-  { id: 'agreements', sectionKey: 'ops', icon: <ScrollText className="w-4 h-4" /> },
-  { id: 'settings', sectionKey: 'ops', icon: <Settings className="w-4 h-4" /> },
-];
+export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [];
 
 export interface WholesalerGlobalSearchResult {
   type: 'product' | 'order' | 'retailer';
@@ -141,7 +94,13 @@ export function WholesalerErpLayout({
   }, [t]);
 
   const activeModule = useMemo(
-    () => WHOLESALER_19_MODULES.find((m) => m.id === activeTab) || WHOLESALER_19_MODULES[0],
+    () =>
+      WHOLESALER_19_MODULES.find((m) => m.id === activeTab) ||
+      WHOLESALER_19_MODULES[0] || {
+        id: activeTab || 'overview',
+        sectionKey: 'core' as const,
+        icon: null,
+      },
     [activeTab]
   );
 
