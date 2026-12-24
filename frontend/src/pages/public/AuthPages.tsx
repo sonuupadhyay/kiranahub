@@ -237,6 +237,10 @@ export function LoginPage() {
   const [devOtpHint, setDevOtpHint] = useState('');
   const [otpStatusMsg, setOtpStatusMsg] = useState('');
   const [sendingOtp, setSendingOtp] = useState(false);
+  const [twoFactorRequired, setTwoFactorRequired] = useState(false);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [twoFactorDevOtp, setTwoFactorDevOtp] = useState('');
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -265,7 +269,12 @@ export function LoginPage() {
     setOtpStatusMsg(isHindi ? 'OTP सत्यापित कर रहे हैं और लॉगिन हो रहा है...' : 'Verifying OTP & signing you in automatically...');
     try {
       if (CURRENT_PORTAL === 'wholesaler') {
-        const res = await api.post('/wholesalers/verify-otp', { mobile: cleanPhone, otp: code });
+        const trustedDeviceId = localStorage.getItem('rh_ws_trusted_device_id') || undefined;
+        const res = await api.post('/wholesalers/verify-otp', {
+          mobile: cleanPhone,
+          otp: code,
+          ...(trustedDeviceId ? { trustedDeviceId } : {}),
+        });
         const { user, accessToken, refreshToken } = res.data.data;
         setAuth({ user, accessToken, refreshToken });
         navigate('/dashboard/wholesaler');
@@ -357,7 +366,19 @@ export function LoginPage() {
     setError('');
     try {
       if (CURRENT_PORTAL === 'wholesaler') {
-        const res = await api.post('/wholesalers/login', { identifier: mobile, mobile, password });
+        const trustedDeviceId = localStorage.getItem('rh_ws_trusted_device_id') || undefined;
+        const clean2fa = twoFactorCode.trim();
+        const res = await api.post('/wholesalers/login', {
+          identifier: mobile,
+          mobile,
+          password,
+          ...(trustedDeviceId ? { trustedDeviceId } : {}),
+          ...(twoFactorRequired && clean2fa
+            ? useRecoveryCode
+              ? { recoveryCode: clean2fa }
+              : { otpCode: clean2fa }
+            : {}),
+        });
         const { user, accessToken, refreshToken } = res.data.data;
         setAuth({ user, accessToken, refreshToken });
         navigate('/dashboard/wholesaler');
@@ -373,10 +394,16 @@ export function LoginPage() {
         navigate(ROLE_HOME[user.activeRole as RoleName] || '/dashboard/customer');
       }
     } catch (err: unknown) {
-      const apiErr = err as { response?: { data?: { code?: string; details?: unknown } } };
+      const apiErr = err as { response?: { data?: { code?: string; details?: Record<string, unknown> } } };
       if (CURRENT_PORTAL === 'wholesaler' && apiErr?.response?.data?.code === 'WHOLESALER_ACCOUNT_NOT_APPROVED') {
         sessionStorage.setItem('rashanhub_ws_pending', JSON.stringify(apiErr.response.data.details || {}));
         navigate('/registration-status');
+        return;
+      }
+      if (CURRENT_PORTAL === 'wholesaler' && apiErr?.response?.data?.code === 'TWO_FACTOR_REQUIRED') {
+        setTwoFactorRequired(true);
+        setTwoFactorDevOtp(String(apiErr.response.data.details?.devOtp || ''));
+        setError('');
         return;
       }
       setError(getApiError(err));
@@ -578,6 +605,51 @@ export function LoginPage() {
                       {devOtpHint}
                     </p>
                   )}
+                </div>
+              )}
+
+              {twoFactorRequired && authTab === 'password' && (
+                <div className="p-3.5 rounded-xl bg-blue-50/90 border border-blue-200 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs font-bold text-blue-950">
+                    <span>
+                      {useRecoveryCode
+                        ? isHindi
+                          ? 'बैकअप रिकवरी कोड दर्ज करें'
+                          : 'Enter Backup Recovery Code'
+                        : isHindi
+                        ? '2FA सत्यापन कोड दर्ज करें'
+                        : 'Enter 2FA Verification Code'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUseRecoveryCode((v) => !v);
+                        setTwoFactorCode('');
+                      }}
+                      className="text-[11px] font-bold text-blue-700 hover:underline"
+                    >
+                      {useRecoveryCode
+                        ? isHindi
+                          ? 'OTP कोड का उपयोग करें'
+                          : 'Use 6-digit OTP'
+                        : isHindi
+                        ? 'बैकअप रिकवरी कोड उपयोग करें'
+                        : 'Use Backup Code'}
+                    </button>
+                  </div>
+                  {twoFactorDevOtp && !useRecoveryCode && (
+                    <div className="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
+                      DEV 2FA OTP: <span className="font-mono">{twoFactorDevOtp}</span>
+                    </div>
+                  )}
+                  <input
+                    type="text"
+                    required
+                    value={twoFactorCode}
+                    onChange={(e) => setTwoFactorCode(e.target.value)}
+                    placeholder={useRecoveryCode ? 'XXXX-XXXX' : '6-digit verification code'}
+                    className="w-full h-10 px-3 rounded-xl border border-blue-300 bg-white text-sm font-mono tracking-widest"
+                  />
                 </div>
               )}
 

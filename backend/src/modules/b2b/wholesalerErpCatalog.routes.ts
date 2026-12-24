@@ -424,7 +424,8 @@ router.post(
       eventType: 'STOCK_UPDATED',
       aggregateType: 'Product',
       aggregateId: String(product._id),
-      targetRoles: ['business_buyer', 'retail_shopkeeper', 'super_admin', 'admin'],
+      targetUserIds: w.ownerId ? [String(w.ownerId)] : undefined,
+      targetRoles: ['wholesaler', 'business_buyer', 'retail_shopkeeper', 'super_admin', 'admin'],
       payload: { kind: 'WHOLESALE_PRODUCT_CREATED', wholesalerId: String(w._id), sku: product.sku },
     });
 
@@ -513,6 +514,15 @@ router.patch(
         changedByName: actor.actorName,
       });
     }
+
+    await publishDomainEvent({
+      eventType: 'STOCK_UPDATED',
+      aggregateType: 'Product',
+      aggregateId: String(product._id),
+      targetUserIds: w.ownerId ? [String(w.ownerId)] : undefined,
+      targetRoles: ['wholesaler', 'business_buyer', 'retail_shopkeeper', 'super_admin', 'admin'],
+      payload: { kind: 'WHOLESALE_PRODUCT_UPDATED', wholesalerId: String(w._id), sku: product.sku },
+    });
 
     return ok(res, product, 'Wholesale product updated');
   })
@@ -811,8 +821,9 @@ router.post(
       eventType: 'STOCK_UPDATED',
       aggregateType: 'Inventory',
       aggregateId: String(inv._id),
+      targetUserIds: w.ownerId ? [String(w.ownerId)] : undefined,
       targetRoles: ['wholesaler', 'business_buyer', 'super_admin'],
-      payload: { productId: String(product._id), availableStock: inv.availableStock },
+      payload: { wholesalerId: String(w._id), productId: String(product._id), availableStock: inv.availableStock },
     });
 
     return ok(res, { inventory: inv, movement }, 'Inventory movement recorded');

@@ -266,3 +266,113 @@ export const WholesalerImportJob = mongoose.model<IWholesalerImportJob>(
   'WholesalerImportJob',
   wholesalerImportJobSchema
 );
+
+export interface IWholesalerTrustedDevice {
+  deviceId: string;
+  deviceName: string;
+  browser: string;
+  os: string;
+  ipAddress?: string;
+  userAgent?: string;
+  registeredAt: Date;
+  lastUsedAt: Date;
+  revokedAt?: Date;
+  isActive: boolean;
+}
+
+export interface IWholesalerSecurityProfile extends Document {
+  userId: Types.ObjectId;
+  wholesalerId: Types.ObjectId;
+  twoFactorEnabled: boolean;
+  twoFactorChannel: 'otp_sms' | 'email' | 'authenticator';
+  twoFactorEnabledAt?: Date;
+  authenticatorSecretEncrypted?: string;
+  recoveryCodes: Array<{
+    codeHash: string;
+    hint: string;
+    usedAt?: Date;
+    createdAt: Date;
+  }>;
+  passwordLastChangedAt?: Date;
+  recentPasswordHashes: string[];
+  trustedDevices: IWholesalerTrustedDevice[];
+  protectionPolicy: {
+    maxLoginAttempts: number;
+    lockoutMinutes: number;
+    sessionExpiryHours: number;
+    idleTimeoutMinutes: number;
+    newDeviceVerification: boolean;
+    suspiciousLoginDetection: boolean;
+    loginAlertsEnabled: boolean;
+    securityAlertsEnabled: boolean;
+  };
+  auditHistory: Array<{
+    action: string;
+    summary: string;
+    actorId: Types.ObjectId;
+    ipAddress?: string;
+    createdAt: Date;
+  }>;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+const wholesalerSecurityProfileSchema = new Schema<IWholesalerSecurityProfile>(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true, index: true },
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    twoFactorEnabled: { type: Boolean, default: false, index: true },
+    twoFactorChannel: { type: String, enum: ['otp_sms', 'email', 'authenticator'], default: 'otp_sms' },
+    twoFactorEnabledAt: Date,
+    authenticatorSecretEncrypted: { type: String, select: false },
+    recoveryCodes: [
+      {
+        codeHash: { type: String, required: true },
+        hint: { type: String, required: true },
+        usedAt: Date,
+        createdAt: { type: Date, default: Date.now },
+      },
+    ],
+    passwordLastChangedAt: Date,
+    recentPasswordHashes: { type: [String], default: [], select: false },
+    trustedDevices: [
+      {
+        deviceId: { type: String, required: true },
+        deviceName: { type: String, required: true },
+        browser: { type: String, default: 'Browser' },
+        os: { type: String, default: 'Unknown OS' },
+        ipAddress: String,
+        userAgent: String,
+        registeredAt: { type: Date, default: Date.now },
+        lastUsedAt: { type: Date, default: Date.now },
+        revokedAt: Date,
+        isActive: { type: Boolean, default: true },
+      },
+    ],
+    protectionPolicy: {
+      maxLoginAttempts: { type: Number, default: 5, min: 3, max: 5 },
+      lockoutMinutes: { type: Number, default: 15, min: 15, max: 120 },
+      sessionExpiryHours: { type: Number, default: 168, min: 1, max: 720 },
+      idleTimeoutMinutes: { type: Number, default: 60, min: 5, max: 240 },
+      newDeviceVerification: { type: Boolean, default: true },
+      suspiciousLoginDetection: { type: Boolean, default: true },
+      loginAlertsEnabled: { type: Boolean, default: true },
+      securityAlertsEnabled: { type: Boolean, default: true },
+    },
+    auditHistory: [
+      {
+        action: { type: String, required: true },
+        summary: { type: String, required: true },
+        actorId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+        ipAddress: String,
+        createdAt: { type: Date, default: Date.now },
+      },
+    ],
+  },
+  { timestamps: true }
+);
+
+export const WholesalerSecurityProfile = mongoose.model<IWholesalerSecurityProfile>(
+  'WholesalerSecurityProfile',
+  wholesalerSecurityProfileSchema
+);

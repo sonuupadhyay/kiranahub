@@ -655,20 +655,43 @@ export async function buildWholesalerLiveDashboard(
         revenuePaise: d.revenuePaise || 0,
         orders: d.orders || 0,
       })),
-      monthlyRevenue:
-        monthlyMode === 'yearly'
-          ? yearlyRevAgg.map((y) => ({
-              period: String(y._id),
-              month: String(y._id),
-              revenuePaise: y.revenuePaise || 0,
-              orders: y.orders || 0,
-            }))
-          : monthlyRevAgg.map((m) => ({
-              period: String(m._id),
-              month: String(m._id),
-              revenuePaise: m.revenuePaise || 0,
-              orders: m.orders || 0,
-            })),
+      monthlyRevenue: (() => {
+        if (monthlyMode === 'yearly') {
+          return yearlyRevAgg.map((y) => ({
+            period: String(y._id),
+            month: String(y._id),
+            revenuePaise: y.revenuePaise || 0,
+            orders: y.orders || 0,
+          }));
+        }
+        const byMonth = new Map<string, { revenuePaise: number; orders: number }>();
+        for (const m of monthlyRevAgg) {
+          byMonth.set(String(m._id), {
+            revenuePaise: m.revenuePaise || 0,
+            orders: m.orders || 0,
+          });
+        }
+        const nowIst = getIstParts(now);
+        const continuousKeys: string[] = [];
+        for (let offset = 11; offset >= 0; offset--) {
+          const d = new Date(Date.UTC(nowIst.year, nowIst.month - offset, 1));
+          const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+          continuousKeys.push(key);
+          if (!byMonth.has(key)) {
+            byMonth.set(key, { revenuePaise: 0, orders: 0 });
+          }
+        }
+        const allSortedKeys = Array.from(byMonth.keys()).sort((a, b) => a.localeCompare(b));
+        return allSortedKeys.map((key) => {
+          const row = byMonth.get(key) || { revenuePaise: 0, orders: 0 };
+          return {
+            period: key,
+            month: key,
+            revenuePaise: row.revenuePaise,
+            orders: row.orders,
+          };
+        });
+      })(),
       yearlyRevenue: yearlyRevAgg.map((y) => ({
         year: String(y._id),
         revenuePaise: y.revenuePaise || 0,

@@ -13,6 +13,7 @@ import { WholesalerRetailersModule } from './modules/WholesalerRetailersModule';
 import { WholesalerOrdersRfqsModule } from './modules/WholesalerOrdersRfqsModule';
 import { WholesalerCreditFinanceInvoicesModule } from './modules/WholesalerCreditFinanceInvoicesModule';
 import { WholesalerLogisticsPromosReportsModule } from './modules/WholesalerLogisticsPromosReportsModule';
+import { WholesalerSecurityModule } from './modules/WholesalerSecurityModule';
 
 const TAB_ALIASES: Record<string, string> = {
   service_areas: 'profile',
@@ -158,6 +159,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
           notify={notify}
         />
       )}
+      {activeTab === 'security' && <WholesalerSecurityModule notify={notify} />}
       {(activeTab === 'logistics' ||
         activeTab === 'promotions' ||
         activeTab === 'reports' ||

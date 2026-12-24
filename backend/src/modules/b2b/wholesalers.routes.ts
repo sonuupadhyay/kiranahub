@@ -14,6 +14,7 @@ import { B2BReturn, Delivery, Order, PurchaseOrder, Quotation, RFQ } from '../..
 import { AuditLog, Notification, SupportTicket } from '../../models/Platform.js';
 import { LoginHistory } from '../../models/RbacManagement.js';
 import { OTPRequest, RoleName, Session, User, UserRole } from '../../models/User.js';
+import { WholesalerSecurityProfile } from '../../models/WholesalerErp.js';
 import {
   authenticate,
   AuthenticatedRequest,
@@ -32,6 +33,7 @@ import { createSessionTokens, verifyOtpOrThrow, verifyPasswordWithLockout } from
 import { resolveApprovedWholesalerActor } from './wholesalerAuthHelper.js';
 import wholesalerErpCatalogRoutes from './wholesalerErpCatalog.routes.js';
 import wholesalerErpOperationsRoutes from './wholesalerErpOperations.routes.js';
+import wholesalerSecurityRoutes from './wholesalerSecurity.routes.js';
 
 const router = Router();
 
@@ -1049,8 +1051,39 @@ router.get(
   })
 );
 
-// Helper: authenticate Wholesaler account & check approval gate
-async function evaluateWholesalerLogin(user: InstanceType<typeof User>, req: Request, res: Response) {
+function parseLoginUa(uaRaw?: string) {
+  const ua = String(uaRaw || '');
+  const device = /mobile|android|iphone/i.test(ua) ? 'Mobile' : /tablet|ipad/i.test(ua) ? 'Tablet' : 'Desktop';
+  const browser = /edg\//i.test(ua)
+    ? 'Edge'
+    : /chrome\//i.test(ua)
+    ? 'Chrome'
+    : /firefox\//i.test(ua)
+    ? 'Firefox'
+    : /safari\//i.test(ua)
+    ? 'Safari'
+    : 'API Client';
+  const os = /windows/i.test(ua)
+    ? 'Windows'
+    : /mac os|macintosh/i.test(ua)
+    ? 'macOS'
+    : /android/i.test(ua)
+    ? 'Android'
+    : /linux/i.test(ua)
+    ? 'Linux'
+    : /iphone|ipad|ios/i.test(ua)
+    ? 'iOS'
+    : 'Unknown OS';
+  return { device, browser, os, userAgent: ua.slice(0, 220) };
+}
+
+// Helper: authenticate Wholesaler account & check approval gate + 2FA + device security
+async function evaluateWholesalerLogin(
+  user: InstanceType<typeof User>,
+  req: Request,
+  res: Response,
+  opts?: { otpCode?: string; recoveryCode?: string; trustedDeviceId?: string; viaPrimaryOtp?: boolean }
+) {
   if (!user.roles.includes('wholesaler')) {
     throw new AppError(
       403,
@@ -1091,6 +1124,68 @@ async function evaluateWholesalerLogin(user: InstanceType<typeof User>, req: Req
     );
   }
 
+  // Enforce Two-Factor Authentication if enabled (trusted device MUST NOT bypass 2FA)
+  const secProfile = await WholesalerSecurityProfile.findOne({ userId: user._id });
+  const twoFactorActive = Boolean(secProfile?.twoFactorEnabled || user.twoFactorEnabled);
+  if (twoFactorActive && !opts?.viaPrimaryOtp) {
+    if (opts?.recoveryCode) {
+      const normalizedRecovery = opts.recoveryCode.trim().toUpperCase();
+      const codeHash = sha256(normalizedRecovery);
+      const matched = secProfile?.recoveryCodes.find((c) => !c.usedAt && c.codeHash === codeHash);
+      if (!matched || !secProfile) {
+        await LoginHistory.create({
+          userId: user._id,
+          fullName: user.fullName,
+          email: user.email,
+          mobile: user.mobile,
+          portal: 'public',
+          loginStatus: 'failed',
+          failureReason: 'invalid_recovery_code',
+          ipAddress: req.ip,
+          ...parseLoginUa(req.headers['user-agent']),
+        }).catch(() => {});
+        throw new AppError(401, 'Invalid or already used 2FA backup recovery code', 'INVALID_RECOVERY_CODE');
+      }
+      matched.usedAt = new Date();
+      secProfile.auditHistory.push({
+        action: 'TWO_FACTOR_RECOVERY_USED',
+        summary: `Login authenticated with backup recovery code ending in ${matched.hint}`,
+        actorId: user._id,
+        ipAddress: req.ip,
+        createdAt: new Date(),
+      });
+      await secProfile.save();
+    } else if (opts?.otpCode) {
+      await verifyOtpOrThrow(user.mobile, 'verify_action', opts.otpCode);
+    } else {
+      await OTPRequest.updateMany(
+        { mobile: user.mobile, purpose: 'verify_action', verifiedAt: { $exists: false }, invalidatedAt: { $exists: false } },
+        { $set: { invalidatedAt: new Date() } }
+      );
+      const otp = generateOtpCode();
+      const rec = await OTPRequest.create({
+        mobile: user.mobile,
+        purpose: 'verify_action',
+        otpHash: sha256(otp),
+        expiresAt: new Date(Date.now() + 300 * 1000),
+      });
+      const delivery = await otpAdapter.sendOtp(user.mobile, otp, 'verify_action').catch(() => ({ delivered: false } as const));
+      const isDevMode = env.NODE_ENV !== 'production' && env.OTP_MODE === 'mock';
+      throw new AppError(
+        403,
+        'Two-Factor Authentication is enabled. Enter your 6-digit verification code or a backup recovery code.',
+        'TWO_FACTOR_REQUIRED',
+        {
+          twoFactorRequired: true,
+          channel: secProfile?.twoFactorChannel || 'otp_sms',
+          otpSessionId: String(rec._id),
+          otpDispatched: Boolean(delivery.delivered),
+          ...(isDevMode && 'devOtp' in delivery && delivery.devOtp ? { devOtp: delivery.devOtp } : {}),
+        }
+      );
+    }
+  }
+
   // Ensure UserRole approvalStatus stays synced
   await UserRole.updateOne(
     { userId: user._id, role: 'wholesaler' },
@@ -1103,6 +1198,76 @@ async function evaluateWholesalerLogin(user: InstanceType<typeof User>, req: Req
   await user.save();
 
   const tokens = await createSessionTokens(user, req, res);
+  const uaMeta = parseLoginUa(req.headers['user-agent']);
+
+  // Track trusted device usage & new-device / suspicious login detection
+  let matchedTrustedDevice = false;
+  if (secProfile && opts?.trustedDeviceId) {
+    const dev = secProfile.trustedDevices.find((d) => d.deviceId === opts.trustedDeviceId && d.isActive && !d.revokedAt);
+    if (dev) {
+      dev.lastUsedAt = new Date();
+      dev.ipAddress = req.ip;
+      matchedTrustedDevice = true;
+      await secProfile.save();
+    }
+  }
+
+  const priorSuccessful = await LoginHistory.findOne({
+    userId: user._id,
+    loginStatus: 'success',
+    browser: uaMeta.browser,
+    os: uaMeta.os,
+  })
+    .select('_id ipAddress')
+    .lean();
+  const isNewDeviceOrIp = !matchedTrustedDevice && (!priorSuccessful || (req.ip && priorSuccessful.ipAddress && priorSuccessful.ipAddress !== req.ip));
+
+  await LoginHistory.create({
+    userId: user._id,
+    fullName: user.fullName,
+    email: user.email,
+    mobile: user.mobile,
+    portal: 'public',
+    loginStatus: 'success',
+    failureReason: isNewDeviceOrIp ? 'new_device_detected' : undefined,
+    ipAddress: req.ip,
+    sessionId: tokens.sessionId,
+    ...uaMeta,
+  }).catch(() => {});
+
+  if (isNewDeviceOrIp && secProfile && (secProfile.protectionPolicy.loginAlertsEnabled || secProfile.protectionPolicy.suspiciousLoginDetection)) {
+    await notificationService
+      .dispatch({
+        userId: String(user._id),
+        event: 'WHOLESALER_NEW_DEVICE_LOGIN',
+        title: 'New Wholesaler Portal Sign-In',
+        message: `Signed in from ${uaMeta.browser} on ${uaMeta.os} (${req.ip || 'unknown IP'}).`,
+        channels: ['in_app'],
+        metadata: {
+          wholesalerId: String(wholesaler._id),
+          ipAddress: req.ip,
+          browser: uaMeta.browser,
+          os: uaMeta.os,
+        },
+      })
+      .catch(() => {});
+
+    await publishDomainEvent({
+      eventType: 'SECURITY_ALERT',
+      aggregateType: 'WholesalerSecurityProfile',
+      aggregateId: String(wholesaler._id),
+      targetUserIds: [String(user._id)],
+      targetRoles: ['wholesaler', 'super_admin'],
+      payload: {
+        wholesalerId: String(wholesaler._id),
+        kind: 'NEW_DEVICE_LOGIN',
+        browser: uaMeta.browser,
+        os: uaMeta.os,
+        ipAddress: req.ip,
+      },
+    }).catch(() => {});
+  }
+
   await recordAudit({
     actorId: String(user._id),
     actorRole: 'wholesaler',
@@ -1110,7 +1275,7 @@ async function evaluateWholesalerLogin(user: InstanceType<typeof User>, req: Req
     resourceType: 'User',
     resourceId: String(user._id),
     req,
-    details: { wholesalerCode: wholesaler.wholesalerCode, method: req.path },
+    details: { wholesalerCode: wholesaler.wholesalerCode, method: req.path, newDevice: isNewDeviceOrIp },
   });
 
   return ok(res, {
@@ -1130,7 +1295,7 @@ async function evaluateWholesalerLogin(user: InstanceType<typeof User>, req: Req
   });
 }
 
-// 4. Wholesaler Password Login (supports Mobile or Email + Password, approval-gated)
+// 4. Wholesaler Password Login (supports Mobile or Email + Password + optional 2FA OTP / Recovery Code)
 router.post(
   '/login',
   authLimiter,
@@ -1140,6 +1305,9 @@ router.post(
       email: z.string().email().optional(),
       identifier: z.string().min(3).optional(),
       password: z.string().min(1),
+      otpCode: z.string().regex(/^\d{6}$/).optional(),
+      recoveryCode: z.string().min(4).max(32).optional(),
+      trustedDeviceId: z.string().optional(),
     })
   ),
   asyncHandler(async (req: Request, res: Response) => {
@@ -1152,10 +1320,30 @@ router.post(
     if (!user || user.status === 'deleted' || user.status === 'suspended') {
       throw new AppError(401, 'Invalid credentials', 'INVALID_CREDENTIALS');
     }
-    await verifyPasswordWithLockout(user, req.body.password, req);
+    try {
+      await verifyPasswordWithLockout(user, req.body.password, req);
+    } catch (err) {
+      const appErr = err as AppError;
+      await LoginHistory.create({
+        userId: user._id,
+        fullName: user.fullName,
+        email: user.email,
+        mobile: user.mobile,
+        portal: 'public',
+        loginStatus: appErr.code === 'ACCOUNT_LOCKED' ? 'locked' : 'failed',
+        failureReason: appErr.message,
+        ipAddress: req.ip,
+        ...parseLoginUa(req.headers['user-agent']),
+      }).catch(() => {});
+      throw err;
+    }
     user.failedLoginAttempts = 0;
     user.lockedUntil = undefined;
-    return evaluateWholesalerLogin(user, req, res);
+    return evaluateWholesalerLogin(user, req, res, {
+      otpCode: req.body.otpCode,
+      recoveryCode: req.body.recoveryCode,
+      trustedDeviceId: req.body.trustedDeviceId,
+    });
   })
 );
 
@@ -1219,13 +1407,17 @@ router.post(
     z.object({
       mobile: z.string().regex(/^[6-9]\d{9}$/),
       otp: z.string().length(6),
+      trustedDeviceId: z.string().optional(),
     })
   ),
   asyncHandler(async (req: Request, res: Response) => {
     await verifyOtpOrThrow(req.body.mobile, 'login', req.body.otp);
     const user = await User.findOne({ mobile: req.body.mobile });
     if (!user) throw new AppError(404, 'Account not found', 'NOT_FOUND');
-    return evaluateWholesalerLogin(user, req, res);
+    return evaluateWholesalerLogin(user, req, res, {
+      viaPrimaryOtp: true,
+      trustedDeviceId: req.body.trustedDeviceId,
+    });
   })
 );
 
@@ -1405,36 +1597,8 @@ router.put(
   })
 );
 
-// Security Sessions & Login History
-router.get(
-  '/security/sessions',
-  authenticate,
-  requireRole('wholesaler'),
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const [sessions, auditLoginHistory, structuredLoginHistory] = await Promise.all([
-      Session.find({ userId: req.user!._id }).sort({ createdAt: -1 }).limit(20).lean(),
-      AuditLog.find({
-        actorId: req.user!._id,
-        action: { $in: ['WHOLESALER_LOGIN', 'USER_LOGIN', 'PASSWORD_RESET_OTP_VERIFIED', 'USER_LOGOUT', 'WHOLESALER_BANK_UPDATED'] },
-      })
-        .sort({ createdAt: -1 })
-        .limit(30)
-        .lean(),
-      LoginHistory.find({ userId: req.user!._id }).sort({ createdAt: -1 }).limit(30).lean(),
-    ]);
-    return ok(res, { sessions, loginHistory: auditLoginHistory, deviceLoginHistory: structuredLoginHistory });
-  })
-);
-
-router.delete(
-  '/security/sessions/:id',
-  authenticate,
-  requireRole('wholesaler'),
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-    await Session.deleteOne({ _id: req.params.id, userId: req.user!._id });
-    return ok(res, { id: req.params.id, revoked: true }, 'Session revoked');
-  })
-);
+// Dedicated Wholesaler Security Center (2FA, Password, Active Sessions, Trusted Devices, Login History, Policy)
+router.use('/security', wholesalerSecurityRoutes);
 
 // Legal Agreements for Wholesalers
 router.get(

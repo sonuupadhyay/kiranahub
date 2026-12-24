@@ -288,6 +288,14 @@ function AppPortalRouter() {
                 element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="settings" /></ProtectedRoute>}
               />
               <Route
+                path="/security"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="security" /></ProtectedRoute>}
+              />
+              <Route
+                path="/security-settings"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="security" /></ProtectedRoute>}
+              />
+              <Route
                 path="/service-areas"
                 element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="profile" /></ProtectedRoute>}
               />

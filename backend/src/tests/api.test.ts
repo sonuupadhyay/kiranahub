@@ -8732,9 +8732,10 @@ describe('45. Live Wholesaler Dashboard Analytics — 18 KPIs, 8 Charts, Filters
     expect(ms.credit.creditOutstandingPaise).toBe(100000);
     expect(ms.credit.overdueAmountPaise).toBe(100000);
 
-    // Charts 1-8 verification
+    // Charts 1-8 verification (including continuous zero-filled monthlyRevenue buckets)
     expect(mc.dailySales.length).toBeGreaterThanOrEqual(1);
-    expect(mc.monthlyRevenue.length).toBeGreaterThanOrEqual(1);
+    expect(mc.monthlyRevenue.length).toBeGreaterThanOrEqual(12);
+    expect(mc.monthlyRevenue.some((m: { revenuePaise: number }) => m.revenuePaise === 0)).toBe(true);
     expect(mc.orderTrends.length).toBeGreaterThanOrEqual(1);
     expect(mc.retailerRevenue[0].revenuePaise).toBe(515000);
     expect(mc.categorySales[0].percentage).toBe(100);
@@ -9042,5 +9043,285 @@ describe('46. Wholesaler Registration Duplicate Business Identity, Same Pincode,
       );
     expect(spoofed.status).toBe(409);
     expect(spoofed.body.code).toBe('DUPLICATE_BUSINESS_REGISTRATION');
+  }, 60000);
+});
+
+describe('47. Wholesaler Security Center — 2FA, Password Policy, Sessions, Trusted Devices, History & Tenant Isolation', () => {
+  it('enforces real-time 2FA login gate, backup recovery codes, password complexity/reuse, session & device revocation, login history, policy floors & isolation', async () => {
+    const uniq = `${Date.now().toString().slice(-6)}`;
+    const wsMobile = `9753${uniq}`;
+    const wsEmail = `ws47.${uniq}@rasahanhub.in`;
+    const pngBuffer = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    const upDoc = async (docType: string) => {
+      const up = await request(app)
+        .post('/api/wholesalers/upload-kyc')
+        .field('docType', docType)
+        .attach('file', pngBuffer, `${docType}.png`);
+      expect(up.status).toBe(201);
+      return {
+        docType,
+        name: up.body.data.name,
+        url: up.body.data.url,
+        fileKey: up.body.data.fileKey,
+        storageType: up.body.data.storageType,
+        mimeType: up.body.data.mimeType,
+        sizeBytes: up.body.data.sizeBytes,
+        previewUrl: up.body.data.previewUrl,
+      };
+    };
+    const [panProof, businessCertificate, companyPhoto, fssaiCertificate] = await Promise.all([
+      upDoc('panProof'),
+      upDoc('businessCertificate'),
+      upDoc('companyPhoto'),
+      upDoc('fssaiCertificate'),
+    ]);
+
+    const reg = await request(app)
+      .post('/api/wholesalers/register')
+      .send({
+        companyName: `Sec47 Wholesale Traders ${uniq}`,
+        businessType: 'Grocery Wholesaler',
+        registrationType: 'Sole Proprietorship',
+        panNumber: 'AABCS4701P',
+        email: wsEmail,
+        mobile: wsMobile,
+        password: 'Password@123',
+        address: 'Plot 47, Mandi Road, Bhopal',
+        pincode: '462001',
+        district: 'Bhopal',
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+        country: 'India',
+        ownerName: `Vikram Joshi ${uniq}`,
+        ownerMobile: wsMobile,
+        ownerAddress: 'MP Nagar',
+        ownerPincode: '462011',
+        ownerDistrict: 'Bhopal',
+        ownerCity: 'Bhopal',
+        ownerState: 'Madhya Pradesh',
+        fssaiNumber: '11424010004701',
+        fssaiExpiryDate: '2029-12-31',
+        documents: [panProof, businessCertificate, companyPhoto, fssaiCertificate],
+        wholesaleCategories: ['Rice', 'Edible Oil'],
+        serviceablePincodes: ['462001'],
+        deliveryAvailable: true,
+        dispatchTimeHours: 12,
+        minOrderPaise: 100000,
+        description: 'Wholesaler security center integration test account.',
+        termsAccepted: true,
+        privacyAccepted: true,
+      });
+    expect(reg.status).toBe(201);
+    const wsId = reg.body.data.wholesalerId as string;
+
+    await request(app)
+      .put(`/api/admin/wholesalers/${wsId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved', activateImmediately: true });
+
+    // Create two login sessions initially so password change can revoke other sessions
+    const loginA = await request(app).post('/api/wholesalers/login').send({ mobile: wsMobile, password: 'Password@123' });
+    expect(loginA.status).toBe(200);
+    const loginB = await request(app)
+      .post('/api/wholesalers/login')
+      .set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0) Firefox/128.0')
+      .send({ mobile: wsMobile, password: 'Password@123' });
+    expect(loginB.status).toBe(200);
+    const tok = loginB.body.data.accessToken as string;
+    const refB = loginB.body.data.refreshToken as string;
+
+    // 1. Security Overview
+    const ov1 = await request(app)
+      .get('/api/wholesalers/security/overview')
+      .set('Authorization', `Bearer ${tok}`)
+      .set('x-refresh-token', refB);
+    expect(ov1.status).toBe(200);
+    expect(ov1.body.data.twoFactor.enabled).toBe(false);
+    expect(ov1.body.data.account.activeSessionsCount).toBeGreaterThanOrEqual(2);
+    expect(ov1.body.data.platformMandatoryFloor.maxAllowedLoginAttempts).toBe(5);
+
+    // 2. Password Complexity, Reuse Block & Change + Revoke Other Sessions
+    const weakPw = await request(app)
+      .post('/api/wholesalers/security/change-password')
+      .set('Authorization', `Bearer ${tok}`)
+      .send({ currentPassword: 'Password@123', newPassword: 'weak', revokeOtherSessions: false });
+    expect(weakPw.status).toBe(400);
+
+    const wrongCurr = await request(app)
+      .post('/api/wholesalers/security/change-password')
+      .set('Authorization', `Bearer ${tok}`)
+      .send({ currentPassword: 'WrongPassword@1', newPassword: 'StrongNew@123', revokeOtherSessions: true });
+    expect(wrongCurr.status).toBe(401);
+
+    const reusePw = await request(app)
+      .post('/api/wholesalers/security/change-password')
+      .set('Authorization', `Bearer ${tok}`)
+      .send({ currentPassword: 'Password@123', newPassword: 'Password@123', revokeOtherSessions: true });
+    expect(reusePw.status).toBe(400);
+    expect(reusePw.body.code).toBe('PASSWORD_REUSE_BLOCKED');
+
+    const okPw = await request(app)
+      .post('/api/wholesalers/security/change-password')
+      .set('Authorization', `Bearer ${tok}`)
+      .set('x-refresh-token', refB)
+      .send({ currentPassword: 'Password@123', newPassword: 'StrongNew@456', revokeOtherSessions: true });
+    expect(okPw.status).toBe(200);
+    expect(okPw.body.data.revokedOtherSessions).toBeGreaterThanOrEqual(1);
+
+    // Old password rejected, logged into LoginHistory
+    const failOldPw = await request(app).post('/api/wholesalers/login').send({ mobile: wsMobile, password: 'Password@123' });
+    expect(failOldPw.status).toBe(401);
+
+    // 3. Trusted Device Registration
+    const addDev = await request(app)
+      .post('/api/wholesalers/security/trusted-devices')
+      .set('Authorization', `Bearer ${tok}`)
+      .send({ deviceName: 'Warehouse Billing Chrome' });
+    expect(addDev.status).toBe(201);
+    const devId = addDev.body.data.deviceId as string;
+
+    // 4. Enable 2FA (Initiate -> Reject Wrong OTP -> Confirm OTP -> Get 8 Recovery Codes)
+    const init2fa = await request(app)
+      .post('/api/wholesalers/security/2fa/initiate')
+      .set('Authorization', `Bearer ${tok}`)
+      .send({ channel: 'otp_sms' });
+    expect(init2fa.status).toBe(200);
+    const otpCode = init2fa.body.data.devOtp as string;
+    const otpSessId = init2fa.body.data.otpSessionId as string;
+    expect(otpCode).toMatch(/^\d{6}$/);
+
+    const bad2faConfirm = await request(app)
+      .post('/api/wholesalers/security/2fa/confirm-enable')
+      .set('Authorization', `Bearer ${tok}`)
+      .send({ otpCode: '000000', otpSessionId: otpSessId, channel: 'otp_sms' });
+    expect(bad2faConfirm.status).toBe(400);
+
+    const good2faConfirm = await request(app)
+      .post('/api/wholesalers/security/2fa/confirm-enable')
+      .set('Authorization', `Bearer ${tok}`)
+      .send({ otpCode, otpSessionId: otpSessId, channel: 'otp_sms' });
+    expect(good2faConfirm.status).toBe(200);
+    expect(good2faConfirm.body.data.enabled).toBe(true);
+    const recoveryCodes = good2faConfirm.body.data.recoveryCodes as string[];
+    expect(recoveryCodes.length).toBe(8);
+
+    // Replay same OTP must fail
+    const replayConfirm = await request(app)
+      .post('/api/wholesalers/security/2fa/confirm-enable')
+      .set('Authorization', `Bearer ${tok}`)
+      .send({ otpCode, otpSessionId: otpSessId, channel: 'otp_sms' });
+    expect(replayConfirm.status).toBe(400);
+
+    // 5. Login Enforces 2FA EVEN WITH Registered Trusted Device
+    const gatedLogin = await request(app)
+      .post('/api/wholesalers/login')
+      .send({ mobile: wsMobile, password: 'StrongNew@456', trustedDeviceId: devId });
+    expect(gatedLogin.status).toBe(403);
+    expect(gatedLogin.body.code).toBe('TWO_FACTOR_REQUIRED');
+    const login2faOtp = gatedLogin.body.details?.devOtp as string;
+
+    // Complete login using 2FA OTP
+    const okLoginOtp = await request(app)
+      .post('/api/wholesalers/login')
+      .send({ mobile: wsMobile, password: 'StrongNew@456', otpCode: login2faOtp, trustedDeviceId: devId });
+    expect(okLoginOtp.status).toBe(200);
+
+    // Complete login using single-use Backup Recovery Code -> cannot reuse same code
+    const okLoginRecovery = await request(app)
+      .post('/api/wholesalers/login')
+      .send({ mobile: wsMobile, password: 'StrongNew@456', recoveryCode: recoveryCodes[0] });
+    expect(okLoginRecovery.status).toBe(200);
+
+    const reuseRecovery = await request(app)
+      .post('/api/wholesalers/login')
+      .send({ mobile: wsMobile, password: 'StrongNew@456', recoveryCode: recoveryCodes[0] });
+    expect(reuseRecovery.status).toBe(401);
+    expect(reuseRecovery.body.code).toBe('INVALID_RECOVERY_CODE');
+
+    // Regenerate recovery codes (requires reauth)
+    const regenNoAuth = await request(app)
+      .post('/api/wholesalers/security/2fa/recovery-codes/regenerate')
+      .set('Authorization', `Bearer ${tok}`)
+      .send({});
+    expect(regenNoAuth.status).toBe(400);
+
+    const regenOk = await request(app)
+      .post('/api/wholesalers/security/2fa/recovery-codes/regenerate')
+      .set('Authorization', `Bearer ${tok}`)
+      .send({ currentPassword: 'StrongNew@456' });
+    expect(regenOk.status).toBe(200);
+    expect(regenOk.body.data.recoveryCodes.length).toBe(8);
+
+    // 6. Active Sessions + Revoke Single / Others + Cross-Wholesaler Isolation
+    const sessList = await request(app)
+      .get('/api/wholesalers/security/sessions')
+      .set('Authorization', `Bearer ${tok}`)
+      .set('x-refresh-token', refB);
+    expect(sessList.status).toBe(200);
+    const otherSess = sessList.body.data.sessions.find((s: { isCurrent: boolean }) => !s.isCurrent);
+    expect(otherSess).toBeTruthy();
+
+    // Primary wholesaler cannot revoke Sec47's session
+    const isoRevoke = await request(app)
+      .delete(`/api/wholesalers/security/sessions/${otherSess._id}`)
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(isoRevoke.status).toBe(404);
+
+    const revSingle = await request(app)
+      .delete(`/api/wholesalers/security/sessions/${otherSess._id}`)
+      .set('Authorization', `Bearer ${tok}`);
+    expect(revSingle.status).toBe(200);
+
+    const revOthers = await request(app)
+      .post('/api/wholesalers/security/sessions/revoke-others')
+      .set('Authorization', `Bearer ${tok}`)
+      .set('x-refresh-token', refB);
+    expect(revOthers.status).toBe(200);
+
+    // Revoke trusted device
+    const revDev = await request(app)
+      .delete(`/api/wholesalers/security/trusted-devices/${devId}`)
+      .set('Authorization', `Bearer ${tok}`);
+    expect(revDev.status).toBe(200);
+
+    // 7. Filterable Login History & Protection Policy Platform Floor Enforcement
+    const histFailed = await request(app)
+      .get('/api/wholesalers/security/login-history?status=failed')
+      .set('Authorization', `Bearer ${tok}`);
+    expect(histFailed.status).toBe(200);
+    expect(histFailed.body.data.events.length).toBeGreaterThanOrEqual(1);
+
+    const floorFail = await request(app)
+      .put('/api/wholesalers/security/policy')
+      .set('Authorization', `Bearer ${tok}`)
+      .send({ maxLoginAttempts: 5, lockoutMinutes: 15, idleTimeoutMinutes: 30, newDeviceVerification: true });
+    expect(floorFail.status).toBe(200);
+
+    const floorReject = await request(app)
+      .put('/api/wholesalers/security/policy')
+      .set('Authorization', `Bearer ${tok}`)
+      .send({ maxLoginAttempts: 8 });
+    expect(floorReject.status).toBe(400);
+
+    // 8. Disable 2FA (requires reauthentication) + real Notifications created
+    const disNoAuth = await request(app)
+      .post('/api/wholesalers/security/2fa/disable')
+      .set('Authorization', `Bearer ${tok}`)
+      .send({});
+    expect(disNoAuth.status).toBe(400);
+
+    const disOk = await request(app)
+      .post('/api/wholesalers/security/2fa/disable')
+      .set('Authorization', `Bearer ${tok}`)
+      .send({ currentPassword: 'StrongNew@456' });
+    expect(disOk.status).toBe(200);
+
+    const notifs = await Notification.find({ userId: loginB.body.data.user.id }).lean();
+    expect(notifs.some((n) => n.event === 'TWO_FACTOR_ENABLED')).toBe(true);
+    expect(notifs.some((n) => n.event === 'PASSWORD_CHANGED')).toBe(true);
+    expect(notifs.some((n) => n.event === 'TWO_FACTOR_DISABLED')).toBe(true);
   }, 60000);
 });
