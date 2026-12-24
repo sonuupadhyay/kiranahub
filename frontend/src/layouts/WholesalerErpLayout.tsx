@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -141,7 +141,14 @@ export function WholesalerErpLayout({
   const { status: wsStatus } = useRealtimeEvents();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [productsMenuOpen, setProductsMenuOpen] = useState(true);
+  const [productsMenuOpen, setProductsMenuOpen] = useState(() => activeTab.startsWith('products'));
+  const prevTabRef = useRef(activeTab);
+  useEffect(() => {
+    if (!prevTabRef.current.startsWith('products') && activeTab.startsWith('products')) {
+      setProductsMenuOpen(true);
+    }
+    prevTabRef.current = activeTab;
+  }, [activeTab]);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [globalQuery, setGlobalQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
@@ -266,18 +273,24 @@ export function WholesalerErpLayout({
                 const isActive = item.id === activeTab || (!hasChildren && childActive);
                 const badgeVal = badges[item.id] ?? (item.id === 'notifications' && unreadCount > 0 ? unreadCount : undefined);
                 if (hasChildren && item.children) {
-                  const isOpen = productsMenuOpen || childActive || activeTab === item.id;
+                  const isOpen = productsMenuOpen;
                   return (
                     <div key={item.id} className="space-y-1">
                       <button
                         type="button"
+                        aria-expanded={isOpen}
                         onClick={() => {
                           if (sidebarCollapsed) {
-                            onTabChange(item.children![0].id);
+                            setSidebarCollapsed(false);
+                            setProductsMenuOpen(true);
+                            if (!childActive) onTabChange(item.children![0].id);
                             setMobileOpen(false);
                           } else {
-                            setProductsMenuOpen((v) => !v);
-                            if (!childActive) onTabChange(item.children![0].id);
+                            const nextOpen = !productsMenuOpen;
+                            setProductsMenuOpen(nextOpen);
+                            if (nextOpen && !childActive) {
+                              onTabChange(item.children![0].id);
+                            }
                           }
                         }}
                         title={sidebarCollapsed ? item.label : undefined}
@@ -308,8 +321,12 @@ export function WholesalerErpLayout({
                           </span>
                         )}
                       </button>
-                      {!sidebarCollapsed && isOpen && (
-                        <div className="ml-4 pl-2.5 border-l border-blue-300/25 space-y-0.5">
+                      {!sidebarCollapsed && (
+                        <div
+                          className={`ml-4 pl-2.5 border-l border-blue-300/25 space-y-0.5 overflow-hidden transition-all duration-200 ${
+                            isOpen ? 'max-h-[540px] opacity-100 py-0.5' : 'max-h-0 opacity-0 pointer-events-none'
+                          }`}
+                        >
                           {item.children.map((sub) => {
                             const subActive = activeTab === sub.id;
                             const subBadge = badges[sub.id];
