@@ -633,9 +633,14 @@ export const Product = mongoose.model<IProduct>('Product', productSchema);
 export interface IQuantityPriceSlab extends Document {
   productId: Types.ObjectId;
   wholesalerId: Types.ObjectId;
+  variantId?: string;
   minQty: number;
   maxQty?: number;
   pricePaise: number;
+  effectiveFrom?: Date;
+  effectiveTo?: Date;
+  displayOrder?: number;
+  status?: 'active' | 'inactive' | 'scheduled' | 'expired';
   isActive?: boolean;
 }
 
@@ -643,33 +648,76 @@ const quantityPriceSlabSchema = new Schema<IQuantityPriceSlab>(
   {
     productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true, index: true },
     wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    variantId: { type: String, trim: true },
     minQty: { type: Number, required: true, min: 1 },
     maxQty: { type: Number },
     pricePaise: { type: Number, required: true, min: 1 },
+    effectiveFrom: Date,
+    effectiveTo: Date,
+    displayOrder: { type: Number, default: 0 },
+    status: { type: String, enum: ['active', 'inactive', 'scheduled', 'expired'], default: 'active' },
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true }
 );
 quantityPriceSlabSchema.index({ productId: 1, minQty: 1 });
+quantityPriceSlabSchema.index({ wholesalerId: 1, productId: 1, isActive: 1 });
 
 export const QuantityPriceSlab = mongoose.model<IQuantityPriceSlab>('QuantityPriceSlab', quantityPriceSlabSchema);
 
 export interface IContractPrice extends Document {
+  contractNumber?: string;
   wholesalerId: Types.ObjectId;
   buyerId: Types.ObjectId;
   productId: Types.ObjectId;
+  variantId?: string;
   contractPricePaise: number;
+  slabs?: { minQty: number; maxQty?: number; pricePaise: number }[];
+  minPurchaseQty?: number;
+  maxPurchaseQty?: number | null;
+  effectiveFrom?: Date;
+  effectiveTo?: Date;
   validUntil?: Date;
+  status?: 'draft' | 'submitted' | 'active' | 'expired' | 'terminated';
+  terms?: string;
+  requiresLegalApproval?: boolean;
+  signedAgreementId?: Types.ObjectId;
+  submittedAt?: Date;
+  activatedAt?: Date;
   isActive: boolean;
 }
 
 const contractPriceSchema = new Schema<IContractPrice>(
   {
+    contractNumber: { type: String, trim: true, index: true },
     wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true },
     buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
+    variantId: { type: String, trim: true },
     contractPricePaise: { type: Number, required: true, min: 1 },
+    slabs: [
+      {
+        minQty: { type: Number, required: true, min: 1 },
+        maxQty: Number,
+        pricePaise: { type: Number, required: true, min: 1 },
+      },
+    ],
+    minPurchaseQty: { type: Number, default: 1, min: 1 },
+    maxPurchaseQty: { type: Number, default: null },
+    effectiveFrom: { type: Date, default: Date.now },
+    effectiveTo: Date,
     validUntil: Date,
+    status: {
+      type: String,
+      enum: ['draft', 'submitted', 'active', 'expired', 'terminated'],
+      default: 'active',
+      index: true,
+    },
+    terms: String,
+    requiresLegalApproval: { type: Boolean, default: false },
+    signedAgreementId: { type: Schema.Types.ObjectId, ref: 'SignedAgreement' },
+    submittedAt: Date,
+    activatedAt: Date,
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true }
@@ -788,9 +836,18 @@ export const StockMovement = mongoose.model<IStockMovement>('StockMovement', sto
 export interface IWholesalePriceHistory extends Document {
   wholesalerId: Types.ObjectId;
   productId: Types.ObjectId;
-  priceType: 'wholesale' | 'bulk' | 'slab' | 'contract' | 'promotional' | 'scheduled';
+  variantId?: string;
+  priceType: 'wholesale' | 'bulk' | 'slab' | 'contract' | 'promotional' | 'scheduled' | 'retailer_specific';
   previousPricePaise: number;
   newPricePaise: number;
+  slabLabel?: string;
+  buyerId?: Types.ObjectId;
+  retailerName?: string;
+  contractRef?: string;
+  promotionRef?: string;
+  effectiveFrom?: Date;
+  effectiveTo?: Date;
+  approvalStatus?: string;
   reason?: string;
   changedBy: Types.ObjectId;
   changedByName?: string;
@@ -800,19 +857,29 @@ const wholesalePriceHistorySchema = new Schema<IWholesalePriceHistory>(
   {
     wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
     productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true, index: true },
+    variantId: String,
     priceType: {
       type: String,
-      enum: ['wholesale', 'bulk', 'slab', 'contract', 'promotional', 'scheduled'],
+      enum: ['wholesale', 'bulk', 'slab', 'contract', 'promotional', 'scheduled', 'retailer_specific'],
       default: 'wholesale',
     },
     previousPricePaise: { type: Number, required: true },
     newPricePaise: { type: Number, required: true },
+    slabLabel: String,
+    buyerId: { type: Schema.Types.ObjectId, ref: 'User', index: true },
+    retailerName: String,
+    contractRef: String,
+    promotionRef: String,
+    effectiveFrom: Date,
+    effectiveTo: Date,
+    approvalStatus: String,
     reason: String,
     changedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     changedByName: String,
   },
   { timestamps: true }
 );
+wholesalePriceHistorySchema.index({ wholesalerId: 1, createdAt: -1 });
 
 export const WholesalePriceHistory = mongoose.model<IWholesalePriceHistory>(
   'WholesalePriceHistory',
@@ -822,12 +889,17 @@ export const WholesalePriceHistory = mongoose.model<IWholesalePriceHistory>(
 export interface IWholesalePriceSchedule extends Document {
   wholesalerId: Types.ObjectId;
   productId: Types.ObjectId;
+  variantId?: string;
+  retailerId?: Types.ObjectId;
   title: string;
-  scheduleType: 'promotional' | 'scheduled' | 'bulk_discount';
+  scheduleType: 'promotional' | 'scheduled' | 'bulk_discount' | 'retailer_specific' | 'contract';
   pricePaise: number;
   minQty: number;
+  timezone?: string;
   startsAt: Date;
   endsAt: Date;
+  status?: 'scheduled' | 'active' | 'expired' | 'cancelled';
+  executedAt?: Date;
   isActive: boolean;
   createdBy: Types.ObjectId;
 }
@@ -836,21 +908,27 @@ const wholesalePriceScheduleSchema = new Schema<IWholesalePriceSchedule>(
   {
     wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
     productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true, index: true },
+    variantId: String,
+    retailerId: { type: Schema.Types.ObjectId, ref: 'User' },
     title: { type: String, required: true, trim: true },
     scheduleType: {
       type: String,
-      enum: ['promotional', 'scheduled', 'bulk_discount'],
+      enum: ['promotional', 'scheduled', 'bulk_discount', 'retailer_specific', 'contract'],
       default: 'promotional',
     },
     pricePaise: { type: Number, required: true, min: 1 },
     minQty: { type: Number, default: 1, min: 1 },
+    timezone: { type: String, default: 'Asia/Kolkata' },
     startsAt: { type: Date, required: true },
     endsAt: { type: Date, required: true },
+    status: { type: String, enum: ['scheduled', 'active', 'expired', 'cancelled'], default: 'scheduled', index: true },
+    executedAt: Date,
     isActive: { type: Boolean, default: true },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
   },
   { timestamps: true }
 );
+wholesalePriceScheduleSchema.index({ wholesalerId: 1, status: 1, startsAt: 1, endsAt: 1 });
 
 export const WholesalePriceSchedule = mongoose.model<IWholesalePriceSchedule>(
   'WholesalePriceSchedule',

@@ -88,6 +88,19 @@ export interface IOrder extends Document {
     commissionPaise?: number;
     lineTotalPaise: number;
     appliedPricingTier?: string;
+    pricingSnapshot?: {
+      pricingRuleId?: string;
+      pricingType?: string;
+      variantId?: string;
+      baseUnitPricePaise?: number;
+      finalUnitPricePaise?: number;
+      slabLabel?: string;
+      contractRef?: string;
+      promotionRef?: string;
+      discountPaise?: number;
+      effectiveFrom?: Date;
+      effectiveTo?: Date;
+    };
     itemRemarks?: string;
   }[];
   status: OrderStatus;
@@ -284,6 +297,7 @@ const orderSchema = new Schema<IOrder>(
         commissionPaise: { type: Number, default: 0 },
         lineTotalPaise: { type: Number, required: true },
         appliedPricingTier: String,
+        pricingSnapshot: { type: Schema.Types.Mixed },
         itemRemarks: String,
       },
     ],

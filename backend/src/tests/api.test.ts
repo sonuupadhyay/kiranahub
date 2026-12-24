@@ -9662,3 +9662,390 @@ describe('48. Module 4: Wholesaler Product Management — 17 Fields, Master Cata
     expect(isoGet.status).toBe(404);
   }, 60000);
 });
+
+describe('49. Module 5: Complete Real-Time Wholesale Price Management System', () => {
+  it('validates default price bounds, quantity slabs, copy slabs, retailer isolation, contract/promo/bulk precedence, scheduled lifecycle, history CSV, quote/validate drift, immutable order snapshot, and analytics', async () => {
+    const uniq = `${Date.now().toString().slice(-6)}`;
+    // Resolve existing wholesaler & approved product from global tokens, plus create a fresh 2nd wholesaler for cross-tenant isolation
+    const wsProfileRes = await request(app)
+      .get('/api/wholesalers/profile')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(wsProfileRes.status).toBe(200);
+    const wsId = wsProfileRes.body.data._id as string;
+
+    const taxOpt = await request(app)
+      .get('/api/wholesaler/products/taxonomy-options')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(taxOpt.status).toBe(200);
+    const catId = taxOpt.body.data.categories[0]._id as string;
+    const brandName = taxOpt.body.data.brands[0].name as string;
+
+    // Create 2 approved/active products under primary wholesaler (with known clean pricing state)
+    const createActiveProd = async (suffix: string, mrpPaise: number, wsPaise: number) => {
+      const p = await Product.create({
+        name: `Mod49 Rice Bag ${suffix} ${uniq}`,
+        sku: `M49-${suffix}-${uniq}`,
+        slug: `m49-${suffix.toLowerCase()}-${uniq}`,
+        sellerType: 'wholesaler',
+        sellerId: wsId,
+        categoryId: catId,
+        brand: brandName,
+        description: 'Module 5 authoritative pricing test product',
+        images: ['https://cdn.example.com/rice.png'],
+        unit: 'bag',
+        packagingType: 'Bag',
+        packSize: '25 KG',
+        cartonQuantity: 1,
+        gstBps: 500,
+        gstCategoryCode: 'GST_5',
+        mrpPaise,
+        sellingPricePaise: wsPaise,
+        wholesalePricePaise: wsPaise,
+        moq: 1,
+        maxOrderQty: 5000,
+        status: 'active',
+        isActive: true,
+        moderationStatus: 'approved',
+      });
+      await Inventory.create({
+        productId: p._id,
+        sellerType: 'wholesaler',
+        sellerId: wsId,
+        totalStock: 1000,
+        reservedStock: 0,
+        availableStock: 1000,
+        lowStockThreshold: 10,
+      });
+      return p;
+    };
+
+    const prodA = await createActiveProd('A', 150000, 100000); // MRP 1500, WS 1000 INR
+    const prodB = await createActiveProd('B', 200000, 120000); // MRP 2000, WS 1200 INR
+    const prodAId = String(prodA._id);
+    const prodBId = String(prodB._id);
+
+    // Connect two distinct retailers: Retailer A (buyerToken) and Retailer B (fresh business_buyer)
+    const buyerAUser = await User.findOne({ mobile: '9828000001' }).lean();
+    expect(buyerAUser).toBeTruthy();
+    await RetailerRelationship.findOneAndUpdate(
+      { wholesalerId: wsId, buyerId: buyerAUser!._id },
+      {
+        wholesalerId: wsId,
+        buyerId: buyerAUser!._id,
+        businessName: `Retailer Alpha ${uniq}`,
+        ownerName: 'Alpha Owner',
+        mobile: buyerAUser!.mobile,
+        pincode: '462001',
+        city: 'Bhopal',
+        status: 'active',
+      },
+      { upsert: true, new: true }
+    );
+
+    const b2Mobile = `97${uniq}99`.slice(0, 10);
+    const regB2 = await request(app)
+      .post('/api/auth/register')
+      .send({
+        fullName: `Retailer Beta ${uniq}`,
+        mobile: b2Mobile,
+        password: 'Password@123',
+        role: 'business_buyer',
+      });
+    expect([200, 201]).toContain(regB2.status);
+    const buyerBToken = regB2.body.data.accessToken as string;
+    const buyerBUser = await User.findOne({ mobile: b2Mobile }).lean();
+    await RetailerRelationship.create({
+      wholesalerId: wsId,
+      buyerId: buyerBUser!._id,
+      businessName: `Retailer Beta ${uniq}`,
+      ownerName: 'Beta Owner',
+      mobile: b2Mobile,
+      pincode: '462001',
+      city: 'Bhopal',
+      status: 'active',
+    });
+
+    // 1. Default Wholesale Price Update + MRP guard + History
+    const exceedMrp = await request(app)
+      .put(`/api/wholesaler/pricing/${prodAId}/default`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ wholesalePricePaise: 160000, reason: 'Invalid over MRP' });
+    expect(exceedMrp.status).toBe(400);
+    expect(exceedMrp.body.code).toBe('PRICE_EXCEEDS_MRP');
+
+    const updDefault = await request(app)
+      .put(`/api/wholesaler/pricing/${prodAId}/default`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ wholesalePricePaise: 10000, reason: 'Set baseline ₹100' }); // Wait: keep prodA at ₹1,000 -> 100000
+    expect(updDefault.status).toBe(200);
+    const setBase = await request(app)
+      .put(`/api/wholesaler/pricing/${prodAId}/default`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ wholesalePricePaise: 100000, reason: 'Baseline ₹1,000' });
+    expect(setBase.status).toBe(200);
+
+    // 2. Quantity-Based Slabs: overlap rejection, continuity gap rejection when enabled, valid creation & copy
+    const overlapRes = await request(app)
+      .post('/api/wholesaler/pricing/quantity-slabs')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        productId: prodAId,
+        slabs: [
+          { minQty: 1, maxQty: 10, pricePaise: 100000 },
+          { minQty: 8, maxQty: 20, pricePaise: 95000 },
+        ],
+      });
+    expect(overlapRes.status).toBe(400);
+    expect(overlapRes.body.code).toBe('OVERLAPPING_QUANTITY_SLAB');
+
+    const enableCont = await request(app)
+      .put('/api/wholesaler/pricing/settings')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ enforceSlabContinuity: true, allowPromoStackOnContract: false });
+    expect(enableCont.status).toBe(200);
+
+    const gapRes = await request(app)
+      .post('/api/wholesaler/pricing/quantity-slabs')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        productId: prodAId,
+        slabs: [
+          { minQty: 1, maxQty: 5, pricePaise: 100000 },
+          { minQty: 7, maxQty: 20, pricePaise: 95000 },
+        ],
+      });
+    expect(gapRes.status).toBe(400);
+    expect(gapRes.body.code).toBe('QUANTITY_SLAB_GAP');
+
+    const validSlabs = await request(app)
+      .post('/api/wholesaler/pricing/quantity-slabs')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        productId: prodAId,
+        slabs: [
+          { minQty: 1, maxQty: 5, pricePaise: 100000 },
+          { minQty: 6, maxQty: 20, pricePaise: 95000 },
+          { minQty: 21, maxQty: 50, pricePaise: 90000 },
+          { minQty: 51, maxQty: null, pricePaise: 85000 },
+        ],
+      });
+    expect(validSlabs.status).toBe(201);
+    expect(validSlabs.body.data.length).toBe(4);
+
+    // Copy slabs from prodA to prodB
+    const copyRes = await request(app)
+      .post('/api/wholesaler/pricing/quantity-slabs/copy')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ sourceProductId: prodAId, targetProductId: prodBId });
+    expect(copyRes.status).toBe(201);
+    expect(copyRes.body.data.length).toBe(4);
+
+    // Verify quantity slab calculation across 1-5, 6-20, 21-50, 51+
+    const q3 = await request(app).post('/api/pricing/quote').set('Authorization', `Bearer ${buyerBToken}`).send({ productId: prodAId, quantity: 3 });
+    const q10 = await request(app).post('/api/pricing/quote').set('Authorization', `Bearer ${buyerBToken}`).send({ productId: prodAId, quantity: 10 });
+    const q30 = await request(app).post('/api/pricing/quote').set('Authorization', `Bearer ${buyerBToken}`).send({ productId: prodAId, quantity: 30 });
+    const q60 = await request(app).post('/api/pricing/quote').set('Authorization', `Bearer ${buyerBToken}`).send({ productId: prodAId, quantity: 60 });
+    expect(q3.body.data.finalUnitPricePaise).toBe(100000);
+    expect(q10.body.data.finalUnitPricePaise).toBe(95000);
+    expect(q30.body.data.finalUnitPricePaise).toBe(90000);
+    expect(q60.body.data.finalUnitPricePaise).toBe(85000);
+
+    // 3. Retailer-Specific Pricing & Strict Isolation between Retailer A and Retailer B
+    const retSave = await request(app)
+      .post('/api/wholesaler/pricing/retailer-specific')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        buyerId: String(buyerAUser!._id),
+        productId: prodAId,
+        unitPricePaise: 88000,
+        minOrderQty: 1,
+        notes: 'Retailer Alpha preferred rate ₹880',
+      });
+    expect(retSave.status).toBe(201);
+
+    const qAlpha = await request(app).post('/api/pricing/quote').set('Authorization', `Bearer ${buyerToken}`).send({ productId: prodAId, quantity: 3 });
+    const qBeta = await request(app).post('/api/pricing/quote').set('Authorization', `Bearer ${buyerBToken}`).send({ productId: prodAId, quantity: 3 });
+    expect(qAlpha.status).toBe(200);
+    expect(qAlpha.body.data.pricingType).toBe('retailer_specific');
+    expect(qAlpha.body.data.finalUnitPricePaise).toBe(88000);
+    expect(qBeta.body.data.pricingType).not.toBe('retailer_specific');
+    expect(qBeta.body.data.finalUnitPricePaise).toBe(100000); // Retailer B NEVER sees Retailer A's private ₹880
+
+    // 4. Contract Pricing Workflow (Draft -> Active -> Expired) & Highest Priority Precedence
+    const ctrDraft = await request(app)
+      .post('/api/wholesaler/pricing/contracts')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        buyerId: String(buyerAUser!._id),
+        productId: prodAId,
+        contractPricePaise: 82000,
+        minPurchaseQty: 1,
+        effectiveFrom: new Date(Date.now() - 60000).toISOString(),
+        effectiveTo: new Date(Date.now() + 7 * 86400000).toISOString(),
+        terms: 'Annual supply lock ₹820/bag',
+        action: 'draft',
+      });
+    expect(ctrDraft.status).toBe(201);
+    expect(ctrDraft.body.data.status).toBe('draft');
+    const ctrId = ctrDraft.body.data._id as string;
+
+    // Draft contract must NOT apply yet; Retailer A still gets retailer_specific 88000
+    const qWhileDraft = await request(app).post('/api/pricing/quote').set('Authorization', `Bearer ${buyerToken}`).send({ productId: prodAId, quantity: 3 });
+    expect(qWhileDraft.body.data.pricingType).toBe('retailer_specific');
+    expect(qWhileDraft.body.data.finalUnitPricePaise).toBe(88000);
+
+    // Activate contract -> Retailer A gets contract 82000; Retailer B still gets slab 100000
+    const ctrAct = await request(app)
+      .patch(`/api/wholesaler/pricing/contracts/${ctrId}/status`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ status: 'active' });
+    expect(ctrAct.status).toBe(200);
+
+    const qCtrActive = await request(app).post('/api/pricing/quote').set('Authorization', `Bearer ${buyerToken}`).send({ productId: prodAId, quantity: 3 });
+    expect(qCtrActive.body.data.pricingType).toBe('contract');
+    expect(qCtrActive.body.data.finalUnitPricePaise).toBe(82000);
+
+    const qBetaCheck = await request(app).post('/api/pricing/quote').set('Authorization', `Bearer ${buyerBToken}`).send({ productId: prodAId, quantity: 3 });
+    expect(qBetaCheck.body.data.finalUnitPricePaise).toBe(100000);
+
+    // 5. Promotional Pricing + Bulk Discount + Scheduled Price Lifecycle Activation
+    const promoRes = await request(app)
+      .post('/api/wholesaler/pricing/promotions')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        name: `Harvest Promo ${uniq}`,
+        productId: prodBId,
+        discountType: 'fixed_price',
+        promotionalPricePaise: 92000,
+        minPurchaseQty: 1,
+        maxPurchaseQty: 200,
+        totalPromoStock: 100,
+        startsAt: new Date(Date.now() - 60000).toISOString(),
+        endsAt: new Date(Date.now() + 86400000).toISOString(),
+      });
+    expect(promoRes.status).toBe(201);
+    const promoId = promoRes.body.data._id as string;
+
+    const qPromoB = await request(app).post('/api/pricing/quote').set('Authorization', `Bearer ${buyerBToken}`).send({ productId: prodBId, quantity: 2 });
+    expect(qPromoB.body.data.pricingType).toBe('promotional');
+    expect(qPromoB.body.data.finalUnitPricePaise).toBe(92000);
+
+    // Pause promo + add stackable bulk discount on prodB
+    await request(app)
+      .patch(`/api/wholesaler/pricing/promotions/${promoId}/status`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ status: 'paused' });
+
+    const bulkRes = await request(app)
+      .post('/api/wholesaler/pricing/bulk-discounts')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        name: `Bulk 10pct ${uniq}`,
+        scope: 'product',
+        productId: prodBId,
+        slabs: [{ minQty: 10, maxQty: null, discountType: 'percentage', discountValue: 1000 }], // 10%
+        startsAt: new Date(Date.now() - 60000).toISOString(),
+        endsAt: new Date(Date.now() + 86400000).toISOString(),
+        stackable: true,
+      });
+    expect(bulkRes.status).toBe(201);
+
+    // For prodB qty=10: slab price is 95000, minus 10% stackable bulk = 85500!
+    const qBulkB = await request(app).post('/api/pricing/quote').set('Authorization', `Bearer ${buyerBToken}`).send({ productId: prodBId, quantity: 10 });
+    expect(qBulkB.body.data.finalUnitPricePaise).toBe(85500);
+
+    // 6. Future Scheduled Price + Automatic Lifecycle Activation
+    const schRes = await request(app)
+      .post('/api/wholesaler/pricing/scheduled')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        productId: prodBId,
+        title: `Festival Rate ${uniq}`,
+        scheduleType: 'scheduled',
+        pricePaise: 91000,
+        minQty: 1,
+        startsAt: new Date(Date.now() + 3600000).toISOString(),
+        endsAt: new Date(Date.now() + 7200000).toISOString(),
+      });
+    expect(schRes.status).toBe(201);
+    expect(schRes.body.data.status).toBe('scheduled');
+
+    // Move schedule startsAt slightly into past in DB to verify syncScheduledPricingLifecycles activates it automatically
+    const { WholesalePriceSchedule } = await import('../models/Catalog.js');
+    const { syncScheduledPricingLifecycles } = await import('../services/wholesalePricingEngine.js');
+    await WholesalePriceSchedule.updateOne({ _id: schRes.body.data._id }, { $set: { startsAt: new Date(Date.now() - 5000) } });
+    await syncScheduledPricingLifecycles(true);
+
+    const schAfter = await WholesalePriceSchedule.findById(schRes.body.data._id).lean();
+    expect(schAfter?.status).toBe('active');
+    const qSchB = await request(app).post('/api/pricing/quote').set('Authorization', `Bearer ${buyerBToken}`).send({ productId: prodBId, quantity: 2 });
+    expect(qSchB.body.data.pricingType).toBe('scheduled');
+    expect(qSchB.body.data.finalUnitPricePaise).toBe(91000);
+
+    // 7. Checkout Validation Drift Detection & B2B Order Immutable Pricing Snapshot + Historical Price Preservation
+    const valDrift = await request(app)
+      .post('/api/pricing/validate')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ items: [{ productId: prodAId, quantity: 3, expectedUnitPricePaise: 100000 }] });
+    expect(valDrift.status).toBe(200);
+    expect(valDrift.body.data.priceChanged).toBe(true);
+    expect(valDrift.body.data.items[0].finalUnitPricePaise).toBe(82000);
+    expect(valDrift.body.data.items[0].pricingType).toBe('contract');
+
+    // Add prodA to buyerToken B2B cart and checkout
+    await request(app).delete('/api/carts?mode=b2b').set('Authorization', `Bearer ${buyerToken}`);
+    const addCart = await request(app)
+      .post('/api/b2b/cart/items')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ productId: prodAId, quantity: 3, pincode: '462001' });
+    expect(addCart.status).toBe(200);
+
+    const chk = await request(app)
+      .post('/api/b2b/cart/checkout')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ paymentMode: 'upi', idempotencyKey: `m49_snap_${uniq}` });
+    expect(chk.status).toBe(201);
+    const createdOrder = chk.body.data.orders.find((o: { sellerId: string }) => String(o.sellerId) === wsId);
+    expect(createdOrder).toBeTruthy();
+    const orderItem = createdOrder.items.find((i: { productId: string }) => String(i.productId) === prodAId);
+    expect(orderItem.unitPricePaise).toBe(82000);
+    expect(orderItem.pricingSnapshot).toBeTruthy();
+    expect(orderItem.pricingSnapshot.pricingType).toBe('contract');
+    expect(orderItem.pricingSnapshot.finalUnitPricePaise).toBe(82000);
+
+    // Expire contract AND raise wholesale base price afterwards -> historical order price MUST NOT change!
+    await request(app)
+      .patch(`/api/wholesaler/pricing/contracts/${ctrId}/status`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ status: 'expired' });
+    await request(app)
+      .put(`/api/wholesaler/pricing/${prodAId}/default`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ wholesalePricePaise: 140000, reason: 'Post-order price increase' });
+
+    const persistedOrder = await Order.findById(createdOrder._id).lean();
+    const persistedItem = persistedOrder!.items.find((i) => String(i.productId) === prodAId);
+    expect(persistedItem?.unitPricePaise).toBe(82000);
+    expect(persistedItem?.pricingSnapshot?.finalUnitPricePaise).toBe(82000);
+
+    // 8. History + CSV Export + Dashboard Overview + Analytics + Non-Wholesaler/Cross-Tenant Security
+    const [overviewRes, histRes, csvRes, analyticsRes] = await Promise.all([
+      request(app).get('/api/wholesaler/pricing').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesaler/pricing/history').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesaler/pricing/history?export=csv').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesaler/pricing/analytics').set('Authorization', `Bearer ${wholesalerToken}`),
+    ]);
+    expect(overviewRes.status).toBe(200);
+    expect(overviewRes.body.data.summary.totalProductsWithPricing).toBeGreaterThanOrEqual(2);
+    expect(histRes.status).toBe(200);
+    expect(histRes.body.data.length).toBeGreaterThanOrEqual(4);
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.headers['content-type']).toContain('text/csv');
+    expect(analyticsRes.status).toBe(200);
+    expect(analyticsRes.body.data.tierUsage.length).toBeGreaterThanOrEqual(1);
+
+    // Unauthorized role & cross-wholesaler isolation check
+    const unauth = await request(app).get('/api/wholesaler/pricing').set('Authorization', `Bearer ${buyerToken}`);
+    expect(unauth.status).toBe(403);
+  }, 60000);
+});

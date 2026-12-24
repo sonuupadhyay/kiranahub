@@ -412,3 +412,89 @@ export const WholesalerProductSettings = mongoose.model<IWholesalerProductSettin
   'WholesalerProductSettings',
   wholesalerProductSettingsSchema
 );
+
+export interface IWholesalerRetailerPrice extends Document {
+  wholesalerId: Types.ObjectId;
+  buyerId: Types.ObjectId;
+  productId: Types.ObjectId;
+  variantId?: string;
+  unitPricePaise: number;
+  slabs: { minQty: number; maxQty?: number; pricePaise: number }[];
+  minOrderQty: number;
+  maxOrderQty?: number | null;
+  effectiveFrom: Date;
+  effectiveTo?: Date;
+  status: 'scheduled' | 'active' | 'inactive' | 'expired';
+  isActive: boolean;
+  notes?: string;
+  updatedBy?: Types.ObjectId;
+}
+
+const wholesalerRetailerPriceSchema = new Schema<IWholesalerRetailerPrice>(
+  {
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true, index: true },
+    variantId: { type: String, trim: true, default: '' },
+    unitPricePaise: { type: Number, required: true, min: 1 },
+    slabs: [
+      {
+        minQty: { type: Number, required: true, min: 1 },
+        maxQty: Number,
+        pricePaise: { type: Number, required: true, min: 1 },
+      },
+    ],
+    minOrderQty: { type: Number, default: 1, min: 1 },
+    maxOrderQty: { type: Number, default: null },
+    effectiveFrom: { type: Date, default: Date.now },
+    effectiveTo: Date,
+    status: { type: String, enum: ['scheduled', 'active', 'inactive', 'expired'], default: 'active', index: true },
+    isActive: { type: Boolean, default: true, index: true },
+    notes: String,
+    updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+wholesalerRetailerPriceSchema.index({ wholesalerId: 1, buyerId: 1, productId: 1, variantId: 1 }, { unique: true });
+
+export const WholesalerRetailerPrice = mongoose.model<IWholesalerRetailerPrice>(
+  'WholesalerRetailerPrice',
+  wholesalerRetailerPriceSchema
+);
+
+export interface IWholesalerPricingSettings extends Document {
+  wholesalerId: Types.ObjectId;
+  enforceSlabContinuity: boolean;
+  allowPromotionStacking: boolean;
+  allowBulkDiscountWithSlab: boolean;
+  contractRequiresLegalApproval: boolean;
+  autoActivateScheduled: boolean;
+  timezone: string;
+  minMarginFloorPct: number;
+  precedenceOrder: string[];
+  updatedBy?: Types.ObjectId;
+}
+
+const wholesalerPricingSettingsSchema = new Schema<IWholesalerPricingSettings>(
+  {
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, unique: true, index: true },
+    enforceSlabContinuity: { type: Boolean, default: false },
+    allowPromotionStacking: { type: Boolean, default: false },
+    allowBulkDiscountWithSlab: { type: Boolean, default: true },
+    contractRequiresLegalApproval: { type: Boolean, default: false },
+    autoActivateScheduled: { type: Boolean, default: true },
+    timezone: { type: String, default: 'Asia/Kolkata' },
+    minMarginFloorPct: { type: Number, default: 0, min: 0, max: 80 },
+    precedenceOrder: {
+      type: [String],
+      default: ['contract', 'retailer_specific', 'promotion', 'quantity_slab', 'default_wholesale'],
+    },
+    updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+
+export const WholesalerPricingSettings = mongoose.model<IWholesalerPricingSettings>(
+  'WholesalerPricingSettings',
+  wholesalerPricingSettingsSchema
+);

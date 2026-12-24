@@ -21,6 +21,7 @@ import { notificationAdapter, paymentGatewayAdapter } from '../../integrations/a
 import { calculateOrderCommission } from '../../services/commissions.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { checkLocationServiceability } from '../../services/locationService.js';
+import { resolveAuthoritativeWholesaleQuote } from '../../services/wholesalePricingEngine.js';
 import { commitReservedStockAtomic, releaseInventoryAtomic, reserveInventoryAtomic } from '../orders/b2c.routes.js';
 import { Types } from 'mongoose';
 
@@ -36,45 +37,44 @@ const router = Router();
 export async function resolveWholesaleUnitPrice(params: {
   product: {
     _id: Types.ObjectId;
+    categoryId?: Types.ObjectId;
     sellerId: Types.ObjectId;
     wholesalePricePaise?: number;
     bulkPricePaise?: number;
     sellingPricePaise: number;
+    mrpPaise?: number;
     moq: number;
   };
   buyerId?: Types.ObjectId;
   quantity: number;
 }) {
-  const { product, buyerId, quantity } = params;
+  const quote = await resolveAuthoritativeWholesaleQuote({
+    product: {
+      _id: params.product._id,
+      categoryId: params.product.categoryId || params.product.sellerId,
+      sellerId: params.product.sellerId,
+      wholesalePricePaise: params.product.wholesalePricePaise,
+      bulkPricePaise: params.product.bulkPricePaise,
+      sellingPricePaise: params.product.sellingPricePaise,
+      mrpPaise: params.product.mrpPaise ?? params.product.sellingPricePaise,
+      moq: params.product.moq,
+      gstBps: 0,
+    },
+    buyerId: params.buyerId,
+    quantity: params.quantity,
+    includePromoAndBulkRules: true,
+  });
 
-  if (buyerId) {
-    const contract = await ContractPrice.findOne({
-      wholesalerId: product.sellerId,
-      buyerId,
-      productId: product._id,
-      isActive: true,
-      $or: [{ validUntil: { $exists: false } }, { validUntil: { $gte: new Date() } }],
-    }).lean();
-    if (contract) {
-      return { unitPricePaise: contract.contractPricePaise, tier: 'contract_price' };
-    }
-  }
-
-  const slabs = await QuantityPriceSlab.find({ productId: product._id }).sort({ minQty: -1 }).lean();
-  const matchedSlab = slabs.find(
-    (s) => quantity >= s.minQty && (s.maxQty === undefined || s.maxQty === null || quantity <= s.maxQty)
-  );
-  if (matchedSlab) {
-    return { unitPricePaise: matchedSlab.pricePaise, tier: `slab_${matchedSlab.minQty}+` };
-  }
-
-  if (product.bulkPricePaise && quantity >= product.moq * 3) {
-    return { unitPricePaise: product.bulkPricePaise, tier: 'bulk_price' };
-  }
+  const tier =
+    quote.appliedPricingTier === 'contract'
+      ? 'contract_price'
+      : quote.currentSlab
+      ? `slab_${quote.currentSlab.minQty}+`
+      : quote.appliedPricingTier;
 
   return {
-    unitPricePaise: product.wholesalePricePaise ?? product.sellingPricePaise,
-    tier: 'wholesale_base',
+    unitPricePaise: quote.finalUnitPricePaise,
+    tier,
   };
 }
 

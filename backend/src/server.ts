@@ -5,6 +5,7 @@ import { createApp } from './app.js';
 import { attachWebSocketServer } from './services/events.js';
 import { ensureEnterpriseDefaults } from './seeds/ensureDefaults.js';
 import { processDueScheduledPublications } from './services/cmsService.js';
+import { syncScheduledPricingLifecycles } from './services/wholesalePricingEngine.js';
 
 async function bootstrap() {
   await connectDB();
@@ -17,6 +18,7 @@ async function bootstrap() {
 
   const cmsSchedulerTimer = setInterval(() => {
     processDueScheduledPublications().catch((err) => logger.warn({ err }, 'CMS scheduled publish tick failed'));
+    syncScheduledPricingLifecycles().catch((err) => logger.warn({ err }, 'Wholesale pricing schedule tick failed'));
   }, 60_000);
 
   const shutdown = (signal: string) => {

@@ -33,6 +33,7 @@ import { createSessionTokens, verifyOtpOrThrow, verifyPasswordWithLockout } from
 import { resolveApprovedWholesalerActor } from './wholesalerAuthHelper.js';
 import wholesalerErpCatalogRoutes from './wholesalerErpCatalog.routes.js';
 import wholesalerErpOperationsRoutes from './wholesalerErpOperations.routes.js';
+import wholesalerPricingRoutes from './wholesalerPricing.routes.js';
 import wholesalerProductManagementRoutes from './wholesalerProductManagement.routes.js';
 import wholesalerSecurityRoutes from './wholesalerSecurity.routes.js';
 
@@ -1761,6 +1762,9 @@ router.get(
 
 // Complete Module 4 Wholesaler Product Management APIs (/api/wholesaler/products & /api/wholesalers/products)
 router.use('/products', wholesalerProductManagementRoutes);
+
+// Complete Module 5 Wholesaler Price Management APIs (/api/wholesaler/pricing & /api/wholesalers/pricing)
+router.use('/pricing', wholesalerPricingRoutes);
 
 // Categories list helper for Wholesaler Product Management
 router.get(

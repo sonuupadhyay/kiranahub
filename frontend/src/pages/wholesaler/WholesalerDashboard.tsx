@@ -12,6 +12,10 @@ import {
   ProductSubmenuMode,
   WholesalerProductManagementModule,
 } from './modules/WholesalerProductManagementModule';
+import {
+  PricingSubmenuMode,
+  WholesalerPricingModule,
+} from './modules/WholesalerPricingModule';
 import { WholesalerInventoryWarehouseModule } from './modules/WholesalerInventoryWarehouseModule';
 import { WholesalerRetailersModule } from './modules/WholesalerRetailersModule';
 import { WholesalerOrdersRfqsModule } from './modules/WholesalerOrdersRfqsModule';
@@ -21,6 +25,7 @@ import { WholesalerSecurityModule } from './modules/WholesalerSecurityModule';
 
 const TAB_ALIASES: Record<string, string> = {
   products: 'products_all',
+  pricing: 'pricing_dashboard',
   service_areas: 'profile',
   payments: 'finance',
   documents: 'onboarding',
@@ -141,6 +146,13 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
         <WholesalerProductManagementModule
           mode={activeTab as ProductSubmenuMode}
           initialSearch={navFilter.productsSearch}
+          onNavigateTab={(next) => setActiveTab(resolveTab(next))}
+          notify={notify}
+        />
+      )}
+      {activeTab.startsWith('pricing_') && (
+        <WholesalerPricingModule
+          mode={activeTab as PricingSubmenuMode}
           onNavigateTab={(next) => setActiveTab(resolveTab(next))}
           notify={notify}
         />

@@ -240,6 +240,50 @@ function AppPortalRouter() {
                 element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="products_settings" /></ProtectedRoute>}
               />
               <Route
+                path="/pricing"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="pricing_dashboard" /></ProtectedRoute>}
+              />
+              <Route
+                path="/pricing/slabs"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="pricing_slabs" /></ProtectedRoute>}
+              />
+              <Route
+                path="/pricing/retailers"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="pricing_retailers" /></ProtectedRoute>}
+              />
+              <Route
+                path="/pricing/contracts"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="pricing_contracts" /></ProtectedRoute>}
+              />
+              <Route
+                path="/pricing/promotions"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="pricing_promotions" /></ProtectedRoute>}
+              />
+              <Route
+                path="/pricing/bulk"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="pricing_bulk" /></ProtectedRoute>}
+              />
+              <Route
+                path="/pricing/scheduled"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="pricing_scheduled" /></ProtectedRoute>}
+              />
+              <Route
+                path="/pricing/history"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="pricing_history" /></ProtectedRoute>}
+              />
+              <Route
+                path="/pricing/rules"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="pricing_rules" /></ProtectedRoute>}
+              />
+              <Route
+                path="/pricing/analytics"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="pricing_analytics" /></ProtectedRoute>}
+              />
+              <Route
+                path="/pricing/settings"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="pricing_settings" /></ProtectedRoute>}
+              />
+              <Route
                 path="/inventory"
                 element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="inventory" /></ProtectedRoute>}
               />

@@ -18,7 +18,7 @@ import {
   WholesaleCoupon,
   WholesaleCouponRedemption,
 } from '../../models/B2BPromotions.js';
-import { Category, ContractPrice, Inventory, IProduct, MasterProduct, Product, QuantityPriceSlab, WholesalePriceSchedule } from '../../models/Catalog.js';
+import { Category, Inventory, IProduct, MasterProduct, Product } from '../../models/Catalog.js';
 import { RetailerRelationship, WholesaleInvoice } from '../../models/WholesalerErp.js';
 import {
   FinancialLedgerEntry,
@@ -44,6 +44,7 @@ import {
   reverseB2BOrderPromotions,
   syncB2BPromotionLifecycles,
 } from '../../services/b2bPromotionEngine.js';
+import { resolveAuthoritativeWholesaleQuote } from '../../services/wholesalePricingEngine.js';
 import { generateRef } from '../../utils/crypto.js';
 import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.js';
 import { calculateGstPaise } from '../../utils/money.js';
@@ -57,116 +58,42 @@ const router = Router();
 export async function resolveWholesalePricingDetail(params: {
   product: {
     _id: Types.ObjectId;
+    categoryId?: Types.ObjectId;
     sellerId: Types.ObjectId;
     wholesalePricePaise?: number;
     bulkPricePaise?: number;
     sellingPricePaise: number;
     mrpPaise: number;
     moq?: number;
+    gstBps?: number;
+    variants?: IProduct['variants'];
   };
   buyerId?: Types.ObjectId | string;
   quantity: number;
 }) {
-  const slabs = await QuantityPriceSlab.find({
-    productId: params.product._id,
-    isActive: true,
-  })
-    .sort({ minQty: 1 })
-    .lean();
-
-  let contractPricePaise: number | null = null;
-  if (params.buyerId) {
-    const now = new Date();
-    const contract = await ContractPrice.findOne({
-      wholesalerId: params.product.sellerId,
-      buyerId: params.buyerId,
-      productId: params.product._id,
-      isActive: true,
-      $or: [{ validUntil: { $exists: false } }, { validUntil: null }, { validUntil: { $gte: now } }],
-    }).lean();
-    if (contract) {
-      contractPricePaise = contract.contractPricePaise;
-    }
-  }
-
-  let currentSlab: { minQty: number; maxQty?: number; pricePaise: number } | null = null;
-  for (const s of slabs) {
-    if (params.quantity >= s.minQty && (!s.maxQty || params.quantity <= s.maxQty)) {
-      currentSlab = { minQty: s.minQty, maxQty: s.maxQty, pricePaise: s.pricePaise };
-      break;
-    }
-  }
-  if (!currentSlab && slabs.length > 0) {
-    const lowerOrEqual = slabs.filter((s) => params.quantity >= s.minQty);
-    if (lowerOrEqual.length > 0) {
-      const picked = lowerOrEqual[lowerOrEqual.length - 1];
-      currentSlab = { minQty: picked.minQty, maxQty: picked.maxQty, pricePaise: picked.pricePaise };
-    }
-  }
-
-  const nextSlabRaw = slabs.find((s) => s.minQty > params.quantity) || null;
-  const baseUnitPricePaise =
-    params.product.wholesalePricePaise ?? params.product.sellingPricePaise;
-
-  let unitPricePaise = baseUnitPricePaise;
-  let appliedPricingTier: 'contract' | 'slab' | 'bulk' | 'wholesale_base' | 'promotional' = 'wholesale_base';
-
-  if (currentSlab) {
-    unitPricePaise = currentSlab.pricePaise;
-    appliedPricingTier = 'slab';
-  } else if (
-    params.product.bulkPricePaise &&
-    params.quantity >= Math.max(20, (params.product.moq || 1) * 3)
-  ) {
-    unitPricePaise = params.product.bulkPricePaise;
-    appliedPricingTier = 'bulk';
-  }
-
-  // Apply active scheduled/promotional wholesaler price if lower
-  const now = new Date();
-  const activeSchedule = await WholesalePriceSchedule.findOne({
-    productId: params.product._id,
-    isActive: true,
-    minQty: { $lte: params.quantity },
-    startsAt: { $lte: now },
-    endsAt: { $gte: now },
-  })
-    .sort({ pricePaise: 1 })
-    .lean();
-  if (activeSchedule && activeSchedule.pricePaise < unitPricePaise) {
-    unitPricePaise = activeSchedule.pricePaise;
-    appliedPricingTier = 'promotional';
-  }
-
-  if (contractPricePaise !== null && contractPricePaise <= unitPricePaise) {
-    unitPricePaise = contractPricePaise;
-    appliedPricingTier = 'contract';
-  }
-
-  const nextSlab = nextSlabRaw
-    ? {
-        minQty: nextSlabRaw.minQty,
-        maxQty: nextSlabRaw.maxQty,
-        pricePaise: nextSlabRaw.pricePaise,
-        qtyNeeded: Math.max(0, nextSlabRaw.minQty - params.quantity),
-        savingsPerUnitPaise: Math.max(0, unitPricePaise - nextSlabRaw.pricePaise),
-      }
-    : null;
+  const quote = await resolveAuthoritativeWholesaleQuote({
+    product: {
+      ...params.product,
+      categoryId: params.product.categoryId || params.product.sellerId,
+      gstBps: params.product.gstBps || 0,
+      moq: params.product.moq ?? 1,
+    },
+    buyerId: params.buyerId,
+    quantity: params.quantity,
+    includePromoAndBulkRules: false,
+  });
 
   return {
-    unitPricePaise,
-    appliedPricingTier,
-    contractPricePaise,
-    baseUnitPricePaise,
-    mrpPaise: params.product.mrpPaise,
-    savingsVsMrpPaise: Math.max(0, params.product.mrpPaise - unitPricePaise),
-    slabs: slabs.map((s) => ({
-      minQty: s.minQty,
-      maxQty: s.maxQty,
-      pricePaise: s.pricePaise,
-    })),
-    currentSlab,
-    nextSlab,
+    unitPricePaise: quote.baseUnitPricePaise,
+    appliedPricingTier: quote.appliedPricingTier,
+    contractPricePaise: quote.contractPricePaise,
+    baseUnitPricePaise: quote.baseUnitPricePaise,
+    mrpPaise: quote.mrpPaise,
+    savingsVsMrpPaise: Math.max(0, quote.mrpPaise - quote.baseUnitPricePaise),
+    slabs: quote.slabs,
+    currentSlab: quote.currentSlab,
+    nextSlab: quote.nextSlab,
+    snapshot: quote.snapshot,
   };
 }
 
@@ -1266,6 +1193,22 @@ router.post(
                   : ei?.bulkRuleId
                     ? 'b2b_bulk_rule'
                     : rp.pricing.appliedPricingTier,
+              pricingSnapshot: {
+                ...(rp.pricing.snapshot || {}),
+                finalUnitPricePaise: effectiveUnitPaise,
+                pricingType: ei?.flashSaleId
+                  ? 'flash_sale'
+                  : ei?.productPromotionId
+                    ? 'promotional'
+                    : ei?.bulkRuleId
+                      ? 'bulk_discount'
+                      : rp.pricing.snapshot?.pricingType || rp.pricing.appliedPricingTier,
+                discountPaise:
+                  (ei?.flashSaleDiscountPaise || 0) +
+                  (ei?.productPromoDiscountPaise || 0) +
+                  (ei?.bulkDiscountPaise || 0),
+                effectiveAt: new Date(),
+              },
             });
           }
 

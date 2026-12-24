@@ -14,6 +14,7 @@ import {
   FileSpreadsheet,
   FileText,
   HelpCircle,
+  IndianRupee,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -73,6 +74,21 @@ export const WHOLESALER_PRODUCT_SUBMENUS: WholesalerNavSubItem[] = [
   { id: 'products_settings' },
 ];
 
+export const WHOLESALER_PRICING_SUBMENUS: WholesalerNavSubItem[] = [
+  { id: 'pricing_dashboard' },
+  { id: 'pricing_all' },
+  { id: 'pricing_slabs' },
+  { id: 'pricing_retailers' },
+  { id: 'pricing_contracts' },
+  { id: 'pricing_promotions' },
+  { id: 'pricing_bulk' },
+  { id: 'pricing_scheduled' },
+  { id: 'pricing_history' },
+  { id: 'pricing_rules' },
+  { id: 'pricing_analytics' },
+  { id: 'pricing_settings' },
+];
+
 export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
   { id: 'overview', sectionKey: 'core', icon: <LayoutDashboard className="w-4 h-4" /> },
   {
@@ -80,6 +96,12 @@ export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
     sectionKey: 'core',
     icon: <Tag className="w-4 h-4" />,
     children: WHOLESALER_PRODUCT_SUBMENUS,
+  },
+  {
+    id: 'pricing',
+    sectionKey: 'core',
+    icon: <IndianRupee className="w-4 h-4" />,
+    children: WHOLESALER_PRICING_SUBMENUS,
   },
   { id: 'onboarding', sectionKey: 'core', icon: <ShieldCheck className="w-4 h-4" /> },
   { id: 'profile', sectionKey: 'core', icon: <Building2 className="w-4 h-4" /> },
@@ -141,11 +163,17 @@ export function WholesalerErpLayout({
   const { status: wsStatus } = useRealtimeEvents();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [productsMenuOpen, setProductsMenuOpen] = useState(() => activeTab.startsWith('products'));
+  const [openAccordions, setOpenAccordions] = useState<Record<string, boolean>>(() => ({
+    products: activeTab.startsWith('products'),
+    pricing: activeTab.startsWith('pricing'),
+  }));
   const prevTabRef = useRef(activeTab);
   useEffect(() => {
     if (!prevTabRef.current.startsWith('products') && activeTab.startsWith('products')) {
-      setProductsMenuOpen(true);
+      setOpenAccordions((prev) => ({ ...prev, products: true }));
+    }
+    if (!prevTabRef.current.startsWith('pricing') && activeTab.startsWith('pricing')) {
+      setOpenAccordions((prev) => ({ ...prev, pricing: true }));
     }
     prevTabRef.current = activeTab;
   }, [activeTab]);
@@ -273,7 +301,7 @@ export function WholesalerErpLayout({
                 const isActive = item.id === activeTab || (!hasChildren && childActive);
                 const badgeVal = badges[item.id] ?? (item.id === 'notifications' && unreadCount > 0 ? unreadCount : undefined);
                 if (hasChildren && item.children) {
-                  const isOpen = productsMenuOpen;
+                  const isOpen = Boolean(openAccordions[item.id]);
                   return (
                     <div key={item.id} className="space-y-1">
                       <button
@@ -282,12 +310,12 @@ export function WholesalerErpLayout({
                         onClick={() => {
                           if (sidebarCollapsed) {
                             setSidebarCollapsed(false);
-                            setProductsMenuOpen(true);
+                            setOpenAccordions((prev) => ({ ...prev, [item.id]: true }));
                             if (!childActive) onTabChange(item.children![0].id);
                             setMobileOpen(false);
                           } else {
-                            const nextOpen = !productsMenuOpen;
-                            setProductsMenuOpen(nextOpen);
+                            const nextOpen = !openAccordions[item.id];
+                            setOpenAccordions((prev) => ({ ...prev, [item.id]: nextOpen }));
                             if (nextOpen && !childActive) {
                               onTabChange(item.children![0].id);
                             }
