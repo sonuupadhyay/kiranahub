@@ -38,6 +38,26 @@ export interface IWholesaleCoupon extends Document {
   targetCategoryIds: Types.ObjectId[];
   targetPincodes: string[];
   targetBusinessSegments: string[];
+  ownerWholesalerId?: Types.ObjectId;
+  internalCode?: string;
+  customerDescription?: string;
+  bannerImageUrl?: string;
+  termsAndConditions?: string;
+  applicableDays?: number[];
+  startTime?: string;
+  endTime?: string;
+  timezone?: string;
+  autoActivate?: boolean;
+  autoExpire?: boolean;
+  minDistinctProducts?: number;
+  minCategoryQty?: number;
+  conditionOperator?: 'AND' | 'OR';
+  firstOrderOnly?: boolean;
+  minPriorOrdersCount?: number;
+  perOrderLimit?: number;
+  taxTreatment?: 'before_tax' | 'after_tax';
+  applicableBrands?: string[];
+  eligibleWarehouseIds?: Types.ObjectId[];
   stackable: boolean;
   priority: number;
   startsAt: Date;
@@ -79,6 +99,26 @@ const wholesaleCouponSchema = new Schema<IWholesaleCoupon>(
     targetCategoryIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Category' }], default: [] },
     targetPincodes: { type: [String], default: [] },
     targetBusinessSegments: { type: [String], default: [] },
+    ownerWholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', index: true },
+    internalCode: String,
+    customerDescription: String,
+    bannerImageUrl: String,
+    termsAndConditions: String,
+    applicableDays: { type: [Number], default: [] },
+    startTime: String,
+    endTime: String,
+    timezone: { type: String, default: 'Asia/Kolkata' },
+    autoActivate: { type: Boolean, default: true },
+    autoExpire: { type: Boolean, default: true },
+    minDistinctProducts: { type: Number, default: 0 },
+    minCategoryQty: { type: Number, default: 0 },
+    conditionOperator: { type: String, enum: ['AND', 'OR'], default: 'AND' },
+    firstOrderOnly: { type: Boolean, default: false },
+    minPriorOrdersCount: { type: Number, default: 0 },
+    perOrderLimit: { type: Number, default: 1 },
+    taxTreatment: { type: String, enum: ['before_tax', 'after_tax'], default: 'before_tax' },
+    applicableBrands: { type: [String], default: [] },
+    eligibleWarehouseIds: { type: [{ type: Schema.Types.ObjectId, ref: 'WholesalerWarehouse' }], default: [] },
     stackable: { type: Boolean, default: false },
     priority: { type: Number, default: 100 },
     startsAt: { type: Date, default: Date.now },
@@ -143,6 +183,14 @@ export interface IBulkDiscountRule extends Document {
   scope: 'product' | 'category' | 'all_wholesale';
   productId?: Types.ObjectId;
   categoryId?: Types.ObjectId;
+  ownerWholesalerId?: Types.ObjectId;
+  applicableBrands?: string[];
+  eligibleWarehouseIds?: Types.ObjectId[];
+  applicableDays?: number[];
+  firstOrderOnly?: boolean;
+  minPurchasePaise?: number;
+  customerDescription?: string;
+  termsAndConditions?: string;
   eligibleWholesalerIds: Types.ObjectId[];
   eligibleRetailerIds: Types.ObjectId[];
   targetPincodes: string[];
@@ -177,6 +225,14 @@ const bulkDiscountRuleSchema = new Schema<IBulkDiscountRule>(
     scope: { type: String, enum: ['product', 'category', 'all_wholesale'], default: 'product' },
     productId: { type: Schema.Types.ObjectId, ref: 'Product', index: true },
     categoryId: { type: Schema.Types.ObjectId, ref: 'Category', index: true },
+    ownerWholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', index: true },
+    applicableBrands: { type: [String], default: [] },
+    eligibleWarehouseIds: { type: [{ type: Schema.Types.ObjectId, ref: 'WholesalerWarehouse' }], default: [] },
+    applicableDays: { type: [Number], default: [] },
+    firstOrderOnly: { type: Boolean, default: false },
+    minPurchasePaise: { type: Number, default: 0 },
+    customerDescription: String,
+    termsAndConditions: String,
     eligibleWholesalerIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Wholesaler' }], default: [] },
     eligibleRetailerIds: { type: [{ type: Schema.Types.ObjectId, ref: 'User' }], default: [] },
     targetPincodes: { type: [String], default: [] },
@@ -219,6 +275,10 @@ export interface IRetailerSpecificOffer extends Document {
   wholesalerIds: Types.ObjectId[];
   productIds: Types.ObjectId[];
   categoryIds: Types.ObjectId[];
+  ownerWholesalerId?: Types.ObjectId;
+  firstOrderOnly?: boolean;
+  applicableDays?: number[];
+  termsAndConditions?: string;
   targetPincodes: string[];
   discountType: 'flat' | 'percentage' | 'negotiated_price';
   discountValue: number;
@@ -249,6 +309,10 @@ const retailerSpecificOfferSchema = new Schema<IRetailerSpecificOffer>(
     wholesalerIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Wholesaler' }], default: [] },
     productIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Product' }], default: [] },
     categoryIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Category' }], default: [] },
+    ownerWholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', index: true },
+    firstOrderOnly: { type: Boolean, default: false },
+    applicableDays: { type: [Number], default: [] },
+    termsAndConditions: String,
     targetPincodes: { type: [String], default: [] },
     discountType: { type: String, enum: ['flat', 'percentage', 'negotiated_price'], default: 'percentage' },
     discountValue: { type: Number, default: 0, min: 0 },
@@ -286,6 +350,15 @@ export interface IB2BProductPromotion extends Document {
   eligibleRetailerGroups: string[];
   eligibleRetailerIds: Types.ObjectId[];
   targetPincodes: string[];
+  description?: string;
+  customerDescription?: string;
+  termsAndConditions?: string;
+  applicableDays?: number[];
+  minOrderValuePaise?: number;
+  maxDiscountPaise?: number;
+  firstOrderOnly?: boolean;
+  autoActivate?: boolean;
+  autoExpire?: boolean;
   originalWholesalePricePaise: number;
   promotionalPricePaise: number;
   discountType: 'fixed_price' | 'flat' | 'percentage';
@@ -316,6 +389,15 @@ const b2bProductPromotionSchema = new Schema<IB2BProductPromotion>(
     eligibleRetailerGroups: { type: [String], default: ['all'] },
     eligibleRetailerIds: { type: [{ type: Schema.Types.ObjectId, ref: 'User' }], default: [] },
     targetPincodes: { type: [String], default: [] },
+    description: String,
+    customerDescription: String,
+    termsAndConditions: String,
+    applicableDays: { type: [Number], default: [] },
+    minOrderValuePaise: { type: Number, default: 0 },
+    maxDiscountPaise: Number,
+    firstOrderOnly: { type: Boolean, default: false },
+    autoActivate: { type: Boolean, default: true },
+    autoExpire: { type: Boolean, default: true },
     originalWholesalePricePaise: { type: Number, required: true, min: 1 },
     promotionalPricePaise: { type: Number, required: true, min: 1 },
     discountType: { type: String, enum: ['fixed_price', 'flat', 'percentage'], default: 'fixed_price' },
@@ -351,6 +433,14 @@ export interface IB2BCategoryOffer extends Document {
   subcategoryIds: Types.ObjectId[];
   wholesalerIds: Types.ObjectId[];
   retailerIds: Types.ObjectId[];
+  ownerWholesalerId?: Types.ObjectId;
+  applicableBrands?: string[];
+  applicableDays?: number[];
+  description?: string;
+  termsAndConditions?: string;
+  usageLimit?: number;
+  perRetailerLimit?: number;
+  firstOrderOnly?: boolean;
   targetPincodes: string[];
   discountType: 'flat' | 'percentage';
   discountValue: number;
@@ -378,6 +468,14 @@ const b2bCategoryOfferSchema = new Schema<IB2BCategoryOffer>(
     subcategoryIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Category' }], default: [] },
     wholesalerIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Wholesaler' }], default: [] },
     retailerIds: { type: [{ type: Schema.Types.ObjectId, ref: 'User' }], default: [] },
+    ownerWholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', index: true },
+    applicableBrands: { type: [String], default: [] },
+    applicableDays: { type: [Number], default: [] },
+    description: String,
+    termsAndConditions: String,
+    usageLimit: { type: Number, default: 10000 },
+    perRetailerLimit: { type: Number, default: 500 },
+    firstOrderOnly: { type: Boolean, default: false },
     targetPincodes: { type: [String], default: [] },
     discountType: { type: String, enum: ['flat', 'percentage'], required: true },
     discountValue: { type: Number, required: true, min: 1 },
@@ -410,6 +508,14 @@ export interface IB2BFlashSale extends Document {
   targetCategoryIds: Types.ObjectId[];
   eligibleRetailerIds: Types.ObjectId[];
   targetPincodes: string[];
+  eligibleWarehouseIds?: Types.ObjectId[];
+  applicableDays?: number[];
+  maxDiscountPaise?: number;
+  discountType?: 'fixed_price' | 'flat' | 'percentage';
+  discountValue?: number;
+  autoActivate?: boolean;
+  autoExpire?: boolean;
+  termsAndConditions?: string;
   startsAt: Date;
   endsAt: Date;
   lifecycleStatus: PromotionLifecycleStatus;
@@ -429,6 +535,14 @@ const b2bFlashSaleSchema = new Schema<IB2BFlashSale>(
     targetCategoryIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Category' }], default: [] },
     eligibleRetailerIds: { type: [{ type: Schema.Types.ObjectId, ref: 'User' }], default: [] },
     targetPincodes: { type: [String], default: [] },
+    eligibleWarehouseIds: { type: [{ type: Schema.Types.ObjectId, ref: 'WholesalerWarehouse' }], default: [] },
+    applicableDays: { type: [Number], default: [] },
+    maxDiscountPaise: Number,
+    discountType: { type: String, enum: ['fixed_price', 'flat', 'percentage'], default: 'fixed_price' },
+    discountValue: { type: Number, default: 0 },
+    autoActivate: { type: Boolean, default: true },
+    autoExpire: { type: Boolean, default: true },
+    termsAndConditions: String,
     startsAt: { type: Date, required: true },
     endsAt: { type: Date, required: true },
     lifecycleStatus: { type: String, enum: B2B_LIFECYCLE_ENUM, default: 'scheduled', index: true },
@@ -703,4 +817,93 @@ const b2bPromotionGlobalSettingsSchema = new Schema<IB2BPromotionGlobalSettings>
 export const B2BPromotionGlobalSettings = mongoose.model<IB2BPromotionGlobalSettings>(
   'B2BPromotionGlobalSettings',
   b2bPromotionGlobalSettingsSchema
+);
+
+// 10. Per-Wholesaler Minimum Order Condition Rules (AND/OR combinable)
+export interface IWholesalerMinOrderCondition extends Document {
+  code: string;
+  wholesalerId: Types.ObjectId;
+  name: string;
+  nameHi?: string;
+  description?: string;
+  conditionOperator: 'AND' | 'OR';
+  minOrderValuePaise: number;
+  minProductQty: number;
+  minCategoryQty: number;
+  minDistinctProducts: number;
+  selectedProductIds: Types.ObjectId[];
+  selectedCategoryIds: Types.ObjectId[];
+  retailerIds: Types.ObjectId[];
+  firstOrderOnly: boolean;
+  minPriorOrdersCount: number;
+  linkedPromotionCode?: string;
+  isActive: boolean;
+  createdBy?: Types.ObjectId;
+}
+
+const wholesalerMinOrderConditionSchema = new Schema<IWholesalerMinOrderCondition>(
+  {
+    code: { type: String, required: true, unique: true, uppercase: true, trim: true },
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    name: { type: String, required: true, trim: true },
+    nameHi: String,
+    description: String,
+    conditionOperator: { type: String, enum: ['AND', 'OR'], default: 'AND' },
+    minOrderValuePaise: { type: Number, default: 0, min: 0 },
+    minProductQty: { type: Number, default: 0, min: 0 },
+    minCategoryQty: { type: Number, default: 0, min: 0 },
+    minDistinctProducts: { type: Number, default: 0, min: 0 },
+    selectedProductIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Product' }], default: [] },
+    selectedCategoryIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Category' }], default: [] },
+    retailerIds: { type: [{ type: Schema.Types.ObjectId, ref: 'User' }], default: [] },
+    firstOrderOnly: { type: Boolean, default: false },
+    minPriorOrdersCount: { type: Number, default: 0, min: 0 },
+    linkedPromotionCode: String,
+    isActive: { type: Boolean, default: true, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+
+export const WholesalerMinOrderCondition = mongoose.model<IWholesalerMinOrderCondition>(
+  'WholesalerMinOrderCondition',
+  wholesalerMinOrderConditionSchema
+);
+
+// 11. Per-Wholesaler Promotion Stacking, Precedence & Notification Settings
+export interface IWholesalerPromotionSettings extends Document {
+  wholesalerId: Types.ObjectId;
+  allowCouponWithBulkDiscounts: boolean;
+  allowCouponWithCategoryOffers: boolean;
+  allowFlashSaleWithCoupon: boolean;
+  allowStackWithContractPricing: boolean;
+  maxCombinedDiscountPct: number;
+  autoLifecycleSyncEnabled: boolean;
+  notifyRetailersOnLaunch: boolean;
+  defaultPriorityOrder: string[];
+  updatedBy?: Types.ObjectId;
+}
+
+const wholesalerPromotionSettingsSchema = new Schema<IWholesalerPromotionSettings>(
+  {
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, unique: true, index: true },
+    allowCouponWithBulkDiscounts: { type: Boolean, default: false },
+    allowCouponWithCategoryOffers: { type: Boolean, default: false },
+    allowFlashSaleWithCoupon: { type: Boolean, default: false },
+    allowStackWithContractPricing: { type: Boolean, default: false },
+    maxCombinedDiscountPct: { type: Number, default: 50, min: 1, max: 100 },
+    autoLifecycleSyncEnabled: { type: Boolean, default: true },
+    notifyRetailersOnLaunch: { type: Boolean, default: true },
+    defaultPriorityOrder: {
+      type: [String],
+      default: ['flash_sale', 'product_promotion', 'bulk_discount', 'retailer_offer', 'category_offer', 'wholesale_coupon'],
+    },
+    updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+
+export const WholesalerPromotionSettings = mongoose.model<IWholesalerPromotionSettings>(
+  'WholesalerPromotionSettings',
+  wholesalerPromotionSettingsSchema
 );

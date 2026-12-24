@@ -5,6 +5,14 @@ import { validate } from '../../middleware/security.js';
 import { BUSINESS_CATEGORIES, BusinessProfile, Wholesaler } from '../../models/Business.js';
 import { User, UserRole } from '../../models/User.js';
 import { Category, ContractPrice, Inventory, Product, QuantityPriceSlab } from '../../models/Catalog.js';
+import {
+  B2BCategoryOffer,
+  B2BPromotionUsage,
+  BulkDiscountRule,
+  RetailerSpecificOffer,
+  WholesaleCoupon,
+  WholesaleCouponRedemption,
+} from '../../models/B2BPromotions.js';
 import { Delivery, Order, PurchaseOrder, Quotation, RFQ } from '../../models/Orders.js';
 import { FinancialLedgerEntry, LenderApplication, Payment, SupplierCreditAccount, SupplierCreditTransaction } from '../../models/Finance.js';
 import { CreditRequest, SupplierCreditRepayment } from '../../models/CreditManagement.js';
@@ -18,6 +26,12 @@ import { publishDomainEvent } from '../../services/events.js';
 import { checkLocationServiceability } from '../../services/locationService.js';
 import { notificationService } from '../../services/notifications.js';
 import { assertRetailerEligibleForWholesaler } from '../../services/retailerCrmService.js';
+import {
+  evaluateB2BCartPromotions,
+  releaseB2BPromoStockAtomic,
+  reserveB2BPromoStockAtomic,
+  reverseB2BOrderPromotions,
+} from '../../services/b2bPromotionEngine.js';
 import { creditSupplierCreditAtomic, debitSupplierCreditAtomic, recordCreditAudit } from '../../services/supplierCreditService.js';
 import { resolveAuthoritativeWholesaleQuote } from '../../services/wholesalePricingEngine.js';
 import { commitReservedStockAtomic, releaseInventoryAtomic, reserveInventoryAtomic } from '../orders/b2c.routes.js';
@@ -294,6 +308,7 @@ router.post(
         state: z.string().default('Madhya Pradesh'),
       }),
       lenderApplicationId: z.string().optional(),
+      couponCode: z.string().trim().max(40).optional(),
       idempotencyKey: z.string().min(8),
     })
   ),
@@ -329,8 +344,10 @@ router.post(
     const orderNumber = generateRef('B2B');
     let subtotalPaise = 0;
     let taxPaise = 0;
-    const lines = [];
+    const lines: any[] = [];
     const reserved: { productId: Types.ObjectId; qty: number }[] = [];
+    const promoReserved: { flashSaleProductId?: string; productPromotionId?: string; qty: number }[] = [];
+    const evalInputs: { productId: Types.ObjectId; categoryId?: Types.ObjectId; subcategoryId?: Types.ObjectId; brand?: string; name: string; quantity: number; baseUnitPricePaise: number; appliedPricingTier?: string; gstBps: number; sku?: string; unit?: string; packSize?: string }[] = [];
 
     try {
       for (const item of body.items) {
@@ -361,25 +378,83 @@ router.post(
           buyerId: req.user!._id,
           quantity: item.quantity,
         });
-        const base = resolved.unitPricePaise * item.quantity;
-        const tax = calculateGstPaise(base, prod.gstBps);
-        subtotalPaise += base;
-        taxPaise += tax;
-
-        lines.push({
+        evalInputs.push({
           productId: prod._id,
+          categoryId: prod.categoryId,
+          subcategoryId: prod.subcategoryId,
+          brand: prod.brand,
           name: prod.name,
+          quantity: item.quantity,
+          baseUnitPricePaise: resolved.unitPricePaise,
+          appliedPricingTier: resolved.tier,
+          gstBps: prod.gstBps,
           sku: prod.sku,
           unit: prod.unit,
           packSize: prod.packSize,
-          quantity: item.quantity,
-          unitPricePaise: resolved.unitPricePaise,
-          gstBps: prod.gstBps,
-          taxPaise: tax,
-          lineTotalPaise: base + tax,
-          appliedPricingTier: resolved.tier,
         });
       }
+
+      const promoEval = await evaluateB2BCartPromotions({
+        buyerId: req.user!._id,
+        wholesalerId: wholesaler._id,
+        items: evalInputs.map((ei) => ({
+          productId: ei.productId,
+          categoryId: ei.categoryId,
+          subcategoryId: ei.subcategoryId,
+          brand: ei.brand,
+          name: ei.name,
+          quantity: ei.quantity,
+          baseUnitPricePaise: ei.baseUnitPricePaise,
+          appliedPricingTier: ei.appliedPricingTier,
+        })),
+        pincode: body.deliveryAddress.pincode,
+        couponCode: body.couponCode,
+        strictCoupon: Boolean(body.couponCode),
+      });
+
+      for (let idx = 0; idx < evalInputs.length; idx++) {
+        const ei = evalInputs[idx];
+        const pe = promoEval.items[idx];
+        if (pe?.flashSaleProductId || pe?.productPromotionId) {
+          await reserveB2BPromoStockAtomic({
+            flashSaleProductId: pe.flashSaleProductId,
+            productPromotionId: pe.productPromotionId,
+            qty: ei.quantity,
+          });
+          promoReserved.push({
+            flashSaleProductId: pe.flashSaleProductId,
+            productPromotionId: pe.productPromotionId,
+            qty: ei.quantity,
+          });
+        }
+        const effectiveUnit = pe ? pe.effectiveUnitPricePaise : ei.baseUnitPricePaise;
+        const baseOrig = ei.baseUnitPricePaise * ei.quantity;
+        const effectiveLineBase = effectiveUnit * ei.quantity;
+        const tax = calculateGstPaise(effectiveLineBase, ei.gstBps);
+        subtotalPaise += baseOrig;
+        taxPaise += tax;
+
+        lines.push({
+          productId: ei.productId,
+          name: ei.name,
+          sku: ei.sku,
+          unit: ei.unit,
+          packSize: ei.packSize,
+          quantity: ei.quantity,
+          unitPricePaise: effectiveUnit,
+          gstBps: ei.gstBps,
+          taxPaise: tax,
+          lineTotalPaise: effectiveLineBase + tax,
+          appliedPricingTier: pe?.flashSaleId
+            ? 'b2b_flash_sale'
+            : pe?.productPromotionId
+              ? 'b2b_product_promo'
+              : ei.appliedPricingTier,
+        });
+      }
+
+      const discountPaise = promoEval.totalDiscountPaise;
+      const netSubtotalPaise = Math.max(0, subtotalPaise - discountPaise);
 
       if (subtotalPaise < wholesaler.minOrderPaise) {
         throw new AppError(
@@ -390,7 +465,7 @@ router.post(
       }
 
       const deliveryFeePaise =
-        body.fulfillmentType === 'buyer_pickup' || subtotalPaise >= wholesaler.freeDeliveryAbovePaise
+        body.fulfillmentType === 'buyer_pickup' || netSubtotalPaise >= wholesaler.freeDeliveryAbovePaise
           ? 0
           : wholesaler.deliveryChargePaise;
       const comm = await calculateOrderCommission({
@@ -398,12 +473,12 @@ router.post(
         sellerId: wholesaler._id,
         orderNumber,
         grossOrderPaise: subtotalPaise,
-        discountPaise: 0,
+        discountPaise,
         taxPaise,
         deliveryChargesPaise: deliveryFeePaise,
       });
       const platformFeePaise = comm.platformFeePaise;
-      const totalPaise = subtotalPaise + taxPaise + deliveryFeePaise;
+      const totalPaise = netSubtotalPaise + taxPaise + deliveryFeePaise;
       const sellerPayablePaise = comm.sellerPayablePaise;
 
       let paymentStatus: 'pending' | 'authorized' | 'paid' = 'pending';
@@ -460,6 +535,19 @@ router.post(
             }
           : undefined,
         subtotalPaise,
+        discountPaise,
+        couponCode: promoEval.appliedCoupon?.code,
+        b2bPromotions: {
+          originalSubtotalPaise: promoEval.originalSubtotalPaise,
+          productDiscountPaise: promoEval.productDiscountPaise,
+          bulkDiscountPaise: promoEval.bulkDiscountPaise,
+          categoryDiscountPaise: promoEval.categoryDiscountPaise,
+          retailerOfferDiscountPaise: promoEval.retailerOfferDiscountPaise,
+          flashSaleDiscountPaise: promoEval.flashSaleDiscountPaise,
+          couponDiscountPaise: promoEval.couponDiscountPaise,
+          couponCode: promoEval.appliedCoupon?.code,
+          appliedPromotions: promoEval.appliedPromotions,
+        },
         taxPaise,
         deliveryFeePaise,
         platformFeePaise,
@@ -467,6 +555,72 @@ router.post(
         totalPaise,
         idempotencyKey: body.idempotencyKey,
       });
+
+      if (promoEval.appliedCoupon && promoEval.couponDiscountPaise > 0) {
+        const couponUpdated = await WholesaleCoupon.findOneAndUpdate(
+          { _id: promoEval.appliedCoupon.couponId, isActive: true, $expr: { $lt: ['$usedCount', '$usageLimit'] } },
+          { $inc: { usedCount: 1 } },
+          { new: true }
+        );
+        if (!couponUpdated) {
+          throw new AppError(409, `Wholesale coupon ${promoEval.appliedCoupon.code} usage limit reached`, 'B2B_COUPON_LIMIT_REACHED');
+        }
+        await WholesaleCouponRedemption.create({
+          couponId: new Types.ObjectId(promoEval.appliedCoupon.couponId),
+          couponCode: promoEval.appliedCoupon.code,
+          orderId: order._id,
+          orderNumber,
+          retailerUserId: req.user!._id,
+          wholesalerId: wholesaler._id,
+          orderAmountPaise: totalPaise,
+          discountPaise: promoEval.couponDiscountPaise,
+          pincode: body.deliveryAddress.pincode,
+          status: 'applied',
+          redeemedAt: new Date(),
+        });
+        await publishDomainEvent({
+          eventType: 'promotion.coupon_redeemed',
+          aggregateType: 'WholesaleCoupon',
+          aggregateId: promoEval.appliedCoupon.couponId,
+          payload: { code: promoEval.appliedCoupon.code, orderNumber, discountPaise: promoEval.couponDiscountPaise },
+          targetRoles: ['wholesaler', 'super_admin'],
+          targetUserIds: [String(req.user!._id), String(wholesaler.ownerId)],
+        }).catch(() => {});
+        if (couponUpdated.usedCount >= couponUpdated.usageLimit) {
+          await publishDomainEvent({
+            eventType: 'promotion.usage_limit_reached',
+            aggregateType: 'WholesaleCoupon',
+            aggregateId: promoEval.appliedCoupon.couponId,
+            payload: { code: couponUpdated.code },
+            targetRoles: ['wholesaler', 'super_admin'],
+            targetUserIds: [String(wholesaler.ownerId)],
+          }).catch(() => {});
+        }
+      }
+
+      for (const ap of promoEval.appliedPromotions) {
+        await B2BPromotionUsage.create({
+          promotionKind: ap.kind as 'coupon' | 'bulk_discount' | 'retailer_offer' | 'product_promotion' | 'category_offer' | 'flash_sale',
+          promotionId: new Types.ObjectId(ap.id),
+          promotionCode: ap.code,
+          retailerUserId: req.user!._id,
+          wholesalerId: wholesaler._id,
+          orderId: order._id,
+          orderNumber,
+          quantity: evalInputs.reduce((s, r) => s + r.quantity, 0),
+          grossAmountPaise: subtotalPaise,
+          discountPaise: ap.discountPaise,
+          pincode: body.deliveryAddress.pincode,
+          status: 'applied',
+        });
+        if (ap.kind === 'bulk_discount') {
+          await BulkDiscountRule.updateOne({ _id: ap.id }, { $inc: { usedCount: 1, totalDiscountGivenPaise: ap.discountPaise } });
+        } else if (ap.kind === 'retailer_offer') {
+          await RetailerSpecificOffer.updateOne({ _id: ap.id }, { $inc: { usedCount: 1 } });
+        } else if (ap.kind === 'category_offer') {
+          await B2BCategoryOffer.updateOne({ _id: ap.id }, { $inc: { usedCount: 1, totalDiscountGivenPaise: ap.discountPaise } });
+        }
+      }
 
       await Delivery.create({
         deliveryRef: generateRef('DLV-B2B'),
@@ -539,6 +693,9 @@ router.post(
           referenceType: 'B2BOrderRollback',
           referenceId: orderNumber,
         });
+      }
+      for (const pr of promoReserved) {
+        await releaseB2BPromoStockAtomic(pr).catch(() => {});
       }
       throw err;
     }
@@ -1195,6 +1352,7 @@ router.patch(
         });
       }
       order.rejectionReason = req.body.note || 'Rejected by wholesaler';
+      await reverseB2BOrderPromotions(order);
     } else if (req.body.status === 'delivered' && order.status !== 'delivered') {
       for (const item of order.items) {
         await commitReservedStockAtomic({

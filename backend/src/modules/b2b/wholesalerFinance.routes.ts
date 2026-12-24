@@ -25,6 +25,7 @@ import {
 } from '../../models/WholesaleFinance.js';
 import { RetailerRelationship, WholesaleInvoice } from '../../models/WholesalerErp.js';
 import { reverseOrderCommissionForEvent } from '../../services/commissions.js';
+import { reverseB2BOrderPromotions } from '../../services/b2bPromotionEngine.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { recordPayoutSettlementJournal, recordRefundJournalAndTax } from '../../services/financeAccounting.js';
 import { notificationService } from '../../services/notifications.js';
@@ -1069,6 +1070,7 @@ async function finalizeConfirmedRefund(params: {
       ord.status = 'refunded';
       ord.paymentStatus = 'refunded';
       await Payment.updateOne({ _id: refund.paymentId }, { status: 'refunded' });
+      await reverseB2BOrderPromotions(ord);
     }
     await ord.save();
 

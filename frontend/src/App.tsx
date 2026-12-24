@@ -709,7 +709,75 @@ function AppPortalRouter() {
               />
               <Route
                 path="/promotions"
-                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promotions" /></ProtectedRoute>}
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promos_dashboard" /></ProtectedRoute>}
+              />
+              <Route
+                path="/promotions/all"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promos_all" /></ProtectedRoute>}
+              />
+              <Route
+                path="/promotions/create"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promos_create" /></ProtectedRoute>}
+              />
+              <Route
+                path="/promotions/discounts"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promos_discounts" /></ProtectedRoute>}
+              />
+              <Route
+                path="/promotions/bulk"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promos_bulk" /></ProtectedRoute>}
+              />
+              <Route
+                path="/promotions/coupons"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promos_coupons" /></ProtectedRoute>}
+              />
+              <Route
+                path="/promotions/flash-sales"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promos_flash_sales" /></ProtectedRoute>}
+              />
+              <Route
+                path="/promotions/categories"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promos_categories" /></ProtectedRoute>}
+              />
+              <Route
+                path="/promotions/products"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promos_products" /></ProtectedRoute>}
+              />
+              <Route
+                path="/promotions/conditions"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promos_conditions" /></ProtectedRoute>}
+              />
+              <Route
+                path="/promotions/schedule"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promos_schedule" /></ProtectedRoute>}
+              />
+              <Route
+                path="/promotions/active"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promos_active" /></ProtectedRoute>}
+              />
+              <Route
+                path="/promotions/scheduled"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promos_scheduled" /></ProtectedRoute>}
+              />
+              <Route
+                path="/promotions/expired"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promos_expired" /></ProtectedRoute>}
+              />
+              <Route
+                path="/promotions/paused"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promos_paused" /></ProtectedRoute>}
+              />
+              <Route
+                path="/promotions/history"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promos_history" /></ProtectedRoute>}
+              />
+              <Route
+                path="/promotions/analytics"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promos_analytics" /></ProtectedRoute>}
+              />
+              <Route
+                path="/promotions/settings"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="promos_settings" /></ProtectedRoute>}
               />
               <Route
                 path="/reports"

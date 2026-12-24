@@ -6,11 +6,13 @@ import { attachWebSocketServer } from './services/events.js';
 import { ensureEnterpriseDefaults } from './seeds/ensureDefaults.js';
 import { processDueScheduledPublications } from './services/cmsService.js';
 import { syncScheduledPricingLifecycles } from './services/wholesalePricingEngine.js';
+import { syncB2BPromotionLifecycles } from './services/b2bPromotionEngine.js';
 import { syncBatchExpiryStatuses } from './services/wholesaleInventoryEngine.js';
 
 async function bootstrap() {
   await connectDB();
   await ensureEnterpriseDefaults();
+  await syncB2BPromotionLifecycles(true).catch((err) => logger.warn({ err }, 'Startup promo lifecycle catch-up failed'));
   const app = createApp();
   const server = app.listen(env.PORT, () => {
     logger.info({ port: env.PORT, env: env.NODE_ENV }, `RashanHub API running on http://localhost:${env.PORT}`);
@@ -20,6 +22,7 @@ async function bootstrap() {
   const cmsSchedulerTimer = setInterval(() => {
     processDueScheduledPublications().catch((err) => logger.warn({ err }, 'CMS scheduled publish tick failed'));
     syncScheduledPricingLifecycles().catch((err) => logger.warn({ err }, 'Wholesale pricing schedule tick failed'));
+    syncB2BPromotionLifecycles().catch((err) => logger.warn({ err }, 'Wholesale promo lifecycle tick failed'));
     syncBatchExpiryStatuses().catch((err) => logger.warn({ err }, 'Wholesaler batch expiry check tick failed'));
   }, 60_000);
 

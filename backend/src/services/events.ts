@@ -237,7 +237,18 @@ export type DomainEventType =
   | 'finance.payout.completed'
   | 'finance.payout.failed'
   | 'finance.bank_account.updated'
-  | 'finance.bank_account.verified';
+  | 'finance.bank_account.verified'
+  | 'promotion.created'
+  | 'promotion.updated'
+  | 'promotion.activated'
+  | 'promotion.paused'
+  | 'promotion.expired'
+  | 'promotion.scheduled'
+  | 'promotion.retailer_assigned'
+  | 'promotion.coupon_redeemed'
+  | 'promotion.redemption_reversed'
+  | 'promotion.usage_limit_reached'
+  | 'promotion.stock_limit_reached';
 
 interface AuthedSocket {
   ws: WebSocket;

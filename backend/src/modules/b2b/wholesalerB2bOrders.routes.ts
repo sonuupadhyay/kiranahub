@@ -13,6 +13,7 @@ import { publishDomainEvent } from '../../services/events.js';
 import { notificationService } from '../../services/notifications.js';
 import { recordRetailerActivity } from '../../services/retailerCrmService.js';
 import { executeStockInWorkflow } from '../../services/wholesaleInventoryEngine.js';
+import { reverseB2BOrderPromotions } from '../../services/b2bPromotionEngine.js';
 import { creditSupplierCreditAtomic } from '../../services/supplierCreditService.js';
 import { generateRef } from '../../utils/crypto.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
@@ -617,6 +618,7 @@ router.post(
       note: req.body.reason,
     });
     await order.save();
+    await reverseB2BOrderPromotions(order);
 
     if (order.paymentMode === 'supplier_credit') {
       const creditSaleTxn = await SupplierCreditTransaction.findOne({

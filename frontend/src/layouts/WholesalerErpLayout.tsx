@@ -223,6 +223,27 @@ export const WHOLESALER_FINANCE_SUBMENUS: WholesalerNavSubItem[] = [
   { id: 'finance_settings' },
 ];
 
+export const WHOLESALER_PROMOTIONS_SUBMENUS: WholesalerNavSubItem[] = [
+  { id: 'promos_dashboard' },
+  { id: 'promos_all' },
+  { id: 'promos_create' },
+  { id: 'promos_discounts' },
+  { id: 'promos_bulk' },
+  { id: 'promos_coupons' },
+  { id: 'promos_flash_sales' },
+  { id: 'promos_categories' },
+  { id: 'promos_products' },
+  { id: 'promos_conditions' },
+  { id: 'promos_schedule' },
+  { id: 'promos_active' },
+  { id: 'promos_scheduled' },
+  { id: 'promos_expired' },
+  { id: 'promos_paused' },
+  { id: 'promos_history' },
+  { id: 'promos_analytics' },
+  { id: 'promos_settings' },
+];
+
 export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
   { id: 'overview', sectionKey: 'core', icon: <LayoutDashboard className="w-4 h-4" /> },
   {
@@ -279,13 +300,18 @@ export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
     icon: <Wallet className="w-4 h-4" />,
     children: WHOLESALER_FINANCE_SUBMENUS,
   },
+  {
+    id: 'promotions',
+    sectionKey: 'core',
+    icon: <ReceiptIndianRupee className="w-4 h-4" />,
+    children: WHOLESALER_PROMOTIONS_SUBMENUS,
+  },
   { id: 'onboarding', sectionKey: 'core', icon: <ShieldCheck className="w-4 h-4" /> },
   { id: 'profile', sectionKey: 'core', icon: <Building2 className="w-4 h-4" /> },
   { id: 'bulk_import', sectionKey: 'catalog', icon: <FileSpreadsheet className="w-4 h-4" /> },
   { id: 'rfqs', sectionKey: 'trade', icon: <ClipboardCheck className="w-4 h-4" /> },
   { id: 'returns', sectionKey: 'trade', icon: <RotateCcw className="w-4 h-4" /> },
   { id: 'commissions', sectionKey: 'finance', icon: <Percent className="w-4 h-4" /> },
-  { id: 'promotions', sectionKey: 'growth', icon: <ReceiptIndianRupee className="w-4 h-4" /> },
   { id: 'reports', sectionKey: 'growth', icon: <BarChart3 className="w-4 h-4" /> },
   { id: 'growth', sectionKey: 'growth', icon: <TrendingUp className="w-4 h-4" /> },
   { id: 'staff', sectionKey: 'ops', icon: <FileCheck2 className="w-4 h-4" /> },

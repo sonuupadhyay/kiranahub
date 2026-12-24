@@ -12,19 +12,67 @@ import {
   RetailerSpecificOffer,
   WholesaleCoupon,
   WholesaleCouponRedemption,
+  WholesalerMinOrderCondition,
+  WholesalerPromotionSettings,
 } from '../models/B2BPromotions.js';
 import { BusinessProfile, Shop } from '../models/Business.js';
 import { PromotionCampaign } from '../models/EnterpriseGovernance.js';
 import { IOrder, Order } from '../models/Orders.js';
 import { AppError } from '../utils/errors.js';
 import { applyBps } from '../utils/money.js';
+import { publishDomainEvent } from './events.js';
 
 let lastB2BSyncMs = 0;
+
+function getIstClock(now: Date) {
+  const ist = new Date(now.getTime() + 330 * 60000);
+  const day = ist.getUTCDay(); // 0..6
+  const hhmm = `${String(ist.getUTCHours()).padStart(2, '0')}:${String(ist.getUTCMinutes()).padStart(2, '0')}`;
+  return { day, hhmm };
+}
+
+function isWithinScheduleWindow(doc: { applicableDays?: number[]; startTime?: string; endTime?: string }, now: Date): boolean {
+  const { day, hhmm } = getIstClock(now);
+  if (doc.applicableDays && doc.applicableDays.length > 0 && !doc.applicableDays.includes(day)) return false;
+  if (doc.startTime && doc.startTime.trim() && hhmm < doc.startTime.trim()) return false;
+  if (doc.endTime && doc.endTime.trim() && hhmm > doc.endTime.trim()) return false;
+  return true;
+}
 
 export async function getOrCreateB2BPromoSettings() {
   const existing = await B2BPromotionGlobalSettings.findOne({ key: 'default' }).lean();
   if (existing) return existing;
+  try {
+    const doc = await B2BPromotionGlobalSettings.findOneAndUpdate(
+      { key: 'default' },
+      { $setOnInsert: { key: 'default' } },
+      { upsert: true, new: true }
+    ).lean();
+    if (doc) return doc;
+  } catch {
+    const retry = await B2BPromotionGlobalSettings.findOne({ key: 'default' }).lean();
+    if (retry) return retry;
+  }
   const created = await B2BPromotionGlobalSettings.create({ key: 'default' });
+  return created.toObject();
+}
+
+export async function getOrCreateWholesalerPromotionSettings(wholesalerId: Types.ObjectId | string) {
+  const wId = new Types.ObjectId(String(wholesalerId));
+  const existing = await WholesalerPromotionSettings.findOne({ wholesalerId: wId }).lean();
+  if (existing) return existing;
+  try {
+    const doc = await WholesalerPromotionSettings.findOneAndUpdate(
+      { wholesalerId: wId },
+      { $setOnInsert: { wholesalerId: wId } },
+      { upsert: true, new: true }
+    ).lean();
+    if (doc) return doc;
+  } catch {
+    const retry = await WholesalerPromotionSettings.findOne({ wholesalerId: wId }).lean();
+    if (retry) return retry;
+  }
+  const created = await WholesalerPromotionSettings.create({ wholesalerId: wId });
   return created.toObject();
 }
 
@@ -37,13 +85,22 @@ export async function syncB2BPromotionLifecycles(force = false): Promise<void> {
   if (settings && settings.autoLifecycleSyncEnabled === false && !force) return;
 
   const now = new Date(nowMs);
+  const [dueCoupons, expCoupons, dueFlash, expFlash, dueProd, expProd] = await Promise.all([
+    WholesaleCoupon.find({ lifecycleStatus: 'scheduled', autoActivate: { $ne: false }, startsAt: { $lte: now }, endsAt: { $gt: now } }).select('_id code ownerWholesalerId').lean(),
+    WholesaleCoupon.find({ lifecycleStatus: { $in: ['active', 'scheduled'] }, autoExpire: { $ne: false }, endsAt: { $lte: now } }).select('_id code ownerWholesalerId').lean(),
+    B2BFlashSale.find({ lifecycleStatus: 'scheduled', autoActivate: { $ne: false }, startsAt: { $lte: now }, endsAt: { $gt: now } }).select('_id code wholesalerId').lean(),
+    B2BFlashSale.find({ lifecycleStatus: { $in: ['active', 'scheduled'] }, autoExpire: { $ne: false }, endsAt: { $lte: now } }).select('_id code wholesalerId').lean(),
+    B2BProductPromotion.find({ lifecycleStatus: 'scheduled', autoActivate: { $ne: false }, startsAt: { $lte: now }, endsAt: { $gt: now } }).select('_id code wholesalerId').lean(),
+    B2BProductPromotion.find({ lifecycleStatus: { $in: ['active', 'scheduled'] }, autoExpire: { $ne: false }, endsAt: { $lte: now } }).select('_id code wholesalerId').lean(),
+  ]);
+
   await Promise.all([
     WholesaleCoupon.updateMany(
-      { lifecycleStatus: 'scheduled', startsAt: { $lte: now }, endsAt: { $gt: now } },
+      { lifecycleStatus: 'scheduled', autoActivate: { $ne: false }, startsAt: { $lte: now }, endsAt: { $gt: now } },
       { $set: { lifecycleStatus: 'active', isActive: true } }
     ),
     WholesaleCoupon.updateMany(
-      { lifecycleStatus: { $in: ['active', 'scheduled'] }, endsAt: { $lte: now } },
+      { lifecycleStatus: { $in: ['active', 'scheduled'] }, autoExpire: { $ne: false }, endsAt: { $lte: now } },
       { $set: { lifecycleStatus: 'expired', isActive: false } }
     ),
     BulkDiscountRule.updateMany(
@@ -63,11 +120,11 @@ export async function syncB2BPromotionLifecycles(force = false): Promise<void> {
       { $set: { lifecycleStatus: 'expired', isActive: false } }
     ),
     B2BProductPromotion.updateMany(
-      { lifecycleStatus: 'scheduled', startsAt: { $lte: now }, endsAt: { $gt: now } },
+      { lifecycleStatus: 'scheduled', autoActivate: { $ne: false }, startsAt: { $lte: now }, endsAt: { $gt: now } },
       { $set: { lifecycleStatus: 'active', isActive: true } }
     ),
     B2BProductPromotion.updateMany(
-      { lifecycleStatus: { $in: ['active', 'scheduled'] }, endsAt: { $lte: now } },
+      { lifecycleStatus: { $in: ['active', 'scheduled'] }, autoExpire: { $ne: false }, endsAt: { $lte: now } },
       { $set: { lifecycleStatus: 'expired', isActive: false } }
     ),
     B2BCategoryOffer.updateMany(
@@ -79,11 +136,11 @@ export async function syncB2BPromotionLifecycles(force = false): Promise<void> {
       { $set: { lifecycleStatus: 'expired', isActive: false } }
     ),
     B2BFlashSale.updateMany(
-      { lifecycleStatus: 'scheduled', startsAt: { $lte: now }, endsAt: { $gt: now } },
+      { lifecycleStatus: 'scheduled', autoActivate: { $ne: false }, startsAt: { $lte: now }, endsAt: { $gt: now } },
       { $set: { lifecycleStatus: 'active', isActive: true } }
     ),
     B2BFlashSale.updateMany(
-      { lifecycleStatus: { $in: ['active', 'scheduled'] }, endsAt: { $lte: now } },
+      { lifecycleStatus: { $in: ['active', 'scheduled'] }, autoExpire: { $ne: false }, endsAt: { $lte: now } },
       { $set: { lifecycleStatus: 'expired', isActive: false } }
     ),
     B2BPromotionalBanner.updateMany(
@@ -103,6 +160,27 @@ export async function syncB2BPromotionLifecycles(force = false): Promise<void> {
       { $set: { lifecycleStatus: 'expired', isActive: false } }
     ),
   ]);
+
+  const activated = [...dueCoupons, ...dueFlash, ...dueProd];
+  const expired = [...expCoupons, ...expFlash, ...expProd];
+  for (const a of activated) {
+    await publishDomainEvent({
+      eventType: 'promotion.activated',
+      aggregateType: 'B2BPromotion',
+      aggregateId: String(a._id),
+      payload: { code: a.code },
+      targetRoles: ['wholesaler', 'business_buyer', 'retail_shopkeeper', 'super_admin'],
+    }).catch(() => {});
+  }
+  for (const ex of expired) {
+    await publishDomainEvent({
+      eventType: 'promotion.expired',
+      aggregateType: 'B2BPromotion',
+      aggregateId: String(ex._id),
+      payload: { code: ex.code },
+      targetRoles: ['wholesaler', 'business_buyer', 'retail_shopkeeper', 'super_admin'],
+    }).catch(() => {});
+  }
 }
 
 export async function recordB2BPromotionAudit(params: {
@@ -152,6 +230,7 @@ export interface B2BEvalItemInput {
   productId: Types.ObjectId | string;
   categoryId?: Types.ObjectId | string;
   subcategoryId?: Types.ObjectId | string;
+  brand?: string;
   name: string;
   quantity: number;
   baseUnitPricePaise: number;
@@ -167,6 +246,7 @@ export interface EvaluatedB2BPromotions {
       bulkDiscountPaise: number;
       categoryDiscountPaise: number;
       retailerOfferDiscountPaise: number;
+      selectionReason?: string;
       flashSaleId?: string;
       flashSaleProductId?: string;
       productPromotionId?: string;
@@ -184,6 +264,7 @@ export interface EvaluatedB2BPromotions {
   appliedCoupon: { couponId: string; code: string; name: string; discountPaise: number } | null;
   couponError?: string;
   appliedPromotions: Array<{ kind: string; id: string; code: string; name: string; discountPaise: number }>;
+  rejectedPromotions: Array<{ kind: string; code: string; name: string; reason: string }>;
   totalDiscountPaise: number;
 }
 
@@ -197,11 +278,32 @@ export async function evaluateB2BCartPromotions(params: {
 }): Promise<EvaluatedB2BPromotions> {
   await syncB2BPromotionLifecycles();
   const now = new Date();
-  const settings = await getOrCreateB2BPromoSettings();
-  const rCtx = await getRetailerContext(params.buyerId, params.pincode);
+  const [globalSettings, wsSettings, rCtx, priorBuyerOrderCount] = await Promise.all([
+    getOrCreateB2BPromoSettings(),
+    getOrCreateWholesalerPromotionSettings(params.wholesalerId),
+    getRetailerContext(params.buyerId, params.pincode),
+    Order.countDocuments({
+      buyerId: params.buyerId,
+      sellerId: params.wholesalerId,
+      orderType: 'b2b',
+      status: { $nin: ['cancelled', 'rejected'] },
+    }),
+  ]);
+  const settings = {
+    allowCouponWithBulkDiscounts:
+      wsSettings?.allowCouponWithBulkDiscounts ?? globalSettings.allowCouponWithBulkDiscounts,
+    allowCouponWithCategoryOffers:
+      wsSettings?.allowCouponWithCategoryOffers ?? globalSettings.allowCouponWithCategoryOffers,
+    allowFlashSaleWithCoupon:
+      wsSettings?.allowFlashSaleWithCoupon ?? globalSettings.allowFlashSaleWithCoupon,
+    allowStackWithContractPricing:
+      wsSettings?.allowStackWithContractPricing ?? globalSettings.allowStackWithContractPricing,
+    maxCombinedB2BDiscountPct:
+      wsSettings?.maxCombinedDiscountPct ?? globalSettings.maxCombinedB2BDiscountPct,
+  };
   const wsIdStr = String(params.wholesalerId);
-
   const productIds = params.items.map((i) => i.productId);
+  const rejectedPromotions: EvaluatedB2BPromotions['rejectedPromotions'] = [];
 
   const [flashSales, prodPromos, bulkRules, retailerOffers, categoryOffers] = await Promise.all([
     B2BFlashSale.find({
@@ -248,9 +350,16 @@ export async function evaluateB2BCartPromotions(params: {
 
   const eligibleFlashIds = flashSales
     .filter((fs) => {
-      if (fs.targetPincodes?.length && (!rCtx.pincode || !fs.targetPincodes.includes(rCtx.pincode))) return false;
-      if (fs.eligibleRetailerIds?.length && !fs.eligibleRetailerIds.map(String).includes(rCtx.buyerId)) return false;
-      return true;
+    if (fs.targetPincodes?.length && (!rCtx.pincode || !fs.targetPincodes.includes(rCtx.pincode))) {
+      rejectedPromotions.push({ kind: 'flash_sale', code: fs.code, name: fs.name, reason: `Not valid for PIN ${rCtx.pincode || '-'}` });
+      return false;
+    }
+    if (fs.eligibleRetailerIds?.length && !fs.eligibleRetailerIds.map(String).includes(rCtx.buyerId)) return false;
+    if (!isWithinScheduleWindow(fs, now)) {
+      rejectedPromotions.push({ kind: 'flash_sale', code: fs.code, name: fs.name, reason: 'Outside scheduled day/time window' });
+      return false;
+    }
+    return true;
     })
     .map((fs) => fs._id);
 
@@ -362,6 +471,7 @@ export async function evaluateB2BCartPromotions(params: {
         } else if (pp.discountType === 'percentage') {
           disc = applyBps(currentLinePayable, pp.discountValue);
         }
+        if (pp.maxDiscountPaise) disc = Math.min(disc, pp.maxDiscountPaise);
         disc = Math.min(disc, currentLinePayable);
         if (disc > 0) {
           itemProdDisc = disc;
@@ -544,8 +654,14 @@ export async function evaluateB2BCartPromotions(params: {
       failCoupon(`Wholesale coupon ${code} does not exist`, 'WHOLESALE_COUPON_NOT_FOUND');
     } else if (!coupon.isActive || coupon.lifecycleStatus !== 'active') {
       failCoupon(`Wholesale coupon ${code} is currently ${coupon.lifecycleStatus}`, 'WHOLESALE_COUPON_INACTIVE');
-    } else if (coupon.startsAt > now || coupon.endsAt < now) {
+    } else if (coupon.startsAt > now || coupon.endsAt < now || !isWithinScheduleWindow(coupon, now)) {
       failCoupon(`Wholesale coupon ${code} is expired or outside its validity window`, 'WHOLESALE_COUPON_EXPIRED');
+    } else if (coupon.firstOrderOnly && priorBuyerOrderCount > 0) {
+      failCoupon(`Wholesale coupon ${code} is restricted to first-time B2B orders only`, 'B2B_COUPON_FIRST_ORDER_ONLY');
+    } else if ((coupon.minPriorOrdersCount || 0) > priorBuyerOrderCount) {
+      failCoupon(`Wholesale coupon ${code} requires at least ${coupon.minPriorOrdersCount} prior order(s)`, 'B2B_COUPON_MIN_ORDERS_NOT_MET');
+    } else if ((coupon.minDistinctProducts || 0) > new Set(evalItems.map((i) => String(i.productId))).size) {
+      failCoupon(`Wholesale coupon ${code} requires at least ${coupon.minDistinctProducts} distinct products in order`, 'B2B_COUPON_MIN_PRODUCTS');
     } else if (coupon.usedCount >= coupon.usageLimit) {
       failCoupon(`Wholesale coupon ${code} total redemption limit reached`, 'WHOLESALE_COUPON_LIMIT_EXHAUSTED');
     } else if (flashSaleDiscountPaise > 0 && settings.allowFlashSaleWithCoupon === false && !coupon.stackable) {
@@ -575,6 +691,7 @@ export async function evaluateB2BCartPromotions(params: {
         const eligLines = evalItems.filter((it) => {
           if (coupon.targetProductIds?.length && !coupon.targetProductIds.map(String).includes(String(it.productId))) return false;
           if (coupon.targetCategoryIds?.length && !coupon.targetCategoryIds.map(String).includes(String(it.categoryId))) return false;
+          if (coupon.applicableBrands?.length && (!it.brand || !coupon.applicableBrands.includes(it.brand))) return false;
           return true;
         });
         const eligAmt = eligLines.reduce((s, it) => s + it.effectiveUnitPricePaise * it.quantity, 0);
@@ -650,6 +767,15 @@ export async function evaluateB2BCartPromotions(params: {
 
   const effectiveSubtotalPaise = Math.max(0, originalSubtotalPaise - totalDiscountPaise);
 
+  if (couponError) {
+    rejectedPromotions.push({
+      kind: 'coupon',
+      code: String(params.couponCode || '').toUpperCase(),
+      name: String(params.couponCode || '').toUpperCase(),
+      reason: couponError,
+    });
+  }
+
   return {
     items: evalItems,
     originalSubtotalPaise,
@@ -663,6 +789,7 @@ export async function evaluateB2BCartPromotions(params: {
     appliedCoupon,
     couponError,
     appliedPromotions,
+    rejectedPromotions,
     totalDiscountPaise,
   };
 }
@@ -736,4 +863,75 @@ export async function reverseB2BOrderPromotions(order: IOrder): Promise<void> {
       await releaseB2BPromoStockAtomic({ productPromotionId: String(pp._id), qty: it.quantity });
     }
   }
+
+  if (redemptions.length > 0 || (order.b2bPromotions?.appliedPromotions?.length || 0) > 0) {
+    await publishDomainEvent({
+      eventType: 'promotion.redemption_reversed',
+      aggregateType: 'Order',
+      aggregateId: String(order._id),
+      payload: {
+        orderNumber: order.orderNumber,
+        wholesalerId: String(order.sellerId),
+        reversedCoupons: redemptions.map((r) => r.couponCode),
+      },
+      targetRoles: ['wholesaler', 'business_buyer', 'retail_shopkeeper', 'super_admin'],
+      targetUserIds: [String(order.buyerId)],
+    }).catch(() => {});
+  }
+}
+
+export async function evaluateWholesalerMinCondition(params: {
+  conditionId?: string;
+  wholesalerId: Types.ObjectId | string;
+  buyerId: Types.ObjectId | string;
+  items: B2BEvalItemInput[];
+  subtotalPaise: number;
+}): Promise<{ satisfied: boolean; unmetReasons: string[] }> {
+  if (!params.conditionId) return { satisfied: true, unmetReasons: [] };
+  const cond = await WholesalerMinOrderCondition.findOne({
+    _id: params.conditionId,
+    wholesalerId: params.wholesalerId,
+    isActive: true,
+  }).lean();
+  if (!cond) return { satisfied: true, unmetReasons: [] };
+
+  const checks: Array<{ label: string; ok: boolean }> = [];
+  if (cond.minOrderValuePaise > 0) {
+    checks.push({
+      label: `Minimum order value ₹${(cond.minOrderValuePaise / 100).toFixed(0)}`,
+      ok: params.subtotalPaise >= cond.minOrderValuePaise,
+    });
+  }
+  const totalQty = params.items.reduce((s, i) => s + i.quantity, 0);
+  if (cond.minProductQty > 0) {
+    checks.push({ label: `Minimum ${cond.minProductQty} total units`, ok: totalQty >= cond.minProductQty });
+  }
+  if (cond.minDistinctProducts > 0) {
+    const distinct = new Set(params.items.map((i) => String(i.productId))).size;
+    checks.push({ label: `Minimum ${cond.minDistinctProducts} distinct SKUs`, ok: distinct >= cond.minDistinctProducts });
+  }
+  if (cond.minCategoryQty > 0 && cond.selectedCategoryIds?.length) {
+    const catSet = new Set(cond.selectedCategoryIds.map(String));
+    const catQty = params.items
+      .filter((i) => i.categoryId && catSet.has(String(i.categoryId)))
+      .reduce((s, i) => s + i.quantity, 0);
+    checks.push({ label: `Minimum ${cond.minCategoryQty} units from eligible categories`, ok: catQty >= cond.minCategoryQty });
+  }
+  if (cond.firstOrderOnly) {
+    const prior = await Order.countDocuments({
+      buyerId: params.buyerId,
+      sellerId: params.wholesalerId,
+      orderType: 'b2b',
+      status: { $nin: ['cancelled', 'rejected'] },
+    });
+    checks.push({ label: 'First order only with this wholesaler', ok: prior === 0 });
+  }
+
+  if (checks.length === 0) return { satisfied: true, unmetReasons: [] };
+  const satisfied =
+    cond.conditionOperator === 'OR' ? checks.some((c) => c.ok) : checks.every((c) => c.ok);
+  return {
+    satisfied,
+    unmetReasons: checks.filter((c) => !c.ok).map((c) => c.label),
+  };
 }

@@ -12064,3 +12064,363 @@ describe('56. Module 12: Finance & Payout (Revenue vs Cash vs Credit Separation,
   }, 60000);
 });
 
+describe('57. Module 13: Offers & Promotions (Bulk Slabs, Retailer Coupons, Flash Stock Race, Lifecycle, Reversal, Analytics & RBAC)', () => {
+  it('verifies end-to-end promotion rules, atomic redemptions, lifecycle automation, reversals & isolation', async () => {
+    const uniq = `${Date.now()}`.slice(-6);
+    const wsProfileRes = await request(app).get('/api/wholesalers/profile').set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(wsProfileRes.status).toBe(200);
+    const wsId = wsProfileRes.body.data._id as string;
+    const ws = await Wholesaler.findById(wsId).lean();
+
+    const taxOpt = await request(app).get('/api/wholesaler/products/taxonomy-options').set('Authorization', `Bearer ${wholesalerToken}`);
+    const catId = taxOpt.body.data.categories[0]._id as string;
+    const brandName = taxOpt.body.data.brands[0].name as string;
+    const cat = await Category.create({ name: `Promo Grains ${uniq}`, slug: `promo-grains-${uniq}`, isActive: true });
+
+    const prod = await Product.create({
+      name: `Sharbati Wheat 50KG ${uniq}`,
+      slug: `sharbati-wheat-m13-${uniq}`,
+      sku: `SKU-M13-${uniq}`,
+      unit: 'bag',
+      packagingType: 'Bag',
+      packSize: '50 KG',
+      cartonQuantity: 1,
+      hsnCode: '1001',
+      gstBps: 500,
+      categoryId: cat._id,
+      brand: brandName,
+      description: 'Module 13 promotional SKU',
+      images: ['https://cdn.example.com/wheat57.png'],
+      mrpPaise: 250000,
+      sellingPricePaise: 200000,
+      wholesalePricePaise: 200000,
+      moq: 1,
+      maxOrderQty: 500,
+      sellerType: 'wholesaler',
+      sellerId: ws!._id,
+      status: 'active',
+      isActive: true,
+      moderationStatus: 'approved',
+    });
+    const prodId = String(prod._id);
+    await Inventory.create({ productId: prod._id, sellerType: 'wholesaler', sellerId: ws!._id, totalStock: 200, reservedStock: 0, availableStock: 200, lowStockThreshold: 10 });
+
+    const unapprovedProd = await Product.create({
+      name: `Pending Rice ${uniq}`,
+      slug: `pending-rice-m13-${uniq}`,
+      sku: `SKU-M13P-${uniq}`,
+      unit: 'bag',
+      packagingType: 'Bag',
+      packSize: '25 KG',
+      cartonQuantity: 1,
+      hsnCode: '1006',
+      gstBps: 500,
+      categoryId: catId,
+      brand: brandName,
+      description: 'Unapproved product for rejection guard',
+      images: ['https://cdn.example.com/rice57.png'],
+      mrpPaise: 150000,
+      sellingPricePaise: 120000,
+      wholesalePricePaise: 120000,
+      moq: 1,
+      maxOrderQty: 500,
+      sellerType: 'wholesaler',
+      sellerId: ws!._id,
+      status: 'pending',
+      isActive: true,
+      moderationStatus: 'pending',
+    });
+
+    const { BusinessProfile } = await import('../models/Business.js');
+    const createBuyer = async (tag: string, digit: string) => {
+      const m = `93${uniq}${digit}1`.slice(0, 10);
+      const r = await request(app).post('/api/auth/register').send({
+        fullName: `Buyer ${tag} ${uniq}`,
+        mobile: m,
+        password: 'Password@123',
+        role: 'business_buyer',
+      });
+      expect(r.status).toBe(201);
+      const u = await User.findOne({ mobile: m }).lean();
+      await BusinessProfile.create({
+        userId: u!._id,
+        businessName: `Mart ${tag} ${uniq}`,
+        ownerName: `Buyer ${tag}`,
+        mobile: m,
+        businessEmail: `m13_${tag}_${uniq}@mart.in`,
+        businessAddress: 'Trade St',
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+        pincode: '462001',
+        gstin: `23AABCB57${digit}1K1Z5`.slice(0, 15),
+        verificationStatus: 'approved',
+      });
+      return { token: r.body.data.accessToken as string, userId: String(u!._id), mobile: m };
+    };
+
+    const r1 = await createBuyer('R1', '4');
+    const r2 = await createBuyer('R2', '5');
+
+    const now = Date.now();
+    const endsFuture = new Date(now + 7 * 86400_000).toISOString();
+
+    // 1. Reject unapproved product promo & overlapping bulk slabs
+    const badProdPromo = await request(app)
+      .post('/api/wholesalers/promotions')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        promotionType: 'product_promotion',
+        name: 'Bad Unapproved',
+        productIds: [String(unapprovedProd._id)],
+        discountType: 'percentage',
+        discountValue: 500,
+        endsAt: endsFuture,
+      });
+    expect(badProdPromo.status).toBe(400);
+
+    const badBulk = await request(app)
+      .post('/api/wholesalers/promotions')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        promotionType: 'bulk_offer',
+        name: 'Overlapping Slabs',
+        productIds: [prodId],
+        discountType: 'percentage',
+        discountValue: 500,
+        slabs: [
+          { minQty: 5, maxQty: 15, discountType: 'percentage', discountValue: 500 },
+          { minQty: 10, maxQty: 30, discountType: 'percentage', discountValue: 1000 },
+        ],
+        endsAt: endsFuture,
+      });
+    expect(badBulk.status).toBe(400);
+
+    // 2. Create valid Bulk Offer + Category Offer + Product Promo + Min Condition + verify schedule conflict detection
+    const goodBulk = await request(app)
+      .post('/api/wholesalers/promotions')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        promotionType: 'bulk_offer',
+        name: `Wheat Bulk ${uniq}`,
+        productIds: [prodId],
+        discountType: 'percentage',
+        discountValue: 500,
+        slabs: [
+          { minQty: 5, maxQty: 10, discountType: 'percentage', discountValue: 500 },
+          { minQty: 11, maxQty: 50, discountType: 'percentage', discountValue: 1000 },
+        ],
+        stackable: false,
+        endsAt: endsFuture,
+      });
+    expect(goodBulk.status).toBe(201);
+
+    const catPromo = await request(app)
+      .post('/api/wholesalers/promotions')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        promotionType: 'category_promotion',
+        name: `Grain Festival ${uniq}`,
+        categoryIds: [String(cat._id)],
+        discountType: 'percentage',
+        discountValue: 300,
+        minQuantity: 2,
+        stackable: false,
+        endsAt: endsFuture,
+      });
+    expect(catPromo.status).toBe(201);
+
+    const condRes = await request(app)
+      .post('/api/wholesalers/promotions/min-conditions')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        name: `Min Wheat Order ${uniq}`,
+        conditionOperator: 'AND',
+        minOrderValuePaise: 400000,
+        minProductQty: 2,
+        selectedProductIds: [prodId],
+      });
+    expect(condRes.status).toBe(201);
+
+    const schedRes = await request(app)
+      .get('/api/wholesalers/promotions/schedule')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(schedRes.status).toBe(200);
+    expect(Array.isArray(schedRes.body.data.items)).toBe(true);
+    expect(Array.isArray(schedRes.body.data.conflicts)).toBe(true);
+
+    // Pause bulk & category offers temporarily so they don't mask coupon / flash race math below
+    const bulkId = goodBulk.body.data._id as string;
+    const catPromoId = catPromo.body.data._id as string;
+    await request(app).post(`/api/wholesalers/promotions/${bulkId}/pause`).set('Authorization', `Bearer ${wholesalerToken}`).send({});
+    await request(app).post(`/api/wholesalers/promotions/${catPromoId}/pause`).set('Authorization', `Bearer ${wholesalerToken}`).send({});
+
+    // 3. Scheduled promotion auto-activation + expired coupon auto-expiration
+    const schedCouponCode = `SCH${uniq}`;
+    const schRes = await request(app)
+      .post('/api/wholesalers/promotions')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        promotionType: 'retailer_coupon',
+        name: `Scheduled Coupon ${uniq}`,
+        couponCode: schedCouponCode,
+        discountType: 'flat',
+        discountValue: 10000,
+        startsAt: new Date(now + 3600_000).toISOString(),
+        endsAt: endsFuture,
+      });
+    expect(schRes.status).toBe(201);
+    expect(schRes.body.data.lifecycleStatus).toBe('scheduled');
+
+    const { WholesaleCoupon } = await import('../models/B2BPromotions.js');
+    await WholesaleCoupon.updateOne({ code: schedCouponCode }, { $set: { startsAt: new Date(now - 60_000) } });
+    const { syncB2BPromotionLifecycles } = await import('../services/b2bPromotionEngine.js');
+    await syncB2BPromotionLifecycles(true);
+    const activatedCpn = await WholesaleCoupon.findOne({ code: schedCouponCode }).lean();
+    expect(activatedCpn!.lifecycleStatus).toBe('active');
+    await WholesaleCoupon.updateOne({ code: schedCouponCode }, { $set: { endsAt: new Date(now - 5_000) } });
+    await syncB2BPromotionLifecycles(true);
+    const expVal = await request(app)
+      .post('/api/retailer/promotions/validate-coupon')
+      .set('Authorization', `Bearer ${r1.token}`)
+      .send({ wholesalerId: wsId, couponCode: schedCouponCode, items: [{ productId: prodId, quantity: 1 }] });
+    expect(expVal.status).toBe(400);
+
+    // 4. Retailer-Specific Coupon: private visibility + eligibility + concurrent usageLimit=1 enforcement + cancel reversal
+    const privCode = `PRIV${uniq}`;
+    const privRes = await request(app)
+      .post('/api/wholesalers/promotions')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        promotionType: 'retailer_coupon',
+        name: `VIP R1 Coupon ${uniq}`,
+        couponCode: privCode,
+        discountType: 'flat',
+        discountValue: 25000,
+        minPurchasePaise: 100000,
+        usageLimit: 1,
+        perRetailerLimit: 1,
+        retailerScope: 'selected',
+        retailerIds: [r1.userId],
+        endsAt: endsFuture,
+      });
+    expect(privRes.status).toBe(201);
+
+    const [eligR1, eligR2, badR2Cpn] = await Promise.all([
+      request(app).post('/api/retailer/promotions/eligible-offers').set('Authorization', `Bearer ${r1.token}`).send({ wholesalerId: wsId }),
+      request(app).post('/api/retailer/promotions/eligible-offers').set('Authorization', `Bearer ${r2.token}`).send({ wholesalerId: wsId }),
+      request(app).post('/api/retailer/promotions/validate-coupon').set('Authorization', `Bearer ${r2.token}`).send({ wholesalerId: wsId, couponCode: privCode, items: [{ productId: prodId, quantity: 1 }] }),
+    ]);
+    expect(eligR1.body.data.coupons.some((c: { code: string }) => c.code === privCode)).toBe(true);
+    expect(eligR2.body.data.coupons.some((c: { code: string }) => c.code === privCode)).toBe(false);
+    expect(badR2Cpn.status).toBe(400);
+
+    const placeR1Order = (key: string, quantity = 1, couponCode?: string) =>
+      request(app)
+        .post('/api/b2b/orders/checkout')
+        .set('Authorization', `Bearer ${r1.token}`)
+        .send({
+          wholesalerId: wsId,
+          items: [{ productId: prodId, quantity }],
+          couponCode,
+          paymentMode: 'upi',
+          fulfillmentType: 'wholesaler_delivery',
+          idempotencyKey: key,
+          deliveryAddress: { recipientName: 'Mart R1', mobile: r1.mobile, line1: '10 Main Rd', city: 'Bhopal', state: 'Madhya Pradesh', pincode: '462001' },
+        });
+
+    // Two concurrent checkouts racing for usageLimit=1 coupon -> at most one can consume it!
+    const [co1, co2] = await Promise.all([
+      placeR1Order(`m13-race1-${uniq}`, 1, privCode),
+      placeR1Order(`m13-race2-${uniq}`, 1, privCode),
+    ]);
+    const wins = [co1, co2].filter((r) => r.status === 201);
+    const losses = [co1, co2].filter((r) => r.status !== 201);
+    expect(wins.length).toBe(1);
+    expect(losses.length).toBe(1);
+    const winningOrder = wins[0].body.data.order;
+    expect(winningOrder.discountPaise).toBeGreaterThanOrEqual(25000);
+
+    const cpnAfterWin = await WholesaleCoupon.findOne({ code: privCode }).lean();
+    expect(cpnAfterWin!.usedCount).toBe(1);
+
+    // Pause coupon & reject/cancel order -> snapshot stays on order, coupon usedCount reverts to 0
+    await request(app).post(`/api/wholesalers/promotions/${privRes.body.data.flashSale?._id || privRes.body.data._id}/pause`).set('Authorization', `Bearer ${wholesalerToken}`).send({});
+    const rejRes = await request(app)
+      .post(`/api/wholesalers/b2b-orders/${winningOrder._id}/reject`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ reason: 'Promo reversal test' });
+    expect(rejRes.status).toBe(200);
+    const cpnAfterRej = await WholesaleCoupon.findOne({ code: privCode }).lean();
+    expect(cpnAfterRej!.usedCount).toBe(0);
+
+    // 5. Flash Sale Stock Concurrency Guard (totalPromoStock=5, 2 concurrent buyers requesting qty=4)
+    const flashRes = await request(app)
+      .post('/api/wholesalers/promotions')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        promotionType: 'flash_sale',
+        name: `Wheat Flash ${uniq}`,
+        productIds: [prodId],
+        discountType: 'flat',
+        discountValue: 30000,
+        totalPromoStock: 5,
+        perRetailerLimit: 10,
+        endsAt: endsFuture,
+      });
+    expect(flashRes.status).toBe(201);
+    const flashId = flashRes.body.data.flashSale._id as string;
+
+    // Disable flash+coupon stacking in settings & test /evaluate preview
+    const setPatch = await request(app)
+      .patch('/api/wholesalers/promotions/settings')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ allowFlashSaleWithCoupon: false, notifyRetailersOnLaunch: true });
+    expect(setPatch.status).toBe(200);
+
+    const [fl1, fl2] = await Promise.all([
+      request(app).post('/api/b2b/orders/checkout').set('Authorization', `Bearer ${r1.token}`).send({
+        wholesalerId: wsId,
+        items: [{ productId: prodId, quantity: 4 }],
+        paymentMode: 'upi',
+        fulfillmentType: 'wholesaler_delivery',
+        idempotencyKey: `m13-fl1-${uniq}`,
+        deliveryAddress: { recipientName: 'Mart R1', mobile: r1.mobile, line1: '10 Main Rd', city: 'Bhopal', state: 'Madhya Pradesh', pincode: '462001' },
+      }),
+      request(app).post('/api/b2b/orders/checkout').set('Authorization', `Bearer ${r2.token}`).send({
+        wholesalerId: wsId,
+        items: [{ productId: prodId, quantity: 4 }],
+        paymentMode: 'upi',
+        fulfillmentType: 'wholesaler_delivery',
+        idempotencyKey: `m13-fl2-${uniq}`,
+        deliveryAddress: { recipientName: 'Mart R2', mobile: r2.mobile, line1: '11 Main Rd', city: 'Bhopal', state: 'Madhya Pradesh', pincode: '462001' },
+      }),
+    ]);
+    const flashSuccesses = [fl1, fl2].filter((r) => r.status === 201);
+    expect(flashSuccesses.length).toBeGreaterThanOrEqual(1);
+
+    const { B2BFlashSaleProduct } = await import('../models/B2BPromotions.js');
+    const fspDoc = await B2BFlashSaleProduct.findOne({ flashSaleId: flashId }).lean();
+    expect(fspDoc!.remainingPromoQty).toBeGreaterThanOrEqual(0);
+    expect(fspDoc!.remainingPromoQty).toBeLessThanOrEqual(5);
+
+    // 6. Dashboard, Redemptions CSV, Analytics JSON & PDF, Duplicate + RBAC isolation
+    const [dashRes, redCsv, anaJson, anaPdf, dupRes, unauthWs] = await Promise.all([
+      request(app).get('/api/wholesalers/promotions/dashboard').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/promotions/redemptions?export=csv').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/promotions/analytics').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/promotions/analytics?format=pdf').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).post(`/api/wholesalers/promotions/${bulkId}/duplicate`).set('Authorization', `Bearer ${wholesalerToken}`).send({}),
+      request(app).get('/api/wholesalers/promotions/dashboard').set('Authorization', `Bearer ${r1.token}`),
+    ]);
+    expect(dashRes.status).toBe(200);
+    expect(dashRes.body.data.kpis.totalPromotions).toBeGreaterThanOrEqual(4);
+    expect(redCsv.status).toBe(200);
+    expect(redCsv.headers['content-type']).toContain('text/csv');
+    expect(anaJson.status).toBe(200);
+    expect(anaPdf.status).toBe(200);
+    expect(anaPdf.headers['content-type']).toContain('application/pdf');
+    expect(dupRes.status).toBe(201);
+    expect(unauthWs.status).toBe(403);
+  }, 60000);
+});
+
