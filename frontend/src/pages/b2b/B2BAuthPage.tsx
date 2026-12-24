@@ -25,6 +25,15 @@ export function B2BAuthPage() {
   const [err, setErr] = useState('');
   const [info, setInfo] = useState('');
   const [loading, setLoading] = useState(false);
+  const verifyInFlightRef = useRef(false);
+  const autoTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      for (const id of autoTimersRef.current) window.clearTimeout(id);
+      autoTimersRef.current = [];
+    };
+  }, []);
 
   useEffect(() => {
     if (countdown <= 0) return;
@@ -74,6 +83,32 @@ export function B2BAuthPage() {
     }
   };
 
+  const submitOtpLogin = async (otpCode: string, sessionIdOverride?: string) => {
+    if (otpCode.length !== 6 || verifyInFlightRef.current) {
+      if (otpCode.length !== 6) setErr('Enter all 6 OTP digits');
+      return;
+    }
+    verifyInFlightRef.current = true;
+    setErr('');
+    try {
+      setLoading(true);
+      const res = await api.post('/business-buyers/verify-otp', {
+        mobile,
+        otpCode,
+        otpSessionId: sessionIdOverride ?? otpSessionId,
+      });
+      const { user, accessToken, refreshToken } = res.data.data;
+      setAuth({ user, accessToken, refreshToken });
+      setShoppingMode('b2b');
+      navigate('/b2b/dashboard');
+    } catch (error) {
+      verifyInFlightRef.current = false;
+      handleGateError(error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleSendOtp = async () => {
     setErr('');
     setInfo('');
@@ -81,17 +116,29 @@ export function B2BAuthPage() {
       setErr('Enter a valid 10-digit registered business mobile number');
       return;
     }
+    verifyInFlightRef.current = false;
     try {
       setLoading(true);
       const res = await api.post('/business-buyers/send-otp', { mobile });
       const d = res.data.data;
-      setOtpSessionId(d.otpSessionId || '');
+      const nextSessionId = d.otpSessionId || '';
+      setOtpSessionId(nextSessionId);
       setCountdown(d.cooldownSeconds || 60);
-      setInfo('6-digit OTP generated (valid 5 minutes).');
-      if (d.isDevTestMode && d.devOtp) {
-        setDevOtpHint(`DEV TEST OTP: ${d.devOtp}`);
-        setOtpDigits(String(d.devOtp).split('').slice(0, 6));
+      if (d.isDevTestMode && d.devOtp && /^\d{6}$/.test(String(d.devOtp))) {
+        const devCode = String(d.devOtp);
+        setDevOtpHint(`DEV TEST OTP: ${devCode}`);
+        setOtpDigits(devCode.split(''));
+        setInfo(
+          isHindi
+            ? 'OTP बॉक्स में भर दिया गया है — ऑटोमैटिक लॉगिन हो रहा है...'
+            : 'OTP fetched into inbox — signing you in automatically...'
+        );
+        const id = window.setTimeout(() => {
+          void submitOtpLogin(devCode, nextSessionId);
+        }, 250);
+        autoTimersRef.current.push(id);
       } else {
+        setInfo('6-digit OTP generated (valid 5 minutes).');
         setDevOtpHint('');
         otpRefs.current[0]?.focus();
       }
@@ -104,24 +151,7 @@ export function B2BAuthPage() {
 
   const handleVerifyOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    setErr('');
-    const otpCode = otpDigits.join('');
-    if (otpCode.length !== 6) {
-      setErr('Enter all 6 OTP digits');
-      return;
-    }
-    try {
-      setLoading(true);
-      const res = await api.post('/business-buyers/verify-otp', { mobile, otpCode, otpSessionId });
-      const { user, accessToken, refreshToken } = res.data.data;
-      setAuth({ user, accessToken, refreshToken });
-      setShoppingMode('b2b');
-      navigate('/b2b/dashboard');
-    } catch (error) {
-      handleGateError(error);
-    } finally {
-      setLoading(false);
-    }
+    await submitOtpLogin(otpDigits.join(''));
   };
 
   return (
@@ -290,6 +320,10 @@ export function B2BAuthPage() {
                         next[idx] = val;
                         setOtpDigits(next);
                         if (val && idx < 5) otpRefs.current[idx + 1]?.focus();
+                        const joined = next.join('');
+                        if (joined.length === 6 && !verifyInFlightRef.current) {
+                          void submitOtpLogin(joined);
+                        }
                       }}
                       onKeyDown={(e) => {
                         if (e.key === 'Backspace' && !otpDigits[idx] && idx > 0) {

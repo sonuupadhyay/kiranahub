@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { CheckCircle2, Eye, EyeOff, KeyRound, ShieldCheck, Smartphone, Sparkles } from 'lucide-react';
 import { api, getApiError } from '../../services/api';
@@ -235,43 +235,136 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [devOtpHint, setDevOtpHint] = useState('');
+  const [otpStatusMsg, setOtpStatusMsg] = useState('');
+  const [sendingOtp, setSendingOtp] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const requestOtp = async () => {
-    setError('');
-    try {
-      if (CURRENT_PORTAL === 'wholesaler') {
-        const res = await api.post('/wholesalers/send-otp', { mobile });
-        const devOtp = res.data.data?.devOtp;
-        setDevOtpHint(devOtp ? `DEV OTP: ${devOtp} (Valid 5 mins)` : 'OTP dispatched to your registered mobile');
-      } else {
-        const res = await api.post('/auth/otp/request', { mobile, purpose: 'login' });
-        setDevOtpHint(res.data.data.devModeHint || 'OTP dispatched');
-      }
-    } catch (err) {
-      setError(getApiError(err));
+  const verifyInFlightRef = useRef(false);
+  const autoTimersRef = useRef<number[]>([]);
+
+  const clearAutoTimers = () => {
+    for (const id of autoTimersRef.current) {
+      window.clearTimeout(id);
     }
+    autoTimersRef.current = [];
   };
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    return () => clearAutoTimers();
+  }, []);
+
+  const performOtpLogin = async (code: string, targetMobile: string) => {
+    const cleanPhone = targetMobile.replace(/\D/g, '').slice(0, 10);
+    if (!/^[6-9]\d{9}$/.test(cleanPhone) || !/^\d{6}$/.test(code) || verifyInFlightRef.current) {
+      return;
+    }
+    verifyInFlightRef.current = true;
     setLoading(true);
     setError('');
+    setOtpStatusMsg(isHindi ? 'OTP सत्यापित कर रहे हैं और लॉगिन हो रहा है...' : 'Verifying OTP & signing you in automatically...');
     try {
       if (CURRENT_PORTAL === 'wholesaler') {
-        const res =
-          authTab === 'password'
-            ? await api.post('/wholesalers/login', { identifier: mobile, mobile, password })
-            : await api.post('/wholesalers/verify-otp', { mobile, otp: otpCode });
+        const res = await api.post('/wholesalers/verify-otp', { mobile: cleanPhone, otp: code });
         const { user, accessToken, refreshToken } = res.data.data;
         setAuth({ user, accessToken, refreshToken });
         navigate('/dashboard/wholesaler');
         return;
       }
 
-      const payload = authTab === 'password' ? { mobile, password } : { mobile, otpCode };
-      const res = await api.post('/auth/login', payload);
+      const res = await api.post('/auth/login', { mobile: cleanPhone, otpCode: code });
+      const { user, accessToken, refreshToken } = res.data.data;
+      setAuth({ user, accessToken, refreshToken });
+      if (CURRENT_PORTAL !== 'customer') {
+        navigate(portalMeta.homePath);
+      } else {
+        navigate(ROLE_HOME[user.activeRole as RoleName] || '/dashboard/customer');
+      }
+    } catch (err: unknown) {
+      verifyInFlightRef.current = false;
+      setOtpStatusMsg('');
+      const apiErr = err as { response?: { data?: { code?: string; details?: unknown } } };
+      if (CURRENT_PORTAL === 'wholesaler' && apiErr?.response?.data?.code === 'WHOLESALER_ACCOUNT_NOT_APPROVED') {
+        sessionStorage.setItem('rashanhub_ws_pending', JSON.stringify(apiErr.response.data.details || {}));
+        navigate('/registration-status');
+        return;
+      }
+      setError(getApiError(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const requestOtp = async () => {
+    const cleanPhone = mobile.replace(/\D/g, '').slice(0, 10);
+    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+      setError(t('common:states.invalidMobile'));
+      return;
+    }
+    clearAutoTimers();
+    verifyInFlightRef.current = false;
+    setSendingOtp(true);
+    setError('');
+    setOtpCode('');
+    setDevOtpHint('');
+    setOtpStatusMsg(isHindi ? '6-अंकों का OTP जनरेट हो रहा है...' : 'Generating 6-digit OTP...');
+    try {
+      let devOtp = '';
+      if (CURRENT_PORTAL === 'wholesaler') {
+        const res = await api.post('/wholesalers/send-otp', { mobile: cleanPhone });
+        const data = res.data.data || {};
+        devOtp = String(data.devOtp || '').trim();
+        setDevOtpHint(devOtp ? `DEV OTP: ${devOtp} (Valid 5 mins)` : 'OTP dispatched to your registered mobile');
+      } else {
+        const res = await api.post('/auth/otp/request', { mobile: cleanPhone, purpose: 'login' });
+        const data = res.data.data || {};
+        devOtp = String(data.devOtp || '').trim();
+        setDevOtpHint(data.devModeHint || 'OTP dispatched');
+      }
+
+      if (/^\d{6}$/.test(devOtp)) {
+        setOtpStatusMsg(
+          isHindi
+            ? 'OTP प्राप्त हुआ — बॉक्स में भरकर ऑटोमैटिक लॉगिन किया जा रहा है...'
+            : 'OTP fetched into inbox — filling & signing in automatically...'
+        );
+        const t1 = window.setTimeout(() => {
+          setOtpCode(devOtp);
+          const t2 = window.setTimeout(() => {
+            void performOtpLogin(devOtp, cleanPhone);
+          }, 260);
+          autoTimersRef.current.push(t2);
+        }, 200);
+        autoTimersRef.current.push(t1);
+      } else {
+        setOtpStatusMsg(isHindi ? 'कृपया अपने फ़ोन पर प्राप्त 6-अंकों का OTP दर्ज करें।' : 'Enter the 6-digit OTP sent to your mobile.');
+      }
+    } catch (err) {
+      setOtpStatusMsg('');
+      setError(getApiError(err));
+    } finally {
+      setSendingOtp(false);
+    }
+  };
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (authTab === 'otp') {
+      await performOtpLogin(otpCode.replace(/\D/g, '').slice(0, 6), mobile);
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      if (CURRENT_PORTAL === 'wholesaler') {
+        const res = await api.post('/wholesalers/login', { identifier: mobile, mobile, password });
+        const { user, accessToken, refreshToken } = res.data.data;
+        setAuth({ user, accessToken, refreshToken });
+        navigate('/dashboard/wholesaler');
+        return;
+      }
+
+      const res = await api.post('/auth/login', { mobile, password });
       const { user, accessToken, refreshToken } = res.data.data;
       setAuth({ user, accessToken, refreshToken });
       if (CURRENT_PORTAL !== 'customer') {
@@ -458,15 +551,26 @@ export function LoginPage() {
                       inputMode="numeric"
                       maxLength={6}
                       value={otpCode}
-                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                      onChange={(e) => {
+                        const cleanOtp = e.target.value.replace(/\D/g, '').slice(0, 6);
+                        setOtpCode(cleanOtp);
+                        if (cleanOtp.length === 6 && !verifyInFlightRef.current) {
+                          void performOtpLogin(cleanOtp, mobile);
+                        }
+                      }}
                       required
                       placeholder={isHindi ? '6 अंकों का OTP दर्ज करें' : 'Enter 6-digit OTP'}
-                      className="flex-1 px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-bold bg-white"
+                      className="flex-1 px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-bold tracking-widest bg-white"
                     />
-                    <Button type="button" variant="outline" onClick={requestOtp}>
+                    <Button type="button" variant="outline" loading={sendingOtp} onClick={() => void requestOtp()}>
                       {t('customer:auth.sendOtpBtn')}
                     </Button>
                   </div>
+                  {otpStatusMsg && (
+                    <p className="text-xs font-bold text-blue-800 bg-blue-50 p-2 rounded-lg border border-blue-200">
+                      {otpStatusMsg}
+                    </p>
+                  )}
                   {devOtpHint && (
                     <p className="text-xs font-bold text-amber-800 bg-amber-50 p-2 rounded-lg border border-amber-200">
                       {devOtpHint}
@@ -671,6 +775,10 @@ export function ForgotPasswordPage() {
   const sendOtp = async () => {
     try {
       const r = await api.post('/auth/otp/request', { mobile, purpose: 'forgot_password' });
+      const devOtp = String(r.data.data?.devOtp || '').trim();
+      if (/^\d{6}$/.test(devOtp)) {
+        setOtpCode(devOtp);
+      }
       setHint(r.data.data.devModeHint || 'OTP sent');
     } catch (err) {
       setMsg(getApiError(err));

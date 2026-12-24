@@ -1166,24 +1166,46 @@ router.post(
   validate(z.object({ mobile: z.string().regex(/^[6-9]\d{9}$/) })),
   asyncHandler(async (req: Request, res: Response) => {
     const { mobile } = req.body;
-    const user = await User.findOne({ mobile });
+    const user = await User.findOne({ mobile }).select('_id roles status').lean();
     if (!user || !user.roles.includes('wholesaler')) {
       throw new AppError(404, 'No wholesale supplier account found with this mobile number.', 'WHOLESALER_NOT_FOUND');
     }
 
+    await OTPRequest.updateMany(
+      { mobile, purpose: 'login', verifiedAt: { $exists: false }, invalidatedAt: { $exists: false } },
+      { $set: { invalidatedAt: new Date() } }
+    );
+
     const otp = generateOtpCode();
-    await OTPRequest.create({
+    const expiresInSeconds = 300;
+    const record = await OTPRequest.create({
       mobile,
       purpose: 'login',
       otpHash: sha256(otp),
-      expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+      expiresAt: new Date(Date.now() + expiresInSeconds * 1000),
     });
 
-    await otpAdapter.sendOtp(mobile, otp, 'login');
+    const delivery = await otpAdapter.sendOtp(mobile, otp, 'login');
+    if (!delivery.delivered) {
+      await OTPRequest.updateOne({ _id: record._id }, { $set: { invalidatedAt: new Date() } });
+      throw new AppError(
+        503,
+        delivery.reason || 'OTP delivery failed. Please retry or sign in with password.',
+        delivery.unconfigured ? 'OTP_PROVIDER_UNCONFIGURED' : 'OTP_DELIVERY_FAILED'
+      );
+    }
+
     const isDevMode = env.NODE_ENV !== 'production' && env.OTP_MODE === 'mock';
     return ok(
       res,
-      isDevMode ? { mobile, devOtp: otp } : { mobile },
+      {
+        mobile,
+        otpSessionId: String(record._id),
+        expiresInSeconds,
+        isDevTestMode: isDevMode,
+        ...(isDevMode && delivery.devOtp ? { devOtp: delivery.devOtp } : {}),
+        ...(isDevMode && delivery.devModeHint ? { devModeHint: delivery.devModeHint } : {}),
+      },
       'OTP dispatched successfully'
     );
   })
