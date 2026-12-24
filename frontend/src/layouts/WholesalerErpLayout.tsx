@@ -8,6 +8,7 @@ import {
   Boxes,
   Building2,
   ChevronDown,
+  ChevronRight,
   ClipboardCheck,
   FileCheck2,
   FileSpreadsheet,
@@ -28,6 +29,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Tag,
   TrendingUp,
   Truck,
   UserCircle2,
@@ -45,14 +47,40 @@ import { formatDateIST } from '../utils/format';
 import { LanguageSwitcher } from '../components/LanguageSwitcher';
 import { useLanguage } from '../hooks/useLanguage';
 
+export interface WholesalerNavSubItem {
+  id: string;
+}
+
 export interface WholesalerNavItem {
   id: string;
   sectionKey: 'core' | 'catalog' | 'trade' | 'finance' | 'growth' | 'ops';
   icon: React.ReactNode;
+  children?: WholesalerNavSubItem[];
 }
+
+export const WHOLESALER_PRODUCT_SUBMENUS: WholesalerNavSubItem[] = [
+  { id: 'products_all' },
+  { id: 'products_add' },
+  { id: 'products_pending' },
+  { id: 'products_approved' },
+  { id: 'products_rejected' },
+  { id: 'products_draft' },
+  { id: 'products_active' },
+  { id: 'products_inactive' },
+  { id: 'products_out_of_stock' },
+  { id: 'products_variants' },
+  { id: 'products_history' },
+  { id: 'products_settings' },
+];
 
 export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
   { id: 'overview', sectionKey: 'core', icon: <LayoutDashboard className="w-4 h-4" /> },
+  {
+    id: 'products',
+    sectionKey: 'core',
+    icon: <Tag className="w-4 h-4" />,
+    children: WHOLESALER_PRODUCT_SUBMENUS,
+  },
   { id: 'onboarding', sectionKey: 'core', icon: <ShieldCheck className="w-4 h-4" /> },
   { id: 'profile', sectionKey: 'core', icon: <Building2 className="w-4 h-4" /> },
   { id: 'bulk_import', sectionKey: 'catalog', icon: <FileSpreadsheet className="w-4 h-4" /> },
@@ -113,6 +141,7 @@ export function WholesalerErpLayout({
   const { status: wsStatus } = useRealtimeEvents();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [productsMenuOpen, setProductsMenuOpen] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [globalQuery, setGlobalQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
@@ -140,16 +169,21 @@ export function WholesalerErpLayout({
     return Object.entries(groups);
   }, [t]);
 
-  const activeModule = useMemo(
-    () =>
-      WHOLESALER_19_MODULES.find((m) => m.id === activeTab) ||
+  const activeModule = useMemo(() => {
+    for (const m of WHOLESALER_19_MODULES) {
+      if (m.id === activeTab) return m;
+      if (m.children?.some((c) => c.id === activeTab)) {
+        return { id: activeTab, sectionKey: m.sectionKey, icon: m.icon };
+      }
+    }
+    return (
       WHOLESALER_19_MODULES[0] || {
         id: activeTab || 'overview',
         sectionKey: 'core' as const,
         icon: null,
-      },
-    [activeTab]
-  );
+      }
+    );
+  }, [activeTab]);
 
   const searchMatches = useMemo(() => {
     const q = globalQuery.trim().toLowerCase();
@@ -227,8 +261,86 @@ export function WholesalerErpLayout({
                 </div>
               )}
               {items.map((item) => {
-                const isActive = item.id === activeTab;
+                const hasChildren = Boolean(item.children && item.children.length > 0);
+                const childActive = Boolean(item.children?.some((c) => c.id === activeTab));
+                const isActive = item.id === activeTab || (!hasChildren && childActive);
                 const badgeVal = badges[item.id] ?? (item.id === 'notifications' && unreadCount > 0 ? unreadCount : undefined);
+                if (hasChildren && item.children) {
+                  const isOpen = productsMenuOpen || childActive || activeTab === item.id;
+                  return (
+                    <div key={item.id} className="space-y-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (sidebarCollapsed) {
+                            onTabChange(item.children![0].id);
+                            setMobileOpen(false);
+                          } else {
+                            setProductsMenuOpen((v) => !v);
+                            if (!childActive) onTabChange(item.children![0].id);
+                          }
+                        }}
+                        title={sidebarCollapsed ? item.label : undefined}
+                        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-all duration-150 ${
+                          childActive || activeTab === item.id
+                            ? 'bg-gradient-to-r from-white via-amber-50/95 to-yellow-100/90 text-blue-950 font-extrabold shadow-md shadow-blue-950/20'
+                            : 'text-blue-100/90 hover:text-white hover:bg-white/10'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <span className={childActive || activeTab === item.id ? 'text-blue-700 shrink-0' : 'text-blue-200 shrink-0'}>
+                            {item.icon}
+                          </span>
+                          {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                        </span>
+                        {!sidebarCollapsed && (
+                          <span className="flex items-center gap-1.5 shrink-0">
+                            {badgeVal !== undefined && badgeVal > 0 && (
+                              <span
+                                className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${
+                                  childActive ? 'bg-blue-600 text-white' : 'bg-amber-400 text-slate-950'
+                                }`}
+                              >
+                                {badgeVal}
+                              </span>
+                            )}
+                            {isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                          </span>
+                        )}
+                      </button>
+                      {!sidebarCollapsed && isOpen && (
+                        <div className="ml-4 pl-2.5 border-l border-blue-300/25 space-y-0.5">
+                          {item.children.map((sub) => {
+                            const subActive = activeTab === sub.id;
+                            const subBadge = badges[sub.id];
+                            return (
+                              <button
+                                key={sub.id}
+                                type="button"
+                                onClick={() => {
+                                  onTabChange(sub.id);
+                                  setMobileOpen(false);
+                                }}
+                                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11px] transition-all ${
+                                  subActive
+                                    ? 'bg-white/20 text-amber-200 font-extrabold shadow-xs'
+                                    : 'text-blue-100/80 hover:text-white hover:bg-white/10 font-medium'
+                                }`}
+                              >
+                                <span className="truncate">{t(`wholesaler:erp.modules.${sub.id}`)}</span>
+                                {subBadge !== undefined && subBadge > 0 && (
+                                  <span className="text-[10px] font-extrabold px-1.5 py-0.2 rounded-full bg-white/15 text-amber-200">
+                                    {subBadge}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
                 return (
                   <button
                     key={item.id}

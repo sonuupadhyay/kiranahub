@@ -33,6 +33,7 @@ import { createSessionTokens, verifyOtpOrThrow, verifyPasswordWithLockout } from
 import { resolveApprovedWholesalerActor } from './wholesalerAuthHelper.js';
 import wholesalerErpCatalogRoutes from './wholesalerErpCatalog.routes.js';
 import wholesalerErpOperationsRoutes from './wholesalerErpOperations.routes.js';
+import wholesalerProductManagementRoutes from './wholesalerProductManagement.routes.js';
 import wholesalerSecurityRoutes from './wholesalerSecurity.routes.js';
 
 const router = Router();
@@ -1758,6 +1759,9 @@ router.get(
   })
 );
 
+// Complete Module 4 Wholesaler Product Management APIs (/api/wholesaler/products & /api/wholesalers/products)
+router.use('/products', wholesalerProductManagementRoutes);
+
 // Categories list helper for Wholesaler Product Management
 router.get(
   '/categories',
@@ -1766,36 +1770,6 @@ router.get(
   asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
     const categories = await Category.find({ isActive: true }).sort({ displayOrder: 1, name: 1 }).lean();
     return ok(res, categories);
-  })
-);
-
-// Update wholesale product pricing & attributes
-router.patch(
-  '/products/:productId',
-  authenticate,
-  requireRole('wholesaler'),
-  validate(
-    z.object({
-      mrpPaise: z.number().int().positive().optional(),
-      wholesalePricePaise: z.number().int().positive().optional(),
-      bulkPricePaise: z.number().int().positive().optional(),
-      moq: z.number().int().min(1).optional(),
-      maxOrderQty: z.number().int().min(1).optional(),
-      dispatchTimeHours: z.number().int().min(1).optional(),
-      isActive: z.boolean().optional(),
-    })
-  ),
-  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const w = await getApprovedWholesaler(req.user!._id);
-    const product = await Product.findOne({ _id: req.params.productId, sellerType: 'wholesaler', sellerId: w._id });
-    if (!product) throw new AppError(404, 'Product not found', 'NOT_FOUND');
-
-    Object.assign(product, req.body);
-    if (req.body.wholesalePricePaise) {
-      product.sellingPricePaise = req.body.wholesalePricePaise;
-    }
-    await product.save();
-    return ok(res, product, 'Wholesale product & pricing updated');
   })
 );
 

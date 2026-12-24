@@ -798,6 +798,15 @@ router.post(
     inv.availableStock = Math.max(0, inv.totalStock - inv.reservedStock);
     await inv.save();
 
+    if (inv.availableStock <= 0 && product.status !== 'out_of_stock' && (product.approvalStatus === 'approved' || product.moderationStatus === 'approved')) {
+      product.status = 'out_of_stock';
+      await product.save();
+    } else if (inv.availableStock > 0 && product.status === 'out_of_stock' && (product.approvalStatus === 'approved' || product.moderationStatus === 'approved')) {
+      product.status = 'active';
+      product.isActive = true;
+      await product.save();
+    }
+
     const movement = await StockMovement.create({
       inventoryId: inv._id,
       sellerId: w._id,

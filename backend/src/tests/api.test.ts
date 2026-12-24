@@ -9325,3 +9325,340 @@ describe('47. Wholesaler Security Center — 2FA, Password Policy, Sessions, Tru
     expect(notifs.some((n) => n.event === 'TWO_FACTOR_DISABLED')).toBe(true);
   }, 60000);
 });
+
+describe('48. Module 4: Wholesaler Product Management — 17 Fields, Master Catalogue, Admin Approval, Variants, Expiry, Sync & Isolation', () => {
+  it('validates all 17 product fields, Master Catalogue linking, Admin reject->resubmit->approve, variants, stock/expiry alerts, retailer B2B sync & tenant isolation', async () => {
+    const uniq = `${Date.now().toString().slice(-6)}`;
+    const wsMobile = `9754${uniq}`;
+    const wsEmail = `ws48.${uniq}@rasahanhub.in`;
+    const pngBuffer = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    const upDoc = async (docType: string) => {
+      const up = await request(app)
+        .post('/api/wholesalers/upload-kyc')
+        .field('docType', docType)
+        .attach('file', pngBuffer, `${docType}.png`);
+      expect(up.status).toBe(201);
+      return {
+        docType,
+        name: up.body.data.name,
+        url: up.body.data.url,
+        fileKey: up.body.data.fileKey,
+        storageType: up.body.data.storageType,
+        mimeType: up.body.data.mimeType,
+        sizeBytes: up.body.data.sizeBytes,
+        previewUrl: up.body.data.previewUrl,
+      };
+    };
+    const [panProof, businessCertificate, companyPhoto, fssaiCertificate] = await Promise.all([
+      upDoc('panProof'),
+      upDoc('businessCertificate'),
+      upDoc('companyPhoto'),
+      upDoc('fssaiCertificate'),
+    ]);
+
+    const reg = await request(app)
+      .post('/api/wholesalers/register')
+      .send({
+        companyName: `Mod48 Wholesale Mart ${uniq}`,
+        businessType: 'Grocery Wholesaler',
+        registrationType: 'Partnership',
+        panNumber: 'AABCM4801L',
+        email: wsEmail,
+        mobile: wsMobile,
+        password: 'Password@123',
+        address: 'Shop 48, Karond Mandi, Bhopal',
+        pincode: '462001',
+        district: 'Bhopal',
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+        country: 'India',
+        ownerName: `Ramesh Gupta ${uniq}`,
+        ownerMobile: wsMobile,
+        ownerAddress: 'Karond',
+        ownerPincode: '462038',
+        ownerDistrict: 'Bhopal',
+        ownerCity: 'Bhopal',
+        ownerState: 'Madhya Pradesh',
+        fssaiNumber: '11424010004801',
+        fssaiExpiryDate: '2029-12-31',
+        documents: [panProof, businessCertificate, companyPhoto, fssaiCertificate],
+        wholesaleCategories: ['Rice', 'Atta & Flour'],
+        serviceablePincodes: ['462001'],
+        deliveryAvailable: true,
+        dispatchTimeHours: 12,
+        minOrderPaise: 50000,
+        description: 'Module 4 wholesaler product management verification distributor.',
+        termsAccepted: true,
+        privacyAccepted: true,
+      });
+    expect(reg.status).toBe(201);
+    const wsId = reg.body.data.wholesalerId as string;
+
+    await request(app)
+      .put(`/api/admin/wholesalers/${wsId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ decision: 'approved', activateImmediately: true });
+
+    const wsLogin = await request(app).post('/api/wholesalers/login').send({ mobile: wsMobile, password: 'Password@123' });
+    expect(wsLogin.status).toBe(200);
+    const wsTok = wsLogin.body.data.accessToken as string;
+
+    // 1. Dynamic taxonomy options
+    const taxOpt = await request(app).get('/api/wholesaler/products/taxonomy-options').set('Authorization', `Bearer ${wsTok}`);
+    expect(taxOpt.status).toBe(200);
+    expect(taxOpt.body.data.categories.length).toBeGreaterThanOrEqual(1);
+    expect(taxOpt.body.data.brands.length).toBeGreaterThanOrEqual(1);
+    expect(taxOpt.body.data.units.length).toBeGreaterThanOrEqual(1);
+    expect(taxOpt.body.data.packagingTypes.length).toBeGreaterThanOrEqual(1);
+    expect(taxOpt.body.data.gstCategories.length).toBeGreaterThanOrEqual(4);
+
+    const catA = taxOpt.body.data.categories[0];
+    const catB = taxOpt.body.data.categories[1] || catA;
+    const verifiedBrand = taxOpt.body.data.brands[0];
+
+    // Create a subcategory under catA & another under catB for hierarchy validation
+    const subARes = await request(app)
+      .post('/api/admin/catalogue/categories')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: `Whole Grains ${uniq}`, parentCategoryId: catA._id, isActive: true });
+    expect(subARes.status).toBe(201);
+    const subAId = subARes.body.data._id as string;
+
+    const subBRes = await request(app)
+      .post('/api/admin/catalogue/categories')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: `Other Sub ${uniq}`, parentCategoryId: catB._id, isActive: true });
+    expect(subBRes.status).toBe(201);
+    const subBId = subBRes.body.data._id as string;
+
+    // 2. Product image upload + Brand request workflow
+    const imgUp = await request(app)
+      .post('/api/uploads/image')
+      .set('Authorization', `Bearer ${wsTok}`)
+      .field('folder', 'kiranasetu/products')
+      .attach('file', pngBuffer, 'product48.png');
+    expect(imgUp.status).toBe(201);
+    const imgUrl = imgUp.body.data.url as string;
+
+    const brReq = await request(app)
+      .post('/api/wholesaler/products/brand-request')
+      .set('Authorization', `Bearer ${wsTok}`)
+      .send({ name: `Mod48 Brand ${uniq}`, manufacturerName: 'MP Foods' });
+    expect(brReq.status).toBe(201);
+    const dupBr = await request(app)
+      .post('/api/wholesaler/products/brand-request')
+      .set('Authorization', `Bearer ${wsTok}`)
+      .send({ name: `Mod48 Brand ${uniq}` });
+    expect(dupBr.status).toBe(409);
+
+    // 3. Field validation guards (subcategory mismatch, blob image, expiry < mfg, unauthorized GST, maxOrderQty < moq)
+    const badBasePayload = {
+      name: `Chakki Atta 25kg ${uniq}`,
+      sku: `WS48-ATTA-${uniq}`,
+      barcode: `89048${uniq.padStart(6, '0')}`,
+      categoryId: catA._id,
+      subcategoryId: subAId,
+      brand: verifiedBrand.name,
+      description: 'Premium wholesale flour pack for retail kiranas <script>alert(1)</script>',
+      images: [imgUrl],
+      unit: 'bag',
+      packagingType: 'Bag',
+      packSize: '25 KG Bag',
+      cartonQuantity: 1,
+      gstCategoryCode: 'GST_5',
+      mrpPaise: 120000,
+      wholesalePricePaise: 105000,
+      moq: 5,
+      maxOrderQty: 50,
+      initialStock: 120,
+      hasExpiry: true,
+      manufacturingDate: '2026-06-01',
+      expiryDate: '2027-06-01',
+      batchNo: `BCH48-${uniq}`,
+      status: 'draft' as const,
+    };
+
+    if (String(catA._id) !== String(catB._id)) {
+      const badSub = await request(app)
+        .post('/api/wholesaler/products')
+        .set('Authorization', `Bearer ${wsTok}`)
+        .send({ ...badBasePayload, subcategoryId: subBId });
+      expect(badSub.status).toBe(400);
+      expect(badSub.body.code).toBe('INVALID_SUBCATEGORY_HIERARCHY');
+    }
+
+    const badImg = await request(app)
+      .post('/api/wholesaler/products')
+      .set('Authorization', `Bearer ${wsTok}`)
+      .send({ ...badBasePayload, images: ['blob:http://localhost:5176/abc'] });
+    expect(badImg.status).toBe(400);
+    expect(badImg.body.code).toBe('INVALID_IMAGE_URL');
+
+    const badExp = await request(app)
+      .post('/api/wholesaler/products')
+      .set('Authorization', `Bearer ${wsTok}`)
+      .send({ ...badBasePayload, expiryDate: '2026-01-01' });
+    expect(badExp.status).toBe(400);
+    expect(badExp.body.code).toBe('EXPIRY_BEFORE_MFG');
+
+    const badGst = await request(app)
+      .post('/api/wholesaler/products')
+      .set('Authorization', `Bearer ${wsTok}`)
+      .send({ ...badBasePayload, gstCategoryCode: 'CUSTOM_99', gstBps: 9900 });
+    expect(badGst.status).toBe(400);
+
+    const badMax = await request(app)
+      .post('/api/wholesaler/products')
+      .set('Authorization', `Bearer ${wsTok}`)
+      .send({ ...badBasePayload, moq: 10, maxOrderQty: 5 });
+    expect(badMax.status).toBe(400);
+    expect(badMax.body.code).toBe('MAX_LT_MOQ');
+
+    // 4. Create valid Draft product with all 17 fields + check HTML script stripped
+    const draftRes = await request(app)
+      .post('/api/wholesaler/products')
+      .set('Authorization', `Bearer ${wsTok}`)
+      .send(badBasePayload);
+    expect(draftRes.status).toBe(201);
+    const prodId = draftRes.body.data.product._id as string;
+    expect(draftRes.body.data.product.description).not.toContain('<script>');
+    expect(draftRes.body.data.product.isActive).toBe(false);
+    expect(draftRes.body.data.product.status).toBe('draft');
+
+    // Unapproved draft MUST NOT be self-activated or visible in retailer B2B catalog
+    const selfAct = await request(app)
+      .patch(`/api/wholesaler/products/${prodId}/status`)
+      .set('Authorization', `Bearer ${wsTok}`)
+      .send({ status: 'active' });
+    expect(selfAct.status).toBe(403);
+
+    const pubBefore = await request(app).get(`/api/b2b/products?wholesalerId=${wsId}`);
+    expect(pubBefore.status).toBe(200);
+    expect(pubBefore.body.data.items.some((p: { _id: string }) => p._id === prodId)).toBe(false);
+
+    // 5. Submit for Admin Approval -> Reject with Reason -> Edit & Resubmit -> Admin Approve
+    const subRes = await request(app)
+      .post(`/api/wholesaler/products/${prodId}/submit`)
+      .set('Authorization', `Bearer ${wsTok}`)
+      .send({});
+    expect(subRes.status).toBe(200);
+    const reqId = subRes.body.data.approvalRequest._id as string;
+    expect(subRes.body.data.product.status).toBe('pending_approval');
+
+    const rejRes = await request(app)
+      .put(`/api/admin/catalogue/approvals/${reqId}/reject`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ rejectionReason: 'Clarify batch & grade in description' });
+    expect(rejRes.status).toBe(200);
+
+    const afterRej = await request(app).get(`/api/wholesaler/products/${prodId}`).set('Authorization', `Bearer ${wsTok}`);
+    expect(afterRej.status).toBe(200);
+    expect(afterRej.body.data.product.status).toBe('rejected');
+    expect(afterRej.body.data.product.rejectionReason).toContain('Clarify batch');
+
+    const fixRes = await request(app)
+      .put(`/api/wholesaler/products/${prodId}`)
+      .set('Authorization', `Bearer ${wsTok}`)
+      .send({ description: 'Clarified Grade-A Sharbati whole wheat chakki atta wholesale bag.' });
+    expect(fixRes.status).toBe(200);
+
+    const resub = await request(app)
+      .post(`/api/wholesaler/products/${prodId}/submit`)
+      .set('Authorization', `Bearer ${wsTok}`)
+      .send({});
+    expect(resub.status).toBe(200);
+
+    const appRes = await request(app)
+      .put(`/api/admin/catalogue/approvals/${reqId}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ notes: 'Verified SKU and pricing' });
+    expect(appRes.status).toBe(200);
+
+    // 6. Now product is active, synced with Retailer B2B catalog AND Module 3 dashboard counts!
+    const pubAfter = await request(app).get(`/api/b2b/products?wholesalerId=${wsId}`);
+    expect(pubAfter.status).toBe(200);
+    expect(pubAfter.body.data.items.some((p: { _id: string }) => p._id === prodId)).toBe(true);
+
+    const liveDash = await request(app).get('/api/wholesaler/dashboard?range=this_month').set('Authorization', `Bearer ${wsTok}`);
+    expect(liveDash.status).toBe(200);
+    expect(liveDash.body.data.stats.products.totalProducts).toBeGreaterThanOrEqual(1);
+    expect(liveDash.body.data.stats.products.approvedProducts).toBeGreaterThanOrEqual(1);
+
+    // 7. Variants CRUD + Duplicate Guard + Stock Sync + Out-of-Stock Detection
+    const varAdd = await request(app)
+      .post(`/api/wholesaler/products/${prodId}/variants`)
+      .set('Authorization', `Bearer ${wsTok}`)
+      .send({
+        label: '50 KG Sack',
+        sku: `WS48-ATTA-50K-${uniq}`,
+        unit: 'bag',
+        packSize: '50 KG',
+        mrpPaise: 230000,
+        wholesalePricePaise: 205000,
+        moq: 2,
+        maxOrderQty: 20,
+        stockQty: 30,
+      });
+    expect(varAdd.status).toBe(201);
+    const varId = varAdd.body.data.variant.variantId as string;
+
+    const dupVar = await request(app)
+      .post(`/api/wholesaler/products/${prodId}/variants`)
+      .set('Authorization', `Bearer ${wsTok}`)
+      .send({
+        label: 'Dup',
+        sku: `WS48-ATTA-50K-${uniq}`,
+        unit: 'bag',
+        packSize: '50 KG',
+        mrpPaise: 230000,
+        wholesalePricePaise: 205000,
+        moq: 1,
+        stockQty: 5,
+      });
+    expect(dupVar.status).toBe(409);
+
+    const allVars = await request(app).get('/api/wholesaler/products/variants/all').set('Authorization', `Bearer ${wsTok}`);
+    expect(allVars.status).toBe(200);
+    expect(allVars.body.data.variants.some((v: { variantId: string }) => v.variantId === varId)).toBe(true);
+
+    // Deduct stock to 0 -> triggers out_of_stock status + notification
+    const moveZero = await request(app)
+      .post(`/api/wholesalers/erp/inventory/${prodId}/movement`)
+      .set('Authorization', `Bearer ${wsTok}`)
+      .send({ type: 'stock_out', qty: 30, notes: 'Dispatch full stock to test out-of-stock sync' });
+    expect(moveZero.status).toBe(200);
+    expect(moveZero.body.data.inventory.availableStock).toBe(0);
+
+    const outList = await request(app).get('/api/wholesaler/products?status=out_of_stock').set('Authorization', `Bearer ${wsTok}`);
+    expect(outList.status).toBe(200);
+    expect(outList.body.data.items.some((p: { _id: string }) => p._id === prodId)).toBe(true);
+
+    // 8. Reapproval rule on major identity edit + Settings persistence + Product History + Cross-Wholesaler Isolation
+    const editMajor = await request(app)
+      .put(`/api/wholesaler/products/${prodId}`)
+      .set('Authorization', `Bearer ${wsTok}`)
+      .send({ name: `Chakki Atta Gold 25kg ${uniq}` });
+    expect(editMajor.status).toBe(200);
+    expect(editMajor.body.data.reapprovalTriggered).toBe(true);
+    expect(editMajor.body.data.product.status).toBe('pending_approval');
+
+    const hist = await request(app).get(`/api/wholesaler/products/${prodId}/history`).set('Authorization', `Bearer ${wsTok}`);
+    expect(hist.status).toBe(200);
+    expect(hist.body.data.statusHistory.length).toBeGreaterThanOrEqual(2);
+
+    const updSet = await request(app)
+      .put('/api/wholesaler/products/settings')
+      .set('Authorization', `Bearer ${wsTok}`)
+      .send({ skuPrefix: 'WSM', nearExpiryAlertDays: 45 });
+    expect(updSet.status).toBe(200);
+    expect(updSet.body.data.skuPrefix).toBe('WSM');
+
+    const isoGet = await request(app)
+      .get(`/api/wholesaler/products/${prodId}`)
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(isoGet.status).toBe(404);
+  }, 60000);
+});

@@ -8,6 +8,10 @@ import {
 import { WholesalerOverviewModule, WholesalerDashboardNavFilter } from './modules/WholesalerOverviewModule';
 import { WholesalerOnboardingProfileModule } from './modules/WholesalerOnboardingProfileModule';
 import { WholesalerProductsPricingModule } from './modules/WholesalerProductsPricingModule';
+import {
+  ProductSubmenuMode,
+  WholesalerProductManagementModule,
+} from './modules/WholesalerProductManagementModule';
 import { WholesalerInventoryWarehouseModule } from './modules/WholesalerInventoryWarehouseModule';
 import { WholesalerRetailersModule } from './modules/WholesalerRetailersModule';
 import { WholesalerOrdersRfqsModule } from './modules/WholesalerOrdersRfqsModule';
@@ -16,7 +20,7 @@ import { WholesalerLogisticsPromosReportsModule } from './modules/WholesalerLogi
 import { WholesalerSecurityModule } from './modules/WholesalerSecurityModule';
 
 const TAB_ALIASES: Record<string, string> = {
-  products: 'inventory',
+  products: 'products_all',
   service_areas: 'profile',
   payments: 'finance',
   documents: 'onboarding',
@@ -56,6 +60,11 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
     queryFn: async () => (await api.get('/wholesaler/dashboard?range=this_month')).data.data,
   });
 
+  const { data: productsMeta } = useQuery({
+    queryKey: ['ws-products', 'counts'],
+    queryFn: async () => (await api.get('/wholesaler/products?limit=1')).data.data,
+  });
+
   const { data: products = [] } = useQuery({
     queryKey: ['ws-erp-products', '', ''],
     queryFn: async () => (await api.get('/wholesalers/erp/products')).data.data,
@@ -76,7 +85,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
       type: 'product' as const,
       title: p.name,
       subtitle: `${p.brand} · SKU ${p.sku}`,
-      tab: 'inventory',
+      tab: 'products_all',
     }));
     const orderHits = (orders as Array<{ orderNumber: string; status: string; buyerId?: { fullName?: string } }>).map((o) => ({
       type: 'order' as const,
@@ -96,11 +105,22 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
   const badges = useMemo(() => {
     const ordStats = dashData?.stats?.orders || {};
     const prodStats = dashData?.stats?.products || {};
+    const pc = productsMeta?.counts || {};
     return {
       orders: ordStats.pendingOrders || undefined,
       inventory: prodStats.lowStock || undefined,
+      products: pc.all ?? (prodStats.totalProducts || undefined),
+      products_all: pc.all || undefined,
+      products_pending: pc.pending_approval || undefined,
+      products_approved: pc.approved || undefined,
+      products_rejected: pc.rejected || undefined,
+      products_draft: pc.draft || undefined,
+      products_active: pc.active || undefined,
+      products_inactive: pc.inactive || undefined,
+      products_out_of_stock: pc.out_of_stock || undefined,
+      products_variants: pc.variants || undefined,
     };
-  }, [dashData]);
+  }, [dashData, productsMeta]);
 
   return (
     <WholesalerErpLayout
@@ -117,6 +137,14 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
       )}
 
       {activeTab === 'overview' && <WholesalerOverviewModule onNavigate={handleDashboardNavigate} />}
+      {activeTab.startsWith('products_') && (
+        <WholesalerProductManagementModule
+          mode={activeTab as ProductSubmenuMode}
+          initialSearch={navFilter.productsSearch}
+          onNavigateTab={(next) => setActiveTab(resolveTab(next))}
+          notify={notify}
+        />
+      )}
       {(activeTab === 'onboarding' || activeTab === 'profile') && (
         <WholesalerOnboardingProfileModule mode={activeTab} notify={notify} />
       )}

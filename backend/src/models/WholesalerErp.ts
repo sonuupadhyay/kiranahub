@@ -376,3 +376,39 @@ export const WholesalerSecurityProfile = mongoose.model<IWholesalerSecurityProfi
   'WholesalerSecurityProfile',
   wholesalerSecurityProfileSchema
 );
+
+export interface IWholesalerProductSettings extends Document {
+  wholesalerId: Types.ObjectId;
+  skuPrefix: string;
+  autoGenerateSku: boolean;
+  defaultLowStockThreshold: number;
+  nearExpiryAlertDays: number;
+  blockExpiredStockSale: boolean;
+  requireReapprovalOnMajorEdit: boolean;
+  maxImagesPerProduct: number;
+  maxImageSizeMb: number;
+  defaultDispatchHours: number;
+  updatedBy?: Types.ObjectId;
+}
+
+const wholesalerProductSettingsSchema = new Schema<IWholesalerProductSettings>(
+  {
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, unique: true, index: true },
+    skuPrefix: { type: String, default: 'WS', uppercase: true, trim: true, maxlength: 12 },
+    autoGenerateSku: { type: Boolean, default: true },
+    defaultLowStockThreshold: { type: Number, default: 20, min: 1, max: 10000 },
+    nearExpiryAlertDays: { type: Number, default: 30, min: 1, max: 365 },
+    blockExpiredStockSale: { type: Boolean, default: true },
+    requireReapprovalOnMajorEdit: { type: Boolean, default: true },
+    maxImagesPerProduct: { type: Number, default: 8, min: 1, max: 20 },
+    maxImageSizeMb: { type: Number, default: 5, min: 1, max: 10 },
+    defaultDispatchHours: { type: Number, default: 24, min: 1, max: 168 },
+    updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+
+export const WholesalerProductSettings = mongoose.model<IWholesalerProductSettings>(
+  'WholesalerProductSettings',
+  wholesalerProductSettingsSchema
+);

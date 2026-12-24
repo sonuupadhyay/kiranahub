@@ -221,7 +221,23 @@ function AppPortalRouter() {
               />
               <Route
                 path="/products"
-                element={<Navigate to="/dashboard/wholesaler" replace />}
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="products_all" /></ProtectedRoute>}
+              />
+              <Route
+                path="/products/add"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="products_add" /></ProtectedRoute>}
+              />
+              <Route
+                path="/products/variants"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="products_variants" /></ProtectedRoute>}
+              />
+              <Route
+                path="/products/history"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="products_history" /></ProtectedRoute>}
+              />
+              <Route
+                path="/products/settings"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="products_settings" /></ProtectedRoute>}
               />
               <Route
                 path="/inventory"

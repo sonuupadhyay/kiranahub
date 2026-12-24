@@ -335,8 +335,11 @@ router.post(
         if (item.quantity < prod.moq) {
           throw new AppError(400, `Minimum order quantity (MOQ) for ${prod.name} is ${prod.moq}`, 'MOQ_NOT_MET');
         }
-        if (item.quantity > prod.maxOrderQty) {
+        if (typeof prod.maxOrderQty === 'number' && item.quantity > prod.maxOrderQty) {
           throw new AppError(400, `Maximum order quantity for ${prod.name} is ${prod.maxOrderQty}`, 'MAX_QTY_EXCEEDED');
+        }
+        if (prod.hasExpiry && prod.expiryDate && new Date(prod.expiryDate).getTime() <= Date.now()) {
+          throw new AppError(400, `${prod.name} batch has expired and cannot be ordered`, 'PRODUCT_EXPIRED');
         }
 
         await reserveInventoryAtomic({

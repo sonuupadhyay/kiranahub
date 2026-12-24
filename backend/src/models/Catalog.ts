@@ -408,6 +408,27 @@ export const ProductApprovalRequest = mongoose.model<IProductApprovalRequest>(
   productApprovalRequestSchema
 );
 
+export interface IProductVariant {
+  variantId: string;
+  label: string;
+  sku: string;
+  barcode?: string;
+  unit: ProductUnit;
+  packSize: string;
+  packagingType?: string;
+  attributes?: Record<string, string>;
+  mrpPaise: number;
+  wholesalePricePaise: number;
+  moq: number;
+  maxOrderQty?: number | null;
+  stockQty: number;
+  batchNo?: string;
+  manufacturingDate?: Date;
+  expiryDate?: Date;
+  imageUrl?: string;
+  status: 'active' | 'inactive' | 'out_of_stock';
+}
+
 export interface IProduct extends Document {
   masterProductId?: Types.ObjectId;
   sellerType: 'shop' | 'wholesaler';
@@ -415,6 +436,7 @@ export interface IProduct extends Document {
   categoryId: Types.ObjectId;
   subcategoryId?: Types.ObjectId;
   subcategory?: string;
+  brandId?: Types.ObjectId;
   name: string;
   nameI18n?: { en?: string; hi?: string };
   slug: string;
@@ -424,11 +446,15 @@ export interface IProduct extends Document {
   sku: string;
   barcode?: string;
   images: string[];
+  primaryImageUrl?: string;
   unit: ProductUnit;
   packSize: string;
+  packagingId?: Types.ObjectId;
   packagingType?: string;
+  packagingDescription?: string;
   hsnCode?: string;
   taxClass?: string;
+  gstCategoryCode?: string;
   attributes?: Record<string, string>;
   cartonQuantity?: number;
   mrpPaise: number;
@@ -442,6 +468,7 @@ export interface IProduct extends Document {
     | 'draft'
     | 'pending'
     | 'pending_approval'
+    | 'under_review'
     | 'approved'
     | 'active'
     | 'rejected'
@@ -450,12 +477,29 @@ export interface IProduct extends Document {
     | 'suspended'
     | 'archived'
     | 'out_of_stock';
+  approvalStatus?:
+    | 'draft'
+    | 'submitted'
+    | 'pending_approval'
+    | 'under_review'
+    | 'approved'
+    | 'rejected';
+  approvalRequestId?: Types.ObjectId;
+  submittedAt?: Date;
+  reviewedAt?: Date;
+  rejectionReason?: string;
   gstBps: number; // e.g., 500 = 5%
   moq: number;
-  maxOrderQty: number;
+  maxOrderQty?: number | null;
   dispatchTimeHours?: number;
   returnPolicy?: string;
+  hasExpiry?: boolean;
+  manufacturingDate?: Date;
   expiryDate?: Date;
+  shelfLifeDays?: number;
+  batchNo?: string;
+  expiryTrackingStatus?: 'none' | 'active' | 'near_expiry' | 'expired';
+  variants?: IProductVariant[];
   isActive: boolean;
   isFeatured: boolean;
   isBestSeller: boolean;
@@ -472,6 +516,7 @@ const productSchema = new Schema<IProduct>(
     categoryId: { type: Schema.Types.ObjectId, ref: 'Category', required: true, index: true },
     subcategoryId: { type: Schema.Types.ObjectId, ref: 'Category' },
     subcategory: { type: String, trim: true },
+    brandId: { type: Schema.Types.ObjectId, ref: 'CatalogTaxonomy' },
     name: { type: String, required: true, trim: true },
     nameI18n: { en: String, hi: String },
     slug: { type: String, required: true, index: true },
@@ -481,15 +526,19 @@ const productSchema = new Schema<IProduct>(
     sku: { type: String, required: true, trim: true },
     barcode: { type: String, trim: true, index: true },
     images: { type: [String], default: [] },
+    primaryImageUrl: String,
     unit: {
       type: String,
       enum: ['piece', 'kg', 'g', 'mg', 'l', 'ml', 'pack', 'box', 'carton', 'bag', 'dozen', 'bottle', 'packet', 'quintal', 'metric_ton'],
       default: 'pack',
     },
     packSize: { type: String, required: true, default: '1 Unit' },
+    packagingId: { type: Schema.Types.ObjectId, ref: 'CatalogTaxonomy' },
     packagingType: { type: String, default: 'Standard Pack' },
+    packagingDescription: String,
     hsnCode: { type: String, trim: true },
     taxClass: { type: String, default: 'GST 5%' },
+    gstCategoryCode: { type: String, default: 'GST_5' },
     attributes: { type: Schema.Types.Mixed, default: {} },
     cartonQuantity: Number,
     mrpPaise: { type: Number, required: true, min: 0 },
@@ -505,6 +554,7 @@ const productSchema = new Schema<IProduct>(
         'draft',
         'pending',
         'pending_approval',
+        'under_review',
         'approved',
         'active',
         'rejected',
@@ -516,12 +566,53 @@ const productSchema = new Schema<IProduct>(
       ],
       default: 'active',
     },
+    approvalStatus: {
+      type: String,
+      enum: ['draft', 'submitted', 'pending_approval', 'under_review', 'approved', 'rejected'],
+      default: 'approved',
+      index: true,
+    },
+    approvalRequestId: { type: Schema.Types.ObjectId, ref: 'ProductApprovalRequest' },
+    submittedAt: Date,
+    reviewedAt: Date,
+    rejectionReason: String,
     gstBps: { type: Number, default: 500, min: 0 },
     moq: { type: Number, default: 1, min: 1 },
     maxOrderQty: { type: Number, default: 500, min: 1 },
     dispatchTimeHours: { type: Number, default: 24 },
     returnPolicy: { type: String, default: 'Returnable within 48 hours if damaged or expired' },
+    hasExpiry: { type: Boolean, default: false },
+    manufacturingDate: Date,
     expiryDate: Date,
+    shelfLifeDays: Number,
+    batchNo: String,
+    expiryTrackingStatus: {
+      type: String,
+      enum: ['none', 'active', 'near_expiry', 'expired'],
+      default: 'none',
+    },
+    variants: [
+      {
+        variantId: { type: String, required: true },
+        label: { type: String, required: true },
+        sku: { type: String, required: true, trim: true },
+        barcode: { type: String, trim: true },
+        unit: { type: String, default: 'pack' },
+        packSize: { type: String, default: '1 Unit' },
+        packagingType: String,
+        attributes: { type: Schema.Types.Mixed, default: {} },
+        mrpPaise: { type: Number, required: true, min: 1 },
+        wholesalePricePaise: { type: Number, required: true, min: 1 },
+        moq: { type: Number, default: 1, min: 1 },
+        maxOrderQty: { type: Number, default: null },
+        stockQty: { type: Number, default: 0, min: 0 },
+        batchNo: String,
+        manufacturingDate: Date,
+        expiryDate: Date,
+        imageUrl: String,
+        status: { type: String, enum: ['active', 'inactive', 'out_of_stock'], default: 'active' },
+      },
+    ],
     isActive: { type: Boolean, default: true, index: true },
     isFeatured: { type: Boolean, default: false },
     isBestSeller: { type: Boolean, default: false },

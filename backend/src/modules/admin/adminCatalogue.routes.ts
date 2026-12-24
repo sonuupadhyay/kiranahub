@@ -1637,6 +1637,30 @@ async function reviewApprovalRequest(
     reqDoc.reviewedAt = new Date();
     reqDoc.history.push({ action: 'REJECTED', notes: reqDoc.rejectionReason, actorId: req.user!._id, timestamp: new Date() });
     await reqDoc.save();
+
+    const linkedProd = await Product.findOne({
+      sellerId: reqDoc.sellerId,
+      $or: [{ approvalRequestId: reqDoc._id }, { sku: reqDoc.sku }],
+    });
+    if (linkedProd) {
+      const prevStatus = linkedProd.status;
+      linkedProd.status = 'rejected';
+      linkedProd.approvalStatus = 'rejected';
+      linkedProd.moderationStatus = 'flagged';
+      linkedProd.isActive = false;
+      linkedProd.rejectionReason = reqDoc.rejectionReason;
+      linkedProd.reviewedAt = new Date();
+      await linkedProd.save();
+      await ProductStatusHistory.create({
+        productId: linkedProd._id,
+        previousStatus: prevStatus,
+        newStatus: 'rejected',
+        newApprovalStatus: 'rejected',
+        reason: reqDoc.rejectionReason,
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
+      });
+    }
   } else if (action === 'request_modifications') {
     reqDoc.status = 'modification_requested';
     reqDoc.adminNotes = notes || 'Please update images or product attributes.';
@@ -1644,8 +1668,24 @@ async function reviewApprovalRequest(
     reqDoc.reviewedAt = new Date();
     reqDoc.history.push({ action: 'MODIFICATION_REQUESTED', notes: reqDoc.adminNotes, actorId: req.user!._id, timestamp: new Date() });
     await reqDoc.save();
+
+    const linkedProd = await Product.findOne({
+      sellerId: reqDoc.sellerId,
+      $or: [{ approvalRequestId: reqDoc._id }, { sku: reqDoc.sku }],
+    });
+    if (linkedProd) {
+      linkedProd.status = 'rejected';
+      linkedProd.approvalStatus = 'rejected';
+      linkedProd.moderationStatus = 'flagged';
+      linkedProd.isActive = false;
+      linkedProd.rejectionReason = reqDoc.adminNotes;
+      linkedProd.reviewedAt = new Date();
+      await linkedProd.save();
+    }
   } else {
-    let mp = await MasterProduct.findOne({ sku: reqDoc.sku.toUpperCase() });
+    let mp = reqDoc.masterProductId
+      ? await MasterProduct.findById(reqDoc.masterProductId)
+      : await MasterProduct.findOne({ sku: reqDoc.sku.toUpperCase() });
     if (!mp) {
       if (reqDoc.barcode) {
         const dupBar = await MasterProduct.findOne({ barcode: reqDoc.barcode }).lean();
@@ -1691,8 +1731,33 @@ async function reviewApprovalRequest(
       });
     }
 
-    const existingSellerProd = await Product.findOne({ sellerId: reqDoc.sellerId, masterProductId: mp._id });
-    if (!existingSellerProd) {
+    const existingSellerProd = await Product.findOne({
+      sellerId: reqDoc.sellerId,
+      $or: [{ approvalRequestId: reqDoc._id }, { sku: reqDoc.sku }, { masterProductId: mp._id }],
+    });
+    if (existingSellerProd) {
+      const invDoc = await Inventory.findOne({ sellerId: reqDoc.sellerId, productId: existingSellerProd._id }).lean();
+      const hasStock = (invDoc?.availableStock ?? reqDoc.initialStock ?? 0) > 0;
+      const prevStatus = existingSellerProd.status;
+      existingSellerProd.masterProductId = mp._id;
+      existingSellerProd.approvalStatus = 'approved';
+      existingSellerProd.moderationStatus = 'approved';
+      existingSellerProd.rejectionReason = undefined;
+      existingSellerProd.reviewedAt = new Date();
+      existingSellerProd.status = hasStock ? 'active' : 'out_of_stock';
+      existingSellerProd.isActive = hasStock;
+      await existingSellerProd.save();
+      await ProductStatusHistory.create({
+        productId: existingSellerProd._id,
+        masterProductId: mp._id,
+        previousStatus: prevStatus,
+        newStatus: existingSellerProd.status,
+        newApprovalStatus: 'approved',
+        reason: notes || `Approved by Admin (${reqDoc.requestNumber})`,
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
+      });
+    } else {
       const prod = await Product.create({
         masterProductId: mp._id,
         sellerType: reqDoc.sellerType,
@@ -1718,6 +1783,9 @@ async function reviewApprovalRequest(
         sellingPricePaise: reqDoc.sellerPricePaise,
         wholesalePricePaise: reqDoc.wholesalePricePaise,
         moq: reqDoc.moq || 1,
+        approvalStatus: 'approved',
+        approvalRequestId: reqDoc._id,
+        reviewedAt: new Date(),
         status: 'active',
         isActive: true,
         moderationStatus: 'approved',
@@ -1768,10 +1836,10 @@ async function reviewApprovalRequest(
     req,
   });
   await publishDomainEvent({
-    eventType: 'STOCK_UPDATED',
+    eventType: action === 'approve' ? 'PRODUCT_APPROVED' : action === 'reject' ? 'PRODUCT_REJECTED' : 'STOCK_UPDATED',
     aggregateType: 'MasterProduct',
     aggregateId: String(reqDoc.masterProductId || reqDoc._id),
-    payload: { kind: 'PRODUCT_APPROVAL_UPDATED', status: reqDoc.status },
+    payload: { kind: 'PRODUCT_APPROVAL_UPDATED', status: reqDoc.status, sellerId: String(reqDoc.sellerId) },
     targetRoles: ['super_admin', 'customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler'],
     targetUserIds: [String(reqDoc.requestedBy)],
   });

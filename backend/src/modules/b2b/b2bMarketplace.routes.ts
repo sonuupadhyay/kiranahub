@@ -924,6 +924,9 @@ router.post(
 
     const moq = product.moq || 1;
     const maxQty = product.maxOrderQty || 5000;
+    if (product.hasExpiry && product.expiryDate && new Date(product.expiryDate).getTime() <= Date.now()) {
+      throw new AppError(400, `${product.name} batch has expired and cannot be ordered.`, 'PRODUCT_EXPIRED');
+    }
     const inv = await Inventory.findOne({ sellerId: product.sellerId, productId: product._id });
     if (!inv) {
       throw new AppError(409, 'Product inventory unavailable', 'INSUFFICIENT_STOCK');
@@ -993,6 +996,9 @@ router.patch(
 
     const moq = product.moq || 1;
     const maxQty = product.maxOrderQty || 5000;
+    if (product.hasExpiry && product.expiryDate && new Date(product.expiryDate).getTime() <= Date.now()) {
+      throw new AppError(400, `${product.name} batch has expired and cannot be ordered.`, 'PRODUCT_EXPIRED');
+    }
     if (quantity < moq) {
       throw new AppError(400, `Minimum order quantity is ${moq} ${product.unit}`, 'MOQ_NOT_MET');
     }
@@ -1146,6 +1152,9 @@ router.post(
             if (!product) throw new AppError(404, 'Wholesale product not found');
             const moq = product.moq || 1;
             const maxQty = product.maxOrderQty || 5000;
+            if (product.hasExpiry && product.expiryDate && new Date(product.expiryDate).getTime() <= Date.now()) {
+              throw new AppError(400, `${product.name}: expired stock cannot be ordered`, 'PRODUCT_EXPIRED');
+            }
             if (entry.quantity < moq) {
               throw new AppError(400, `${product.name}: minimum order quantity is ${moq}`, 'MOQ_NOT_MET');
             }
