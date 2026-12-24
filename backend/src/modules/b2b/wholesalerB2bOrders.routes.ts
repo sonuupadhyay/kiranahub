@@ -13,6 +13,7 @@ import { publishDomainEvent } from '../../services/events.js';
 import { notificationService } from '../../services/notifications.js';
 import { recordRetailerActivity } from '../../services/retailerCrmService.js';
 import { executeStockInWorkflow } from '../../services/wholesaleInventoryEngine.js';
+import { creditSupplierCreditAtomic } from '../../services/supplierCreditService.js';
 import { generateRef } from '../../utils/crypto.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { calculateGstPaise } from '../../utils/money.js';
@@ -616,6 +617,30 @@ router.post(
       note: req.body.reason,
     });
     await order.save();
+
+    if (order.paymentMode === 'supplier_credit') {
+      const creditSaleTxn = await SupplierCreditTransaction.findOne({
+        wholesalerId: wholesaler!._id,
+        buyerId: order.buyerId,
+        $or: [{ orderId: order._id }, { notes: { $regex: order.orderNumber } }],
+        type: 'credit_sale',
+      }).lean();
+      if (creditSaleTxn) {
+        await creditSupplierCreditAtomic({
+          accountId: creditSaleTxn.accountId,
+          amountPaise: creditSaleTxn.amountPaise,
+          type: 'reversal',
+          orderId: order._id,
+          invoiceNumber: order.invoiceNumber,
+          reversedTransactionRef: creditSaleTxn.transactionRef,
+          idempotencyKey: `REJ_REV_${order.orderNumber}`,
+          notes: `Automatic reversal for rejected order ${order.orderNumber}: ${req.body.reason}`,
+          actorId,
+          actorName,
+          allowOverBalanceCap: true,
+        }).catch(() => {});
+      }
+    }
 
     await notificationService.dispatch({
       userId: String(order.buyerId),

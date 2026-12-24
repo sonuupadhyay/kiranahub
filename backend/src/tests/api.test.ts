@@ -11067,3 +11067,354 @@ describe('52. Module 8: Complete Real-Time B2B Order Management System', () => {
     expect(xlsxRes.headers['content-type']).toContain('spreadsheetml');
   }, 60000);
 });
+
+describe('53. Module 9: Complete Real-Time Retailer Credit / Udhaar Management System', () => {
+  it('enforces settings, requests workflow & duplicate guard, atomic concurrent credit purchases, partial/full repayments, verification, overdue cooldown, adjustments, reconciled PDF/CSV statements & RBAC isolation', async () => {
+    const uniq = Date.now().toString().slice(-6);
+    const wsProfileRes = await request(app)
+      .get('/api/wholesalers/profile')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(wsProfileRes.status).toBe(200);
+    const wsId = wsProfileRes.body.data._id as string;
+    const ws = await Wholesaler.findById(wsId).lean();
+    expect(ws).toBeTruthy();
+
+    const taxOpt = await request(app)
+      .get('/api/wholesaler/products/taxonomy-options')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    const catId = taxOpt.body.data.categories[0]._id as string;
+    const brandName = taxOpt.body.data.brands[0].name as string;
+
+    // Product priced cleanly: unit=100,000p (₹1,000), gst=0 so 1 unit total = ₹1,000 + ₹150 delivery or free delivery >= ₹15,000; let's include shipping math dynamically!
+    const prod = await Product.create({
+      name: `Mod53 Udhaar Flour ${uniq}`,
+      sku: `M53-ATTA-${uniq}`,
+      slug: `m53-atta-${uniq}`,
+      sellerType: 'wholesaler',
+      sellerId: ws!._id,
+      categoryId: catId,
+      brand: brandName,
+      description: 'Module 9 retailer credit lifecycle SKU',
+      images: ['https://cdn.example.com/atta53.png'],
+      unit: 'bag',
+      packagingType: 'Bag',
+      packSize: '25 KG',
+      cartonQuantity: 1,
+      gstBps: 0,
+      mrpPaise: 150000,
+      sellingPricePaise: 100000,
+      wholesalePricePaise: 100000,
+      moq: 1,
+      maxOrderQty: 500,
+      status: 'active',
+      isActive: true,
+      moderationStatus: 'approved',
+    });
+    const prodId = String(prod._id);
+    await Inventory.create({
+      productId: prod._id,
+      sellerType: 'wholesaler',
+      sellerId: ws!._id,
+      totalStock: 200,
+      reservedStock: 0,
+      availableStock: 200,
+      lowStockThreshold: 10,
+    });
+
+    const r1Mobile = `94${uniq}11`.slice(0, 10);
+    const r2Mobile = `94${uniq}22`.slice(0, 10);
+    const regR1 = await request(app).post('/api/auth/register').send({ fullName: `Udhaar Buyer One ${uniq}`, mobile: r1Mobile, password: 'Password@123', role: 'business_buyer' });
+    const regR2 = await request(app).post('/api/auth/register').send({ fullName: `Udhaar Buyer Two ${uniq}`, mobile: r2Mobile, password: 'Password@123', role: 'business_buyer' });
+    const r1Tok = regR1.body.data.accessToken as string;
+    const r2Tok = regR2.body.data.accessToken as string;
+
+    const { BusinessProfile } = await import('../models/Business.js');
+    const [u1, u2] = await Promise.all([
+      User.findOne({ mobile: r1Mobile }).lean(),
+      User.findOne({ mobile: r2Mobile }).lean(),
+    ]);
+    await BusinessProfile.create([
+      {
+        userId: u1!._id,
+        businessName: `Udhaar Mart One ${uniq}`,
+        ownerName: `Owner U1 ${uniq}`,
+        mobile: r1Mobile,
+        businessEmail: `um1_${uniq}@store.in`,
+        businessAddress: '11 MP Nagar',
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+        pincode: '462001',
+        gstin: '23AABCU5301K1Z5',
+        verificationStatus: 'approved',
+      },
+      {
+        userId: u2!._id,
+        businessName: `Udhaar Mart Two ${uniq}`,
+        ownerName: `Owner U2 ${uniq}`,
+        mobile: r2Mobile,
+        businessEmail: `um2_${uniq}@store.in`,
+        businessAddress: '22 Kolar Road',
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+        pincode: '462042',
+        gstin: '23AABCU5302K1Z5',
+        verificationStatus: 'approved',
+      },
+    ]);
+
+    try {
+      // 1. Configure Wholesaler General Credit Policy
+      const setRes = await request(app)
+        .patch('/api/wholesalers/credit/settings')
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({
+          supplierCreditEnabled: true,
+          defaultCreditLimitPaise: 600000,
+          defaultTenureDays: 30,
+          defaultDueDateRule: 'net_days',
+          maxOutstandingPaise: 600000,
+          minPurchaseForCreditPaise: 0,
+          maxCreditPerOrderPaise: 0,
+          reminderCooldownHours: 24,
+        });
+      expect(setRes.status).toBe(200);
+
+      // 2. Retailer submits full credit request -> duplicate active request blocked (409)
+      const app1 = await request(app)
+        .post('/api/b2b/supplier-credit/apply')
+        .set('Authorization', `Bearer ${r1Tok}`)
+        .send({
+          wholesalerId: wsId,
+          requestedLimitPaise: 500000,
+          durationDays: 30,
+          expectedMonthlyPurchasePaise: 2000000,
+          reason: 'Monthly atta & grain restocking credit line',
+        });
+      expect(app1.status).toBe(201);
+      const r1ReqId = app1.body.data.creditRequest._id as string;
+      const r1AcctId = app1.body.data._id as string;
+
+      const dupReq = await request(app)
+        .post('/api/b2b/supplier-credit/apply')
+        .set('Authorization', `Bearer ${r1Tok}`)
+        .send({ wholesalerId: wsId, requestedLimitPaise: 400000, reason: 'Duplicate check' });
+      expect(dupReq.status).toBe(409);
+
+      // Retailer cannot self-approve
+      const selfApprove = await request(app)
+        .post(`/api/wholesalers/credit/requests/${r1ReqId}/approve`)
+        .set('Authorization', `Bearer ${r1Tok}`)
+        .send({ approvedLimitPaise: 500000 });
+      expect(selfApprove.status).toBe(403);
+
+      // R2 applies and is rejected with mandatory reason
+      const app2 = await request(app)
+        .post('/api/b2b/supplier-credit/apply')
+        .set('Authorization', `Bearer ${r2Tok}`)
+        .send({ wholesalerId: wsId, requestedLimitPaise: 500000, reason: 'New store credit application' });
+      expect(app2.status).toBe(201);
+      const r2ReqId = app2.body.data.creditRequest._id as string;
+
+      const rejR2 = await request(app)
+        .post(`/api/wholesalers/credit/requests/${r2ReqId}/reject`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ reason: 'Insufficient prior trade volume' });
+      expect(rejR2.status).toBe(200);
+      expect(rejR2.body.data.request.status).toBe('rejected');
+
+      // Review & Approve R1 with limit ₹6,000 (600,000p)
+      const revR1 = await request(app)
+        .post(`/api/wholesalers/credit/requests/${r1ReqId}/review`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ status: 'under_review', note: 'GST verified' });
+      expect(revR1.status).toBe(200);
+
+      const okR1 = await request(app)
+        .post(`/api/wholesalers/credit/requests/${r1ReqId}/approve`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ approvedLimitPaise: 600000, creditPeriodDays: 30, dueDateRule: 'net_days', specialConditions: 'Net 30 days' });
+      expect(okR1.status).toBe(200);
+      expect(okR1.body.data.account.status).toBe('active');
+
+      // Helper for B2B credit order using buyer_pickup (₹0 delivery fee -> clean exact unit totals)
+      const placeCreditOrder = async (qty: number, key: string) =>
+        request(app)
+          .post('/api/b2b/orders/checkout')
+          .set('Authorization', `Bearer ${r1Tok}`)
+          .send({
+            wholesalerId: wsId,
+            items: [{ productId: prodId, quantity: qty }],
+            paymentMode: 'supplier_credit',
+            fulfillmentType: 'buyer_pickup',
+            idempotencyKey: key,
+            deliveryAddress: { recipientName: 'Udhaar Mart', mobile: r1Mobile, line1: '11 MP Nagar', city: 'Bhopal', state: 'Madhya Pradesh', pincode: '462001' },
+          });
+
+      // 3. Disable credit temporarily -> checkout rejected -> Re-enable
+      const pauseRes = await request(app)
+        .patch(`/api/wholesalers/credit/accounts/${r1AcctId}/settings`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ enabled: false, reason: 'Temporary review' });
+      expect(pauseRes.status).toBe(200);
+
+      const pausedOrd = await placeCreditOrder(2, `m53-paused-${uniq}`);
+      expect(pausedOrd.status).toBe(403);
+
+      const resumeRes = await request(app)
+        .patch(`/api/wholesalers/credit/accounts/${r1AcctId}/settings`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ enabled: true, reason: 'Verification passed' });
+      expect(resumeRes.status).toBe(200);
+
+      // 4. Credit Sale #1 (₹2,000 = 200,000p) -> Exceed Limit Reject (₹5,000 = 500,000p > ₹4,000 avail)
+      const ord1 = await placeCreditOrder(2, `m53-ord1-${uniq}`);
+      expect(ord1.status).toBe(201);
+      expect(ord1.body.data.order.paymentStatus).toBe('authorized');
+
+      const overOrd = await placeCreditOrder(5, `m53-over-${uniq}`);
+      expect(overOrd.status).toBe(400);
+
+      // 5. Concurrent Credit Purchases when ₹4,000 remains (two parallel ₹3,000 orders -> max 1 succeeds!)
+      const [concA, concB] = await Promise.all([
+        placeCreditOrder(3, `m53-concA-${uniq}`),
+        placeCreditOrder(3, `m53-concB-${uniq}`),
+      ]);
+      const concStatuses = [concA.status, concB.status].sort();
+      expect(concStatuses).toEqual([201, 400]);
+
+      const profMid = await request(app)
+        .get(`/api/wholesalers/credit/accounts/${r1AcctId}`)
+        .set('Authorization', `Bearer ${wholesalerToken}`);
+      expect(profMid.status).toBe(200);
+      expect(profMid.body.data.account.outstandingPaise).toBe(500000); // ₹5,000 used of ₹6,000
+
+      // 6. Repayment Proof Submission (pending_verification does NOT reduce balance) -> Wholesaler Verify -> Partial + Full Settlement
+      const subRes = await request(app)
+        .post(`/api/b2b/supplier-credit/${r1AcctId}/repayments/submit`)
+        .set('Authorization', `Bearer ${r1Tok}`)
+        .send({ amountPaidPaise: 200000, paymentMethod: 'upi', paymentReference: `UTR-SUB-${uniq}` });
+      expect(subRes.status).toBe(201);
+      expect(subRes.body.data.verificationStatus).toBe('pending_verification');
+      const subRepId = subRes.body.data._id as string;
+
+      const profPending = await request(app)
+        .get(`/api/wholesalers/credit/accounts/${r1AcctId}`)
+        .set('Authorization', `Bearer ${wholesalerToken}`);
+      expect(profPending.body.data.account.outstandingPaise).toBe(500000); // Unchanged prior to verification
+
+      const verifyRes = await request(app)
+        .post(`/api/wholesalers/credit/repayments/${subRepId}/verify`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ decision: 'verify', notes: 'Matched bank UTR' });
+      expect(verifyRes.status).toBe(200);
+      expect(verifyRes.body.data.account.outstandingPaise).toBe(300000); // Dropped to ₹3,000
+
+      // Duplicate verification blocked
+      const verifyDup = await request(app)
+        .post(`/api/wholesalers/credit/repayments/${subRepId}/verify`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ decision: 'verify' });
+      expect(verifyDup.status).toBe(400);
+
+      // Wholesaler Adjustment: Credit Note of ₹500 (50,000p) via maker-checker decide
+      const adjReq = await request(app)
+        .post('/api/wholesalers/credit/adjustments')
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({
+          accountId: r1AcctId,
+          adjustmentType: 'credit_note',
+          amountPaise: 50000,
+          reason: 'Agreed volume rebate adjustment',
+          approveImmediately: false,
+        });
+      expect(adjReq.status).toBe(201);
+      const adjId = adjReq.body.data._id as string;
+
+      const adjDec = await request(app)
+        .post(`/api/wholesalers/credit/adjustments/${adjId}/decide`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ decision: 'approve' });
+      expect(adjDec.status).toBe(200);
+
+      // Final full repayment of remaining ₹2,500 (250,000p)
+      const fullRep = await request(app)
+        .post('/api/wholesalers/credit/repayments')
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({
+          accountId: r1AcctId,
+          amountPaidPaise: 250000,
+          paymentMethod: 'bank_transfer',
+          paymentReference: `NEFT-FULL-${uniq}`,
+        });
+      expect(fullRep.status).toBe(201);
+      expect(fullRep.body.data.account.outstandingPaise).toBe(0);
+      expect(fullRep.body.data.repayment.repaymentKind).toBe('full');
+
+      // Overpayment check on ₹0 balance -> 400
+      const overRep = await request(app)
+        .post('/api/wholesalers/credit/repayments')
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ accountId: r1AcctId, amountPaidPaise: 10000, paymentMethod: 'cash', paymentReference: `CASH-${uniq}` });
+      expect(overRep.status).toBe(400);
+
+      // 7. Overdue Detection + Reminder Cooldown (429) + Follow-up Preserves Outstanding
+      const ordOver = await placeCreditOrder(2, `m53-ov-${uniq}`);
+      expect(ordOver.status).toBe(201);
+      await SupplierCreditAccount.updateOne({ _id: r1AcctId }, { $set: { nextDueDate: new Date(Date.now() - 5 * 86400000) } });
+
+      const overdueRes = await request(app).get('/api/wholesalers/credit/overdue').set('Authorization', `Bearer ${wholesalerToken}`);
+      expect(overdueRes.status).toBe(200);
+      expect(overdueRes.body.data.some((x: { _id: string; daysOverdue: number }) => x._id === r1AcctId && x.daysOverdue >= 4)).toBe(true);
+
+      const rem1 = await request(app)
+        .post(`/api/wholesalers/credit/overdue/${r1AcctId}/remind`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ channel: 'in_app' });
+      expect(rem1.status).toBe(200);
+
+      const remCooldown = await request(app)
+        .post(`/api/wholesalers/credit/overdue/${r1AcctId}/remind`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ channel: 'in_app' });
+      expect(remCooldown.status).toBe(429);
+
+      const fup = await request(app)
+        .post(`/api/wholesalers/credit/overdue/${r1AcctId}/follow-up`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ followUpNote: 'Called proprietor; promised NEFT tomorrow', disableNewCredit: true });
+      expect(fup.status).toBe(200);
+      expect(fup.body.data.account.status).toBe('blocked');
+      expect(fup.body.data.account.outstandingPaise).toBe(200000); // Strictly preserved!
+
+      // 8. Reconciled Statements (JSON + PDF + CSV + XLSX), Reports, Ledger Export & Dashboard KPIs
+      const [stmtJson, stmtPdf, stmtCsv, stmtXlsx, repRes, ledCsv, dashRes] = await Promise.all([
+        request(app).get(`/api/wholesalers/credit/statements/${r1AcctId}`).set('Authorization', `Bearer ${wholesalerToken}`),
+        request(app).get(`/api/wholesalers/credit/statements/${r1AcctId}?download=pdf`).set('Authorization', `Bearer ${wholesalerToken}`),
+        request(app).get(`/api/wholesalers/credit/statements/${r1AcctId}?download=csv`).set('Authorization', `Bearer ${wholesalerToken}`),
+        request(app).get(`/api/wholesalers/credit/statements/${r1AcctId}?download=xlsx`).set('Authorization', `Bearer ${wholesalerToken}`),
+        request(app).get('/api/wholesalers/credit/reports').set('Authorization', `Bearer ${wholesalerToken}`),
+        request(app).get(`/api/wholesalers/credit/ledger/${r1AcctId}?export=csv`).set('Authorization', `Bearer ${wholesalerToken}`),
+        request(app).get('/api/wholesalers/credit/dashboard').set('Authorization', `Bearer ${wholesalerToken}`),
+      ]);
+      expect(stmtJson.status).toBe(200);
+      expect(stmtJson.body.data.reconciledWithAccount).toBe(true);
+      expect(stmtJson.body.data.closingBalancePaise).toBe(200000);
+      expect(stmtPdf.status).toBe(200);
+      expect(stmtPdf.headers['content-type']).toContain('application/pdf');
+      expect(stmtCsv.status).toBe(200);
+      expect(stmtCsv.headers['content-type']).toContain('text/csv');
+      expect(stmtXlsx.status).toBe(200);
+      expect(stmtXlsx.headers['content-type']).toContain('spreadsheetml');
+      expect(repRes.status).toBe(200);
+      expect(repRes.body.data.estimatedForecast.isEstimate).toBe(true);
+      expect(ledCsv.status).toBe(200);
+      expect(dashRes.status).toBe(200);
+      expect(dashRes.body.data.kpis.overdueAmountPaise).toBeGreaterThanOrEqual(200000);
+    } finally {
+      await request(app)
+        .patch('/api/wholesalers/credit/settings')
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ supplierCreditEnabled: true, minPurchaseForCreditPaise: 0, maxCreditPerOrderPaise: 0, maxOutstandingPaise: 50000000 });
+    }
+  }, 60000);
+});

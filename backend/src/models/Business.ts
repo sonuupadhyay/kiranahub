@@ -586,9 +586,15 @@ export interface IWholesaler extends Document {
     defaultTerms?: string;
   };
   creditSettings?: {
+    defaultCreditLimitPaise?: number;
     defaultTenureDays?: number;
+    defaultDueDateRule?: 'net_days' | 'end_of_month' | 'fixed_cycle';
     maxOutstandingPaise?: number;
+    minPurchaseForCreditPaise?: number;
+    maxCreditPerOrderPaise?: number;
+    creditEligibilityPolicy?: 'all_approved_retailers' | 'gst_verified_only' | 'custom_whitelist';
     requireApproval?: boolean;
+    reminderCooldownHours?: number;
     terms?: string;
   };
   ratingAvg: number;
@@ -724,9 +730,15 @@ const wholesalerSchema = new Schema<IWholesaler>(
       defaultTerms: { type: String, default: 'Supply subject to Indore/Bhopal jurisdiction. Pay within agreed credit days.' },
     },
     creditSettings: {
+      defaultCreditLimitPaise: { type: Number, default: 10000000 },
       defaultTenureDays: { type: Number, default: 30 },
+      defaultDueDateRule: { type: String, enum: ['net_days', 'end_of_month', 'fixed_cycle'], default: 'net_days' },
       maxOutstandingPaise: { type: Number, default: 50000000 },
+      minPurchaseForCreditPaise: { type: Number, default: 0 },
+      maxCreditPerOrderPaise: { type: Number, default: 0 },
+      creditEligibilityPolicy: { type: String, enum: ['all_approved_retailers', 'gst_verified_only', 'custom_whitelist'], default: 'all_approved_retailers' },
       requireApproval: { type: Boolean, default: true },
+      reminderCooldownHours: { type: Number, default: 24 },
       terms: { type: String, default: 'Standard B2B net credit settlement terms' },
     },
     ratingAvg: { type: Number, default: 4.6 },

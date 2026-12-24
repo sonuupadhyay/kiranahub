@@ -469,7 +469,79 @@ function AppPortalRouter() {
               />
               <Route
                 path="/credit"
-                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit" /></ProtectedRoute>}
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_dashboard" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit/dashboard"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_dashboard" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit/settings"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_settings" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit/requests"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_requests" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit/approved"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_approved" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit/pending"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_pending" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit/rejected"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_rejected" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit/limits"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_limits" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit/ledger"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_ledger" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit/sales"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_sales" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit/repayments"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_repayments" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit/partial-repayments"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_partial_repayments" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit/outstanding"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_outstanding" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit/overdue"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_overdue" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit/upcoming"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_upcoming" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit/adjustments"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_adjustments" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit/statements"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_statements" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit/reports"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_reports" /></ProtectedRoute>}
+              />
+              <Route
+                path="/credit/notifications"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="credit_notifications" /></ProtectedRoute>}
               />
               <Route
                 path="/invoices"

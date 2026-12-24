@@ -176,7 +176,24 @@ export type DomainEventType =
   | 'b2b_order.return_requested'
   | 'b2b_order.return_updated'
   | 'b2b_order.payment_updated'
-  | 'b2b_order.closed';
+  | 'b2b_order.closed'
+  | 'credit.request.created'
+  | 'credit.request.updated'
+  | 'credit.request.approved'
+  | 'credit.request.rejected'
+  | 'credit.account.created'
+  | 'credit.account.updated'
+  | 'credit.limit.updated'
+  | 'credit.sale.created'
+  | 'credit.repayment.submitted'
+  | 'credit.repayment.verified'
+  | 'credit.repayment.rejected'
+  | 'credit.outstanding.updated'
+  | 'credit.overdue.detected'
+  | 'credit.adjustment.created'
+  | 'credit.adjustment.approved'
+  | 'credit.statement.generated'
+  | 'credit.facility.disabled';
 
 interface AuthedSocket {
   ws: WebSocket;

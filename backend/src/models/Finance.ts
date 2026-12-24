@@ -86,9 +86,20 @@ export interface ISupplierCreditAccount extends Document {
   buyerId: Types.ObjectId;
   creditLimitPaise: number;
   outstandingPaise: number;
+  maxOutstandingPaise?: number;
   durationDays: number;
+  creditPeriodDays?: number;
+  dueDateRule?: 'net_days' | 'end_of_month' | 'fixed_cycle';
+  eligibilityStatus?: 'eligible' | 'restricted' | 'under_review' | 'suspended';
+  specialConditions?: string;
   status: 'pending' | 'active' | 'rejected' | 'blocked';
   nextDueDate?: Date;
+  lastRepaymentAt?: Date;
+  lastRepaymentPaise?: number;
+  totalCreditIssuedPaise?: number;
+  totalRepaidPaise?: number;
+  lastReminderAt?: Date;
+  reminderCount?: number;
   effectiveFrom?: Date;
   expiresAt?: Date;
   limitAssignedReason?: string;
@@ -114,9 +125,20 @@ const supplierCreditAccountSchema = new Schema<ISupplierCreditAccount>(
     buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     creditLimitPaise: { type: Number, default: 0, min: 0 },
     outstandingPaise: { type: Number, default: 0, min: 0 },
+    maxOutstandingPaise: { type: Number, min: 0 },
     durationDays: { type: Number, default: 30 },
+    creditPeriodDays: { type: Number },
+    dueDateRule: { type: String, enum: ['net_days', 'end_of_month', 'fixed_cycle'], default: 'net_days' },
+    eligibilityStatus: { type: String, enum: ['eligible', 'restricted', 'under_review', 'suspended'], default: 'eligible' },
+    specialConditions: String,
     status: { type: String, enum: ['pending', 'active', 'rejected', 'blocked'], default: 'pending', index: true },
     nextDueDate: Date,
+    lastRepaymentAt: Date,
+    lastRepaymentPaise: { type: Number, default: 0 },
+    totalCreditIssuedPaise: { type: Number, default: 0 },
+    totalRepaidPaise: { type: Number, default: 0 },
+    lastReminderAt: Date,
+    reminderCount: { type: Number, default: 0 },
     effectiveFrom: Date,
     expiresAt: Date,
     limitAssignedReason: String,
@@ -140,46 +162,80 @@ const supplierCreditAccountSchema = new Schema<ISupplierCreditAccount>(
   { timestamps: true }
 );
 supplierCreditAccountSchema.index({ wholesalerId: 1, buyerId: 1 }, { unique: true });
+supplierCreditAccountSchema.index({ wholesalerId: 1, status: 1 });
+supplierCreditAccountSchema.index({ wholesalerId: 1, nextDueDate: 1 });
 
 export const SupplierCreditAccount = mongoose.model<ISupplierCreditAccount>(
   'SupplierCreditAccount',
   supplierCreditAccountSchema
 );
 
+export const SUPPLIER_CREDIT_TXN_TYPES = [
+  'credit_sale',
+  'repayment',
+  'partial_repayment',
+  'full_repayment',
+  'credit_adjustment',
+  'debit_adjustment',
+  'credit_note',
+  'reversal',
+  'refund_adjustment',
+] as const;
+
+export type SupplierCreditTxnType = (typeof SUPPLIER_CREDIT_TXN_TYPES)[number];
+
 export interface ISupplierCreditTransaction extends Document {
   transactionRef: string;
+  idempotencyKey?: string;
   accountId: Types.ObjectId;
   wholesalerId: Types.ObjectId;
   buyerId: Types.ObjectId;
-  type: 'credit_sale' | 'repayment' | 'reversal';
+  type: SupplierCreditTxnType;
+  entrySide?: 'debit' | 'credit';
   amountPaise: number;
   balanceBeforePaise: number;
   balanceAfterPaise: number;
   paymentMethod?: string;
   paymentReference?: string;
+  paymentProofUrl?: string;
   orderId?: Types.ObjectId;
+  invoiceNumber?: string;
+  reversedTransactionRef?: string;
+  transactionStatus?: 'posted' | 'pending_verification' | 'verified' | 'rejected' | 'reversed';
   dueDate?: Date;
   notes?: string;
   createdBy: Types.ObjectId;
+  createdByName?: string;
   isImmutable: boolean;
 }
 
 const supplierCreditTxnSchema = new Schema<ISupplierCreditTransaction>(
   {
     transactionRef: { type: String, required: true, unique: true },
+    idempotencyKey: { type: String, unique: true, sparse: true },
     accountId: { type: Schema.Types.ObjectId, ref: 'SupplierCreditAccount', required: true, index: true },
     wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
     buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-    type: { type: String, enum: ['credit_sale', 'repayment', 'reversal'], required: true },
+    type: { type: String, enum: SUPPLIER_CREDIT_TXN_TYPES, required: true },
+    entrySide: { type: String, enum: ['debit', 'credit'] },
     amountPaise: { type: Number, required: true, min: 1 },
     balanceBeforePaise: { type: Number, required: true },
     balanceAfterPaise: { type: Number, required: true },
     paymentMethod: String,
-    paymentReference: String,
-    orderId: { type: Schema.Types.ObjectId, ref: 'Order' },
-    dueDate: Date,
+    paymentReference: { type: String, index: true },
+    paymentProofUrl: String,
+    orderId: { type: Schema.Types.ObjectId, ref: 'Order', index: true },
+    invoiceNumber: { type: String, index: true },
+    reversedTransactionRef: String,
+    transactionStatus: {
+      type: String,
+      enum: ['posted', 'pending_verification', 'verified', 'rejected', 'reversed'],
+      default: 'posted',
+    },
+    dueDate: { type: Date, index: true },
     notes: String,
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    createdByName: String,
     isImmutable: { type: Boolean, default: true, immutable: true },
   },
   { timestamps: true }
@@ -187,6 +243,7 @@ const supplierCreditTxnSchema = new Schema<ISupplierCreditTransaction>(
 
 supplierCreditTxnSchema.index({ wholesalerId: 1, createdAt: -1 });
 supplierCreditTxnSchema.index({ wholesalerId: 1, type: 1, createdAt: -1 });
+supplierCreditTxnSchema.index({ accountId: 1, createdAt: -1 });
 
 export const SupplierCreditTransaction = mongoose.model<ISupplierCreditTransaction>(
   'SupplierCreditTransaction',

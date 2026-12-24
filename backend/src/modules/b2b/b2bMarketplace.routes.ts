@@ -29,11 +29,8 @@ import {
 import { B2BDispute, B2BReturn, Cart, Delivery, Order, PurchaseOrder } from '../../models/Orders.js';
 import { Address, User } from '../../models/User.js';
 import { releaseInventoryAtomic, reserveInventoryAtomic } from '../orders/b2c.routes.js';
-import {
-  calculateOrderCommission,
-  linkOrderToCommissionRecord,
-  reverseOrderCommissionForEvent,
-} from '../../services/commissions.js';
+import { calculateOrderCommission, linkOrderToCommissionRecord, reverseOrderCommissionForEvent } from '../../services/commissions.js';
+import { debitSupplierCreditAtomic } from '../../services/supplierCreditService.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { notificationService } from '../../services/notifications.js';
 import { assertRetailerEligibleForWholesaler, recordRetailerActivity } from '../../services/retailerCrmService.js';
@@ -1257,53 +1254,26 @@ router.post(
           });
 
           let paymentStatus: 'pending' | 'authorized' | 'paid' = 'pending';
+          const orderId = new Types.ObjectId();
           if (body.paymentMode === 'supplier_credit') {
-            if (!wholesaler.supplierCreditEnabled) {
-              throw new AppError(400, `${wholesaler.companyName} does not have Supplier Credit enabled`, 'SUPPLIER_CREDIT_DISABLED');
-            }
-            const creditAcct = await SupplierCreditAccount.findOne({
+            await debitSupplierCreditAtomic({
               wholesalerId: wholesaler._id,
               buyerId: req.user!._id,
-              status: 'active',
-            });
-            if (!creditAcct) {
-              throw new AppError(403, `No active supplier credit account approved with ${wholesaler.companyName}`, 'SUPPLIER_CREDIT_NOT_APPROVED');
-            }
-            if (creditAcct.outstandingPaise + totalPaise > creditAcct.creditLimitPaise) {
-              throw new AppError(400, `Insufficient supplier credit limit with ${wholesaler.companyName}`, 'SUPPLIER_CREDIT_EXCEEDED');
-            }
-            const before = creditAcct.outstandingPaise;
-            creditAcct.outstandingPaise += totalPaise;
-            creditAcct.nextDueDate = new Date(Date.now() + (creditAcct.durationDays || 30) * 86400000);
-            await creditAcct.save();
-
-            await SupplierCreditTransaction.create({
-              transactionRef: generateRef('SCT'),
-              accountId: creditAcct._id,
-              wholesalerId: wholesaler._id,
-              buyerId: req.user!._id,
-              type: 'credit_sale',
               amountPaise: totalPaise,
-              balanceBeforePaise: before,
-              balanceAfterPaise: creditAcct.outstandingPaise,
-              dueDate: creditAcct.nextDueDate,
+              orderId,
+              orderNumber,
+              invoiceNumber,
+              type: 'credit_sale',
+              idempotencyKey: `ORDER_SALE_${orderNumber}`,
               notes: `B2B Order ${orderNumber}`,
-              createdBy: req.user!._id,
-            });
-            await FinancialLedgerEntry.create({
-              entryRef: generateRef('LDG'),
-              domain: 'supplier_credit',
-              accountId: String(creditAcct._id),
-              debitPaise: totalPaise,
-              creditPaise: 0,
-              referenceType: 'Order',
-              referenceId: orderNumber,
-              description: `Supplier credit debit for ${orderNumber}`,
+              actorId: req.user!._id,
+              actorName: req.user!.fullName,
             });
             paymentStatus = 'authorized';
           }
 
           const order = await Order.create({
+            _id: orderId,
             orderNumber,
             invoiceNumber,
             invoiceGeneratedAt: new Date(),

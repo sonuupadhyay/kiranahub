@@ -82,8 +82,16 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
     deliveryLocation: 'Bhopal Commercial Complex',
     expectedPriceRupees: '1850',
   });
-  const [supApplyForm, setSupApplyForm] = useState({ wholesalerId: '', requestedLimitRupees: '50000', durationDays: '30' });
+  const [supApplyForm, setSupApplyForm] = useState({
+    wholesalerId: '',
+    requestedLimitRupees: '50000',
+    durationDays: '30',
+    expectedMonthlyPurchaseRupees: '100000',
+    reason: 'Working capital grocery stock replenishment',
+    remarks: '',
+  });
   const [repayInput, setRepayInput] = useState<Record<string, string>>({});
+  const [repayRefInput, setRepayRefInput] = useState<Record<string, string>>({});
   const [loanForm, setLoanForm] = useState({ requestedRupees: '100000', tenureDays: '60', consent: true, kyc: true });
 
   const isBusinessBuyerAccount = Boolean(
@@ -1007,7 +1015,9 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
       {activeTab === 'supplier_credit' && (
         <div className="space-y-4">
           <Card className="p-5">
-            <h3 className="font-extrabold text-base mb-3">Apply for Wholesaler Supplier Credit</h3>
+            <h3 className="font-extrabold text-base mb-3">
+              {isHindi ? 'थोक विक्रेता सप्लायर क्रेडिट आवेदन' : 'Apply for Wholesaler Supplier Credit'}
+            </h3>
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -1015,21 +1025,31 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                   await api.post('/b2b/supplier-credit/apply', {
                     wholesalerId: supApplyForm.wholesalerId || wholesalers[0]?._id,
                     requestedLimitPaise: toPaiseInput(Number(supApplyForm.requestedLimitRupees)),
-                    durationDays: Number(supApplyForm.durationDays),
+                    durationDays: Number(supApplyForm.durationDays || 30),
+                    requestedPeriodDays: Number(supApplyForm.durationDays || 30),
+                    expectedMonthlyPurchasePaise: toPaiseInput(Number(supApplyForm.expectedMonthlyPurchaseRupees || 0)),
+                    reason: supApplyForm.reason || 'Working capital replenishment',
+                    remarks: supApplyForm.remarks || undefined,
                   });
-                  showOk('Supplier credit application submitted!');
+                  showOk(isHindi ? 'सप्लायर क्रेडिट आवेदन सबमिट किया गया!' : 'Supplier credit application submitted!');
                   await qc.invalidateQueries({ queryKey: ['my-supplier-credit'] });
                 } catch (err) {
                   showErr(err);
                 }
               }}
-              className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-sm"
+              className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm"
             >
-              <select value={supApplyForm.wholesalerId} onChange={(e) => setSupApplyForm({ ...supApplyForm, wholesalerId: e.target.value })} className="sm:col-span-2 px-3 py-2 border rounded-xl bg-white">
+              <select value={supApplyForm.wholesalerId} onChange={(e) => setSupApplyForm({ ...supApplyForm, wholesalerId: e.target.value })} className="px-3 py-2 border rounded-xl bg-white">
                 {wholesalers.map((w: { _id: string; companyName: string }) => <option key={w._id} value={w._id}>{w.companyName}</option>)}
               </select>
-              <input type="number" placeholder="Limit (₹)" value={supApplyForm.requestedLimitRupees} onChange={(e) => setSupApplyForm({ ...supApplyForm, requestedLimitRupees: e.target.value })} className="px-3 py-2 border rounded-xl" />
-              <Button type="submit">Apply Credit</Button>
+              <input type="number" placeholder="Requested Limit (₹)" value={supApplyForm.requestedLimitRupees} onChange={(e) => setSupApplyForm({ ...supApplyForm, requestedLimitRupees: e.target.value })} className="px-3 py-2 border rounded-xl" />
+              <input type="number" placeholder="Tenure (Days)" value={supApplyForm.durationDays} onChange={(e) => setSupApplyForm({ ...supApplyForm, durationDays: e.target.value })} className="px-3 py-2 border rounded-xl" />
+              <input type="number" placeholder="Expected Monthly Purchase (₹)" value={supApplyForm.expectedMonthlyPurchaseRupees} onChange={(e) => setSupApplyForm({ ...supApplyForm, expectedMonthlyPurchaseRupees: e.target.value })} className="px-3 py-2 border rounded-xl" />
+              <input placeholder="Reason for Credit" value={supApplyForm.reason} onChange={(e) => setSupApplyForm({ ...supApplyForm, reason: e.target.value })} className="px-3 py-2 border rounded-xl" />
+              <div className="flex gap-2">
+                <input placeholder="Remarks (Optional)" value={supApplyForm.remarks} onChange={(e) => setSupApplyForm({ ...supApplyForm, remarks: e.target.value })} className="flex-1 px-3 py-2 border rounded-xl" />
+                <Button type="submit">{isHindi ? 'आवेदन भेजें' : 'Apply Credit'}</Button>
+              </div>
             </form>
           </Card>
           {supAccounts.map((a: { _id: string; wholesalerId?: { companyName: string }; creditLimitPaise: number; outstandingPaise: number; status: string; nextDueDate?: string }) => (
@@ -1047,17 +1067,37 @@ export function BusinessBuyerDashboard({ defaultTab = 'overview' }: { defaultTab
                 <div>Remaining: <strong className="text-blue-700">{formatINR(a.creditLimitPaise - a.outstandingPaise)}</strong></div>
               </div>
               {a.outstandingPaise > 0 && (
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <input type="number" placeholder="Repay (₹)" value={repayInput[a._id] || ''} onChange={(e) => setRepayInput({ ...repayInput, [a._id]: e.target.value })} className="px-3 py-1.5 border rounded-xl text-xs" />
+                  <input placeholder="UTR / Ref No" value={repayRefInput[a._id] || ''} onChange={(e) => setRepayRefInput({ ...repayRefInput, [a._id]: e.target.value })} className="px-3 py-1.5 border rounded-xl text-xs" />
                   <Button
                     size="sm"
                     onClick={async () => {
-                      await api.post(`/b2b/supplier-credit/${a._id}/repay`, { amountPaise: toPaiseInput(Number(repayInput[a._id])) });
+                      await api.post(`/b2b/supplier-credit/${a._id}/repay`, { amountPaise: toPaiseInput(Number(repayInput[a._id])), paymentReference: repayRefInput[a._id] || undefined });
                       await qc.invalidateQueries({ queryKey: ['my-supplier-credit'] });
                       showOk(isHindi ? 'आपूर्तिकर्ता क्रेडिट पुनर्भुगतान दर्ज किया गया' : 'Supplier credit repayment recorded');
                     }}
                   >
                     {isHindi ? 'आपूर्तिकर्ता क्रेडिट चुकाएं' : 'Repay Supplier Credit'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={async () => {
+                      try {
+                        await api.post(`/b2b/supplier-credit/${a._id}/repayments/submit`, {
+                          amountPaidPaise: toPaiseInput(Number(repayInput[a._id])),
+                          paymentMethod: 'upi',
+                          paymentReference: repayRefInput[a._id] || `UTR-${Date.now()}`,
+                        });
+                        await qc.invalidateQueries({ queryKey: ['my-supplier-credit'] });
+                        showOk(isHindi ? 'भुगतान प्रमाण सत्यापन के लिए भेजा गया' : 'Repayment proof submitted for wholesaler verification');
+                      } catch (err) {
+                        showErr(err);
+                      }
+                    }}
+                  >
+                    {isHindi ? 'सत्यापन हेतु प्रमाण भेजें' : 'Submit Proof for Verification'}
                   </Button>
                 </div>
               )}

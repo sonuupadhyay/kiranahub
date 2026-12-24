@@ -141,6 +141,27 @@ export const WHOLESALER_B2B_ORDER_SUBMENUS: WholesalerNavSubItem[] = [
   { id: 'orders_returns' },
 ];
 
+export const WHOLESALER_CREDIT_SUBMENUS: WholesalerNavSubItem[] = [
+  { id: 'credit_dashboard' },
+  { id: 'credit_settings' },
+  { id: 'credit_requests' },
+  { id: 'credit_approved' },
+  { id: 'credit_pending' },
+  { id: 'credit_rejected' },
+  { id: 'credit_limits' },
+  { id: 'credit_ledger' },
+  { id: 'credit_sales' },
+  { id: 'credit_repayments' },
+  { id: 'credit_partial_repayments' },
+  { id: 'credit_outstanding' },
+  { id: 'credit_overdue' },
+  { id: 'credit_upcoming' },
+  { id: 'credit_adjustments' },
+  { id: 'credit_statements' },
+  { id: 'credit_reports' },
+  { id: 'credit_notifications' },
+];
+
 export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
   { id: 'overview', sectionKey: 'core', icon: <LayoutDashboard className="w-4 h-4" /> },
   {
@@ -173,12 +194,17 @@ export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
     icon: <Package className="w-4 h-4" />,
     children: WHOLESALER_B2B_ORDER_SUBMENUS,
   },
+  {
+    id: 'credit',
+    sectionKey: 'core',
+    icon: <BookOpen className="w-4 h-4" />,
+    children: WHOLESALER_CREDIT_SUBMENUS,
+  },
   { id: 'onboarding', sectionKey: 'core', icon: <ShieldCheck className="w-4 h-4" /> },
   { id: 'profile', sectionKey: 'core', icon: <Building2 className="w-4 h-4" /> },
   { id: 'bulk_import', sectionKey: 'catalog', icon: <FileSpreadsheet className="w-4 h-4" /> },
   { id: 'rfqs', sectionKey: 'trade', icon: <ClipboardCheck className="w-4 h-4" /> },
   { id: 'returns', sectionKey: 'trade', icon: <RotateCcw className="w-4 h-4" /> },
-  { id: 'credit', sectionKey: 'finance', icon: <BookOpen className="w-4 h-4" /> },
   { id: 'invoices', sectionKey: 'finance', icon: <FileText className="w-4 h-4" /> },
   { id: 'logistics', sectionKey: 'finance', icon: <Truck className="w-4 h-4" /> },
   { id: 'finance', sectionKey: 'finance', icon: <Wallet className="w-4 h-4" /> },
@@ -236,6 +262,7 @@ export function WholesalerErpLayout({
     inventory: activeTab.startsWith('inventory'),
     retailers: activeTab.startsWith('retailers'),
     orders: activeTab.startsWith('orders'),
+    credit: activeTab.startsWith('credit'),
   }));
   const prevTabRef = useRef(activeTab);
   useEffect(() => {
@@ -253,6 +280,9 @@ export function WholesalerErpLayout({
     }
     if (!prevTabRef.current.startsWith('orders') && activeTab.startsWith('orders')) {
       setOpenAccordions((prev) => ({ ...prev, orders: true }));
+    }
+    if (!prevTabRef.current.startsWith('credit') && activeTab.startsWith('credit')) {
+      setOpenAccordions((prev) => ({ ...prev, credit: true }));
     }
     prevTabRef.current = activeTab;
   }, [activeTab]);

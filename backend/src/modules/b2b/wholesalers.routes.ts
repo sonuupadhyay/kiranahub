@@ -39,6 +39,7 @@ import wholesalerPricingRoutes from './wholesalerPricing.routes.js';
 import wholesalerProductManagementRoutes from './wholesalerProductManagement.routes.js';
 import wholesalerRetailerCrmRoutes from './wholesalerRetailerCrm.routes.js';
 import wholesalerB2bOrdersRoutes from './wholesalerB2bOrders.routes.js';
+import wholesalerCreditRoutes from './wholesalerCredit.routes.js';
 import wholesalerSecurityRoutes from './wholesalerSecurity.routes.js';
 
 const router = Router();
@@ -1778,6 +1779,9 @@ router.use('/retailers', wholesalerRetailerCrmRoutes);
 
 // Complete Module 8 Wholesaler B2B Order Management APIs (/api/wholesaler/b2b-orders & /api/wholesalers/b2b-orders)
 router.use('/b2b-orders', wholesalerB2bOrdersRoutes);
+
+// Complete Module 9 Wholesaler Retailer Credit / Udhaar APIs (/api/wholesaler/credit & /api/wholesalers/credit)
+router.use('/credit', wholesalerCreditRoutes);
 
 // Categories list helper for Wholesaler Product Management
 router.get(

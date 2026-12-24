@@ -6,13 +6,8 @@ import { BUSINESS_CATEGORIES, BusinessProfile, Wholesaler } from '../../models/B
 import { User, UserRole } from '../../models/User.js';
 import { Category, ContractPrice, Inventory, Product, QuantityPriceSlab } from '../../models/Catalog.js';
 import { Delivery, Order, PurchaseOrder, Quotation, RFQ } from '../../models/Orders.js';
-import {
-  FinancialLedgerEntry,
-  LenderApplication,
-  Payment,
-  SupplierCreditAccount,
-  SupplierCreditTransaction,
-} from '../../models/Finance.js';
+import { FinancialLedgerEntry, LenderApplication, Payment, SupplierCreditAccount, SupplierCreditTransaction } from '../../models/Finance.js';
+import { CreditRequest, SupplierCreditRepayment } from '../../models/CreditManagement.js';
 import { SystemSetting } from '../../models/Platform.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { applyBps, calculateGstPaise } from '../../utils/money.js';
@@ -21,7 +16,9 @@ import { notificationAdapter, paymentGatewayAdapter } from '../../integrations/a
 import { calculateOrderCommission } from '../../services/commissions.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { checkLocationServiceability } from '../../services/locationService.js';
+import { notificationService } from '../../services/notifications.js';
 import { assertRetailerEligibleForWholesaler } from '../../services/retailerCrmService.js';
+import { creditSupplierCreditAtomic, debitSupplierCreditAtomic, recordCreditAudit } from '../../services/supplierCreditService.js';
 import { resolveAuthoritativeWholesaleQuote } from '../../services/wholesalePricingEngine.js';
 import { commitReservedStockAtomic, releaseInventoryAtomic, reserveInventoryAtomic } from '../orders/b2c.routes.js';
 import { Types } from 'mongoose';
@@ -410,43 +407,20 @@ router.post(
       const sellerPayablePaise = comm.sellerPayablePaise;
 
       let paymentStatus: 'pending' | 'authorized' | 'paid' = 'pending';
+      const orderId = new Types.ObjectId();
 
       if (body.paymentMode === 'supplier_credit') {
-        const acct = await SupplierCreditAccount.findOne({ wholesalerId: wholesaler._id, buyerId: req.user!._id });
-        if (!acct || acct.status !== 'active') {
-          throw new AppError(403, 'Approved Supplier Credit account required with this wholesaler', 'SUPPLIER_CREDIT_REQUIRED');
-        }
-        if (acct.outstandingPaise + totalPaise > acct.creditLimitPaise) {
-          throw new AppError(400, 'Supplier credit limit exceeded', 'CREDIT_LIMIT_EXCEEDED');
-        }
-        const before = acct.outstandingPaise;
-        acct.outstandingPaise += totalPaise;
-        acct.nextDueDate = new Date(Date.now() + acct.durationDays * 86400000);
-        await acct.save();
-
-        const txnRef = generateRef('SUP');
-        await SupplierCreditTransaction.create({
-          transactionRef: txnRef,
-          accountId: acct._id,
+        await debitSupplierCreditAtomic({
           wholesalerId: wholesaler._id,
           buyerId: req.user!._id,
-          type: 'credit_sale',
           amountPaise: totalPaise,
-          balanceBeforePaise: before,
-          balanceAfterPaise: acct.outstandingPaise,
-          dueDate: acct.nextDueDate,
+          orderId,
+          orderNumber,
+          type: 'credit_sale',
+          idempotencyKey: `ORDER_SALE_${orderNumber}`,
           notes: `B2B supplier credit order ${orderNumber}`,
-          createdBy: req.user!._id,
-        });
-        await FinancialLedgerEntry.create({
-          entryRef: generateRef('LDG'),
-          domain: 'supplier_credit',
-          accountId: String(acct._id),
-          debitPaise: totalPaise,
-          creditPaise: 0,
-          referenceType: 'B2BOrder',
-          referenceId: orderNumber,
-          description: `Supplier credit sale ${orderNumber}`,
+          actorId: req.user!._id,
+          actorName: req.user!.fullName,
         });
         paymentStatus = 'authorized';
       } else if (body.paymentMode === 'lender_financing') {
@@ -464,6 +438,7 @@ router.post(
       }
 
       const order = await Order.create({
+        _id: orderId,
         orderNumber,
         orderType: 'b2b',
         buyerId: req.user!._id,
@@ -776,69 +751,269 @@ router.get(
   '/supplier-credit/my',
   authenticate,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    const accounts = await SupplierCreditAccount.find({ buyerId: req.user!._id })
-      .populate('wholesalerId', 'companyName city mobile')
-      .lean();
-    const txns = await SupplierCreditTransaction.find({ buyerId: req.user!._id }).sort({ createdAt: -1 }).limit(100).lean();
-    return ok(res, { accounts, transactions: txns });
+    const [accounts, transactions, requests, repayments] = await Promise.all([
+      SupplierCreditAccount.find({ buyerId: req.user!._id })
+        .populate('wholesalerId', 'companyName city mobile supplierCreditEnabled creditSettings')
+        .lean(),
+      SupplierCreditTransaction.find({ buyerId: req.user!._id }).sort({ createdAt: -1 }).limit(150).lean(),
+      CreditRequest.find({ buyerId: req.user!._id, creditSystem: 'retailer_wholesaler' }).sort({ createdAt: -1 }).lean(),
+      SupplierCreditRepayment.find({ buyerId: req.user!._id }).sort({ createdAt: -1 }).limit(100).lean(),
+    ]);
+    return ok(res, { accounts, transactions, requests, repayments });
   })
 );
 
 router.post(
   '/supplier-credit/apply',
   authenticate,
-  validate(z.object({ wholesalerId: z.string(), requestedLimitPaise: z.number().int().positive(), durationDays: z.number().int().default(30) })),
+  validate(
+    z.object({
+      wholesalerId: z.string(),
+      requestedLimitPaise: z.number().int().positive(),
+      durationDays: z.number().int().min(1).max(365).default(30),
+      requestedPeriodDays: z.number().int().min(1).max(365).optional(),
+      reason: z.string().trim().min(3).max(500).default('Working capital credit facility request'),
+      expectedMonthlyPurchasePaise: z.number().int().min(0).default(0),
+      supportingDocuments: z.array(z.object({ name: z.string(), url: z.string() })).default([]),
+      remarks: z.string().trim().max(400).optional(),
+    })
+  ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    const existing = await SupplierCreditAccount.findOne({ wholesalerId: req.body.wholesalerId, buyerId: req.user!._id });
-    if (existing) return ok(res, existing, 'Supplier credit application already exists');
-    const acct = await SupplierCreditAccount.create({
-      wholesalerId: req.body.wholesalerId,
+    const ws = await Wholesaler.findById(req.body.wholesalerId).lean();
+    if (!ws || ws.approvalStatus !== 'approved') {
+      throw new AppError(404, 'Approved wholesaler not found', 'WHOLESALER_NOT_FOUND');
+    }
+    if (!ws.supplierCreditEnabled) {
+      throw new AppError(400, `${ws.companyName} currently has supplier credit disabled`, 'SUPPLIER_CREDIT_DISABLED');
+    }
+
+    const activeDuplicate = await CreditRequest.findOne({
+      creditSystem: 'retailer_wholesaler',
+      wholesalerId: ws._id,
       buyerId: req.user!._id,
-      creditLimitPaise: req.body.requestedLimitPaise,
-      durationDays: req.body.durationDays,
-      status: 'pending',
+      status: { $in: ['submitted', 'pending_review', 'under_review'] },
+    }).lean();
+    if (activeDuplicate) {
+      throw new AppError(
+        409,
+        `Active credit request ${activeDuplicate.requestNumber} is already pending review for ${ws.companyName}`,
+        'DUPLICATE_CREDIT_REQUEST'
+      );
+    }
+
+    const bp = await BusinessProfile.findOne({ userId: req.user!._id }).lean();
+    let acct = await SupplierCreditAccount.findOne({ wholesalerId: ws._id, buyerId: req.user!._id });
+    const existingOutstanding = acct?.outstandingPaise || 0;
+    const isNewFacility = !acct;
+
+    if (!acct) {
+      acct = await SupplierCreditAccount.create({
+        wholesalerId: ws._id,
+        buyerId: req.user!._id,
+        creditLimitPaise: req.body.requestedLimitPaise,
+        durationDays: req.body.durationDays,
+        creditPeriodDays: req.body.requestedPeriodDays || req.body.durationDays,
+        status: 'pending',
+      });
+    }
+
+    const requestNumber = generateRef('CREQ');
+    const cr = await CreditRequest.create({
+      requestNumber,
+      creditSystem: 'retailer_wholesaler',
+      requestType: isNewFacility ? 'new_facility' : req.body.requestedLimitPaise >= (acct.creditLimitPaise || 0) ? 'limit_increase' : 'limit_reduction',
+      accountId: acct._id,
+      wholesalerId: ws._id,
+      buyerId: req.user!._id,
+      retailerName: bp?.businessName || req.user!.fullName,
+      counterpartyName: ws.companyName,
+      currentLimitPaise: acct.creditLimitPaise || 0,
+      requestedLimitPaise: req.body.requestedLimitPaise,
+      requestedTenureDays: req.body.durationDays,
+      requestedPeriodDays: req.body.requestedPeriodDays || req.body.durationDays,
+      expectedMonthlyPurchasePaise: req.body.expectedMonthlyPurchasePaise || 0,
+      existingOutstandingSnapshotPaise: existingOutstanding,
+      remarks: req.body.remarks || '',
+      businessReason: req.body.reason,
+      supportingDocuments: req.body.supportingDocuments || [],
+      status: 'submitted',
+      wholesalerApprovalRequired: true,
+      wholesalerDecisionStatus: 'pending',
+      requestedBy: req.user!._id,
+      requestedByName: bp?.businessName || req.user!.fullName,
+      approvalHistory: [
+        {
+          status: 'submitted',
+          actorId: req.user!._id,
+          actorName: bp?.businessName || req.user!.fullName,
+          note: req.body.reason,
+          timestamp: new Date(),
+        },
+      ],
     });
-    return ok(res, acct, 'Supplier credit application submitted to wholesaler', 201);
+
+    await recordCreditAudit({
+      action: 'CREDIT_REQUEST_SUBMITTED',
+      entityType: 'CreditRequest',
+      entityId: String(cr._id),
+      actorId: req.user!._id,
+      actorName: bp?.businessName || req.user!.fullName,
+      summary: `${bp?.businessName || req.user!.fullName} requested ₹${(req.body.requestedLimitPaise / 100).toFixed(2)} credit from ${ws.companyName}`,
+    });
+
+    await notificationService.dispatch({
+      userId: String(ws.ownerId),
+      event: 'SUPPLIER_CREDIT_REQUESTED',
+      title: `New Retailer Credit Request (${requestNumber})`,
+      message: `${bp?.businessName || req.user!.fullName} requested ₹${(req.body.requestedLimitPaise / 100).toFixed(2)} limit (${req.body.durationDays} days).`,
+      metadata: { creditRequestId: String(cr._id), requestNumber, accountId: String(acct._id) },
+    }).catch(() => {});
+
+    await publishDomainEvent({
+      eventType: 'credit.request.created',
+      aggregateType: 'CreditRequest',
+      aggregateId: String(cr._id),
+      targetUserIds: [String(ws.ownerId), String(req.user!._id)],
+      targetRoles: ['super_admin', 'finance_manager'],
+      payload: { wholesalerId: String(ws._id), buyerId: String(req.user!._id), requestNumber, requestedLimitPaise: req.body.requestedLimitPaise },
+    }).catch(() => {});
+
+    return ok(
+      res,
+      {
+        ...acct.toObject(),
+        creditRequest: cr,
+      },
+      'Supplier credit application submitted to wholesaler',
+      201
+    );
+  })
+);
+
+router.post(
+  '/supplier-credit/:accountId/repayments/submit',
+  authenticate,
+  validate(
+    z.object({
+      amountPaidPaise: z.number().int().positive(),
+      paymentMethod: z.enum(['cash', 'upi', 'bank_transfer', 'cheque', 'online', 'other']).default('upi'),
+      paymentReference: z.string().trim().min(3).max(80),
+      paymentProofUrl: z.string().trim().optional(),
+      orderId: z.string().optional(),
+      invoiceNumber: z.string().optional(),
+      notes: z.string().trim().max(300).optional(),
+      idempotencyKey: z.string().trim().optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const acct = await SupplierCreditAccount.findOne({ _id: req.params.accountId, buyerId: req.user!._id });
+    if (!acct) throw new AppError(404, 'Supplier credit account not found', 'NOT_FOUND');
+    if (req.body.amountPaidPaise > acct.outstandingPaise) {
+      throw new AppError(400, 'Submitted repayment cannot exceed outstanding balance', 'OVERPAYMENT');
+    }
+    if (req.body.idempotencyKey) {
+      const dup = await SupplierCreditRepayment.findOne({ idempotencyKey: req.body.idempotencyKey }).lean();
+      if (dup) return ok(res, dup, 'Repayment submission already recorded');
+    }
+
+    const ws = await Wholesaler.findById(acct.wholesalerId).select('ownerId companyName').lean();
+    const repaymentNumber = generateRef('RPY-SUB');
+    const rep = await SupplierCreditRepayment.create({
+      repaymentNumber,
+      idempotencyKey: req.body.idempotencyKey,
+      wholesalerId: acct.wholesalerId,
+      buyerId: acct.buyerId,
+      accountId: acct._id,
+      orderId: req.body.orderId && Types.ObjectId.isValid(req.body.orderId) ? new Types.ObjectId(req.body.orderId) : undefined,
+      invoiceNumber: req.body.invoiceNumber || '',
+      amountDuePaise: acct.outstandingPaise,
+      amountPaidPaise: req.body.amountPaidPaise,
+      remainingOutstandingPaise: Math.max(0, acct.outstandingPaise - req.body.amountPaidPaise),
+      repaymentKind: req.body.amountPaidPaise >= acct.outstandingPaise ? 'full' : 'partial',
+      paymentMethod: req.body.paymentMethod,
+      paymentReference: req.body.paymentReference,
+      paymentProofUrl: req.body.paymentProofUrl || '',
+      verificationStatus: 'pending_verification',
+      notes: req.body.notes || '',
+      submittedBy: req.user!._id,
+      submittedByName: req.user!.fullName,
+    });
+
+    if (ws?.ownerId) {
+      await notificationService.dispatch({
+        userId: String(ws.ownerId),
+        event: 'SUPPLIER_CREDIT_REPAYMENT_SUBMITTED',
+        title: `Repayment Proof Submitted (${repaymentNumber})`,
+        message: `${req.user!.fullName} submitted ₹${(req.body.amountPaidPaise / 100).toFixed(2)} via ${req.body.paymentMethod} (${req.body.paymentReference}) for verification.`,
+        metadata: { repaymentId: String(rep._id), repaymentNumber, accountId: String(acct._id) },
+      }).catch(() => {});
+
+      await publishDomainEvent({
+        eventType: 'credit.repayment.submitted',
+        aggregateType: 'SupplierCreditRepayment',
+        aggregateId: String(rep._id),
+        targetUserIds: [String(ws.ownerId), String(req.user!._id)],
+        payload: { wholesalerId: String(acct.wholesalerId), accountId: String(acct._id), repaymentNumber, amountPaidPaise: req.body.amountPaidPaise },
+      }).catch(() => {});
+    }
+
+    return ok(res, rep, 'Repayment submitted for wholesaler finance verification', 201);
   })
 );
 
 router.post(
   '/supplier-credit/:accountId/repay',
   authenticate,
-  validate(z.object({ amountPaise: z.number().int().positive(), paymentMethod: z.string().default('upi'), paymentReference: z.string().optional() })),
+  validate(z.object({ amountPaise: z.number().int().positive(), paymentMethod: z.string().default('upi'), paymentReference: z.string().optional(), idempotencyKey: z.string().optional() })),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const acct = await SupplierCreditAccount.findOne({ _id: req.params.accountId, buyerId: req.user!._id });
     if (!acct) throw new AppError(404, 'Supplier credit account not found', 'NOT_FOUND');
-    if (req.body.amountPaise > acct.outstandingPaise) {
-      throw new AppError(400, 'Repayment exceeds outstanding amount', 'OVERPAYMENT');
-    }
-    const before = acct.outstandingPaise;
-    acct.outstandingPaise -= req.body.amountPaise;
-    await acct.save();
-    const txnRef = generateRef('SUP-RPY');
-    const txn = await SupplierCreditTransaction.create({
-      transactionRef: txnRef,
+
+    const ref = req.body.paymentReference || generateRef('NEFT');
+    const result = await creditSupplierCreditAtomic({
       accountId: acct._id,
-      wholesalerId: acct.wholesalerId,
-      buyerId: acct.buyerId,
-      type: 'repayment',
       amountPaise: req.body.amountPaise,
-      balanceBeforePaise: before,
-      balanceAfterPaise: acct.outstandingPaise,
+      type: req.body.amountPaise >= acct.outstandingPaise ? 'full_repayment' : 'partial_repayment',
       paymentMethod: req.body.paymentMethod,
-      paymentReference: req.body.paymentReference || generateRef('NEFT'),
+      paymentReference: ref,
+      idempotencyKey: req.body.idempotencyKey || `BUYER_REPAY_${acct._id}_${ref}`,
       notes: 'Business buyer supplier credit repayment',
-      createdBy: req.user!._id,
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
     });
+
+    if (!result.deduplicated) {
+      await SupplierCreditRepayment.create({
+        repaymentNumber: generateRef('RPY'),
+        wholesalerId: acct.wholesalerId,
+        buyerId: acct.buyerId,
+        accountId: acct._id,
+        amountDuePaise: result.account.outstandingPaise + req.body.amountPaise,
+        amountPaidPaise: req.body.amountPaise,
+        remainingOutstandingPaise: result.account.outstandingPaise,
+        repaymentKind: result.account.outstandingPaise === 0 ? 'full' : 'partial',
+        paymentMethod: (['cash', 'upi', 'bank_transfer', 'cheque', 'online'].includes(req.body.paymentMethod) ? req.body.paymentMethod : 'other') as 'upi',
+        paymentReference: ref,
+        verificationStatus: 'verified',
+        notes: 'Business buyer supplier credit repayment',
+        submittedBy: req.user!._id,
+        submittedByName: req.user!.fullName,
+        verifiedBy: req.user!._id,
+        verifiedByName: req.user!.fullName,
+        verifiedAt: new Date(),
+        ledgerTransactionRef: result.transaction.transactionRef,
+      }).catch(() => {});
+    }
+
     await publishDomainEvent({
       eventType: 'CREDIT_REPAID',
       aggregateType: 'SupplierCreditAccount',
-      aggregateId: String(acct._id),
-      targetUserIds: [String(acct.buyerId)],
+      aggregateId: String(result.account._id),
+      targetUserIds: [String(result.account.buyerId)],
       targetRoles: ['wholesaler', 'super_admin', 'admin', 'finance_manager'],
-      payload: { accountId: String(acct._id), txnRef, amountPaise: req.body.amountPaise, outstandingPaise: acct.outstandingPaise },
+      payload: { accountId: String(result.account._id), txnRef: result.transaction.transactionRef, amountPaise: req.body.amountPaise, outstandingPaise: result.account.outstandingPaise },
     });
-    return ok(res, { account: acct, transaction: txn }, 'Supplier credit repayment recorded');
+    return ok(res, { account: result.account, transaction: result.transaction }, 'Supplier credit repayment recorded');
   })
 );
 

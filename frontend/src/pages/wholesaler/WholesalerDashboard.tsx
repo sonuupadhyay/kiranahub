@@ -29,6 +29,10 @@ import {
   B2bOrderSubmenuMode,
   WholesalerB2bOrdersModule,
 } from './modules/WholesalerB2bOrdersModule';
+import {
+  CreditSubmenuMode,
+  WholesalerCreditModule,
+} from './modules/WholesalerCreditModule';
 import { WholesalerOrdersRfqsModule } from './modules/WholesalerOrdersRfqsModule';
 import { WholesalerCreditFinanceInvoicesModule } from './modules/WholesalerCreditFinanceInvoicesModule';
 import { WholesalerLogisticsPromosReportsModule } from './modules/WholesalerLogisticsPromosReportsModule';
@@ -40,6 +44,7 @@ const TAB_ALIASES: Record<string, string> = {
   inventory: 'inventory_dashboard',
   retailers: 'retailers_dashboard',
   orders: 'orders_all',
+  credit: 'credit_dashboard',
   service_areas: 'profile',
   payments: 'finance',
   documents: 'onboarding',
@@ -221,8 +226,15 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
           notify={notify}
         />
       )}
-      {(activeTab === 'credit' ||
-        activeTab === 'invoices' ||
+      {activeTab.startsWith('credit_') && (
+        <WholesalerCreditModule
+          mode={activeTab as CreditSubmenuMode}
+          initialFilter={navFilter.creditFilter}
+          onNavigateTab={(next) => setActiveTab(resolveTab(next))}
+          notify={notify}
+        />
+      )}
+      {(activeTab === 'invoices' ||
         activeTab === 'finance' ||
         activeTab === 'commissions') && (
         <WholesalerCreditFinanceInvoicesModule

@@ -60,6 +60,13 @@ const CreditRequestSchema = new Schema(
     requestedLimitPaise: { type: Number, required: true, min: 0 },
     approvedLimitPaise: { type: Number, default: 0, min: 0 },
     requestedTenureDays: { type: Number, default: 30, min: 1, max: 365 },
+    requestedPeriodDays: { type: Number, default: 30, min: 1, max: 365 },
+    expectedMonthlyPurchasePaise: { type: Number, default: 0, min: 0 },
+    existingOutstandingSnapshotPaise: { type: Number, default: 0, min: 0 },
+    remarks: { type: String, default: '' },
+    dueDateRule: { type: String, enum: ['net_days', 'end_of_month', 'fixed_cycle'], default: 'net_days' },
+    specialConditions: { type: String, default: '' },
+    requestedDocsNote: { type: String, default: '' },
     businessReason: { type: String, required: true, trim: true },
     supportingDocuments: {
       type: [{ name: String, url: String, uploadedAt: { type: Date, default: Date.now } }],
@@ -67,7 +74,7 @@ const CreditRequestSchema = new Schema(
     },
     status: {
       type: String,
-      enum: ['draft', 'submitted', 'under_review', 'approved', 'partially_approved', 'rejected', 'cancelled'],
+      enum: ['draft', 'submitted', 'pending_review', 'under_review', 'approved', 'partially_approved', 'rejected', 'cancelled'],
       default: 'submitted',
       index: true,
     },
@@ -154,14 +161,32 @@ const CreditAdjustmentSchema = new Schema(
     idempotencyKey: { type: String, unique: true, sparse: true, trim: true },
     creditSystem: { type: String, enum: CREDIT_SYSTEM_TYPES, required: true, index: true },
     accountId: { type: Schema.Types.ObjectId, required: true, index: true },
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: false, index: true },
+    buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: false, index: true },
+    originalTransactionRef: { type: String, default: '' },
     partyLabel: { type: String, default: '' },
     adjustmentType: {
       type: String,
-      enum: ['debit_charge', 'credit_waiver', 'dispute_hold', 'write_off', 'repayment_correction'],
+      enum: [
+        'debit_charge',
+        'debit_adjustment',
+        'credit_waiver',
+        'dispute_hold',
+        'write_off',
+        'repayment_correction',
+        'discount_adjustment',
+        'credit_note',
+        'refund_adjustment',
+        'settlement_adjustment',
+      ],
       required: true,
     },
     amountPaise: { type: Number, required: true, min: 1 },
     reason: { type: String, required: true, trim: true },
+    supportingDocuments: {
+      type: [{ name: String, url: String, uploadedAt: { type: Date, default: Date.now } }],
+      default: [],
+    },
     approvalStatus: {
       type: String,
       enum: ['pending_approval', 'approved', 'rejected'],
@@ -169,6 +194,7 @@ const CreditAdjustmentSchema = new Schema(
       index: true,
     },
     appliedToAccount: { type: Boolean, default: false },
+    ledgerTransactionRef: { type: String, default: '' },
     journalEntryId: { type: Schema.Types.ObjectId, ref: 'JournalEntry', required: false },
     requestedBy: { type: Schema.Types.ObjectId, ref: 'User', required: false },
     requestedByName: { type: String, default: '' },
@@ -312,6 +338,88 @@ const CreditGlobalSettingsSchema = new Schema(
   { timestamps: true }
 );
 
+// Module 9: Supplier Credit Repayments (Submit -> Pending Verification -> Verified / Rejected)
+const SupplierCreditRepaymentSchema = new Schema(
+  {
+    repaymentNumber: { type: String, required: true, unique: true, trim: true, index: true },
+    idempotencyKey: { type: String, unique: true, sparse: true, trim: true },
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    accountId: { type: Schema.Types.ObjectId, ref: 'SupplierCreditAccount', required: true, index: true },
+    orderId: { type: Schema.Types.ObjectId, ref: 'Order', required: false, index: true },
+    invoiceNumber: { type: String, default: '', index: true },
+    amountDuePaise: { type: Number, required: true, min: 0 },
+    amountPaidPaise: { type: Number, required: true, min: 1 },
+    remainingOutstandingPaise: { type: Number, default: 0, min: 0 },
+    repaymentKind: { type: String, enum: ['partial', 'full'], required: true, index: true },
+    paymentMethod: {
+      type: String,
+      enum: ['cash', 'upi', 'bank_transfer', 'cheque', 'online', 'other'],
+      default: 'upi',
+    },
+    paymentReference: { type: String, default: '', trim: true, index: true },
+    paymentProofUrl: { type: String, default: '' },
+    verificationStatus: {
+      type: String,
+      enum: ['pending_verification', 'verified', 'rejected'],
+      default: 'pending_verification',
+      index: true,
+    },
+    notes: { type: String, default: '' },
+    submittedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    submittedByName: { type: String, default: '' },
+    verifiedBy: { type: Schema.Types.ObjectId, ref: 'User', required: false },
+    verifiedByName: { type: String, default: '' },
+    verifiedAt: { type: Date, required: false },
+    rejectionReason: { type: String, default: '' },
+    ledgerTransactionRef: { type: String, default: '' },
+  },
+  { timestamps: true }
+);
+SupplierCreditRepaymentSchema.index({ wholesalerId: 1, verificationStatus: 1, createdAt: -1 });
+
+// Module 9: Overdue & Upcoming Payment Reminders / Follow-up Log
+const SupplierCreditReminderSchema = new Schema(
+  {
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    accountId: { type: Schema.Types.ObjectId, ref: 'SupplierCreditAccount', required: true, index: true },
+    orderId: { type: Schema.Types.ObjectId, ref: 'Order', required: false },
+    invoiceNumber: { type: String, default: '' },
+    dueAmountPaise: { type: Number, default: 0 },
+    dueDate: { type: Date, required: false },
+    reminderType: { type: String, enum: ['overdue', 'upcoming', 'follow_up'], default: 'overdue' },
+    channel: { type: String, enum: ['in_app', 'email', 'whatsapp', 'phone'], default: 'in_app' },
+    message: { type: String, required: true },
+    followUpNote: { type: String, default: '' },
+    sentBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    sentAt: { type: Date, default: Date.now, index: true },
+  },
+  { timestamps: true }
+);
+
+// Module 9: Generated Credit Statement History
+const SupplierCreditStatementSchema = new Schema(
+  {
+    statementRef: { type: String, required: true, unique: true, trim: true, index: true },
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    accountId: { type: Schema.Types.ObjectId, ref: 'SupplierCreditAccount', required: true, index: true },
+    periodFrom: { type: Date, required: true },
+    periodTo: { type: Date, required: true },
+    openingBalancePaise: { type: Number, required: true },
+    creditSalesPaise: { type: Number, required: true },
+    repaymentsPaise: { type: Number, required: true },
+    adjustmentsPaise: { type: Number, required: true },
+    closingBalancePaise: { type: Number, required: true },
+    overduePaise: { type: Number, required: true },
+    transactionCount: { type: Number, default: 0 },
+    generatedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    generatedAt: { type: Date, default: Date.now },
+  },
+  { timestamps: true }
+);
+
 export const CreditAccountMeta = model('CreditAccountMeta', CreditAccountMetaSchema);
 export const CreditRequest = model('CreditRequest', CreditRequestSchema);
 export const CreditLimitHistory = model('CreditLimitHistory', CreditLimitHistorySchema);
@@ -323,3 +431,6 @@ export const LenderApiLog = model('LenderApiLog', LenderApiLogSchema);
 export const CreditReconciliation = model('CreditReconciliation', CreditReconciliationSchema);
 export const CreditAuditLog = model('CreditAuditLog', CreditAuditLogSchema);
 export const CreditGlobalSettings = model('CreditGlobalSettings', CreditGlobalSettingsSchema);
+export const SupplierCreditRepayment = model('SupplierCreditRepayment', SupplierCreditRepaymentSchema);
+export const SupplierCreditReminder = model('SupplierCreditReminder', SupplierCreditReminderSchema);
+export const SupplierCreditStatement = model('SupplierCreditStatement', SupplierCreditStatementSchema);
