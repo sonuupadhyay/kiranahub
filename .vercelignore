@@ -1,0 +1,8 @@
+backend
+private_kyc
+private_reports
+private_support
+*.tsbuildinfo
+wholesaler/dist
+frontend/dist
+.vercel

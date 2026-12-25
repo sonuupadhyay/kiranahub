@@ -50,6 +50,31 @@ function DedicatedPortalRootRedirect() {
   return <Navigate to={user ? meta.homePath : meta.loginPath} replace />;
 }
 
+function WholesalerNotFoundPage() {
+  const user = useAppStore((s) => s.user);
+  return (
+    <div className="min-h-[70vh] flex items-center justify-center p-6 text-slate-900">
+      <div className="max-w-md w-full bg-white border border-slate-200 shadow-lg rounded-2xl p-6 text-center space-y-3">
+        <div className="inline-flex items-center justify-center px-3 py-1 rounded-full bg-rose-50 text-rose-700 text-xs font-extrabold border border-rose-200">
+          404 • Page Not Found
+        </div>
+        <h1 className="text-xl font-extrabold text-slate-900">Wholesaler Page Not Found</h1>
+        <p className="text-xs text-slate-600">
+          The page you requested does not exist on RashanHub Wholesaler Portal or the URL may have changed.
+        </p>
+        <div className="flex justify-center gap-3 pt-2">
+          <Link
+            to={user ? '/dashboard/wholesaler' : '/login'}
+            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
+          >
+            {user ? 'Go to Wholesaler Dashboard' : 'Go to Wholesaler Login'}
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -203,6 +228,7 @@ function AppPortalRouter() {
         <QueryClientProvider client={queryClient}>
           <BrowserRouter>
             <Routes>
+              <Route path="/" element={<DedicatedPortalRootRedirect />} />
               <Route
                 path="/dashboard"
                 element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="overview" /></ProtectedRoute>}
@@ -961,7 +987,19 @@ function AppPortalRouter() {
               />
               <Route
                 path="/service-areas"
-                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="profile" /></ProtectedRoute>}
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="settings_pincodes" /></ProtectedRoute>}
+              />
+              <Route
+                path="/agreements"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="agreements" /></ProtectedRoute>}
+              />
+              <Route
+                path="/commissions"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="commissions" /></ProtectedRoute>}
+              />
+              <Route
+                path="/returns"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="returns" /></ProtectedRoute>}
               />
               <Route
                 path="*"
@@ -974,7 +1012,7 @@ function AppPortalRouter() {
                       <Route path="/registration-status" element={<WholesalerStatusPage />} />
                       <Route path="/page/:slug" element={<CmsPageView />} />
                       <Route path="/faq" element={<FaqPage />} />
-                      <Route path="*" element={<DedicatedPortalRootRedirect />} />
+                      <Route path="*" element={<WholesalerNotFoundPage />} />
                     </Routes>
                   </PublicLayout>
                 }
