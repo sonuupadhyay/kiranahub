@@ -244,6 +244,25 @@ export const WHOLESALER_PROMOTIONS_SUBMENUS: WholesalerNavSubItem[] = [
   { id: 'promos_settings' },
 ];
 
+export const WHOLESALER_REPORTS_SUBMENUS: WholesalerNavSubItem[] = [
+  { id: 'reports_dashboard' },
+  { id: 'reports_sales' },
+  { id: 'reports_retailers' },
+  { id: 'reports_products' },
+  { id: 'reports_orders' },
+  { id: 'reports_inventory' },
+  { id: 'reports_credit' },
+  { id: 'reports_outstanding' },
+  { id: 'reports_collections' },
+  { id: 'reports_commission' },
+  { id: 'reports_settlements' },
+  { id: 'reports_gst' },
+  { id: 'reports_custom' },
+  { id: 'reports_scheduled' },
+  { id: 'reports_exports' },
+  { id: 'reports_settings' },
+];
+
 export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
   { id: 'overview', sectionKey: 'core', icon: <LayoutDashboard className="w-4 h-4" /> },
   {
@@ -306,13 +325,18 @@ export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
     icon: <ReceiptIndianRupee className="w-4 h-4" />,
     children: WHOLESALER_PROMOTIONS_SUBMENUS,
   },
+  {
+    id: 'reports',
+    sectionKey: 'core',
+    icon: <BarChart3 className="w-4 h-4" />,
+    children: WHOLESALER_REPORTS_SUBMENUS,
+  },
   { id: 'onboarding', sectionKey: 'core', icon: <ShieldCheck className="w-4 h-4" /> },
   { id: 'profile', sectionKey: 'core', icon: <Building2 className="w-4 h-4" /> },
   { id: 'bulk_import', sectionKey: 'catalog', icon: <FileSpreadsheet className="w-4 h-4" /> },
   { id: 'rfqs', sectionKey: 'trade', icon: <ClipboardCheck className="w-4 h-4" /> },
   { id: 'returns', sectionKey: 'trade', icon: <RotateCcw className="w-4 h-4" /> },
   { id: 'commissions', sectionKey: 'finance', icon: <Percent className="w-4 h-4" /> },
-  { id: 'reports', sectionKey: 'growth', icon: <BarChart3 className="w-4 h-4" /> },
   { id: 'growth', sectionKey: 'growth', icon: <TrendingUp className="w-4 h-4" /> },
   { id: 'staff', sectionKey: 'ops', icon: <FileCheck2 className="w-4 h-4" /> },
   { id: 'warehouses', sectionKey: 'ops', icon: <Warehouse className="w-4 h-4" /> },
@@ -367,6 +391,9 @@ export function WholesalerErpLayout({
     credit: activeTab.startsWith('credit'),
     invoices: activeTab.startsWith('invoices'),
     logistics: activeTab.startsWith('logistics'),
+    finance: activeTab.startsWith('finance'),
+    promotions: activeTab.startsWith('promos'),
+    reports: activeTab.startsWith('reports'),
   }));
   const prevTabRef = useRef(activeTab);
   useEffect(() => {
@@ -393,6 +420,15 @@ export function WholesalerErpLayout({
     }
     if (!prevTabRef.current.startsWith('logistics') && activeTab.startsWith('logistics')) {
       setOpenAccordions((prev) => ({ ...prev, logistics: true }));
+    }
+    if (!prevTabRef.current.startsWith('finance') && activeTab.startsWith('finance')) {
+      setOpenAccordions((prev) => ({ ...prev, finance: true }));
+    }
+    if (!prevTabRef.current.startsWith('promos') && activeTab.startsWith('promos')) {
+      setOpenAccordions((prev) => ({ ...prev, promotions: true }));
+    }
+    if (!prevTabRef.current.startsWith('reports') && activeTab.startsWith('reports')) {
+      setOpenAccordions((prev) => ({ ...prev, reports: true }));
     }
     prevTabRef.current = activeTab;
   }, [activeTab]);

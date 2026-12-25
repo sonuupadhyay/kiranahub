@@ -781,7 +781,71 @@ function AppPortalRouter() {
               />
               <Route
                 path="/reports"
-                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports" /></ProtectedRoute>}
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports_dashboard" /></ProtectedRoute>}
+              />
+              <Route
+                path="/reports/dashboard"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports_dashboard" /></ProtectedRoute>}
+              />
+              <Route
+                path="/reports/sales"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports_sales" /></ProtectedRoute>}
+              />
+              <Route
+                path="/reports/retailer-sales"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports_retailers" /></ProtectedRoute>}
+              />
+              <Route
+                path="/reports/product-sales"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports_products" /></ProtectedRoute>}
+              />
+              <Route
+                path="/reports/purchase-orders"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports_orders" /></ProtectedRoute>}
+              />
+              <Route
+                path="/reports/inventory"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports_inventory" /></ProtectedRoute>}
+              />
+              <Route
+                path="/reports/credit"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports_credit" /></ProtectedRoute>}
+              />
+              <Route
+                path="/reports/outstanding"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports_outstanding" /></ProtectedRoute>}
+              />
+              <Route
+                path="/reports/collections"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports_collections" /></ProtectedRoute>}
+              />
+              <Route
+                path="/reports/commission"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports_commission" /></ProtectedRoute>}
+              />
+              <Route
+                path="/reports/settlements"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports_settlements" /></ProtectedRoute>}
+              />
+              <Route
+                path="/reports/gst"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports_gst" /></ProtectedRoute>}
+              />
+              <Route
+                path="/reports/custom"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports_custom" /></ProtectedRoute>}
+              />
+              <Route
+                path="/reports/scheduled"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports_scheduled" /></ProtectedRoute>}
+              />
+              <Route
+                path="/reports/exports"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports_exports" /></ProtectedRoute>}
+              />
+              <Route
+                path="/reports/settings"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports_settings" /></ProtectedRoute>}
               />
               <Route
                 path="/staff"

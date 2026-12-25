@@ -49,6 +49,10 @@ import {
   PromoSubmenuMode,
   WholesalerPromotionsModule,
 } from './modules/WholesalerPromotionsModule';
+import {
+  ReportSubmenuMode,
+  WholesalerReportsModule,
+} from './modules/WholesalerReportsModule';
 import { WholesalerOrdersRfqsModule } from './modules/WholesalerOrdersRfqsModule';
 import { WholesalerCreditFinanceInvoicesModule } from './modules/WholesalerCreditFinanceInvoicesModule';
 import { WholesalerLogisticsPromosReportsModule } from './modules/WholesalerLogisticsPromosReportsModule';
@@ -65,6 +69,7 @@ const TAB_ALIASES: Record<string, string> = {
   logistics: 'logistics_dashboard',
   finance: 'finance_dashboard',
   promotions: 'promos_dashboard',
+  reports: 'reports_dashboard',
   service_areas: 'profile',
   payments: 'finance_transactions',
   documents: 'onboarding',
@@ -282,6 +287,13 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
           notify={notify}
         />
       )}
+      {activeTab.startsWith('reports_') && (
+        <WholesalerReportsModule
+          mode={activeTab as ReportSubmenuMode}
+          onNavigateTab={(next) => setActiveTab(resolveTab(next))}
+          notify={notify}
+        />
+      )}
       {activeTab === 'commissions' && (
         <WholesalerCreditFinanceInvoicesModule
           mode="commissions"
@@ -290,8 +302,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
         />
       )}
       {activeTab === 'security' && <WholesalerSecurityModule notify={notify} />}
-      {(activeTab === 'reports' ||
-        activeTab === 'growth' ||
+      {(activeTab === 'growth' ||
         activeTab === 'staff' ||
         activeTab === 'notifications' ||
         activeTab === 'support' ||

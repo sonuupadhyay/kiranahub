@@ -248,7 +248,18 @@ export type DomainEventType =
   | 'promotion.coupon_redeemed'
   | 'promotion.redemption_reversed'
   | 'promotion.usage_limit_reached'
-  | 'promotion.stock_limit_reached';
+  | 'promotion.stock_limit_reached'
+  | 'reports.sales.updated'
+  | 'reports.order.updated'
+  | 'reports.inventory.updated'
+  | 'reports.credit.updated'
+  | 'reports.outstanding.updated'
+  | 'reports.collection.updated'
+  | 'reports.commission.updated'
+  | 'reports.settlement.updated'
+  | 'reports.gst.updated'
+  | 'reports.export.completed'
+  | 'reports.export.failed';
 
 interface AuthedSocket {
   ws: WebSocket;

@@ -44,6 +44,7 @@ import wholesalerInvoicesRoutes from './wholesalerInvoices.routes.js';
 import wholesalerLogisticsRoutes from './wholesalerLogistics.routes.js';
 import wholesalerFinanceRoutes from './wholesalerFinance.routes.js';
 import wholesalerPromotionsRoutes from './wholesalerPromotions.routes.js';
+import wholesalerReportsRoutes from './wholesalerReports.routes.js';
 import wholesalerSecurityRoutes from './wholesalerSecurity.routes.js';
 
 const router = Router();
@@ -1798,6 +1799,9 @@ router.use('/finance', wholesalerFinanceRoutes);
 
 // Complete Module 13 Wholesaler Offers & Promotions APIs (/api/wholesaler/promotions & /api/wholesalers/promotions)
 router.use('/promotions', wholesalerPromotionsRoutes);
+
+// Complete Module 14 Wholesaler Reports & Analytics APIs (/api/wholesaler/reports & /api/wholesalers/reports)
+router.use('/reports', wholesalerReportsRoutes);
 
 // Categories list helper for Wholesaler Product Management
 router.get(

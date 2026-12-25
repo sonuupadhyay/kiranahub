@@ -12424,3 +12424,295 @@ describe('57. Module 13: Offers & Promotions (Bulk Slabs, Retailer Coupons, Flas
   }, 60000);
 });
 
+describe('58. Module 14: Reports & Analytics (All 11 Reports, 21 KPIs, 12 Charts, Exports, Scheduled Reports, Custom Builder, Drilldown & RBAC)', () => {
+  it('reconciles dashboard KPIs, all 11 reports, exports, expiry, custom/scheduled reports, drilldowns & RBAC isolation', async () => {
+    const uniq = `${Date.now()}`.slice(-6);
+    const wsProfileRes = await request(app).get('/api/wholesalers/profile').set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(wsProfileRes.status).toBe(200);
+    const wsId = wsProfileRes.body.data._id as string;
+
+    // Ensure staff member with only 'view' & 'export' (no manage_finance) to test RBAC & PII masking
+    const staffMobile = `96${uniq}88`.slice(0, 10);
+    const staffCreate = await request(app)
+      .post('/api/wholesalers/erp/staff')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        fullName: `View Only Staff ${uniq}`,
+        mobile: staffMobile,
+        roleName: 'Catalog Viewer',
+        permissions: ['view', 'export'],
+      });
+    let staffToken = '';
+    if (staffCreate.status === 201) {
+      await User.updateOne({ mobile: staffMobile }, { $set: { passwordHash: await (await import('bcryptjs')).default.hash('Password@123', 10) } });
+      const sLogin = await request(app).post('/api/auth/login').send({ mobile: staffMobile, password: 'Password@123' });
+      if (sLogin.status === 200) staffToken = sLogin.body.data.accessToken as string;
+    }
+
+    // Create a second independent wholesaler to verify strict cross-tenant isolation
+    const otherMobile = `95${uniq}77`.slice(0, 10);
+    const regOther = await request(app).post('/api/auth/register').send({
+      fullName: `Other WS ${uniq}`,
+      mobile: otherMobile,
+      password: 'Password@123',
+      role: 'wholesaler',
+    });
+    expect(regOther.status).toBe(201);
+    const otherUser = await User.findOne({ mobile: otherMobile }).lean();
+    const { UserRole: UR58 } = await import('../models/User.js');
+    await User.updateOne(
+      { _id: otherUser!._id },
+      { $addToSet: { roles: 'wholesaler' }, $set: { activeRole: 'wholesaler' } }
+    );
+    await UR58.updateOne(
+      { userId: otherUser!._id, role: 'wholesaler' },
+      { $set: { approvalStatus: 'approved' }, $setOnInsert: { userId: otherUser!._id, role: 'wholesaler', grantedBy: otherUser!._id } },
+      { upsert: true }
+    );
+    const otherWs = await Wholesaler.create({
+      wholesalerCode: `WS-OTH-${uniq}`,
+      slug: `other-ws-${uniq}`,
+      ownerId: otherUser!._id,
+      companyName: `Other Wholesale Co ${uniq}`,
+      ownerName: `Other WS ${uniq}`,
+      mobile: otherMobile,
+      email: `other_${uniq}@ws.in`,
+      address: '12 Other St',
+      city: 'Indore',
+      district: 'Indore',
+      state: 'Madhya Pradesh',
+      pincode: '452001',
+      gstin: '23AABCO9901K1Z5',
+      panNumber: 'AABCO9901K',
+      categories: ['Grocery'],
+      serviceablePincodes: ['452001'],
+      approvalStatus: 'approved',
+      accountStatus: 'active',
+    });
+    const loginOther = await request(app).post('/api/auth/login').send({ mobile: otherMobile, password: 'Password@123' });
+    expect(loginOther.status, JSON.stringify(loginOther.body)).toBe(200);
+    const otherToken = loginOther.body.data.accessToken as string;
+
+    // Seed an active B2B order + cancelled order + tax invoice on primary wholesaler so reconciliation runs standalone or in suite
+    const taxOpt58 = await request(app).get('/api/wholesaler/products/taxonomy-options').set('Authorization', `Bearer ${wholesalerToken}`);
+    const prod58 = await Product.create({
+      name: `Report Dal 25KG ${uniq}`,
+      sku: `SKU-M58-${uniq}`,
+      slug: `report-dal-m58-${uniq}`,
+      sellerType: 'wholesaler',
+      sellerId: wsId,
+      categoryId: taxOpt58.body.data.categories[0]._id,
+      brand: taxOpt58.body.data.brands[0].name,
+      hsnCode: '0713',
+      description: 'Module 14 reconciliation SKU',
+      images: ['https://cdn.example.com/dal58.png'],
+      unit: 'bag',
+      packagingType: 'Bag',
+      packSize: '25 KG',
+      cartonQuantity: 1,
+      gstBps: 500,
+      mrpPaise: 220000,
+      sellingPricePaise: 180000,
+      wholesalePricePaise: 180000,
+      moq: 1,
+      maxOrderQty: 500,
+      status: 'active',
+      isActive: true,
+      moderationStatus: 'approved',
+    });
+    await Inventory.create({ productId: prod58._id, sellerType: 'wholesaler', sellerId: wsId, totalStock: 100, reservedStock: 0, availableStock: 100, lowStockThreshold: 10 });
+    const [coValid58, coCanc58] = await Promise.all([
+      request(app).post('/api/b2b/orders/checkout').set('Authorization', `Bearer ${buyerToken}`).send({
+        wholesalerId: wsId,
+        items: [{ productId: String(prod58._id), quantity: 5 }],
+        paymentMode: 'upi',
+        fulfillmentType: 'wholesaler_delivery',
+        idempotencyKey: `m58-valid-${uniq}`,
+        deliveryAddress: { recipientName: 'Mart 58', mobile: '9828000001', line1: '10 Main Rd', city: 'Bhopal', state: 'Madhya Pradesh', pincode: '462001' },
+      }),
+      request(app).post('/api/b2b/orders/checkout').set('Authorization', `Bearer ${buyerToken}`).send({
+        wholesalerId: wsId,
+        items: [{ productId: String(prod58._id), quantity: 5 }],
+        paymentMode: 'upi',
+        fulfillmentType: 'wholesaler_delivery',
+        idempotencyKey: `m58-canc-${uniq}`,
+        deliveryAddress: { recipientName: 'Mart 58', mobile: '9828000001', line1: '10 Main Rd', city: 'Bhopal', state: 'Madhya Pradesh', pincode: '462001' },
+      }),
+    ]);
+    expect(coValid58.status, JSON.stringify(coValid58.body)).toBe(201);
+    expect(coCanc58.status, JSON.stringify(coCanc58.body)).toBe(201);
+    const validOrd58 = coValid58.body.data.order;
+    await request(app).post('/api/payments/verify').set('Authorization', `Bearer ${buyerToken}`).send({
+      paymentRef: coValid58.body.data.paymentAction.paymentRef,
+      gatewayOrderId: coValid58.body.data.paymentAction.gateway.gatewayOrderId,
+      gatewayPaymentId: `gw58_${uniq}`,
+      sandboxSimulateSuccess: true,
+    });
+    await request(app).post(`/api/wholesalers/b2b-orders/${validOrd58._id}/accept`).set('Authorization', `Bearer ${wholesalerToken}`).send({});
+    await request(app).post(`/api/wholesalers/b2b-orders/${coCanc58.body.data.order._id}/reject`).set('Authorization', `Bearer ${wholesalerToken}`).send({ reason: 'Cancelled exclusion test' });
+    await request(app).post('/api/wholesalers/invoices/tax-invoice').set('Authorization', `Bearer ${wholesalerToken}`).send({ orderId: validOrd58._id });
+
+    // 1. Reports Dashboard (21 KPIs + 12 interactive charts) & Filter Options
+    const [dashRes, optsRes] = await Promise.all([
+      request(app).get('/api/wholesalers/reports/dashboard?range=all&fresh=1').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/reports/filter-options').set('Authorization', `Bearer ${wholesalerToken}`),
+    ]);
+    expect(dashRes.status).toBe(200);
+    expect(dashRes.body.data.kpis).toHaveProperty('totalSalesPaise');
+    expect(dashRes.body.data.kpis).toHaveProperty('applicableGstSummary');
+    expect(Array.isArray(dashRes.body.data.charts.dailySalesTrend)).toBe(true);
+    expect(Array.isArray(dashRes.body.data.charts.outstandingAmountTrend)).toBe(true);
+    expect(Array.isArray(dashRes.body.data.charts.settlementAnalysis)).toBe(true);
+    expect(optsRes.status).toBe(200);
+    expect(Array.isArray(optsRes.body.data.retailers)).toBe(true);
+
+    // Cross-tenant isolation: Other Wholesaler sees 0 of this wholesaler's sales/retailers
+    const otherDash = await request(app).get('/api/wholesalers/reports/dashboard?range=all&fresh=1').set('Authorization', `Bearer ${otherToken}`);
+    expect(otherDash.status, JSON.stringify(otherDash.body)).toBe(200);
+    expect(otherDash.body.data.kpis.totalSalesPaise).toBe(0);
+    expect(otherDash.body.data.kpis.totalOrders).toBe(0);
+    expect(String(otherWs._id)).not.toBe(wsId);
+
+    // 2. Verify all 11 Report Endpoints + Reconciliation
+    const endpoints = [
+      'sales',
+      'retailer-sales',
+      'product-sales',
+      'purchase-orders',
+      'inventory',
+      'credit',
+      'outstanding',
+      'collections',
+      'commission',
+      'settlements',
+      'gst',
+    ];
+    const allRepResponses = await Promise.all(
+      endpoints.map((ep) => request(app).get(`/api/wholesalers/reports/${ep}?range=all`).set('Authorization', `Bearer ${wholesalerToken}`))
+    );
+    allRepResponses.forEach((res) => {
+      expect(res.status).toBe(200);
+      expect(Array.isArray(res.body.data.columns)).toBe(true);
+      expect(Array.isArray(res.body.data.rows)).toBe(true);
+    });
+
+    const salesRep = allRepResponses[0].body.data;
+    const outRep = allRepResponses[6].body.data;
+    const gstRep = allRepResponses[10].body.data;
+    expect(salesRep.summary.validOrders).toBeGreaterThanOrEqual(1);
+    expect(salesRep.summary.recognizedRevenuePaise).toBeGreaterThan(0);
+    expect(outRep.summary.doubleCountingPrevented).toBe(true);
+    expect(String(gstRep.disclaimer || '').toLowerCase()).toContain('not a statutory gst return');
+
+    // Combined filters + Empty state verification
+    const emptyRes = await request(app)
+      .get('/api/wholesalers/reports/sales?range=all&pincode=999999&orderStatus=delivered')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(emptyRes.status).toBe(200);
+    expect(emptyRes.body.data.rows.length).toBe(0);
+
+    // 3. Direct Exports (PDF, CSV, XLSX) & Queued Export + Expiry Enforcement
+    const [pdfExp, csvExp, xlsxExp, queuedExp] = await Promise.all([
+      request(app).get('/api/wholesalers/reports/sales?range=all&format=pdf').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/reports/sales?range=all&format=csv').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/reports/gst?range=all&format=xlsx&subReport=hsn_summary').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).post('/api/wholesalers/reports/export').set('Authorization', `Bearer ${wholesalerToken}`).send({ reportType: 'purchase_orders', format: 'xlsx', filters: { range: 'all' } }),
+    ]);
+    expect(pdfExp.status).toBe(200);
+    expect(pdfExp.headers['content-type']).toContain('application/pdf');
+    expect(csvExp.status).toBe(200);
+    expect(csvExp.headers['content-type']).toContain('text/csv');
+    expect(xlsxExp.status).toBe(200);
+    expect(xlsxExp.headers['content-type']).toContain('spreadsheetml');
+    expect(queuedExp.status).toBe(201);
+
+    const exportId = queuedExp.body.data._id as string;
+    const dlOk = await request(app).get(`/api/wholesalers/reports/exports/${exportId}/download`).set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(dlOk.status).toBe(200);
+
+    // Cross-tenant download blocked (404) & Expired download rejected (410)
+    const dlCross = await request(app).get(`/api/wholesalers/reports/exports/${exportId}/download`).set('Authorization', `Bearer ${otherToken}`);
+    expect(dlCross.status).toBe(404);
+    const { ReportExportJob } = await import('../models/ReportManagement.js');
+    await ReportExportJob.updateOne({ _id: exportId }, { $set: { expiresAt: new Date(Date.now() - 10_000) } });
+    const dlExp = await request(app).get(`/api/wholesalers/reports/exports/${exportId}/download`).set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(dlExp.status).toBe(410);
+
+    // 4. Custom Report Builder (Create, Edit, Duplicate, Run, Delete)
+    const custCreate = await request(app)
+      .post('/api/wholesalers/reports/custom')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        name: `Custom Sales ${uniq}`,
+        reportType: 'sales',
+        selectedFields: ['orderId', 'retailerName', 'finalInvoiceAmountPaise', 'orderStatus'],
+        groupBy: 'orderStatus',
+        filters: { range: 'all' },
+      });
+    expect(custCreate.status).toBe(201);
+    const custId = custCreate.body.data._id as string;
+    const [custRun, custDup] = await Promise.all([
+      request(app).post('/api/wholesalers/reports/custom/run').set('Authorization', `Bearer ${wholesalerToken}`).send({ templateId: custId }),
+      request(app).post(`/api/wholesalers/reports/custom/${custId}/duplicate`).set('Authorization', `Bearer ${wholesalerToken}`),
+    ]);
+    expect(custRun.status).toBe(200);
+    expect(Array.isArray(custRun.body.data.groupedRows)).toBe(true);
+    expect(custDup.status).toBe(201);
+
+    // 5. Scheduled Reports (Create, Run Now, Pause, Delete)
+    const schedCreate = await request(app)
+      .post('/api/wholesalers/reports/schedule')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        name: `Weekly Sales Digest ${uniq}`,
+        reportKey: 'sales',
+        format: 'csv',
+        cadence: 'weekly',
+        deliveryTime: '08:30',
+        recipientEmails: [`owner_${uniq}@ws.in`],
+      });
+    expect(schedCreate.status).toBe(201);
+    const schedId = schedCreate.body.data._id as string;
+    const schedRun = await request(app)
+      .post(`/api/wholesalers/reports/schedule/${schedId}/run`)
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(schedRun.status).toBe(200);
+    expect(schedRun.body.data.schedule.lastDeliveryStatus).toBe('delivered');
+    const schedPause = await request(app)
+      .patch(`/api/wholesalers/reports/schedule/${schedId}`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ isEnabled: false });
+    expect(schedPause.status).toBe(200);
+    expect(schedPause.body.data.isEnabled).toBe(false);
+
+    // 6. Drill-Down Verification + Staff RBAC & PII Masking
+    if (salesRep.rows.length > 0) {
+      const ddOrd = await request(app)
+        .get(`/api/wholesalers/reports/drilldown?targetType=order&targetId=${salesRep.rows[0].orderId}`)
+        .set('Authorization', `Bearer ${wholesalerToken}`);
+      expect(ddOrd.status).toBe(200);
+      expect(ddOrd.body.data.order.orderNumber).toBe(salesRep.rows[0].orderId);
+    }
+
+    if (staffToken) {
+      await request(app)
+        .patch('/api/wholesalers/reports/settings')
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ maskRetailerPiiForStaff: true });
+      const [staffGstBlocked, staffSalesAllowed] = await Promise.all([
+        request(app).get('/api/wholesalers/reports/gst').set('Authorization', `Bearer ${staffToken}`),
+        request(app).get('/api/wholesalers/reports/retailer-sales?range=all').set('Authorization', `Bearer ${staffToken}`),
+      ]);
+      expect(staffGstBlocked.status).toBe(403);
+      expect(staffSalesAllowed.status).toBe(200);
+      if (staffSalesAllowed.body.data.rows.length > 0 && staffSalesAllowed.body.data.rows[0].mobile) {
+        expect(String(staffSalesAllowed.body.data.rows[0].mobile)).toContain('*');
+      }
+    }
+
+    // 7. Customer cannot access wholesaler reports (403)
+    const custDenied = await request(app).get('/api/wholesalers/reports/dashboard').set('Authorization', `Bearer ${buyerToken}`);
+    expect(custDenied.status).toBe(403);
+  }, 60000);
+});
+
