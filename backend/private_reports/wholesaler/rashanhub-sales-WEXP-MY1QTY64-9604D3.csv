@@ -1,0 +1,5 @@
+﻿"Order ID","Invoice #","Order Date","Retailer","Products","Qty Sold","Gross Value","Discount","Taxable","GST","Delivery","Refunds","Invoice Amount","Received","Outstanding","Order Status","Payment Status"
+"B2B-MY1QTWPO-D449DC","RH-6625-INV-202627-1001","2026-12-24","Narmada Family Restaurant","1","5","9600","0","9000","450","150","0","9600","9600","0","confirmed","paid"
+"B2B-MY1QTWPW-5BB048","—","2026-12-24","Narmada Family Restaurant","1","0","9600","0","9000","450","150","0","9600","0","0","rejected","pending"
+"B2B-SEED-2006","—","2026-12-24","Narmada Family Restaurant","1","7","27860","0","27860","0","0","0","27860","0","27860","accepted","authorized"
+"B2B-SEED-2001","—","2026-12-24","Narmada Family Restaurant","1","10","4000","0","4000","0","0","0","4000","4000","0","delivered","paid"

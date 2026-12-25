@@ -1,0 +1,40 @@
+%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [5 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Courier >> endobj
+4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >> endobj
+5 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >> endobj
+6 0 obj << /Length 1917 >> stream
+BT /F2 13 Tf 36 800 Td (Bansal Agro & Grain Mills \(GSTIN: 23AABCW1000F1Z9\) - Sales Report) Tj ET
+BT /F1 8 Tf 36 782 Td (Category: SALES | Date Range: All Time) Tj ET
+BT /F1 8 Tf 36 769 Td (Filters: Period=All Time | Generated: 2026-12-24T15:55:43.095Z) Tj ET
+BT /F2 9 Tf 36 752 Td (Summary Metrics:) Tj ET
+BT /F1 8 Tf 36 738 Td (  - totalOrders: 4) Tj ET
+BT /F1 8 Tf 36 725 Td (  - validOrders: 3) Tj ET
+BT /F1 8 Tf 36 712 Td (  - cancelledOrdersExcluded: 1) Tj ET
+BT /F1 8 Tf 36 699 Td (  - grossOrderValueAllPaise: INR 51060.00) Tj ET
+BT /F1 8 Tf 36 686 Td (  - recognizedRevenuePaise: INR 41460.00) Tj ET
+BT /F1 8 Tf 36 673 Td (  - invoicedAmountPaise: INR 9600.00) Tj ET
+BT /F1 8 Tf 36 660 Td (  - actualCollectedPaymentPaise: INR 13600.00) Tj ET
+BT /F1 8 Tf 36 647 Td (  - accountingBasis: delivered_orders) Tj ET
+BT /F2 7 Tf 36 628 Td (Order I  Invoice  Order D  Retaile  Product  Qty Sol  Gross V  Discoun  Taxable  GST      Deliver  Refunds  Invoice  Receive  Outstan  Order S  Payment ) Tj ET
+BT /F1 7 Tf 36 616 Td (--------------------------------------------------------------------------------------------------------------) Tj ET
+BT /F1 7 Tf 36 604 Td (B2B-MY1  RH-6625  2026-12  Narmada  1        5        9600     0        9000     450      150      0        9600     9600     0        confirm  paid    ) Tj ET
+BT /F1 7 Tf 36 592 Td (B2B-MY1  ?        2026-12  Narmada  1        0        9600     0        9000     450      150      0        9600     0        0        rejecte  pending ) Tj ET
+BT /F1 7 Tf 36 580 Td (B2B-SEE  ?        2026-12  Narmada  1        7        27860    0        27860    0        0        0        27860    0        27860    accepte  authori ) Tj ET
+BT /F1 7 Tf 36 568 Td (B2B-SEE  ?        2026-12  Narmada  1        10       4000     0        4000     0        0        0        4000     4000     0        deliver  paid    ) Tj ET
+BT /F1 8 Tf 36 28 Td (Page 1 of 1) Tj ET
+endstream endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000183 00000 n 
+0000000256 00000 n 
+0000000392 00000 n 
+trailer << /Size 7 /Root 1 0 R >>
+startxref
+2361
+%%EOF
