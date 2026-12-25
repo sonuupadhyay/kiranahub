@@ -36,7 +36,21 @@
     "viewStore": "Visit Store",
     "minOrder": "Min. Order",
     "deliveryMins": "{{mins}} mins",
-    "openNow": "Open Now"
+    "openNow": "Open Now",
+    "closedNow": "Closed Now",
+    "popularBrandsTitle": "Popular Brands",
+    "featuredTitle": "Featured Essentials",
+    "specialOffersTitle": "Special Offers & Coupons",
+    "flashSalesTitle": "Flash Deals",
+    "endsIn": "Ends in",
+    "recentlyPurchasedTitle": "Buy Again",
+    "reorderAll": "Reorder Last Order",
+    "recommendedTitle": "Recommended for You",
+    "unitsSoldBadge": "{{count}} sold",
+    "guestCartAdded": "Added to cart (Guest)",
+    "deliveryAvailableIn": "Delivery available in {{pincode}}",
+    "deliveryUnavailableIn": "No stores currently serving {{pincode}}",
+    "freeDeliveryAbove": "Free delivery above {{amount}}"
   },
   "marketplace": {
     "titleRetail": "Grocery & Daily Essentials",

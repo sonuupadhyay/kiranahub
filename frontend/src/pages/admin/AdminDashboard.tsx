@@ -34,6 +34,7 @@ import { AdminLenderManagement, LENDER_SIDEBAR_TABS } from './AdminLenderManagem
 import { AdminReportsManagement, REPORTS_SIDEBAR_TABS } from './AdminReportsManagement';
 import { AdminRbacManagement, RBAC_SIDEBAR_TABS } from './AdminRbacManagement';
 import { AdminCmsManagement, CMS_SIDEBAR_TABS } from './AdminCmsManagement';
+import { AdminHomepageManagement, HOMEPAGE_SIDEBAR_TABS } from './AdminHomepageManagement';
 import { AdminLegalManagement, LEGAL_SIDEBAR_TABS } from './AdminLegalManagement';
 import { AdminSupportManagement, SUPPORT_SIDEBAR_TABS } from './AdminSupportManagement';
 import { AdminSystemSettings, SYSTEM_SETTINGS_TABS } from './AdminSystemSettings';
@@ -300,6 +301,23 @@ const ADMIN_PATH_ALIASES: Record<string, string> = {
   'cms-management/versions': 'cms-versions',
   'cms-management/media': 'cms-media',
   'cms-management/settings': 'cms-settings',
+  'homepage-management': 'hm-dashboard',
+  'homepage-management/dashboard': 'hm-dashboard',
+  'homepage-management/banners': 'hm-banners',
+  'homepage-management/categories': 'hm-categories',
+  'homepage-management/brands': 'hm-brands',
+  'homepage-management/featured': 'hm-featured',
+  'homepage-management/nearby-shops': 'hm-nearby-shops',
+  'homepage-management/best-sellers': 'hm-best-sellers',
+  'homepage-management/special-offers': 'hm-special-offers',
+  'homepage-management/flash-sales': 'hm-flash-sales',
+  'homepage-management/recommendations': 'hm-recommendations',
+  'homepage-management/visibility': 'hm-visibility',
+  'homepage-management/layout': 'hm-layout',
+  'homepage-management/scheduling': 'hm-scheduling',
+  'homepage-management/preview': 'hm-preview',
+  'homepage-management/settings': 'hm-settings',
+  'homepage-management/history': 'hm-history',
   'legal-management': 'legal-dashboard',
   'legal-management/dashboard': 'legal-dashboard',
   'legal-management/retailer': 'legal-retailer',
@@ -706,6 +724,8 @@ export function AdminDashboard() {
         <AdminRbacManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : CMS_SIDEBAR_TABS.has(activeTab) ? (
         <AdminCmsManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
+      ) : HOMEPAGE_SIDEBAR_TABS.has(activeTab) ? (
+        <AdminHomepageManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : LEGAL_SIDEBAR_TABS.has(activeTab) ? (
         <AdminLegalManagement tab={activeTab} onNotify={notify} onNavigateTab={setActiveTab} />
       ) : SUPPORT_SIDEBAR_TABS.has(activeTab) ? (

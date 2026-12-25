@@ -8,6 +8,7 @@ export interface ICategory extends Document {
   description?: string;
   descriptionI18n?: { en?: string; hi?: string };
   imageUrl?: string;
+  bannerUrl?: string;
   icon?: string;
   parentCategoryId?: Types.ObjectId;
   displayOrder: number;
@@ -27,6 +28,7 @@ const categorySchema = new Schema<ICategory>(
     description: String,
     descriptionI18n: { en: String, hi: String },
     imageUrl: String,
+    bannerUrl: String,
     icon: String,
     parentCategoryId: { type: Schema.Types.ObjectId, ref: 'Category' },
     displayOrder: { type: Number, default: 0 },
@@ -418,6 +420,7 @@ export interface IProductVariant {
   packagingType?: string;
   attributes?: Record<string, string>;
   mrpPaise: number;
+  sellingPricePaise?: number;
   wholesalePricePaise: number;
   moq: number;
   maxOrderQty?: number | null;
@@ -602,6 +605,7 @@ const productSchema = new Schema<IProduct>(
         packagingType: String,
         attributes: { type: Schema.Types.Mixed, default: {} },
         mrpPaise: { type: Number, required: true, min: 1 },
+        sellingPricePaise: { type: Number, min: 1 },
         wholesalePricePaise: { type: Number, required: true, min: 1 },
         moq: { type: Number, default: 1, min: 1 },
         maxOrderQty: { type: Number, default: null },
@@ -624,6 +628,7 @@ const productSchema = new Schema<IProduct>(
 );
 productSchema.index({ name: 'text', brand: 'text', description: 'text', sku: 'text', subcategory: 'text' });
 productSchema.index({ sellerType: 1, sellerId: 1, categoryId: 1, isActive: 1 });
+productSchema.index({ sellerType: 1, isActive: 1, moderationStatus: 1, categoryId: 1, brand: 1 });
 productSchema.index({ isActive: 1, moderationStatus: 1, unit: 1, sellingPricePaise: 1 });
 productSchema.index({ sellerId: 1, sku: 1 }, { unique: true });
 productSchema.index({ sellerType: 1, sellerId: 1, masterProductId: 1 });

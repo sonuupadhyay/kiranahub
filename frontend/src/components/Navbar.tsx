@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ChevronDown,
+  Heart,
   MapPin,
   Search,
   ShoppingCart,
@@ -49,6 +50,7 @@ export function Navbar() {
     setLocation,
     recentSearches,
     addRecentSearch,
+    guestCart,
     setCartDrawerOpen,
     setSearchDrawerOpen,
     searchFilters,
@@ -141,14 +143,25 @@ export function Navbar() {
     enabled: !isWholesalerPortal && (showSuggestions || debouncedSearch.length >= 2),
   });
 
+  const { data: wishlistItems = [] } = useQuery({
+    queryKey: ['wishlist', Boolean(user)],
+    queryFn: async () => (await api.get('/users/wishlist')).data.data || [],
+    enabled: CURRENT_PORTAL === 'customer' && Boolean(user),
+    staleTime: 60_000,
+  });
+
   const cartCount =
     effectiveMode === 'b2b'
       ? cartData?.summary?.itemCount || 0
-      : (cartData?.items || []).reduce((sum: number, i: { quantity: number }) => sum + i.quantity, 0);
+      : user
+        ? (cartData?.items || []).reduce((sum: number, i: { quantity: number }) => sum + i.quantity, 0)
+        : guestCart.reduce((sum, i) => sum + i.quantity, 0);
   const cartTotalPaise =
     effectiveMode === 'b2b'
       ? cartData?.summary?.grandTotalPaise || 0
-      : cartData?.subtotalPaise || 0;
+      : user
+        ? cartData?.subtotalPaise || 0
+        : guestCart.reduce((sum, i) => sum + (i.sellingPricePaise || 0) * i.quantity, 0);
 
   useEffect(() => {
     setPincodeInput(pincode);
@@ -584,6 +597,21 @@ export function Navbar() {
           {/* Mode Toggle + Language + Auth + Cart */}
           <div className="flex items-center gap-2 order-2 lg:order-3">
             <LanguageSwitcher />
+            {CURRENT_PORTAL === 'customer' && (
+              <Link
+                to={user ? '/dashboard/customer?tab=wishlist' : '/login'}
+                title={isHindi ? 'विशलिस्ट' : 'Wishlist'}
+                aria-label={isHindi ? 'विशलिस्ट' : 'Wishlist'}
+                className="relative p-2 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-700 hover:text-rose-600 transition-colors"
+              >
+                <Heart className={`w-4 h-4 ${Array.isArray(wishlistItems) && wishlistItems.length > 0 ? 'fill-rose-500 text-rose-500' : ''}`} />
+                {Array.isArray(wishlistItems) && wishlistItems.length > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center">
+                    {wishlistItems.length}
+                  </span>
+                )}
+              </Link>
+            )}
             {isBusinessPortal ? (
               <div className="hidden sm:flex bg-surface p-1 rounded-xl border border-slate-200">
                 <button

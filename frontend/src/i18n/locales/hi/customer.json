@@ -36,7 +36,21 @@
     "viewStore": "स्टोर देखें",
     "minOrder": "न्यूनतम ऑर्डर",
     "deliveryMins": "{{mins}} मिनट",
-    "openNow": "अभी खुला है"
+    "openNow": "अभी खुला है",
+    "closedNow": "अभी बंद है",
+    "popularBrandsTitle": "लोकप्रिय ब्रांड्स",
+    "featuredTitle": "मुख्य चुनिंदा उत्पाद",
+    "specialOffersTitle": "विशेष ऑफर्स व कूपन",
+    "flashSalesTitle": "फ़्लैश डील्स",
+    "endsIn": "समाप्ति शेष",
+    "recentlyPurchasedTitle": "फिर से खरीदें",
+    "reorderAll": "पिछला ऑर्डर दोहराएं",
+    "recommendedTitle": "आपके लिए सुझाव",
+    "unitsSoldBadge": "{{count}} बिके",
+    "guestCartAdded": "कार्ट में जोड़ा गया",
+    "deliveryAvailableIn": "{{pincode}} में डिलीवरी उपलब्ध",
+    "deliveryUnavailableIn": "{{pincode}} में अभी कोई सक्रिय स्टोर नहीं",
+    "freeDeliveryAbove": "{{amount}}+ पर मुफ़्त डिलीवरी"
   },
   "marketplace": {
     "titleRetail": "किराना एवं दैनिक आवश्यकताएँ",

@@ -11,7 +11,7 @@ import { Category, Inventory, Product } from '../models/Catalog.js';
 import { DeliveryPartner, Shop, Wholesaler, WholesalerWarehouse } from '../models/Business.js';
 import { B2BDispute, B2BReturn, Delivery, Order, OrderDispute, OrderReturn } from '../models/Orders.js';
 import { Address, User, UserRole } from '../models/User.js';
-import { AgreementTemplate } from '../models/EnterpriseGovernance.js';
+import { AgreementTemplate, CatalogTaxonomy } from '../models/EnterpriseGovernance.js';
 import { AuditLog, Coupon, Notification, SupportTicket } from '../models/Platform.js';
 import {
   CouponRedemption,
@@ -13139,6 +13139,433 @@ describe('60. Module 16: Wholesaler Settings & Complete Ecosystem End-to-End Int
       .patch('/api/wholesalers/settings/preferences')
       .set('Authorization', `Bearer ${wholesalerToken}`)
       .send({ language: 'en' });
+  }, 60000);
+
+  it('61. Dynamic Customer Homepage & Admin Homepage Management E2E (RBAC, Draft/Publish Isolation, Location, Cart Merge, Reorder, Analytics)', async () => {
+    const uniq = Date.now().toString().slice(-6);
+
+    // 1. RBAC guard: non-admin customer blocked from Admin Homepage APIs
+    const forbidDash = await request(app)
+      .get('/api/admin/homepage/dashboard')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(forbidDash.status).toBe(403);
+
+    const forbidPub = await request(app)
+      .post('/api/admin/homepage/publish')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(forbidPub.status).toBe(403);
+
+    // 2. Admin initializes & reads Homepage Dashboard
+    const adminDash = await request(app)
+      .get('/api/admin/homepage/dashboard')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(adminDash.status).toBe(200);
+    expect(adminDash.body.data.kpis.totalSections).toBeGreaterThanOrEqual(10);
+
+    const secListRes = await request(app)
+      .get('/api/admin/homepage/sections')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(secListRes.status).toBe(200);
+    expect(secListRes.body.data.sections.length).toBeGreaterThanOrEqual(10);
+
+    // 3. Admin creates an active hero banner & features a B2C shop product
+    const shopProduct = await Product.findOne({ sellerType: 'shop', isActive: true, moderationStatus: 'approved' }).lean();
+    expect(shopProduct).toBeTruthy();
+
+    const bannerRes = await request(app)
+      .post('/api/admin/homepage/banners')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        title: `Fresh Harvest Deals ${uniq}`,
+        titleHi: `ताज़ा फसल ऑफर्स ${uniq}`,
+        subtitle: 'Hyperlocal kirana savings in 18 mins',
+        desktopImageUrl: '/images/rashanhub-logo.png',
+        ctaText: 'Explore Offers',
+        ctaDestination: '/marketplace',
+        displayPosition: 'hero',
+        startsAt: new Date(Date.now() - 60_000).toISOString(),
+        endsAt: new Date(Date.now() + 86_400_000).toISOString(),
+        isActive: true,
+      });
+    expect(bannerRes.status).toBe(201);
+    const createdBannerId = bannerRes.body.data._id as string;
+
+    const featRes = await request(app)
+      .patch(`/api/admin/homepage/featured-products/${shopProduct!._id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ isFeatured: true });
+    expect(featRes.status).toBe(200);
+    expect(featRes.body.data.isFeatured).toBe(true);
+
+    // 4. Live Customer Homepage feed contains real banner, categories, nearbyShops & zero B2B noise
+    const liveFeedRes = await request(app).get('/api/homepage-feed?pincode=462001');
+    expect(liveFeedRes.status).toBe(200);
+    const liveFeed = liveFeedRes.body.data;
+    expect(liveFeed.serviceable).toBe(true);
+    expect((liveFeed.banners as Array<{ id: string }>).some((b) => b.id === createdBannerId)).toBe(true);
+    expect((liveFeed.featuredProducts as Array<{ _id: string }>).some((p) => p._id === String(shopProduct!._id))).toBe(true);
+    expect((liveFeed.nearbyShops as Array<unknown>).length).toBeGreaterThan(0);
+
+    // Unserviceable pincode isolation
+    const unservRes = await request(app).get('/api/homepage-feed?pincode=999999');
+    expect(unservRes.status).toBe(200);
+    expect(unservRes.body.data.serviceable).toBe(false);
+    expect(unservRes.body.data.nearbyShops.length).toBe(0);
+
+    // 5. Draft vs Live Publish isolation for Section edits & Layout reorder
+    const originalFeaturedSection = (liveFeed.sections as Array<{ key: string; title: string }>).find(
+      (s) => s.key === 'featured_products'
+    );
+    const draftTitle = `Curated Pantry Draft ${uniq}`;
+    const draftPatch = await request(app)
+      .patch('/api/admin/homepage/sections/featured_products')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ title: draftTitle });
+    expect(draftPatch.status).toBe(200);
+
+    const draftReorder = await request(app)
+      .patch('/api/admin/homepage/layout/reorder')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        order: [
+          'hero_banners',
+          'featured_products',
+          'categories',
+          'popular_brands',
+          'nearby_shops',
+          'best_selling',
+          'special_offers',
+          'flash_sales',
+          'recently_purchased',
+          'recommended',
+        ],
+      });
+    expect(draftReorder.status).toBe(200);
+
+    // Live feed must NOT reflect unpublished draft changes yet
+    const stillPublishedRes = await request(app).get('/api/homepage-feed?pincode=462001');
+    const stillFeatSec = (stillPublishedRes.body.data.sections as Array<{ key: string; title: string }>).find(
+      (s) => s.key === 'featured_products'
+    );
+    expect(stillFeatSec?.title).toBe(originalFeaturedSection?.title);
+
+    // Admin preview DOES show draft title & draft layout
+    const previewRes = await request(app)
+      .get('/api/admin/homepage/preview?pincode=462001')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(previewRes.status).toBe(200);
+    expect(previewRes.body.data.preview).toBe(true);
+    expect(previewRes.body.data.layout[1]).toBe('featured_products');
+    const previewFeatSec = (previewRes.body.data.sections as Array<{ key: string; title: string }>).find(
+      (s) => s.key === 'featured_products'
+    );
+    expect(previewFeatSec?.title).toBe(draftTitle);
+
+    // Publishing makes draft live immediately
+    const pubRes = await request(app)
+      .post('/api/admin/homepage/publish')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({});
+    expect(pubRes.status).toBe(200);
+
+    const nowLiveRes = await request(app).get('/api/homepage-feed?pincode=462001');
+    expect(nowLiveRes.body.data.layout[1]).toBe('featured_products');
+    const nowLiveFeat = (nowLiveRes.body.data.sections as Array<{ key: string; title: string }>).find(
+      (s) => s.key === 'featured_products'
+    );
+    expect(nowLiveFeat?.title).toBe(draftTitle);
+
+    // 6. Guest Cart Merge (validates stock & skips invalid IDs safely)
+    const mergeRes = await request(app)
+      .post('/api/carts/merge')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        mode: 'b2c',
+        pincode: '462001',
+        items: [
+          { productId: String(shopProduct!._id), quantity: 2 },
+          { productId: '000000000000000000000000', quantity: 1 },
+        ],
+      });
+    expect(mergeRes.status).toBe(200);
+    expect(mergeRes.body.data.cart.items.length).toBeGreaterThanOrEqual(1);
+    expect((mergeRes.body.data.skipped as Array<{ productId: string }>).some((s) => s.productId === '000000000000000000000000')).toBe(true);
+
+    // 7. Reorder Past Order (validates ownership + real order items)
+    const customerUser = await User.findOne({ mobile: '9826000001' }).lean();
+    const existingOrder = await Order.findOne({ buyerId: customerUser!._id, orderType: 'b2c' }).lean();
+    if (existingOrder) {
+      const reorderRes = await request(app)
+        .post(`/api/carts/reorder/${existingOrder._id}`)
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({ pincode: '462001' });
+      expect(reorderRes.status).toBe(200);
+
+      // Cross-user reorder must be rejected
+      const otherReorder = await request(app)
+        .post(`/api/carts/reorder/${existingOrder._id}`)
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ pincode: '462001' });
+      expect(otherReorder.status).toBe(404);
+    }
+
+    // 8. Real Homepage Analytics Event tracking updates Banner clicks & Dashboard counters
+    const evtRes = await request(app)
+      .post('/api/homepage-events')
+      .send({
+        eventType: 'banner_click',
+        sectionKey: 'hero_banners',
+        entityType: 'banner',
+        entityId: createdBannerId,
+        pincode: '462001',
+      });
+    expect(evtRes.status).toBe(201);
+
+    const dashAfter = await request(app)
+      .get('/api/admin/homepage/dashboard')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(dashAfter.status).toBe(200);
+    expect(Number(dashAfter.body.data.kpis?.homepageClicks || 0)).toBeGreaterThanOrEqual(1);
+
+    // Clean up test banner & cart
+    await request(app)
+      .delete(`/api/admin/homepage/banners/${createdBannerId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    await request(app).delete('/api/carts?mode=b2c').set('Authorization', `Bearer ${customerToken}`);
+  }, 60000);
+
+  it('62. Module 4: Complete Grocery Catalogue E2E (Categories, Subcategories, Brands, Variants, Gallery, Stock, Filters, Sort, Cart & Checkout)', async () => {
+    const uniq = Date.now().toString().slice(-6);
+
+    // 1. Setup real Category -> Subcategory, MasterBrand, Shop & Multi-Variant B2C Product
+    const parentCat = await Category.findOne({ isActive: true }).lean();
+    expect(parentCat).toBeTruthy();
+
+    const subCat = await Category.create({
+      name: `Basmati Grains ${uniq}`,
+      slug: `basmati-grains-${uniq}`,
+      description: 'Aged long-grain rice varieties',
+      imageUrl: '/images/rashanhub-logo.png',
+      parentCategoryId: parentCat!._id,
+      isActive: true,
+      isVisible: true,
+    });
+
+    const shop = await Shop.findOne({ approvalStatus: 'approved', serviceablePincodes: '462001' }).lean();
+    expect(shop).toBeTruthy();
+
+    const brandName = `RoyalMill${uniq}`;
+    await CatalogTaxonomy.create({
+      kind: 'brand',
+      name: brandName,
+      code: `ROYAL_${uniq}`,
+      logoUrl: '/images/rashanhub-logo.png',
+      description: 'ISO-certified grain millers',
+      isActive: true,
+      isFeatured: true,
+    });
+
+    const prod = await Product.create({
+      sellerType: 'shop',
+      sellerId: shop!._id,
+      categoryId: parentCat!._id,
+      subcategoryId: subCat._id,
+      subcategory: subCat.name,
+      name: `Premium Gold Basmati ${uniq}`,
+      slug: `premium-gold-basmati-${uniq}`,
+      brand: brandName,
+      sku: `SKU-CAT-${uniq}`,
+      barcode: `8901234${uniq}`,
+      images: ['/images/rashanhub-logo.png', '/images/rashanhub-logo.png?v=2'],
+      description: 'Aged 2 years aromatic long-grain basmati rice',
+      unit: 'kg',
+      packSize: '1 kg',
+      packagingType: 'Pouch',
+      mrpPaise: 20000,
+      sellingPricePaise: 15000,
+      gstBps: 500,
+      moq: 1,
+      isActive: true,
+      moderationStatus: 'approved',
+      approvalStatus: 'approved',
+      ratingAvg: 4.8,
+      ratingCount: 15,
+      variants: [
+        {
+          variantId: `var-1kg-${uniq}`,
+          label: '1 kg Pouch',
+          sku: `SKU-CAT-${uniq}-1KG`,
+          barcode: `8901234${uniq}1`,
+          unit: 'kg',
+          packSize: '1 kg',
+          mrpPaise: 20000,
+          sellingPricePaise: 15000,
+          wholesalePricePaise: 15000,
+          stockQty: 12,
+          imageUrl: '/images/rashanhub-logo.png',
+          status: 'active',
+        },
+        {
+          variantId: `var-5kg-${uniq}`,
+          label: '5 kg Family Pack',
+          sku: `SKU-CAT-${uniq}-5KG`,
+          barcode: `8901234${uniq}5`,
+          unit: 'kg',
+          packSize: '5 kg',
+          mrpPaise: 90000,
+          sellingPricePaise: 62000,
+          wholesalePricePaise: 62000,
+          stockQty: 4,
+          imageUrl: '/images/rashanhub-logo.png?v=5kg',
+          status: 'active',
+        },
+      ],
+    });
+
+    await Inventory.create({
+      sellerType: 'shop',
+      sellerId: shop!._id,
+      productId: prod._id,
+      availableStock: 20,
+      reservedStock: 0,
+    });
+
+    // Draft/unapproved product in same category must never appear to customers
+    await Product.create({
+      sellerType: 'shop',
+      sellerId: shop!._id,
+      categoryId: parentCat!._id,
+      name: `Draft Rice ${uniq}`,
+      slug: `draft-rice-${uniq}`,
+      brand: brandName,
+      sku: `SKU-DRAFT-${uniq}`,
+      unit: 'kg',
+      packSize: '1 kg',
+      mrpPaise: 12000,
+      sellingPricePaise: 10000,
+      isActive: true,
+      moderationStatus: 'pending',
+      approvalStatus: 'draft',
+    });
+
+    // 2. Category & Subcategory Discovery scoped to PIN + Shop
+    const catRes = await request(app).get(`/api/categories?mode=b2c&pincode=462001&shopId=${shop!._id}`);
+    expect(catRes.status).toBe(200);
+    const parentInRes = (catRes.body.data as Array<{ _id: string; subcategories?: Array<{ _id: string }>; availableInPincode?: boolean }>).find(
+      (c) => String(c._id) === String(parentCat!._id)
+    );
+    expect(parentInRes).toBeTruthy();
+    expect(parentInRes!.availableInPincode).toBe(true);
+    expect((parentInRes!.subcategories || []).some((sc) => String(sc._id) === String(subCat._id))).toBe(true);
+
+    // 3. Approved Brands Listing with search + PIN filter
+    const brandRes = await request(app).get(`/api/brands?mode=b2c&pincode=462001&search=${encodeURIComponent(brandName)}`);
+    expect(brandRes.status).toBe(200);
+    expect(brandRes.body.data.length).toBe(1);
+    expect(brandRes.body.data[0].name).toBe(brandName);
+    expect(brandRes.body.data[0].productCount).toBe(1);
+
+    // 4. Combined Search + Retailer + Subcategory + Price + Discount + Sort + Exclusion of draft product
+    const searchRes = await request(app).get(
+      `/api/products/search?mode=b2c&pincode=462001&shopId=${shop!._id}&subcategory=${encodeURIComponent(subCat.slug)}&brands=${encodeURIComponent(brandName)}&minPricePaise=10000&maxPricePaise=25000&minDiscountPct=20&availability=in_stock&sort=price_asc`
+    );
+    expect(searchRes.status).toBe(200);
+    expect(searchRes.body.data.items.length).toBe(1);
+    expect(String(searchRes.body.data.items[0]._id)).toBe(String(prod._id));
+    expect(searchRes.body.data.items[0].variants.length).toBe(2);
+
+    // Non-serviceable pincode returns zero results
+    const outPinRes = await request(app).get(`/api/products/search?mode=b2c&pincode=999999&brands=${encodeURIComponent(brandName)}`);
+    expect(outPinRes.status).toBe(200);
+    expect(outPinRes.body.data.items.length).toBe(0);
+
+    // 5. Product Detail returns gallery, barcode, specs, embedded variants & delivery availability
+    const detRes = await request(app).get(`/api/products/${prod._id}?pincode=462001`);
+    expect(detRes.status).toBe(200);
+    expect(detRes.body.data.product.barcode).toBe(`8901234${uniq}`);
+    expect(detRes.body.data.productVariants.length).toBe(2);
+    expect(detRes.body.data.deliveryAvailability.isAvailable).toBe(true);
+
+    // 6. Add specific Variant (`5 kg`) to Cart & enforce backend variant stock guard
+    const overStockRes = await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        mode: 'b2c',
+        productId: String(prod._id),
+        variantId: `var-5kg-${uniq}`,
+        quantity: 6,
+        pincode: '462001',
+      });
+    expect(overStockRes.status).toBe(409);
+
+    const addVarRes = await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        mode: 'b2c',
+        productId: String(prod._id),
+        variantId: `var-5kg-${uniq}`,
+        quantity: 2,
+        pincode: '462001',
+      });
+    expect(addVarRes.status).toBe(200);
+
+    // Cart GET must resolve exact backend variant price (62000 paise) & packSize ('5 kg')
+    const cartRes = await request(app)
+      .get('/api/carts?mode=b2c&pincode=462001')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(cartRes.status).toBe(200);
+    const cartItem = cartRes.body.data.shopGroups[0].items.find(
+      (i: { variantId?: string }) => i.variantId === `var-5kg-${uniq}`
+    );
+    expect(cartItem).toBeTruthy();
+    expect(cartItem.unitPricePaise).toBe(62000);
+    expect(cartItem.packSize).toBe('5 kg');
+
+    // Update variant qty cleanly via PATCH
+    const patchVarRes = await request(app)
+      .patch(`/api/carts/items/${prod._id}`)
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', variantId: `var-5kg-${uniq}`, quantity: 1 });
+    expect(patchVarRes.status).toBe(200);
+
+    // 7. Checkout commits variant order at server-side price & decrements inventory + variant stockQty atomically
+    const customerUser = await User.findOne({ mobile: '9826000001' }).lean();
+    let addr = await Address.findOne({ userId: customerUser!._id, pincode: '462001' }).lean();
+    if (!addr) {
+      addr = await Address.create({
+        userId: customerUser!._id,
+        label: 'Home',
+        line1: 'Plot 12, MP Nagar',
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+        pincode: '462001',
+        isDefault: true,
+      });
+    }
+    const checkoutRes = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        addressId: String(addr._id),
+        paymentMode: 'cash',
+        fulfillmentType: 'shop_delivery',
+        shopId: String(shop!._id),
+        idempotencyKey: `m4_var_chk_${uniq}`,
+      });
+    expect(checkoutRes.status).toBe(201);
+    const createdOrd = checkoutRes.body.data.orders[0];
+    expect(createdOrd.items[0].variantId).toBe(`var-5kg-${uniq}`);
+    expect(createdOrd.items[0].unitPricePaise).toBe(62000);
+    expect(createdOrd.items[0].packSize).toBe('5 kg');
+
+    // Verify variant stockQty & Inventory decremented cleanly
+    const updatedProd = await Product.findById(prod._id).lean();
+    const updatedVar = updatedProd!.variants!.find((v) => v.variantId === `var-5kg-${uniq}`);
+    expect(updatedVar!.stockQty).toBe(3);
+    const updatedInv = await Inventory.findOne({ productId: prod._id, sellerId: shop!._id }).lean();
+    expect(updatedInv!.availableStock).toBe(19);
   }, 60000);
 });
 

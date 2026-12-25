@@ -9,6 +9,21 @@ import { WholesalerRegistrationPage } from '../wholesaler/WholesalerRegistration
 import { useLanguage } from '../../hooks/useLanguage';
 import { translateRole } from '../../i18n/helpers';
 
+async function syncGuestCartAfterLogin() {
+  const { guestCart, pincode, clearGuestCart } = useAppStore.getState();
+  if (CURRENT_PORTAL !== 'customer' || guestCart.length === 0) return;
+  try {
+    await api.post('/carts/merge', {
+      mode: 'b2c',
+      pincode,
+      items: guestCart.map((i) => ({ productId: i.productId, variantId: i.variantId, quantity: i.quantity })),
+    });
+    clearGuestCart();
+  } catch {
+    // preserve local guest cart if merge fails
+  }
+}
+
 const PORTAL_COVER_COPY_HI: Record<
   PortalMode,
   {
@@ -284,6 +299,7 @@ export function LoginPage() {
       const res = await api.post('/auth/login', { mobile: cleanPhone, otpCode: code });
       const { user, accessToken, refreshToken } = res.data.data;
       setAuth({ user, accessToken, refreshToken });
+      await syncGuestCartAfterLogin();
       if (CURRENT_PORTAL !== 'customer') {
         navigate(portalMeta.homePath);
       } else {
@@ -388,6 +404,7 @@ export function LoginPage() {
       const res = await api.post('/auth/login', { mobile, password });
       const { user, accessToken, refreshToken } = res.data.data;
       setAuth({ user, accessToken, refreshToken });
+      await syncGuestCartAfterLogin();
       if (CURRENT_PORTAL !== 'customer') {
         navigate(portalMeta.homePath);
       } else {
@@ -713,6 +730,7 @@ function CustomerRegisterView() {
       const res = await api.post('/auth/register', form);
       const { user, accessToken, refreshToken } = res.data.data;
       setAuth({ user, accessToken, refreshToken });
+      await syncGuestCartAfterLogin();
       navigate('/dashboard/customer');
     } catch (err) {
       setError(getApiError(err));

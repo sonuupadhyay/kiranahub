@@ -274,7 +274,9 @@ export type DomainEventType =
   | 'settings.support_ticket.created'
   | 'settings.support_ticket.updated'
   | 'settings.security.updated'
-  | 'settings.session.revoked';
+  | 'settings.session.revoked'
+  | 'HOMEPAGE_UPDATED'
+  | 'HOMEPAGE_PREVIEW_UPDATED';
 
 interface AuthedSocket {
   ws: WebSocket;

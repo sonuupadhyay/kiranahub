@@ -68,6 +68,23 @@ export function countActiveSearchFilters(f: SearchFilterState, selectedShopId?: 
   return count;
 }
 
+export interface GuestCartItem {
+  productId: string;
+  variantId?: string;
+  variantLabel?: string;
+  name: string;
+  nameHi?: string;
+  brand?: string;
+  packSize?: string;
+  unit?: string;
+  image?: string;
+  sellerId: string;
+  sellerName?: string;
+  sellingPricePaise: number;
+  mrpPaise?: number;
+  quantity: number;
+}
+
 interface AppState {
   accessToken: string | null;
   refreshToken: string | null;
@@ -78,6 +95,7 @@ interface AppState {
   selectedShopId: string | null;
   selectedShopName: string;
   recentSearches: string[];
+  guestCart: GuestCartItem[];
   isCartDrawerOpen: boolean;
   isSearchDrawerOpen: boolean;
   searchFilters: SearchFilterState;
@@ -89,6 +107,10 @@ interface AppState {
   setLocation: (pincode: string, areaName: string) => void;
   setSelectedShop: (shopId: string | null, shopName?: string) => void;
   addRecentSearch: (q: string) => void;
+  addToGuestCart: (item: GuestCartItem) => void;
+  updateGuestCartQty: (productId: string, quantity: number, variantId?: string) => void;
+  removeFromGuestCart: (productId: string, variantId?: string) => void;
+  clearGuestCart: () => void;
   setCartDrawerOpen: (open: boolean) => void;
   setSearchDrawerOpen: (open: boolean) => void;
   setSearchFilters: (patch: Partial<SearchFilterState>) => void;
@@ -108,6 +130,7 @@ export const useAppStore = create<AppState>()(
       selectedShopId: null,
       selectedShopName: '',
       recentSearches: [],
+      guestCart: [],
       isCartDrawerOpen: false,
       isSearchDrawerOpen: false,
       searchFilters: DEFAULT_SEARCH_FILTERS,
@@ -144,6 +167,40 @@ export const useAppStore = create<AppState>()(
           const next = [clean, ...s.recentSearches.filter((x) => x.toLowerCase() !== clean.toLowerCase())].slice(0, 6);
           return { recentSearches: next };
         }),
+      addToGuestCart: (item) =>
+        set((s) => {
+          const qtyToAdd = Math.max(1, item.quantity || 1);
+          const vKey = item.variantId || '';
+          const idx = s.guestCart.findIndex((x) => x.productId === item.productId && (x.variantId || '') === vKey);
+          if (idx >= 0) {
+            const copy = [...s.guestCart];
+            copy[idx] = { ...copy[idx], ...item, quantity: copy[idx].quantity + qtyToAdd };
+            return { guestCart: copy };
+          }
+          return { guestCart: [...s.guestCart, { ...item, quantity: qtyToAdd }] };
+        }),
+      updateGuestCartQty: (productId, quantity, variantId) =>
+        set((s) => {
+          const vKey = variantId ?? '';
+          const match = (x: GuestCartItem) =>
+            x.productId === productId && (variantId === undefined || (x.variantId || '') === vKey);
+          return {
+            guestCart:
+              quantity <= 0
+                ? s.guestCart.filter((x) => !match(x))
+                : s.guestCart.map((x) => (match(x) ? { ...x, quantity } : x)),
+          };
+        }),
+      removeFromGuestCart: (productId, variantId) =>
+        set((s) => {
+          const vKey = variantId ?? '';
+          return {
+            guestCart: s.guestCart.filter(
+              (x) => !(x.productId === productId && (variantId === undefined || (x.variantId || '') === vKey))
+            ),
+          };
+        }),
+      clearGuestCart: () => set({ guestCart: [] }),
       setCartDrawerOpen: (isCartDrawerOpen) => set({ isCartDrawerOpen }),
       setSearchDrawerOpen: (isSearchDrawerOpen) => set({ isSearchDrawerOpen }),
       setSearchFilters: (patch) =>
@@ -174,6 +231,7 @@ export const useAppStore = create<AppState>()(
         selectedShopId: s.selectedShopId,
         selectedShopName: s.selectedShopName,
         recentSearches: s.recentSearches,
+        guestCart: s.guestCart,
         language: s.language,
       }),
     }

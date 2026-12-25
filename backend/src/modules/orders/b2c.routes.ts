@@ -201,6 +201,75 @@ export async function commitReservedStockAtomic(params: {
 }
 
 // ---------- CART ----------
+interface VariantAwareProduct {
+  _id: Types.ObjectId;
+  categoryId?: Types.ObjectId;
+  name: string;
+  sku?: string;
+  brand?: string;
+  images: string[];
+  packSize: string;
+  unit: string;
+  sellingPricePaise: number;
+  wholesalePricePaise?: number;
+  mrpPaise: number;
+  gstBps?: number;
+  moq?: number;
+  variants?: Array<{
+    variantId: string;
+    label: string;
+    sku: string;
+    unit?: string;
+    packSize?: string;
+    mrpPaise?: number;
+    sellingPricePaise?: number;
+    wholesalePricePaise?: number;
+    stockQty?: number;
+    imageUrl?: string;
+    status?: string;
+  }>;
+}
+
+function resolveProductVariantInfo(
+  prod: VariantAwareProduct,
+  variantId: string | undefined,
+  mode: 'b2c' | 'b2b',
+  invAvailableStock: number
+) {
+  const cleanVariantId = variantId ? String(variantId).trim() : '';
+  const variant = cleanVariantId
+    ? (prod.variants || []).find((v) => v.variantId === cleanVariantId && v.status !== 'inactive')
+    : undefined;
+  const baseSell = mode === 'b2b' ? prod.wholesalePricePaise ?? prod.sellingPricePaise : prod.sellingPricePaise;
+  const unitPricePaise = variant
+    ? mode === 'b2b'
+      ? Number(variant.wholesalePricePaise || baseSell)
+      : Number(variant.sellingPricePaise ?? variant.wholesalePricePaise ?? baseSell)
+    : Number(baseSell || 0);
+  const mrpPaise = Number(variant?.mrpPaise || prod.mrpPaise || unitPricePaise);
+  const packSize = variant?.packSize || prod.packSize;
+  const unit = variant?.unit || prod.unit;
+  const sku = variant?.sku || prod.sku || '';
+  const image = variant?.imageUrl || prod.images?.[0];
+  const availableStock =
+    variant && typeof variant.stockQty === 'number' && variant.stockQty > 0
+      ? Math.min(invAvailableStock, variant.stockQty)
+      : invAvailableStock;
+
+  return {
+    variantId: variant?.variantId || (cleanVariantId || undefined),
+    variantLabel: variant?.label,
+    variantFound: !cleanVariantId || Boolean(variant),
+    unitPricePaise,
+    mrpPaise,
+    packSize,
+    unit,
+    sku,
+    image,
+    availableStock,
+  };
+}
+
 router.get(
   '/carts',
   authenticate,
@@ -277,32 +346,21 @@ router.get(
     >();
 
     for (const item of cart.items) {
-      const prod = item.productId as unknown as {
-        _id: Types.ObjectId;
-        categoryId?: Types.ObjectId;
-        name: string;
-        brand: string;
-        images: string[];
-        packSize: string;
-        unit: string;
-        sellingPricePaise: number;
-        wholesalePricePaise?: number;
-        mrpPaise: number;
-        gstBps: number;
-        moq: number;
-      };
+      const prod = item.productId as unknown as VariantAwareProduct;
       if (!prod) continue;
-      const unitPrice = mode === 'b2b' ? prod.wholesalePricePaise ?? prod.sellingPricePaise : prod.sellingPricePaise;
+      const inv = invMap.get(`${item.sellerId}:${prod._id}`);
+      const baseStock = inv?.availableStock ?? 0;
+      const vInfo = resolveProductVariantInfo(prod, item.variantId, mode, baseStock);
+      const unitPrice = vInfo.unitPricePaise;
       const lineTotal = unitPrice * item.quantity;
       const lineTax = calculateGstPaise(lineTotal, prod.gstBps || 0);
-      const mrpDiff = Math.max(0, (prod.mrpPaise || unitPrice) - unitPrice) * item.quantity;
+      const mrpDiff = Math.max(0, (vInfo.mrpPaise || unitPrice) - unitPrice) * item.quantity;
       subtotalPaise += lineTotal;
       taxPaise += lineTax;
       productDiscountPaise += mrpDiff;
 
-      const inv = invMap.get(`${item.sellerId}:${prod._id}`);
-      const availableStock = inv?.availableStock ?? 0;
-      const inStock = availableStock >= item.quantity;
+      const availableStock = vInfo.availableStock;
+      const inStock = vInfo.variantFound && availableStock >= item.quantity;
       if (!inStock) hasUnavailableItems = true;
 
       const sid = String(item.sellerId);
@@ -332,16 +390,18 @@ router.get(
         productId: prod._id,
         categoryId: prod.categoryId,
         sellerId: item.sellerId,
+        variantId: vInfo.variantId || null,
+        variantLabel: vInfo.variantLabel || null,
         name: prod.name,
         brand: prod.brand,
-        image: prod.images?.[0],
-        packSize: prod.packSize,
-        unit: prod.unit,
+        image: vInfo.image,
+        packSize: vInfo.packSize,
+        unit: vInfo.unit,
         quantity: item.quantity,
         availableStock,
         inStock,
         unitPricePaise: unitPrice,
-        mrpPaise: prod.mrpPaise,
+        mrpPaise: vInfo.mrpPaise,
         taxPaise: lineTax,
         lineTotalPaise: lineTotal,
         isAvailableForPincode: grp.isServiceableForPincode && inStock,
@@ -621,12 +681,13 @@ router.post(
     z.object({
       mode: z.enum(['b2c', 'b2b']).default('b2c'),
       productId: z.string(),
+      variantId: z.string().max(80).optional(),
       quantity: z.number().int().min(1).max(10000).default(1),
       pincode: z.string().regex(/^\d{6}$/).optional(),
     })
   ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    const { mode, productId, quantity, pincode } = req.body;
+    const { mode, productId, variantId, quantity, pincode } = req.body;
     const product = await Product.findById(productId);
     if (!product || !product.isActive) {
       throw new AppError(404, 'Product unavailable', 'PRODUCT_UNAVAILABLE');
@@ -651,27 +712,55 @@ router.post(
       }
     }
     const inv = await Inventory.findOne({ sellerId: product.sellerId, productId: product._id });
-    if (!inv || inv.availableStock < quantity) {
+    const vInfo = resolveProductVariantInfo(
+      product as unknown as VariantAwareProduct,
+      variantId,
+      mode,
+      inv?.availableStock ?? 0
+    );
+    if (!vInfo.variantFound) {
+      throw new AppError(400, 'Selected variant is unavailable for this product', 'VARIANT_UNAVAILABLE');
+    }
+    if (!inv || vInfo.availableStock < quantity) {
       throw new AppError(409, 'Requested quantity exceeds available stock', 'INSUFFICIENT_STOCK');
     }
 
+    const normalizedVarId = vInfo.variantId || '';
     let cart = await Cart.findOne({ userId: req.user!._id, mode });
     if (!cart) {
       cart = await Cart.create({
         userId: req.user!._id,
         mode,
-        items: [{ productId: product._id, sellerType: product.sellerType, sellerId: product.sellerId, quantity, addedAt: new Date() }],
+        items: [
+          {
+            productId: product._id,
+            sellerType: product.sellerType,
+            sellerId: product.sellerId,
+            ...(normalizedVarId ? { variantId: normalizedVarId } : {}),
+            quantity,
+            addedAt: new Date(),
+          },
+        ],
       });
     } else {
-      const idx = cart.items.findIndex((i) => String(i.productId) === String(product._id));
+      const idx = cart.items.findIndex(
+        (i) => String(i.productId) === String(product._id) && String(i.variantId || '') === normalizedVarId
+      );
       if (idx >= 0) {
         const nextQty = cart.items[idx].quantity + quantity;
-        if (inv.availableStock < nextQty) {
+        if (vInfo.availableStock < nextQty) {
           throw new AppError(409, 'Requested total exceeds available stock', 'INSUFFICIENT_STOCK');
         }
         cart.items[idx].quantity = nextQty;
       } else {
-        cart.items.push({ productId: product._id, sellerType: product.sellerType, sellerId: product.sellerId, quantity, addedAt: new Date() });
+        cart.items.push({
+          productId: product._id,
+          sellerType: product.sellerType,
+          sellerId: product.sellerId,
+          ...(normalizedVarId ? { variantId: normalizedVarId } : {}),
+          quantity,
+          addedAt: new Date(),
+        });
       }
       await cart.save();
     }
@@ -685,27 +774,209 @@ router.patch(
   validate(
     z.object({
       mode: z.enum(['b2c', 'b2b']).default('b2c'),
+      variantId: z.string().max(80).optional(),
       quantity: z.number().int().min(0).max(10000),
     })
   ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const { mode, quantity } = req.body;
+    const reqVarId = req.body.variantId ?? (req.query.variantId ? String(req.query.variantId) : undefined);
+    const normalizedVarId = reqVarId ? String(reqVarId).trim() : undefined;
     const cart = await Cart.findOne({ userId: req.user!._id, mode });
     if (!cart) throw new AppError(404, 'Cart not found', 'NOT_FOUND');
 
+    const matchItem = (i: { productId: Types.ObjectId; variantId?: string }) => {
+      if (String(i.productId) !== req.params.productId) return false;
+      if (normalizedVarId !== undefined) return String(i.variantId || '') === normalizedVarId;
+      return true;
+    };
+
     if (quantity === 0) {
-      cart.items = cart.items.filter((i) => String(i.productId) !== req.params.productId);
+      if (normalizedVarId !== undefined) {
+        cart.items = cart.items.filter((i) => !matchItem(i));
+      } else {
+        const idx = cart.items.findIndex((i) => String(i.productId) === req.params.productId && !i.variantId);
+        if (idx >= 0) cart.items.splice(idx, 1);
+        else cart.items = cart.items.filter((i) => String(i.productId) !== req.params.productId);
+      }
     } else {
-      const item = cart.items.find((i) => String(i.productId) === req.params.productId);
+      const item =
+        (normalizedVarId !== undefined
+          ? cart.items.find(matchItem)
+          : cart.items.find((i) => String(i.productId) === req.params.productId && !i.variantId) ||
+            cart.items.find((i) => String(i.productId) === req.params.productId));
       if (!item) throw new AppError(404, 'Item not in cart', 'NOT_FOUND');
-      const inv = await Inventory.findOne({ sellerId: item.sellerId, productId: item.productId });
-      if (!inv || inv.availableStock < quantity) {
+      const [inv, prod] = await Promise.all([
+        Inventory.findOne({ sellerId: item.sellerId, productId: item.productId }),
+        Product.findById(item.productId).lean(),
+      ]);
+      const vInfo = prod
+        ? resolveProductVariantInfo(
+            prod as unknown as VariantAwareProduct,
+            item.variantId,
+            mode,
+            inv?.availableStock ?? 0
+          )
+        : { availableStock: inv?.availableStock ?? 0 };
+      if (!inv || vInfo.availableStock < quantity) {
         throw new AppError(409, 'Insufficient stock', 'INSUFFICIENT_STOCK');
       }
       item.quantity = quantity;
     }
     await cart.save();
     return ok(res, cart, 'Cart updated');
+  })
+);
+
+router.post(
+  '/carts/merge',
+  authenticate,
+  validate(
+    z.object({
+      mode: z.enum(['b2c', 'b2b']).default('b2c'),
+      pincode: z.string().regex(/^\d{6}$/).optional(),
+      items: z
+        .array(
+          z.object({
+            productId: z.string(),
+            variantId: z.string().max(80).optional(),
+            quantity: z.number().int().min(1).max(10000),
+          })
+        )
+        .max(50),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const { mode, pincode, items } = req.body as {
+      mode: 'b2c' | 'b2b';
+      pincode?: string;
+      items: Array<{ productId: string; variantId?: string; quantity: number }>;
+    };
+    let cart = await Cart.findOne({ userId: req.user!._id, mode });
+    if (!cart) {
+      cart = await Cart.create({ userId: req.user!._id, mode, items: [] });
+    }
+    const skipped: Array<{ productId: string; reason: string }> = [];
+
+    for (const reqItem of items) {
+      if (!Types.ObjectId.isValid(reqItem.productId)) continue;
+      const product = await Product.findById(reqItem.productId);
+      if (!product || !product.isActive) {
+        skipped.push({ productId: reqItem.productId, reason: 'Product unavailable' });
+        continue;
+      }
+      if (product.masterProductId) {
+        const mp = await MasterProduct.findById(product.masterProductId).select('isActive status').lean();
+        if (mp && (!mp.isActive || ['rejected', 'inactive', 'discontinued', 'suspended', 'archived'].includes(String(mp.status)))) {
+          skipped.push({ productId: reqItem.productId, reason: 'Unavailable in master catalogue' });
+          continue;
+        }
+      }
+      if (pincode) {
+        const sellerPins =
+          product.sellerType === 'wholesaler'
+            ? (await Wholesaler.findById(product.sellerId).select('serviceablePincodes').lean())?.serviceablePincodes || []
+            : (await Shop.findById(product.sellerId).select('serviceablePincodes').lean())?.serviceablePincodes || [];
+        if (!sellerPins.includes(pincode)) {
+          skipped.push({ productId: reqItem.productId, reason: `Not serviceable in ${pincode}` });
+          continue;
+        }
+      }
+      const inv = await Inventory.findOne({ sellerId: product.sellerId, productId: product._id });
+      const vInfo = resolveProductVariantInfo(
+        product as unknown as VariantAwareProduct,
+        reqItem.variantId,
+        mode,
+        inv?.availableStock ?? 0
+      );
+      if (!vInfo.variantFound || vInfo.availableStock < 1) {
+        skipped.push({ productId: reqItem.productId, reason: 'Out of stock' });
+        continue;
+      }
+
+      const normalizedVarId = vInfo.variantId || '';
+      const existingIdx = cart.items.findIndex(
+        (ci) =>
+          String(ci.productId) === String(product._id) &&
+          String(ci.sellerId) === String(product.sellerId) &&
+          String(ci.variantId || '') === normalizedVarId
+      );
+      if (existingIdx >= 0) {
+        const nextQty = Math.min(vInfo.availableStock, cart.items[existingIdx].quantity + reqItem.quantity);
+        cart.items[existingIdx].quantity = Math.max(product.moq || 1, nextQty);
+      } else {
+        const initialQty = Math.min(vInfo.availableStock, Math.max(product.moq || 1, reqItem.quantity));
+        cart.items.push({
+          productId: product._id,
+          sellerType: product.sellerType,
+          sellerId: product.sellerId,
+          ...(normalizedVarId ? { variantId: normalizedVarId } : {}),
+          quantity: initialQty,
+          addedAt: new Date(),
+        });
+      }
+    }
+
+    await cart.save();
+    return ok(res, { cart, skipped }, 'Guest cart merged with verified backend stock');
+  })
+);
+
+router.post(
+  '/carts/reorder/:orderId',
+  authenticate,
+  validate(z.object({ pincode: z.string().regex(/^\d{6}$/).optional() })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const order = await Order.findOne({ _id: req.params.orderId, buyerId: req.user!._id, orderType: 'b2c' });
+    if (!order) throw new AppError(404, 'Order not found', 'NOT_FOUND');
+
+    const pincode = req.body.pincode;
+    let cart = await Cart.findOne({ userId: req.user!._id, mode: 'b2c' });
+    if (!cart) cart = await Cart.create({ userId: req.user!._id, mode: 'b2c', items: [] });
+
+    let addedCount = 0;
+    const skipped: Array<{ name: string; reason: string }> = [];
+
+    for (const oi of order.items || []) {
+      const product = await Product.findById(oi.productId);
+      if (!product || !product.isActive) {
+        skipped.push({ name: oi.name || 'Item', reason: 'Product unavailable' });
+        continue;
+      }
+      if (pincode) {
+        const shop = await Shop.findById(product.sellerId).select('serviceablePincodes approvalStatus accountStatus').lean();
+        if (!shop || shop.approvalStatus !== 'approved' || shop.accountStatus === 'blocked' || !(shop.serviceablePincodes || []).includes(pincode)) {
+          skipped.push({ name: product.name, reason: 'Shop unavailable for selected pincode' });
+          continue;
+        }
+      }
+      const inv = await Inventory.findOne({ sellerId: product.sellerId, productId: product._id });
+      const maxAvail = inv?.availableStock ?? 0;
+      if (maxAvail < (product.moq || 1)) {
+        skipped.push({ name: product.name, reason: 'Out of stock' });
+        continue;
+      }
+      const targetQty = Math.min(maxAvail, Math.max(product.moq || 1, oi.quantity || 1));
+      const idx = cart.items.findIndex((ci) => String(ci.productId) === String(product._id));
+      if (idx >= 0) {
+        cart.items[idx].quantity = Math.min(maxAvail, cart.items[idx].quantity + targetQty);
+      } else {
+        cart.items.push({
+          productId: product._id,
+          sellerType: product.sellerType,
+          sellerId: product.sellerId,
+          quantity: targetQty,
+          addedAt: new Date(),
+        });
+      }
+      addedCount += 1;
+    }
+
+    if (addedCount === 0) {
+      throw new AppError(400, 'None of the items from this order are currently available for reorder', 'REORDER_UNAVAILABLE');
+    }
+    await cart.save();
+    return ok(res, { cart, addedCount, skipped }, `Added ${addedCount} available item(s) to cart`);
   })
 );
 
@@ -822,19 +1093,29 @@ router.post(
         for (const ci of shopItems) {
           const prod = await Product.findOne({ _id: ci.productId, sellerId: shop._id, isActive: true });
           if (!prod) throw new AppError(404, 'Product no longer available', 'PRODUCT_UNAVAILABLE');
-          loadedProducts.push({ ci, prod });
+          const invDoc = await Inventory.findOne({ sellerId: shop._id, productId: prod._id }).lean();
+          const vInfo = resolveProductVariantInfo(
+            prod as unknown as VariantAwareProduct,
+            ci.variantId,
+            'b2c',
+            invDoc?.availableStock ?? 0
+          );
+          if (!vInfo.variantFound || vInfo.availableStock < ci.quantity) {
+            throw new AppError(409, `Insufficient stock for ${prod.name}`, 'INSUFFICIENT_STOCK');
+          }
+          loadedProducts.push({ ci, prod, vInfo });
         }
 
         const promoEval = await evaluateCartPromotions({
           userId: req.user!._id,
-          items: loadedProducts.map(({ ci, prod }) => ({
+          items: loadedProducts.map(({ ci, prod, vInfo }) => ({
             productId: prod._id,
             sellerId: shop._id,
             categoryId: prod.categoryId,
             brand: prod.brand,
             name: prod.name,
             quantity: ci.quantity,
-            baseUnitPricePaise: prod.sellingPricePaise,
+            baseUnitPricePaise: vInfo.unitPricePaise,
           })),
           pincode: address.pincode,
           paymentMode: body.paymentMode,
@@ -849,7 +1130,7 @@ router.post(
         const orderLines = [];
 
         for (let idx = 0; idx < loadedProducts.length; idx++) {
-          const { ci, prod } = loadedProducts[idx];
+          const { ci, prod, vInfo } = loadedProducts[idx];
           const evalItem = promoEval.items[idx];
 
           await reserveInventoryAtomic({
@@ -860,6 +1141,15 @@ router.post(
             referenceType: 'Order',
             referenceId: orderNumber,
           });
+          if (vInfo.variantId) {
+            await Product.updateOne(
+              {
+                _id: prod._id,
+                variants: { $elemMatch: { variantId: vInfo.variantId, stockQty: { $gte: ci.quantity } } },
+              },
+              { $inc: { 'variants.$.stockQty': -ci.quantity } }
+            );
+          }
           reservedTracker.push({ sellerId: shop._id, productId: prod._id, qty: ci.quantity, orderNum: orderNumber });
 
           if (evalItem.flashSaleProductId) {
@@ -878,15 +1168,16 @@ router.post(
 
           orderLines.push({
             productId: prod._id,
+            variantId: vInfo.variantId,
             name: prod.name,
-            sku: prod.sku,
-            unit: prod.unit,
-            packSize: prod.packSize,
-            imageUrl: prod.images?.[0],
+            sku: vInfo.sku,
+            unit: vInfo.unit,
+            packSize: vInfo.packSize,
+            imageUrl: vInfo.image,
             quantity: ci.quantity,
             unitPricePaise: effectiveUnit,
             discountPaise:
-              Math.max(0, ((prod.mrpPaise || effectiveUnit) - effectiveUnit) * ci.quantity) +
+              Math.max(0, ((vInfo.mrpPaise || effectiveUnit) - effectiveUnit) * ci.quantity) +
               evalItem.flashSaleDiscountTotalPaise,
             gstBps: prod.gstBps,
             taxPaise: lineTax,

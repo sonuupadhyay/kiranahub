@@ -269,14 +269,14 @@ export function GlobalSearchDrawer() {
     window.setTimeout(() => setActionToast(''), 2500);
   };
 
-  const handleAdd = async (productId: string, quantity: number) => {
+  const handleAdd = async (productId: string, quantity: number, variantId?: string) => {
     if (!user) {
       setSearchDrawerOpen(false);
       navigate('/login');
       return;
     }
     try {
-      await api.post('/carts/items', { mode: 'b2c', productId, quantity, pincode });
+      await api.post('/carts/items', { mode: 'b2c', productId, quantity, pincode, ...(variantId ? { variantId } : {}) });
       await qc.invalidateQueries({ queryKey: ['cart'] });
       showNotice(isHindi ? 'कार्ट में जोड़ा गया' : 'Added to cart');
     } catch (err) {
@@ -284,9 +284,9 @@ export function GlobalSearchDrawer() {
     }
   };
 
-  const handleUpdateQty = async (productId: string, quantity: number) => {
+  const handleUpdateQty = async (productId: string, quantity: number, variantId?: string) => {
     try {
-      await api.patch(`/carts/items/${productId}`, { mode: 'b2c', quantity });
+      await api.patch(`/carts/items/${productId}`, { mode: 'b2c', quantity, ...(variantId ? { variantId } : {}) });
       await qc.invalidateQueries({ queryKey: ['cart'] });
     } catch (err) {
       showNotice(getApiError(err));

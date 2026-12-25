@@ -7,6 +7,7 @@ export interface ICart extends Document {
     productId: Types.ObjectId;
     sellerType: 'shop' | 'wholesaler';
     sellerId: Types.ObjectId;
+    variantId?: string;
     quantity: number;
     addedAt: Date;
   }[];
@@ -23,6 +24,7 @@ const cartSchema = new Schema<ICart>(
         productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
         sellerType: { type: String, enum: ['shop', 'wholesaler'], required: true },
         sellerId: { type: Schema.Types.ObjectId, required: true },
+        variantId: { type: String, trim: true },
         quantity: { type: Number, required: true, min: 1 },
         addedAt: { type: Date, default: Date.now },
       },

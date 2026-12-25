@@ -28,6 +28,8 @@ import { calculateDiscountPct } from '../../utils/money.js';
 import { authenticate, AuthenticatedRequest, optionalAuth } from '../../middleware/auth.js';
 import { validate } from '../../middleware/security.js';
 import { LocationNode } from '../../models/EnterpriseGovernance.js';
+import { HomepageAnalyticsEvent } from '../../models/HomepageManagement.js';
+import { buildPublicCustomerHomepagePayload } from '../../services/homepageService.js';
 import { checkLocationServiceability } from '../../services/locationService.js';
 
 const router = Router();
@@ -76,9 +78,183 @@ router.get(
 
 router.get(
   '/categories',
-  asyncHandler(async (_req, res) => {
-    const categories = await Category.find({ isActive: true }).sort({ displayOrder: 1, name: 1 });
-    return ok(res, categories);
+  asyncHandler(async (req, res) => {
+    const rawMode = String(req.query.mode || 'b2c');
+    const sellerType = rawMode === 'b2b' ? 'wholesaler' : rawMode === 'all' ? 'all' : 'shop';
+    const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
+    const shopId = req.query.shopId ? String(req.query.shopId).trim() : undefined;
+
+    if (pincode && !/^\d{6}$/.test(pincode)) {
+      throw new AppError(400, 'Enter a valid 6-digit Indian pincode', 'INVALID_PINCODE');
+    }
+
+    const categories = await Category.find({ isActive: true, isVisible: { $ne: false } })
+      .sort({ displayOrder: 1, name: 1 })
+      .lean();
+
+    const prodFilter: Record<string, unknown> = {
+      isActive: true,
+      moderationStatus: 'approved',
+      approvalStatus: { $nin: ['rejected', 'draft'] },
+    };
+    if (sellerType !== 'all') prodFilter.sellerType = sellerType;
+    if (pincode || shopId) {
+      const { sellerIds } = await resolveEligibleSellerIds(sellerType, pincode, shopId);
+      if (sellerIds !== null) {
+        prodFilter.sellerId = { $in: sellerIds };
+      }
+    }
+
+    const [catCounts, subCounts] = await Promise.all([
+      Product.aggregate([
+        { $match: prodFilter },
+        { $group: { _id: '$categoryId', count: { $sum: 1 } } },
+      ]),
+      Product.aggregate([
+        { $match: { ...prodFilter, subcategory: { $nin: [null, ''] } } },
+        { $group: { _id: { categoryId: '$categoryId', sub: '$subcategory' }, count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const countByCat = new Map(catCounts.map((r) => [String(r._id), Number(r.count || 0)]));
+    const childCatsByParent = new Map<string, typeof categories>();
+    for (const c of categories) {
+      if (c.parentCategoryId) {
+        const pid = String(c.parentCategoryId);
+        const list = childCatsByParent.get(pid) || [];
+        list.push(c);
+        childCatsByParent.set(pid, list);
+      }
+    }
+    const textSubsByCat = new Map<string, Array<{ name: string; count: number }>>();
+    for (const row of subCounts) {
+      const cid = String(row._id?.categoryId || '');
+      const subName = String(row._id?.sub || '').trim();
+      if (!cid || !subName) continue;
+      const list = textSubsByCat.get(cid) || [];
+      list.push({ name: subName, count: Number(row.count || 0) });
+      textSubsByCat.set(cid, list);
+    }
+
+    const enriched = categories.map((c) => {
+      const cid = String(c._id);
+      const childCategories = (childCatsByParent.get(cid) || []).map((sc) => ({
+        _id: sc._id,
+        name: sc.name,
+        nameI18n: sc.nameI18n,
+        slug: sc.slug,
+        description: sc.description,
+        imageUrl: sc.imageUrl,
+        icon: sc.icon,
+        productCount: countByCat.get(String(sc._id)) || 0,
+      }));
+      const childCountSum = childCategories.reduce((s, sc) => s + sc.productCount, 0);
+      const directCount = countByCat.get(cid) || 0;
+      const textSubcategories = (textSubsByCat.get(cid) || []).sort((a, b) => b.count - a.count);
+      return {
+        ...c,
+        productCount: directCount + childCountSum,
+        availableInPincode: !pincode || directCount + childCountSum > 0,
+        subcategories: childCategories,
+        textSubcategories,
+      };
+    });
+
+    return ok(res, enriched);
+  })
+);
+
+router.get(
+  '/brands',
+  asyncHandler(async (req, res) => {
+    const rawMode = String(req.query.mode || 'b2c');
+    const sellerType = rawMode === 'b2b' ? 'wholesaler' : rawMode === 'all' ? 'all' : 'shop';
+    const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
+    const shopId = req.query.shopId ? String(req.query.shopId).trim() : undefined;
+    const search = req.query.search ? String(req.query.search).trim().toLowerCase() : '';
+    const categorySlug = req.query.categorySlug ? String(req.query.categorySlug).trim() : undefined;
+
+    if (pincode && !/^\d{6}$/.test(pincode)) {
+      throw new AppError(400, 'Enter a valid 6-digit Indian pincode', 'INVALID_PINCODE');
+    }
+
+    const prodFilter: Record<string, unknown> = {
+      isActive: true,
+      moderationStatus: 'approved',
+      approvalStatus: { $nin: ['rejected', 'draft'] },
+    };
+    if (sellerType !== 'all') prodFilter.sellerType = sellerType;
+    if (pincode || shopId) {
+      const { sellerIds } = await resolveEligibleSellerIds(sellerType, pincode, shopId);
+      if (sellerIds !== null) prodFilter.sellerId = { $in: sellerIds };
+    }
+    if (categorySlug) {
+      const cat = await Category.findOne({ slug: categorySlug }).select('_id').lean();
+      if (cat) prodFilter.categoryId = cat._id;
+      else prodFilter.categoryId = { $in: [] };
+    }
+
+    const [taxBrands, prodBrandAgg] = await Promise.all([
+      CatalogTaxonomy.find({ kind: 'brand', isActive: true })
+        .sort({ isFeatured: -1, displayOrder: 1, name: 1 })
+        .lean(),
+      Product.aggregate([
+        { $match: prodFilter },
+        { $group: { _id: '$brand', count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const countByBrandLower = new Map<string, { name: string; count: number }>();
+    for (const row of prodBrandAgg) {
+      const bName = String(row._id || '').trim();
+      if (!bName) continue;
+      countByBrandLower.set(bName.toLowerCase(), { name: bName, count: Number(row.count || 0) });
+    }
+
+    const merged: Array<{
+      _id: string;
+      name: string;
+      slug: string;
+      logoUrl?: string;
+      description?: string;
+      isFeatured?: boolean;
+      productCount: number;
+    }> = [];
+    const seen = new Set<string>();
+
+    for (const tb of taxBrands) {
+      const key = tb.name.trim().toLowerCase();
+      seen.add(key);
+      const hit = countByBrandLower.get(key);
+      const cnt = hit?.count || 0;
+      if ((pincode || shopId || categorySlug) && cnt === 0) continue;
+      if (search && !key.includes(search)) continue;
+      merged.push({
+        _id: String(tb._id),
+        name: tb.name,
+        slug: (tb as { slug?: string; code?: string }).slug || tb.code?.toLowerCase() || key.replace(/[^a-z0-9]+/g, '-'),
+        logoUrl: tb.logoUrl,
+        description: tb.description,
+        isFeatured: Boolean(tb.isFeatured),
+        productCount: cnt,
+      });
+    }
+
+    for (const [key, info] of countByBrandLower.entries()) {
+      if (seen.has(key)) continue;
+      if (search && !key.includes(search)) continue;
+      merged.push({
+        _id: key,
+        name: info.name,
+        slug: key.replace(/[^a-z0-9]+/g, '-'),
+        logoUrl: '',
+        description: '',
+        isFeatured: false,
+        productCount: info.count,
+      });
+    }
+
+    return ok(res, merged);
   })
 );
 
@@ -491,6 +667,7 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
   const filter: Record<string, unknown> = {
     isActive: true,
     moderationStatus: 'approved',
+    approvalStatus: { $nin: ['rejected', 'draft'] },
     ...(inactiveMasterIds.length > 0 ? { masterProductId: { $nin: inactiveMasterIds } } : {}),
   };
   if (sellerType !== 'all') {
@@ -518,7 +695,31 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
       filter.categoryId = { $in: [] };
     }
   }
-  if (subcategory) filter.subcategory = { $regex: `^${escapeRegex(subcategory)}$`, $options: 'i' };
+  if (subcategory) {
+    const matchedSubCats = await Category.find({
+      isActive: true,
+      $or: [
+        { slug: subcategory.toLowerCase() },
+        { name: { $regex: `^${escapeRegex(subcategory)}$`, $options: 'i' } },
+      ],
+    })
+      .select('_id')
+      .lean();
+    if (matchedSubCats.length > 0) {
+      filter.$and = [
+        ...(Array.isArray(filter.$and) ? (filter.$and as Record<string, unknown>[]) : []),
+        {
+          $or: [
+            { categoryId: { $in: matchedSubCats.map((c) => c._id) } },
+            { subcategoryId: { $in: matchedSubCats.map((c) => c._id) } },
+            { subcategory: { $regex: `^${escapeRegex(subcategory)}$`, $options: 'i' } },
+          ],
+        },
+      ];
+    } else {
+      filter.subcategory = { $regex: `^${escapeRegex(subcategory)}$`, $options: 'i' };
+    }
+  }
   const combinedBrands = [...(brand ? [brand] : []), ...brandsParam];
   if (combinedBrands.length === 1) {
     filter.brand = { $regex: `^${escapeRegex(combinedBrands[0])}$`, $options: 'i' };
@@ -658,6 +859,7 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
     const sellerInfo = p.sellerType === 'shop' ? shopMap.get(String(p.sellerId)) : wholeMap.get(String(p.sellerId));
     const mp = p.masterProductId as unknown as {
       images?: string[];
+      gallery?: string[];
       description?: string;
       attributes?: Record<string, string>;
       variants?: unknown[];
@@ -669,11 +871,46 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
     const wholesalePricePaise = p.wholesalePricePaise !== undefined ? Number(p.wholesalePricePaise) : undefined;
     const displayPrice =
       p.sellerType === 'wholesaler' ? wholesalePricePaise ?? sellingPricePaise : sellingPricePaise;
+    const mergedImages = Array.from(
+      new Set([
+        ...(p.primaryImageUrl ? [p.primaryImageUrl] : []),
+        ...(p.images || []),
+        ...(mp?.images || []),
+        ...(mp?.gallery || []),
+      ].filter(Boolean))
+    );
+    const normalizedVariants = (p.variants || [])
+      .filter((v) => v.status !== 'inactive')
+      .map((v) => {
+        const vSell =
+          p.sellerType === 'wholesaler'
+            ? Number(v.wholesalePricePaise || wholesalePricePaise || sellingPricePaise)
+            : Number(v.sellingPricePaise ?? v.wholesalePricePaise ?? sellingPricePaise);
+        const vMrp = Number(v.mrpPaise || mrpPaise || vSell);
+        return {
+          variantId: v.variantId,
+          label: v.label,
+          sku: v.sku,
+          barcode: v.barcode,
+          unit: v.unit || p.unit,
+          packSize: v.packSize || p.packSize,
+          packagingType: v.packagingType || p.packagingType,
+          attributes: v.attributes || {},
+          mrpPaise: vMrp,
+          sellingPricePaise: vSell,
+          wholesalePricePaise: Number(v.wholesalePricePaise || vSell),
+          discountPct: calculateDiscountPct(vMrp, vSell),
+          stockQty: v.stockQty && v.stockQty > 0 ? v.stockQty : inv?.availableStock ?? 0,
+          imageUrl: v.imageUrl || mergedImages[0],
+          status: v.status,
+        };
+      });
     return {
       ...p,
-      images: (p.images && p.images.length > 0 ? p.images : mp?.images) || [],
+      images: mergedImages,
       description: p.description || mp?.description || '',
       attributes: (p.attributes && Object.keys(p.attributes).length > 0 ? p.attributes : mp?.attributes) || {},
+      variants: normalizedVariants,
       masterVariants: mp?.variants || [],
       packagingType: p.packagingType || mp?.packagingType,
       taxClass: p.taxClass || mp?.taxClass,
@@ -742,27 +979,47 @@ router.get(
     }
 
     const product = await Product.findById(req.params.id)
-      .populate('categoryId', 'name slug')
-      .populate('masterProductId', 'name nameI18n images description attributes variants packagingType taxClass status isActive')
+      .populate('categoryId', 'name nameI18n slug')
+      .populate('subcategoryId', 'name nameI18n slug')
+      .populate(
+        'masterProductId',
+        'name nameI18n images gallery description shortDescription attributes variants packagingType taxClass manufacturer countryOfOrigin shelfLife storageInstructions status isActive'
+      )
       .lean();
     if (!product) throw new AppError(404, 'Product not found', 'NOT_FOUND');
 
     const masterPop = product.masterProductId as unknown as {
       images?: string[];
+      gallery?: string[];
       description?: string;
+      shortDescription?: string;
       attributes?: Record<string, string>;
       variants?: unknown[];
       packagingType?: string;
       taxClass?: string;
+      manufacturer?: string;
+      countryOfOrigin?: string;
+      shelfLife?: string;
+      storageInstructions?: string;
       status?: string;
       isActive?: boolean;
     } | null;
     if (masterPop) {
-      if (!product.images?.length && masterPop.images?.length) product.images = masterPop.images;
+      const mergedImgs = Array.from(
+        new Set([
+          ...(product.primaryImageUrl ? [product.primaryImageUrl] : []),
+          ...(product.images || []),
+          ...(masterPop.images || []),
+          ...(masterPop.gallery || []),
+        ].filter(Boolean))
+      );
+      product.images = mergedImgs;
       if (!product.description && masterPop.description) product.description = masterPop.description;
       if ((!product.attributes || Object.keys(product.attributes).length === 0) && masterPop.attributes) {
         product.attributes = masterPop.attributes;
       }
+      if (!product.packagingType && masterPop.packagingType) product.packagingType = masterPop.packagingType;
+      if (!product.taxClass && masterPop.taxClass) product.taxClass = masterPop.taxClass;
     }
     const masterDeactivated = Boolean(
       masterPop &&
@@ -823,27 +1080,75 @@ router.get(
     if (relatedSellerIds !== null) {
       relatedFilter.sellerId = { $in: relatedSellerIds };
     }
-    const relatedProducts = await Product.find(relatedFilter).limit(4).lean();
+    const relatedProductsRaw = await Product.find(relatedFilter).populate('categoryId', 'name slug').limit(4).lean();
+    const relInvRows =
+      relatedProductsRaw.length > 0
+        ? await Inventory.find({ productId: { $in: relatedProductsRaw.map((rp) => rp._id) } }).lean()
+        : [];
+    const relInvMap = new Map(relInvRows.map((i) => [`${i.sellerId}:${i.productId}`, i.availableStock]));
+    const relatedProducts = relatedProductsRaw.map((rp) => ({
+      ...rp,
+      discountPct: calculateDiscountPct(
+        rp.mrpPaise,
+        rp.sellerType === 'wholesaler' ? rp.wholesalePricePaise ?? rp.sellingPricePaise : rp.sellingPricePaise
+      ),
+      availableStock: relInvMap.get(`${rp.sellerId}:${rp._id}`) ?? 0,
+    }));
 
-    const variants = await Product.find({
+    const siblingVariants = await Product.find({
       _id: { $ne: product._id },
       sellerId: product.sellerId,
       sellerType: product.sellerType,
       isActive: true,
+      moderationStatus: 'approved',
       brand: product.brand,
       categoryId: product.categoryId,
     })
-      .select('name packSize unit sellingPricePaise mrpPaise images')
-      .limit(5)
+      .select('name packSize unit sellingPricePaise wholesalePricePaise mrpPaise images sku barcode')
+      .limit(8)
       .lean();
+
+    const baseAvailStock = inv?.availableStock ?? 0;
+    const embeddedVariants = (product.variants || [])
+      .filter((v) => v.status !== 'inactive')
+      .map((v) => {
+        const vSell =
+          product.sellerType === 'wholesaler'
+            ? Number(v.wholesalePricePaise || product.wholesalePricePaise || product.sellingPricePaise)
+            : Number(v.sellingPricePaise ?? v.wholesalePricePaise ?? product.sellingPricePaise);
+        const vMrp = Number(v.mrpPaise || product.mrpPaise || vSell);
+        return {
+          variantId: v.variantId,
+          label: v.label,
+          sku: v.sku,
+          barcode: v.barcode || product.barcode,
+          unit: v.unit || product.unit,
+          packSize: v.packSize || product.packSize,
+          packagingType: v.packagingType || product.packagingType,
+          attributes: v.attributes || {},
+          mrpPaise: vMrp,
+          sellingPricePaise: vSell,
+          wholesalePricePaise: Number(v.wholesalePricePaise || vSell),
+          discountPct: calculateDiscountPct(vMrp, vSell),
+          stockQty: v.stockQty && v.stockQty > 0 ? v.stockQty : baseAvailStock,
+          imageUrl: v.imageUrl || product.images?.[0],
+          status: v.status,
+        };
+      });
 
     return ok(res, {
       product: {
         ...product,
+        variants: embeddedVariants,
+        manufacturer: masterPop?.manufacturer,
+        countryOfOrigin: masterPop?.countryOfOrigin,
+        shelfLife: masterPop?.shelfLife,
+        storageInstructions: masterPop?.storageInstructions,
         discountPct: calculateDiscountPct(product.mrpPaise, product.sellingPricePaise),
-        availableStock: inv?.availableStock ?? 0,
+        availableStock: baseAvailStock,
       },
-      variants,
+      variants: siblingVariants,
+      productVariants: embeddedVariants,
       slabs,
       seller,
       reviews,
@@ -1076,170 +1381,57 @@ router.get(
   '/homepage-feed',
   optionalAuth,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    await syncPromotionLifecycles();
     const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
     const shopId = req.query.shopId ? String(req.query.shopId).trim() : undefined;
-    const now = new Date();
-    const pinFilter = pincode ? { $or: [{ targetPincodes: { $size: 0 } }, { targetPincodes: pincode }] } : {};
+    const lat = req.query.lat ? Number(req.query.lat) : undefined;
+    const lng = req.query.lng ? Number(req.query.lng) : undefined;
 
-    const [catalogData, adminAds, adminPromos, promoBanners, activeFlashSales, brandTaxonomies, subTaxonomies, activeCoupons] = await Promise.all([
-      queryProductsByLocation({
-        query: {
-          mode: 'b2c',
-          pincode,
-          ...(shopId ? { shopId } : {}),
-          limit: '48',
-        },
-      }),
-      AdCampaign.find({
-        sellerType: 'shop',
-        status: 'active',
-        startDate: { $lte: now },
-        endDate: { $gte: now },
-      })
-        .sort({ createdAt: -1 })
-        .limit(8)
-        .lean(),
-      PromotionCampaign.find({
-        isActive: true,
-        channel: { $in: ['b2c', 'both'] },
-        startsAt: { $lte: now },
-        endsAt: { $gte: now },
-      })
-        .sort({ createdAt: -1 })
-        .limit(6)
-        .lean(),
-      PromotionalBanner.find({
-        isActive: true,
-        startsAt: { $lte: now },
-        endsAt: { $gt: now },
-        ...pinFilter,
-      })
-        .sort({ displayPriority: 1, createdAt: -1 })
-        .limit(12)
-        .lean(),
-      FlashSale.find({
-        isActive: true,
-        startsAt: { $lte: now },
-        endsAt: { $gt: now },
-        ...pinFilter,
-      })
-        .sort({ priority: 1, endsAt: 1 })
-        .limit(4)
-        .lean(),
-      CatalogTaxonomy.find({ kind: 'brand', isActive: true }).sort({ displayOrder: 1, name: 1 }).lean(),
-      CatalogTaxonomy.find({ kind: 'subcategory', isActive: true }).sort({ displayOrder: 1, name: 1 }).lean(),
-      Coupon.find({
-        isActive: true,
-        targetChannel: { $in: ['b2c', 'both'] },
-        validFrom: { $lte: now },
-        validUntil: { $gte: now },
-        $expr: { $lt: ['$usedCount', '$usageLimit'] },
-        ...pinFilter,
-      })
-        .sort({ priority: 1, createdAt: -1 })
-        .limit(8)
-        .lean(),
-    ]);
+    const payload = await buildPublicCustomerHomepagePayload({
+      pincode,
+      shopId,
+      lat: lat !== undefined && !Number.isNaN(lat) ? lat : undefined,
+      lng: lng !== undefined && !Number.isNaN(lng) ? lng : undefined,
+      userId: req.user?._id,
+      preview: false,
+    });
 
-    const items = catalogData.items;
-    const featuredProducts = items.filter((p) => p.isFeatured).slice(0, 8);
+    return ok(res, payload);
+  })
+);
 
-    // Real Flash Sale Products with atomic remaining inventory
-    const activeFsIds = activeFlashSales.map((fs) => fs._id);
-    const fsProducts = activeFsIds.length
-      ? await FlashSaleProduct.find({ flashSaleId: { $in: activeFsIds }, isActive: true, remainingPromoQty: { $gt: 0 } })
-          .populate('productId', 'name nameI18n brand unit packSize images mrpPaise sellingPricePaise sellerId categoryId')
-          .lean()
-      : [];
-    const fsMap = new Map(activeFlashSales.map((fs) => [String(fs._id), fs]));
-    const activeFlashSaleProducts = fsProducts
-      .filter((fp) => fp.productId)
-      .map((fp) => {
-        const fs = fsMap.get(String(fp.flashSaleId));
-        return {
-          _id: String(fp._id),
-          flashSaleId: String(fp.flashSaleId),
-          flashSaleName: fs?.name,
-          flashSaleEndsAt: fs?.endsAt,
-          product: fp.productId,
-          originalPricePaise: fp.originalPricePaise,
-          promotionalPricePaise: fp.promotionalPricePaise,
-          remainingPromoQty: fp.remainingPromoQty,
-          totalPromoQty: fp.totalPromoQty,
-          perCustomerLimit: fp.perCustomerLimit,
-        };
-      });
+router.post(
+  '/homepage-events',
+  optionalAuth,
+  validate(
+    z.object({
+      eventType: z.enum(['homepage_view', 'banner_impression', 'banner_click', 'product_click', 'add_to_cart', 'shop_click']),
+      sectionKey: z.string().max(60).optional(),
+      entityType: z.enum(['banner', 'product', 'category', 'brand', 'shop', 'flash_sale', 'offer']).optional(),
+      entityId: z.string().max(80).optional(),
+      pincode: z.string().max(12).optional(),
+      sessionId: z.string().max(80).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const evt = await HomepageAnalyticsEvent.create({
+      eventType: req.body.eventType,
+      sectionKey: req.body.sectionKey,
+      entityType: req.body.entityType,
+      entityId: req.body.entityId,
+      pincode: req.body.pincode,
+      userId: req.user?._id,
+      sessionId: req.body.sessionId,
+    });
 
-    const flashSales = [...items]
-      .filter((p) => (p.promotionalPricePaise && p.promotionalPricePaise < p.sellingPricePaise) || p.discountPct >= 10)
-      .sort((a, b) => b.discountPct - a.discountPct)
-      .slice(0, 8);
-    const recommendedProducts = [...items].sort((a, b) => (b.ratingAvg || 0) - (a.ratingAvg || 0)).slice(0, 8);
-
-    let recentlyPurchased: typeof items = [];
-    if (req.user?._id) {
-      const recentOrders = await Order.find({ buyerId: req.user._id, orderType: 'b2c' })
-        .sort({ createdAt: -1 })
-        .limit(5)
-        .select('items.productId')
-        .lean();
-      const orderedIds = new Set(
-        recentOrders.flatMap((o) => (o.items || []).map((i) => String(i.productId)))
-      );
-      recentlyPurchased = items.filter((p) => orderedIds.has(String(p._id))).slice(0, 8);
+    if (req.body.entityType === 'banner' && req.body.entityId && mongoose.isValidObjectId(req.body.entityId)) {
+      if (req.body.eventType === 'banner_impression') {
+        await PromotionalBanner.updateOne({ _id: req.body.entityId }, { $inc: { impressions: 1 } });
+      } else if (req.body.eventType === 'banner_click') {
+        await PromotionalBanner.updateOne({ _id: req.body.entityId }, { $inc: { clicks: 1 } });
+      }
     }
 
-    const banners = [
-      ...promoBanners.map((b) => ({
-        id: String(b._id),
-        title: b.title,
-        titleHi: b.titleHi,
-        subtitle: b.subtitle || b.description || '',
-        subtitleHi: b.subtitleHi,
-        badge: b.linkedCouponCode || b.displayPosition.replace(/_/g, ' ').toUpperCase(),
-        imageUrl: b.desktopImageUrl,
-        mobileImageUrl: b.mobileImageUrl || b.desktopImageUrl,
-        ctaText: b.ctaText || 'Shop Now',
-        ctaTextHi: b.ctaTextHi || 'अभी खरीदें',
-        targetPath: b.ctaDestination || (b.linkedProductId ? `/product/${String(b.linkedProductId)}` : '/marketplace'),
-        displayPosition: b.displayPosition,
-      })),
-      ...adminAds.map((a) => ({
-        id: String(a._id),
-        title: a.title,
-        subtitle: 'Admin spotlight campaign',
-        badge: a.adType.replace(/_/g, ' ').toUpperCase(),
-        imageUrl: '',
-        targetPath: a.targetProductId ? `/product/${String(a.targetProductId)}` : '/marketplace',
-      })),
-      ...adminPromos.map((pr) => ({
-        id: String(pr._id),
-        title: pr.title,
-        subtitle: `${pr.discountType === 'flat' ? `₹${Math.round(pr.discountValue / 100)} OFF` : `${pr.discountValue / 100}% OFF`} • Min ₹${Math.round(pr.minOrderPaise / 100)}`,
-        badge: pr.code || 'FLASH OFFER',
-        imageUrl: pr.bannerImageUrl || '',
-        targetPath: '/marketplace',
-      })),
-    ];
-
-    const brandSet = new Set<string>([
-      ...brandTaxonomies.map((b) => b.name),
-      ...catalogData.brands,
-    ]);
-
-    return ok(res, {
-      banners,
-      brands: Array.from(brandSet).filter(Boolean).slice(0, 16),
-      subcategories: subTaxonomies,
-      featuredProducts,
-      flashSales,
-      activeFlashSales,
-      activeFlashSaleProducts,
-      recommendedProducts,
-      recentlyPurchased,
-      activeCoupons,
-    });
+    return ok(res, { recorded: true, id: String(evt._id) }, 'Recorded', 201);
   })
 );
 

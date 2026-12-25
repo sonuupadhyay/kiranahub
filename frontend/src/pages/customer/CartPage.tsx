@@ -44,10 +44,14 @@ export function CartPage() {
     );
   }
 
-  const updateQty = async (productId: string, quantity: number) => {
+  const updateQty = async (productId: string, quantity: number, variantId?: string | null) => {
     setErr('');
     try {
-      await api.patch(`/carts/items/${productId}`, { mode: 'b2c', quantity });
+      await api.patch(`/carts/items/${productId}`, {
+        mode: 'b2c',
+        quantity,
+        ...(variantId ? { variantId } : {}),
+      });
       await qc.invalidateQueries({ queryKey: ['cart'] });
     } catch (e) {
       setErr(getApiError(e));
@@ -151,6 +155,8 @@ export function CartPage() {
                 effectiveDeliveryFeePaise: number;
                 items: Array<{
                   productId: string;
+                  variantId?: string | null;
+                  variantLabel?: string | null;
                   name: string;
                   image?: string;
                   packSize: string;
@@ -189,7 +195,7 @@ export function CartPage() {
 
                   <div className="space-y-2.5">
                     {grp.items.map((item) => (
-                      <div key={item.productId} className="flex items-center gap-3 p-3 rounded-xl bg-surface border border-slate-200/70">
+                      <div key={`${item.productId}-${item.variantId || 'base'}`} className="flex items-center gap-3 p-3 rounded-xl bg-surface border border-slate-200/70">
                         <img
                           src={item.image || getProductArt(item.name)}
                           alt={item.name}
@@ -200,7 +206,7 @@ export function CartPage() {
                             {item.name}
                           </Link>
                           <div className="text-xs text-slate-500">
-                            {item.packSize} • {formatINR(item.unitPricePaise)}
+                            {item.variantLabel || item.packSize} • {formatINR(item.unitPricePaise)}
                             {item.mrpPaise && item.mrpPaise > item.unitPricePaise && (
                               <span className="line-through ml-1.5 text-slate-400">{formatINR(item.mrpPaise)}</span>
                             )}

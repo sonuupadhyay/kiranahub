@@ -1,8 +1,19 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Filter, Search, SlidersHorizontal, Star, Store, X } from 'lucide-react';
-import { api, getApiError } from '../../services/api';
+import {
+  Award,
+  ChevronLeft,
+  ChevronRight,
+  Filter,
+  FolderTree,
+  Search,
+  SlidersHorizontal,
+  Star,
+  Store,
+  X,
+} from 'lucide-react';
+import { api, API_BASE_URL, getApiError } from '../../services/api';
 import { countActiveSearchFilters, useAppStore } from '../../store/useAppStore';
 import { ProductCard, ProductItem } from '../../components/ProductCard';
 import { Button, EmptyState } from '../../components/ui/Primitives';
@@ -18,7 +29,43 @@ const UNIT_OPTIONS = [
   { value: 'ml', labelEn: 'Millilitre', labelHi: 'मि.ली.' },
   { value: 'piece', labelEn: 'Piece', labelHi: 'पीस' },
   { value: 'pack', labelEn: 'Pack', labelHi: 'पैक' },
+  { value: 'bottle', labelEn: 'Bottle', labelHi: 'बोतल' },
+  { value: 'packet', labelEn: 'Packet', labelHi: 'पैकेट' },
 ];
+
+interface CatalogCategoryItem {
+  _id: string;
+  name: string;
+  nameI18n?: { en?: string; hi?: string };
+  slug: string;
+  description?: string;
+  descriptionI18n?: { en?: string; hi?: string };
+  imageUrl?: string;
+  icon?: string;
+  parentCategoryId?: string;
+  productCount?: number;
+  availableInPincode?: boolean;
+  subcategories?: CatalogCategoryItem[];
+  textSubcategories?: Array<{ name: string; count: number }>;
+}
+
+interface CatalogBrandItem {
+  _id: string;
+  name: string;
+  slug: string;
+  logoUrl?: string;
+  description?: string;
+  isFeatured?: boolean;
+  productCount: number;
+}
+
+function resolveMediaUrl(url?: string): string {
+  if (!url) return '';
+  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:') || url.startsWith('/images/')) {
+    return url;
+  }
+  return url.startsWith('/api/') ? `${API_BASE_URL.replace(/\/api$/, '')}${url}` : `${API_BASE_URL}${url}`;
+}
 
 export function MarketplacePage() {
   const { t, language, isHindi } = useLanguage();
@@ -30,6 +77,9 @@ export function MarketplacePage() {
     pincode,
     selectedShopId,
     selectedShopName,
+    guestCart,
+    addToGuestCart,
+    updateGuestCartQty,
     setSelectedShop,
     searchFilters,
     setSearchFilters,
@@ -38,18 +88,39 @@ export function MarketplacePage() {
   } = useAppStore();
 
   const urlCategorySlug = params.get('categorySlug') || '';
+  const urlSubcategory = params.get('subcategory') || '';
   const urlSearch = params.get('search') || '';
   const urlShopId = params.get('shopId') || '';
   const urlBrand = params.get('brand') || '';
 
   const [page, setPage] = useState(1);
+  const [localSearch, setLocalSearch] = useState(searchFilters.query || urlSearch);
+  const [brandSearch, setBrandSearch] = useState('');
+  const [actionMsg, setActionMsg] = useState('');
 
-  // Sync incoming URL parameters (e.g. from Navbar search or Category links) into shared store cleanly
+  // Debounce local search into global filter store (250ms) to avoid excessive API churn
+  useEffect(() => {
+    setLocalSearch(searchFilters.query);
+  }, [searchFilters.query]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (localSearch !== searchFilters.query) {
+        setSearchFilters({ query: localSearch });
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [localSearch, searchFilters.query, setSearchFilters]);
+
+  // Sync incoming URL parameters (from HomePage, Navbar, etc.)
   useEffect(() => {
     const patch: Partial<typeof searchFilters> = {};
     if (urlSearch && urlSearch !== searchFilters.query) patch.query = urlSearch;
     if (urlCategorySlug && !searchFilters.categorySlugs.includes(urlCategorySlug)) {
       patch.categorySlugs = [urlCategorySlug];
+    }
+    if (urlSubcategory && !searchFilters.subcategories.includes(urlSubcategory)) {
+      patch.subcategories = [urlSubcategory];
     }
     if (urlBrand && !searchFilters.brands.includes(urlBrand)) {
       patch.brands = [urlBrand];
@@ -61,7 +132,7 @@ export function MarketplacePage() {
       setSelectedShop(urlShopId, selectedShopName);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [urlCategorySlug, urlSearch, urlShopId, urlBrand]);
+  }, [urlCategorySlug, urlSubcategory, urlSearch, urlShopId, urlBrand]);
 
   const effectiveSearch = searchFilters.query || urlSearch;
   const effectiveCategorySlugs =
@@ -92,14 +163,40 @@ export function MarketplacePage() {
     searchFilters.sort,
   ]);
 
-  const { data: categories = [] } = useQuery({
-    queryKey: ['categories'],
-    queryFn: async () => (await api.get('/categories')).data.data,
+  const { data: categories = [] } = useQuery<CatalogCategoryItem[]>({
+    queryKey: ['categories', pincode, activeShopId],
+    queryFn: async () =>
+      (await api.get(`/categories?mode=b2c&pincode=${pincode}${activeShopId ? `&shopId=${activeShopId}` : ''}`)).data.data || [],
+  });
+
+  const parentCategories = useMemo(
+    () => categories.filter((c) => !c.parentCategoryId),
+    [categories]
+  );
+
+  const selectedParentCategory = useMemo(() => {
+    if (effectiveCategorySlugs.length === 0) return null;
+    const activeSlug = effectiveCategorySlugs[0];
+    const direct = categories.find((c) => c.slug === activeSlug);
+    if (!direct) return null;
+    if (!direct.parentCategoryId) return direct;
+    return categories.find((c) => String(c._id) === String(direct.parentCategoryId)) || direct;
+  }, [categories, effectiveCategorySlugs]);
+
+  const { data: approvedBrands = [] } = useQuery<CatalogBrandItem[]>({
+    queryKey: ['catalog-brands', pincode, activeShopId, effectiveCategorySlugs[0] || '', brandSearch],
+    queryFn: async () => {
+      const qs = new URLSearchParams({ mode: 'b2c', pincode });
+      if (activeShopId) qs.set('shopId', activeShopId);
+      if (effectiveCategorySlugs.length === 1) qs.set('categorySlug', effectiveCategorySlugs[0]);
+      if (brandSearch.trim()) qs.set('search', brandSearch.trim());
+      return (await api.get(`/brands?${qs.toString()}`)).data.data || [];
+    },
   });
 
   const { data: shops = [] } = useQuery({
     queryKey: ['shops', pincode],
-    queryFn: async () => (await api.get(`/shops?pincode=${pincode}`)).data.data,
+    queryFn: async () => (await api.get(`/shops?pincode=${pincode}`)).data.data || [],
   });
 
   const { data: prodData, isLoading, isFetching } = useQuery({
@@ -149,37 +246,138 @@ export function MarketplacePage() {
     enabled: Boolean(user),
   });
 
-  const cartQtyMap = new Map<string, number>(
-    (cartData?.items || []).map((i: { productId: { _id?: string } | string; quantity: number }) => [
-      typeof i.productId === 'object' ? String(i.productId._id) : String(i.productId),
-      i.quantity,
-    ])
-  );
+  const { data: wishlistItems = [] } = useQuery({
+    queryKey: ['wishlist', Boolean(user)],
+    queryFn: async () => (await api.get('/users/wishlist')).data.data || [],
+    enabled: Boolean(user),
+    staleTime: 60_000,
+  });
 
-  const handleAdd = async (productId: string, quantity: number) => {
-    if (!user) return navigate('/login');
+  const wishlistSet = useMemo(() => {
+    const ids = new Set<string>((user?.wishlistProductIds || []).map(String));
+    for (const w of wishlistItems as Array<{ _id?: string }>) {
+      if (w?._id) ids.add(String(w._id));
+    }
+    return ids;
+  }, [user?.wishlistProductIds, wishlistItems]);
+
+  const cartQtyByVariant = useMemo(() => {
+    const map = new Map<string, number>();
+    if (user) {
+      for (const i of cartData?.items || []) {
+        const pid = typeof i.productId === 'object' ? String(i.productId._id) : String(i.productId);
+        const vKey = i.variantId ? String(i.variantId) : '';
+        map.set(`${pid}:${vKey}`, i.quantity);
+        if (!vKey) map.set(`${pid}:`, i.quantity);
+      }
+    } else {
+      for (const g of guestCart) {
+        map.set(`${g.productId}:${g.variantId || ''}`, g.quantity);
+      }
+    }
+    return map;
+  }, [user, cartData?.items, guestCart]);
+
+  const products: ProductItem[] = prodData?.items || [];
+
+  const handleAdd = async (productId: string, quantity: number, variantId?: string) => {
+    if (!user) {
+      const p = products.find((x) => x._id === productId);
+      if (!p) return;
+      const v = variantId ? (p.variants || []).find((vx) => vx.variantId === variantId) : undefined;
+      addToGuestCart({
+        productId: p._id,
+        variantId: v?.variantId,
+        variantLabel: v?.label || v?.packSize,
+        name: p.name,
+        nameHi: p.nameI18n?.hi,
+        brand: p.brand,
+        packSize: v?.packSize || p.packSize,
+        unit: v?.unit || p.unit,
+        image: v?.imageUrl || p.images?.[0],
+        sellerId: p.sellerId,
+        sellerName: p.sellerInfo?.name,
+        sellingPricePaise: v?.sellingPricePaise ?? v?.wholesalePricePaise ?? p.sellingPricePaise,
+        mrpPaise: v?.mrpPaise ?? p.mrpPaise,
+        quantity,
+      });
+      setActionMsg(t('customer:marketplace.addedToCart'));
+      window.setTimeout(() => setActionMsg(''), 2000);
+      return;
+    }
     try {
-      await api.post('/carts/items', { mode: 'b2c', productId, quantity, pincode });
+      await api.post('/carts/items', {
+        mode: 'b2c',
+        productId,
+        quantity,
+        pincode,
+        ...(variantId ? { variantId } : {}),
+      });
       await qc.invalidateQueries({ queryKey: ['cart'] });
     } catch (err) {
-      alert(getApiError(err));
+      setActionMsg(getApiError(err));
+      window.setTimeout(() => setActionMsg(''), 2800);
     }
   };
 
-  const handleUpdateQty = async (productId: string, quantity: number) => {
-    await api.patch(`/carts/items/${productId}`, { mode: 'b2c', quantity });
-    await qc.invalidateQueries({ queryKey: ['cart'] });
+  const handleUpdateQty = async (productId: string, quantity: number, variantId?: string) => {
+    if (!user) {
+      updateGuestCartQty(productId, quantity, variantId);
+      return;
+    }
+    try {
+      await api.patch(`/carts/items/${productId}`, {
+        mode: 'b2c',
+        quantity,
+        ...(variantId ? { variantId } : {}),
+      });
+      await qc.invalidateQueries({ queryKey: ['cart'] });
+    } catch (err) {
+      setActionMsg(getApiError(err));
+      window.setTimeout(() => setActionMsg(''), 2800);
+    }
+  };
+
+  const handleToggleWishlist = async (productId: string) => {
+    if (!user) {
+      navigate('/login');
+      return;
+    }
+    try {
+      const res = await api.post(`/users/wishlist/${productId}`);
+      await Promise.all([qc.invalidateQueries({ queryKey: ['me'] }), qc.invalidateQueries({ queryKey: ['wishlist'] })]);
+      setActionMsg(res.data?.data?.wishlisted ? t('customer:marketplace.wishlistAdded') : t('customer:marketplace.wishlistRemoved'));
+      window.setTimeout(() => setActionMsg(''), 2000);
+    } catch (err) {
+      setActionMsg(getApiError(err));
+    }
   };
 
   const handleClearAll = () => {
     setParams({});
+    setLocalSearch('');
+    setBrandSearch('');
     resetSearchFilters();
   };
 
-  const products: ProductItem[] = prodData?.items || [];
+  const selectSingleCategory = (slug: string) => {
+    const next = new URLSearchParams(params);
+    if (!slug) {
+      next.delete('categorySlug');
+      next.delete('subcategory');
+      setParams(next);
+      setSearchFilters({ categorySlugs: [], subcategories: [] });
+      return;
+    }
+    next.set('categorySlug', slug);
+    next.delete('subcategory');
+    setParams(next);
+    setSearchFilters({ categorySlugs: [slug], subcategories: [] });
+  };
+
   const totalCount: number = prodData?.pagination?.total ?? products.length;
   const totalPages: number = Math.max(1, prodData?.pagination?.pages || 1);
-  const brands: string[] = prodData?.brands || [];
+  const facetBrands: string[] = prodData?.brands || [];
   const subcategories: string[] = prodData?.subcategories || [];
   const priceBounds = prodData?.priceBounds || { minPaise: 0, maxPaise: 200000 };
   const sliderMaxRupees = Math.max(500, Math.ceil((priceBounds.maxPaise || 200000) / 100 / 50) * 50);
@@ -188,14 +386,26 @@ export function MarketplacePage() {
   const toggleArr = (arr: string[], val: string) =>
     arr.includes(val) ? arr.filter((x) => x !== val) : [...arr, val];
 
+  const brandNamesList = approvedBrands.length > 0 ? approvedBrands.map((b) => b.name) : facetBrands;
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
-      <GradientSection variant="soft-blue" className="p-5 border border-blue-100/75 space-y-3 mb-6">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+      {actionMsg && (
+        <div className="fixed bottom-20 right-6 z-40 px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs font-bold shadow-xl">
+          {actionMsg}
+        </div>
+      )}
+
+      {/* Header + Search + Sort + Active Filter Chips */}
+      <GradientSection variant="soft-blue" className="p-5 border border-blue-100/75 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-extrabold text-slate-900">{t('customer:marketplace.titleRetail')}</h1>
             <p className="text-xs text-slate-500 flex items-center gap-2">
               <span>{t('customer:marketplace.subtitleCount', { count: totalCount, pincode })}</span>
+              {selectedShopName && (
+                <span className="text-blue-700 font-bold">• {selectedShopName}</span>
+              )}
               {effectiveSearch ? <span>• &ldquo;{effectiveSearch}&rdquo;</span> : null}
               {isFetching && !isLoading && (
                 <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 font-bold text-[10px]">
@@ -221,7 +431,7 @@ export function MarketplacePage() {
               <option value="popularity">{isHindi ? 'लोकप्रियता' : 'Popularity'}</option>
               <option value="price_asc">{t('customer:marketplace.sortPriceLow')}</option>
               <option value="price_desc">{t('customer:marketplace.sortPriceHigh')}</option>
-              <option value="discount">{isHindi ? 'अधिकतम छूट' : 'Highest Discount'}</option>
+              <option value="discount">{t('customer:marketplace.sortDiscount')}</option>
               <option value="newest">{isHindi ? 'नवीनतम उत्पाद' : 'New Arrivals'}</option>
               <option value="rating">{t('customer:marketplace.sortRating')}</option>
             </select>
@@ -239,6 +449,7 @@ export function MarketplacePage() {
                 onClick={() => {
                   params.delete('search');
                   setParams(params);
+                  setLocalSearch('');
                   setSearchFilters({ query: '' });
                 }}
                 className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white text-blue-700 border border-blue-200 font-bold"
@@ -273,6 +484,20 @@ export function MarketplacePage() {
                 {slug} <X className="w-3 h-3" />
               </button>
             ))}
+            {searchFilters.subcategories.map((sc) => (
+              <button
+                key={sc}
+                type="button"
+                onClick={() => {
+                  params.delete('subcategory');
+                  setParams(params);
+                  setSearchFilters({ subcategories: toggleArr(searchFilters.subcategories, sc) });
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white text-indigo-700 border border-indigo-200 font-bold"
+              >
+                {sc} <X className="w-3 h-3" />
+              </button>
+            ))}
             {effectiveBrands.map((b) => (
               <button
                 key={b}
@@ -297,6 +522,33 @@ export function MarketplacePage() {
                 {u} <X className="w-3 h-3" />
               </button>
             ))}
+            {(searchFilters.minRupees || searchFilters.maxRupees) && (
+              <button
+                type="button"
+                onClick={() => setSearchFilters({ minRupees: '', maxRupees: '' })}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white text-emerald-700 border border-emerald-200 font-bold"
+              >
+                ₹{searchFilters.minRupees || '0'}–₹{searchFilters.maxRupees || 'Max'} <X className="w-3 h-3" />
+              </button>
+            )}
+            {searchFilters.minDiscountPct && (
+              <button
+                type="button"
+                onClick={() => setSearchFilters({ minDiscountPct: '' })}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white text-amber-700 border border-amber-200 font-bold"
+              >
+                {searchFilters.minDiscountPct}%+ OFF <X className="w-3 h-3" />
+              </button>
+            )}
+            {searchFilters.availability !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setSearchFilters({ availability: 'all' })}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white text-slate-700 border border-slate-300 font-bold"
+              >
+                {searchFilters.availability.replace('_', ' ')} <X className="w-3 h-3" />
+              </button>
+            )}
             <button type="button" onClick={handleClearAll} className="ml-auto text-xs font-extrabold text-rose-600 hover:underline">
               {isHindi ? 'सभी हटाएँ' : 'Clear All'}
             </button>
@@ -304,8 +556,212 @@ export function MarketplacePage() {
         )}
       </GradientSection>
 
+      {/* Interactive Category & Subcategory Strip */}
+      {parentCategories.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+              <FolderTree className="w-4 h-4 text-blue-600" />
+              {isHindi ? 'श्रेणी और उप-श्रेणी ब्राउज़ करें' : 'Browse by Category & Subcategory'}
+            </h2>
+            {effectiveCategorySlugs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => selectSingleCategory('')}
+                className="text-xs font-bold text-blue-600 hover:underline"
+              >
+                {isHindi ? 'सभी श्रेणियाँ देखें' : 'Show All Categories'}
+              </button>
+            )}
+          </div>
+          <div className="flex gap-2.5 overflow-x-auto pb-1">
+            <button
+              type="button"
+              onClick={() => selectSingleCategory('')}
+              className={`shrink-0 px-3.5 py-2.5 rounded-2xl border text-left transition-all ${
+                effectiveCategorySlugs.length === 0
+                  ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                  : 'bg-white text-slate-800 border-slate-200 hover:border-blue-300'
+              }`}
+            >
+              <div className="text-xs font-extrabold">{isHindi ? 'सभी श्रेणियाँ' : 'All Categories'}</div>
+              <div className={`text-[10px] ${effectiveCategorySlugs.length === 0 ? 'text-blue-100' : 'text-slate-500'}`}>
+                {totalCount} {isHindi ? 'उत्पाद' : 'items'}
+              </div>
+            </button>
+            {parentCategories.map((cat) => {
+              const isSelected = effectiveCategorySlugs.includes(cat.slug);
+              return (
+                <button
+                  key={cat._id}
+                  type="button"
+                  onClick={() => selectSingleCategory(cat.slug)}
+                  title={localizeField(cat.description, cat.descriptionI18n, language) || ''}
+                  className={`shrink-0 px-3.5 py-2 rounded-2xl border flex items-center gap-2.5 transition-all max-w-[230px] ${
+                    isSelected
+                      ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                      : cat.availableInPincode === false
+                        ? 'bg-slate-50 text-slate-400 border-slate-200'
+                        : 'bg-white text-slate-800 border-slate-200 hover:border-blue-300'
+                  }`}
+                >
+                  {cat.imageUrl ? (
+                    <img
+                      src={resolveMediaUrl(cat.imageUrl)}
+                      alt={cat.name}
+                      className="w-8 h-8 rounded-xl object-cover shrink-0 bg-slate-100"
+                    />
+                  ) : (
+                    <span className="w-8 h-8 rounded-xl bg-blue-50 text-lg flex items-center justify-center shrink-0">
+                      {cat.icon || '🛒'}
+                    </span>
+                  )}
+                  <div className="text-left min-w-0">
+                    <div className="text-xs font-extrabold truncate">
+                      {localizeField(cat.name, cat.nameI18n, language)}
+                    </div>
+                    <div className={`text-[10px] truncate ${isSelected ? 'text-blue-100' : 'text-slate-500'}`}>
+                      {cat.productCount ?? 0} {isHindi ? 'उत्पाद' : 'items'}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Subcategories for Selected Parent Category */}
+          {selectedParentCategory &&
+            ((selectedParentCategory.subcategories && selectedParentCategory.subcategories.length > 0) ||
+              (selectedParentCategory.textSubcategories && selectedParentCategory.textSubcategories.length > 0)) && (
+              <div className="bg-blue-50/70 border border-blue-100 rounded-2xl p-3 flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-extrabold text-blue-900 mr-1">
+                  {localizeField(selectedParentCategory.name, selectedParentCategory.nameI18n, language)} →
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSearchFilters({ subcategories: [] })}
+                  className={`px-2.5 py-1 rounded-xl text-xs font-bold border ${
+                    searchFilters.subcategories.length === 0
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white text-slate-700 border-slate-200'
+                  }`}
+                >
+                  {isHindi ? 'सभी उप-श्रेणियाँ' : 'All Subcategories'}
+                </button>
+                {(selectedParentCategory.subcategories || []).map((sc) => {
+                  const activeSub =
+                    effectiveCategorySlugs.includes(sc.slug) || searchFilters.subcategories.includes(sc.slug);
+                  return (
+                    <button
+                      key={sc._id}
+                      type="button"
+                      onClick={() => {
+                        params.set('subcategory', sc.slug);
+                        setParams(params);
+                        setSearchFilters({ subcategories: [sc.slug] });
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border ${
+                        activeSub
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
+                      }`}
+                    >
+                      {sc.imageUrl && (
+                        <img src={resolveMediaUrl(sc.imageUrl)} alt={sc.name} className="w-4 h-4 rounded object-cover" />
+                      )}
+                      <span>{localizeField(sc.name, sc.nameI18n, language)}</span>
+                      <span className={`text-[10px] ${activeSub ? 'text-indigo-100' : 'text-slate-400'}`}>
+                        ({sc.productCount || 0})
+                      </span>
+                    </button>
+                  );
+                })}
+                {(selectedParentCategory.textSubcategories || []).map((ts) => {
+                  const activeSub = searchFilters.subcategories.includes(ts.name);
+                  return (
+                    <button
+                      key={ts.name}
+                      type="button"
+                      onClick={() => {
+                        params.set('subcategory', ts.name);
+                        setParams(params);
+                        setSearchFilters({ subcategories: activeSub ? [] : [ts.name] });
+                      }}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold border ${
+                        activeSub
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
+                      }`}
+                    >
+                      <span>{ts.name}</span>
+                      <span className={`text-[10px] ${activeSub ? 'text-indigo-100' : 'text-slate-400'}`}>
+                        ({ts.count})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+        </section>
+      )}
+
+      {/* Approved Master Catalogue Brand Strip */}
+      {approvedBrands.length > 0 && (
+        <section className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+              <Award className="w-4 h-4 text-blue-600" />
+              {isHindi ? 'स्वीकृत ब्रांड्स' : 'Approved Brands'}
+            </h2>
+            <input
+              type="text"
+              value={brandSearch}
+              onChange={(e) => setBrandSearch(e.target.value)}
+              placeholder={isHindi ? 'ब्रांड खोजें...' : 'Search brands...'}
+              className="px-3 py-1 rounded-xl border border-slate-200 bg-white text-xs w-44"
+            />
+          </div>
+          <div className="flex gap-2.5 overflow-x-auto pb-1">
+            {approvedBrands.map((b) => {
+              const selected = effectiveBrands.includes(b.name);
+              return (
+                <button
+                  key={b._id}
+                  type="button"
+                  title={b.description || b.name}
+                  onClick={() => {
+                    params.delete('brand');
+                    setParams(params);
+                    setSearchFilters({ brands: toggleArr(effectiveBrands, b.name) });
+                  }}
+                  className={`shrink-0 px-3 py-2 rounded-xl border flex items-center gap-2 transition-all ${
+                    selected
+                      ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                      : 'bg-white text-slate-800 border-slate-200 hover:border-blue-400'
+                  }`}
+                >
+                  {b.logoUrl ? (
+                    <img src={resolveMediaUrl(b.logoUrl)} alt={b.name} className="w-6 h-6 rounded object-contain bg-white p-0.5" />
+                  ) : (
+                    <span className="w-6 h-6 rounded bg-blue-100 text-blue-700 text-[10px] font-black flex items-center justify-center">
+                      {b.name.slice(0, 2).toUpperCase()}
+                    </span>
+                  )}
+                  <div className="text-left">
+                    <div className="text-xs font-bold leading-tight">{b.name}</div>
+                    <div className={`text-[10px] ${selected ? 'text-slate-300' : 'text-slate-500'}`}>
+                      {b.productCount} {isHindi ? 'उत्पाद' : 'items'}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Sidebar Filters */}
+        {/* Sidebar Combined Filters */}
         <aside className="lg:col-span-3 space-y-5">
           <div className="bg-surface rounded-2xl p-4 border border-slate-200/70 space-y-4">
             <div className="flex items-center justify-between">
@@ -317,22 +773,23 @@ export function MarketplacePage() {
               </button>
             </div>
 
-            {/* Search within page */}
+            {/* Real-time debounced search within page */}
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                value={searchFilters.query}
-                onChange={(e) => setSearchFilters({ query: e.target.value })}
-                placeholder={isHindi ? 'नाम, ब्रांड, SKU...' : 'Filter by name, brand, SKU...'}
+                value={localSearch}
+                onChange={(e) => setLocalSearch(e.target.value)}
+                placeholder={isHindi ? 'नाम, ब्रांड, SKU, विवरण...' : 'Name, brand, SKU, description...'}
                 className="w-full pl-8 pr-7 py-2 rounded-xl border border-slate-200 bg-white text-xs"
               />
-              {searchFilters.query && (
+              {localSearch && (
                 <button
                   type="button"
                   onClick={() => {
                     params.delete('search');
                     setParams(params);
+                    setLocalSearch('');
                     setSearchFilters({ query: '' });
                   }}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
@@ -342,35 +799,85 @@ export function MarketplacePage() {
               )}
             </div>
 
+            {/* Retailer Selector */}
+            <div className="pt-2 border-t border-slate-200/60">
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                {isHindi ? 'किराना स्टोर चुनें' : 'Select Retailer'}
+              </label>
+              <select
+                value={activeShopId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  const found = (shops as Array<{ _id: string; name: string }>).find((s) => s._id === id);
+                  setSelectedShop(id || null, found?.name || '');
+                  if (id) params.set('shopId', id);
+                  else params.delete('shopId');
+                  setParams(params);
+                }}
+                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white"
+              >
+                <option value="">{isHindi ? `सभी स्टोर (${pincode})` : `All Stores (${pincode})`}</option>
+                {(shops as Array<{ _id: string; name: string }>).map((s) => (
+                  <option key={s._id} value={s._id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             {/* Categories Multi-Select */}
-            <div>
+            <div className="pt-2 border-t border-slate-200/60">
               <label className="block text-xs font-bold text-slate-700 mb-1.5">{t('customer:marketplace.category')}</label>
-              <div className="space-y-1 max-h-52 overflow-y-auto pr-1 rh-light-sidebar-scroll">
-                {(categories as Array<{ _id: string; name: string; nameI18n?: { en?: string; hi?: string }; slug: string }>).map((c) => {
+              <div className="space-y-1 max-h-48 overflow-y-auto pr-1 rh-light-sidebar-scroll">
+                {categories.map((c) => {
                   const checked = effectiveCategorySlugs.includes(c.slug);
                   return (
                     <label
                       key={c._id}
-                      className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer ${
+                      className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer ${
                         checked ? 'bg-blue-50 text-blue-800 font-bold' : 'hover:bg-white text-slate-700 font-medium'
                       }`}
                     >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => {
-                          params.delete('categorySlug');
-                          setParams(params);
-                          setSearchFilters({ categorySlugs: toggleArr(effectiveCategorySlugs, c.slug) });
-                        }}
-                        className="rounded border-slate-300 text-blue-600"
-                      />
-                      <span className="truncate">{localizeField(c.name, c.nameI18n, language)}</span>
+                      <span className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            params.delete('categorySlug');
+                            setParams(params);
+                            setSearchFilters({ categorySlugs: toggleArr(effectiveCategorySlugs, c.slug) });
+                          }}
+                          className="rounded border-slate-300 text-blue-600"
+                        />
+                        <span className="truncate">{localizeField(c.name, c.nameI18n, language)}</span>
+                      </span>
+                      <span className="text-[10px] text-slate-400">{c.productCount ?? 0}</span>
                     </label>
                   );
                 })}
               </div>
             </div>
+
+            {/* Subcategory */}
+            {subcategories.length > 0 && (
+              <div className="pt-2 border-t border-slate-200/60">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  {isHindi ? 'उप-श्रेणी' : 'Subcategory'}
+                </label>
+                <select
+                  value={searchFilters.subcategories[0] || ''}
+                  onChange={(e) => setSearchFilters({ subcategories: e.target.value ? [e.target.value] : [] })}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white"
+                >
+                  <option value="">{isHindi ? 'सभी उप-श्रेणियाँ' : 'All Subcategories'}</option>
+                  {subcategories.map((sc) => (
+                    <option key={sc} value={sc}>
+                      {sc}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Price Range */}
             <div className="space-y-2 pt-2 border-t border-slate-200/60">
@@ -413,7 +920,7 @@ export function MarketplacePage() {
             <div className="pt-2 border-t border-slate-200/60">
               <label className="block text-xs font-bold text-slate-700 mb-1.5">{t('customer:marketplace.brand')}</label>
               <div className="space-y-1 max-h-36 overflow-y-auto pr-1 rh-light-sidebar-scroll">
-                {brands.map((b) => {
+                {brandNamesList.map((b) => {
                   const checked = effectiveBrands.includes(b);
                   return (
                     <label
@@ -438,53 +945,6 @@ export function MarketplacePage() {
                 })}
               </div>
             </div>
-
-            {/* Retailer Selector */}
-            <div className="pt-2 border-t border-slate-200/60">
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                {isHindi ? 'किराना स्टोर चुनें' : 'Select Retailer'}
-              </label>
-              <select
-                value={activeShopId}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  const found = (shops as Array<{ _id: string; name: string }>).find((s) => s._id === id);
-                  setSelectedShop(id || null, found?.name || '');
-                  if (id) params.set('shopId', id);
-                  else params.delete('shopId');
-                  setParams(params);
-                }}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white"
-              >
-                <option value="">{isHindi ? `सभी स्टोर (${pincode})` : `All Stores (${pincode})`}</option>
-                {(shops as Array<{ _id: string; name: string }>).map((s) => (
-                  <option key={s._id} value={s._id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-              {selectedShopName && <p className="text-[10px] text-blue-700 font-semibold mt-1">{selectedShopName}</p>}
-            </div>
-
-            {subcategories.length > 0 && (
-              <div className="pt-2 border-t border-slate-200/60">
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  {isHindi ? 'उप-श्रेणी' : 'Subcategory'}
-                </label>
-                <select
-                  value={searchFilters.subcategories[0] || ''}
-                  onChange={(e) => setSearchFilters({ subcategories: e.target.value ? [e.target.value] : [] })}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white"
-                >
-                  <option value="">{isHindi ? 'सभी उप-श्रेणियाँ' : 'All Subcategories'}</option>
-                  {subcategories.map((sc) => (
-                    <option key={sc} value={sc}>
-                      {sc}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
 
             {/* Discount */}
             <div className="pt-2 border-t border-slate-200/60">
@@ -586,9 +1046,11 @@ export function MarketplacePage() {
                   <ProductCard
                     key={p._id}
                     product={p}
-                    cartQty={cartQtyMap.get(p._id) || 0}
+                    cartQtyByVariant={cartQtyByVariant}
+                    isWishlisted={wishlistSet.has(p._id)}
                     onAdd={handleAdd}
                     onUpdateQty={handleUpdateQty}
+                    onToggleWishlist={handleToggleWishlist}
                   />
                 ))}
               </div>

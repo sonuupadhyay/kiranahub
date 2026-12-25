@@ -1,0 +1,63 @@
+%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [5 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Courier >> endobj
+4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >> endobj
+5 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >> endobj
+6 0 obj << /Length 6131 >> stream
+BT /F2 13 Tf 36 800 Td (Bansal Agro & Grain Mills \(GSTIN: 23AABCW1000F1Z9\) - Sales Report) Tj ET
+BT /F1 8 Tf 36 782 Td (Category: SALES | Date Range: All Time) Tj ET
+BT /F1 8 Tf 36 769 Td (Filters: Period=All Time | Generated: 2026-12-25T06:53:06.910Z) Tj ET
+BT /F2 9 Tf 36 752 Td (Summary Metrics:) Tj ET
+BT /F1 8 Tf 36 738 Td (  - totalOrders: 27) Tj ET
+BT /F1 8 Tf 36 725 Td (  - validOrders: 20) Tj ET
+BT /F1 8 Tf 36 712 Td (  - cancelledOrdersExcluded: 7) Tj ET
+BT /F1 8 Tf 36 699 Td (  - grossOrderValueAllPaise: INR 299554.25) Tj ET
+BT /F1 8 Tf 36 686 Td (  - recognizedRevenuePaise: INR 183978.50) Tj ET
+BT /F1 8 Tf 36 673 Td (  - invoicedAmountPaise: INR 46340.00) Tj ET
+BT /F1 8 Tf 36 660 Td (  - actualCollectedPaymentPaise: INR 20425.00) Tj ET
+BT /F1 8 Tf 36 647 Td (  - accountingBasis: delivered_orders) Tj ET
+BT /F2 7 Tf 36 628 Td (Order I  Invoice  Order D  Retaile  Product  Qty Sol  Gross V  Discoun  Taxable  GST      Deliver  Refunds  Invoice  Receive  Outstan  Order S  Payment ) Tj ET
+BT /F1 7 Tf 36 616 Td (--------------------------------------------------------------------------------------------------------------) Tj ET
+BT /F1 7 Tf 36 604 Td (B2B-MY2  ?        2026-12  Retaile  1        0        9600     450      8550     450      150      0        9150     0        0        rejecte  pending ) Tj ET
+BT /F1 7 Tf 36 592 Td (B2B-MY2  RH-6E39  2026-12  Retaile  1        5        9600     450      8550     450      150      0        9150     9150     0        confirm  paid    ) Tj ET
+BT /F1 7 Tf 36 580 Td (B2B-MY2  ?        2026-12  Mart R1  1        4        8490     1200     6800     340      150      0        7290     0        7290     pending  pending ) Tj ET
+BT /F1 7 Tf 36 568 Td (B2B-MY2  ?        2026-12  Mart R1  1        1        2250     250      1750     100      150      0        2000     0        2000     pending  pending ) Tj ET
+BT /F1 7 Tf 36 556 Td (B2B-MY2  ?        2026-12  Mart R1  1        0        2250     250      1750     100      150      0        2000     0        0        rejecte  pending ) Tj ET
+BT /F1 7 Tf 36 544 Td (B2B-MY2  ?        2026-12  Fin Mar  1        0        5750     0        5000     600      150      0        5750     0        0        rejecte  pending ) Tj ET
+BT /F1 7 Tf 36 532 Td (B2B-MY2  RH-6E39  2026-12  Fin Mar  1        2        5750     0        5000     600      150      500      5750     5750     0        deliver  paid    ) Tj ET
+BT /F1 7 Tf 36 520 Td (B2B-MY2  ?        2026-12  Fin Mar  1        2        5750     0        5000     600      150      0        5750     0        5750     pending  pending ) Tj ET
+BT /F1 7 Tf 36 508 Td (B2B-MY2  ?        2026-12  Log Mar  1        10       21000    0        20000    1000     0        0        21000    0        21000    deliver  pending ) Tj ET
+BT /F1 7 Tf 36 496 Td (B2B-MY2  RH-6E39  2026-12  Inv Sto  1        2        4200     0        4000     200      0        0        4200     0        4200     accepte  pending ) Tj ET
+BT /F1 7 Tf 36 484 Td (B2B-MY2  RH-6E39  2026-12  Inv Sto  1        2        4200     0        4000     200      0        0        4200     1525     2675     accepte  partial ) Tj ET
+BT /F1 7 Tf 36 472 Td (B2B-MY2  ?        2026-12  Udhaar   1        2        2000     0        2000     0        0        0        2000     0        2000     pending  authori ) Tj ET
+BT /F1 7 Tf 36 460 Td (B2B-MY2  ?        2026-12  Udhaar   1        3        3000     0        3000     0        0        0        3000     0        3000     pending  authori ) Tj ET
+BT /F1 7 Tf 36 448 Td (B2B-MY2  ?        2026-12  Udhaar   1        2        2000     0        2000     0        0        0        2000     0        2000     pending  authori ) Tj ET
+BT /F1 7 Tf 36 436 Td (B2B-MY2  RH-6E39  2026-12  Order S  1        9        18900    0        18000    900      0        0        18900    0        18900    deliver  paid    ) Tj ET
+BT /F1 7 Tf 36 424 Td (B2B-MY2  ?        2026-12  Order S  1        0        42000    0        40000    2000     0        0        42000    0        0        rejecte  pending ) Tj ET
+BT /F1 7 Tf 36 412 Td (B2B-MY2  ?        2026-12  CRM Kir  1        6        6048     0        5760     288      0        0        6048     0        6048     pending  authori ) Tj ET
+BT /F1 7 Tf 36 400 Td (B2B-MY2  INV-MY2  2026-12  Retaile  1        10       21997.5  1050     19950    997.5    0        0        20947.5  0        20947.5  deliver  pending ) Tj ET
+BT /F1 7 Tf 36 388 Td (B2B-MY2  INV-MY2  2026-12  Retaile  1        0        43995    2100     39900    1995     0        0        41895    0        0        rejecte  pending ) Tj ET
+BT /F1 7 Tf 36 376 Td (B2B-MY2  INV-MY2  2026-12  Retaile  1        3        2733     0        2460     123      150      0        2733     0        2733     pending  pending ) Tj ET
+BT /F1 7 Tf 36 364 Td (B2B-MY2  INV-MY2  2026-12  Retaile  1        0        5515.75  1885     3315     165.75   150      0        3630.75  0        0        cancell  pending ) Tj ET
+BT /F1 7 Tf 36 352 Td (B2B-MY2  INV-MY2  2026-12  Retaile  1        0        10650    0        10000    500      150      0        10650    0        0        cancell  pending ) Tj ET
+BT /F1 7 Tf 36 340 Td (B2B-MY2  INV-MY2  2026-12  Retaile  1        10       21000    0        20000    1000     0        0        21000    0        21000    deliver  pending ) Tj ET
+BT /F1 7 Tf 36 328 Td (B2B-MY2  RH-6E39  2026-12  Retaile  1        3        8340     0        7800     390      150      0        8340     0        8340     dispatc  authori ) Tj ET
+BT /F1 7 Tf 36 316 Td (B2B-MY2  INV-MY2  2026-12  Retaile  1        2        8310     0        8160     0        150      0        8310     0        8310     pending  pending ) Tj ET
+BT /F1 7 Tf 36 304 Td (B2B-SEE  ?        2026-12  Retaile  1        7        27860    0        27860    0        0        0        27860    0        27860    accepte  authori ) Tj ET
+BT /F1 7 Tf 36 292 Td (B2B-SEE  ?        2026-12  Retaile  1        10       4000     0        4000     0        0        0        4000     4000     0        deliver  paid    ) Tj ET
+BT /F1 8 Tf 36 28 Td (Page 1 of 1) Tj ET
+endstream endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000183 00000 n 
+0000000256 00000 n 
+0000000392 00000 n 
+trailer << /Size 7 /Root 1 0 R >>
+startxref
+6575
+%%EOF
