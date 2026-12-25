@@ -288,7 +288,9 @@ export const internalEventBus = new EventEmitter();
 export function attachWebSocketServer(server: http.Server) {
   const wss = new WebSocketServer({ server, path: '/ws' });
 
-  wss.on('error', (err) => {
+  wss.on('error', (err: NodeJS.ErrnoException) => {
+    // EADDRINUSE / HTTP listen errors are handled directly by the HTTP server in server.ts
+    if (err?.code === 'EADDRINUSE') return;
     logger.warn({ err }, 'WebSocket server transient socket error');
   });
 
