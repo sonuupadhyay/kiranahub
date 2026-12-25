@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
+  Bell,
   ChevronDown,
   Heart,
   MapPin,
@@ -47,12 +48,15 @@ export function Navbar() {
     pincode,
     areaName,
     selectedShopId,
+    selectedShopName,
     setLocation,
+    setSelectedShop,
     recentSearches,
     addRecentSearch,
     guestCart,
-    setCartDrawerOpen,
     setSearchDrawerOpen,
+    isLocationModalOpen: showLocationModal,
+    setLocationModalOpen: setShowLocationModal,
     searchFilters,
     setSearchFilters,
     setActiveRole,
@@ -63,6 +67,13 @@ export function Navbar() {
   const isBusinessPortal = CURRENT_PORTAL === 'business';
   const effectiveMode: 'b2c' | 'b2b' = isBusinessPortal ? shoppingMode : 'b2c';
 
+  const { data: unreadNotifData } = useQuery({
+    queryKey: ['notifications-unread'],
+    queryFn: async () => (await api.get('/notifications/unread-count')).data.data,
+    enabled: Boolean(user) && CURRENT_PORTAL === 'customer',
+  });
+  const unreadNotifCount = Number(unreadNotifData?.unreadCount || 0);
+
   useEffect(() => {
     if (CURRENT_PORTAL === 'customer' && shoppingMode !== 'b2c') {
       setShoppingMode('b2c');
@@ -72,7 +83,6 @@ export function Navbar() {
   const [searchText, setSearchText] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const [showLocationModal, setShowLocationModal] = useState(false);
   const [pincodeInput, setPincodeInput] = useState(pincode);
   const [locationMsg, setLocationMsg] = useState('');
   const [showProfileMenu, setShowProfileMenu] = useState(false);
@@ -95,6 +105,20 @@ export function Navbar() {
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  useQuery({
+    queryKey: ['selected-store', Boolean(user), pincode],
+    enabled: CURRENT_PORTAL === 'customer' && Boolean(user),
+    queryFn: async () => {
+      const res = await api.get(`/customer/selected-store?pincode=${pincode}`);
+      const store = res.data?.data?.selectedStore as { _id?: string; name?: string; slug?: string } | null;
+      if (store?._id && store._id !== selectedShopId) {
+        setSelectedShop(store._id, store.name || '', store.slug || '');
+      }
+      return res.data?.data;
+    },
+    staleTime: 60_000,
+  });
 
   const { data: pincodesData } = useQuery({
     queryKey: ['pincodes'],
@@ -349,6 +373,33 @@ export function Navbar() {
                     </div>
                   </div>
                 </button>
+
+                {CURRENT_PORTAL === 'customer' && (
+                  <Link
+                    to="/stores"
+                    className={`hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-xl border text-left transition-all ${
+                      selectedShopId && selectedShopName
+                        ? 'bg-emerald-50/80 border-emerald-200 hover:bg-emerald-100/80'
+                        : 'bg-white border-slate-200 hover:border-blue-300 hover:bg-blue-50/40'
+                    }`}
+                  >
+                    <Store className={`w-4 h-4 shrink-0 ${selectedShopId ? 'text-emerald-600' : 'text-blue-600'}`} />
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        {selectedShopId && selectedShopName
+                          ? t('customer:stores.selectedStore')
+                          : isHindi
+                            ? 'नज़दीकी स्टोर'
+                            : 'Discover Stores'}
+                      </div>
+                      <div className="text-[11px] font-extrabold text-slate-900 truncate max-w-[155px]">
+                        {selectedShopId && selectedShopName
+                          ? `${selectedShopName} • ${t('customer:stores.changeStore')}`
+                          : `${(nearbyShops as unknown[]).length} ${isHindi ? 'स्टोर देखें' : 'Stores Near You'}`}
+                      </div>
+                    </div>
+                  </Link>
+                )}
               </>
             )}
           </div>
@@ -641,6 +692,21 @@ export function Navbar() {
               </div>
             ) : null}
 
+            {user && CURRENT_PORTAL === 'customer' && !isAuthRoute && (
+              <Link
+                to="/dashboard/customer?tab=notifications"
+                aria-label={isHindi ? 'सूचनाएँ' : 'Notifications'}
+                className="relative p-2 rounded-xl border border-slate-200 bg-white hover:bg-blue-50 text-slate-700 transition"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadNotifCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-black flex items-center justify-center">
+                    {unreadNotifCount > 99 ? '99+' : unreadNotifCount}
+                  </span>
+                )}
+              </Link>
+            )}
+
             {user ? (
               <div className="relative">
                 <button
@@ -740,7 +806,7 @@ export function Navbar() {
             ) : (
               <button
                 type="button"
-                onClick={() => (effectiveMode === 'b2b' ? navigate('/b2b/cart') : setCartDrawerOpen(true))}
+                onClick={() => navigate(effectiveMode === 'b2b' ? '/b2b/cart' : '/cart')}
                 className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-sm transition-colors"
               >
                 <ShoppingCart className="w-4 h-4" />

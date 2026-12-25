@@ -7,7 +7,7 @@ import { Delivery, Order } from '../../models/Orders.js';
 import { UserRole } from '../../models/User.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { commitReservedStockAtomic } from '../orders/b2c.routes.js';
-import { notificationAdapter } from '../../integrations/adapters.js';
+import { notificationService } from '../../services/notifications.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { processOrderDeliveryPromotions } from '../../services/promotionEngine.js';
 import { evaluateAndRecognizeOrderCommission } from '../../services/commissions.js';
@@ -110,11 +110,31 @@ router.post(
       {
         deliveryPartnerId: partner._id,
         status: 'accepted',
-        $push: { timeline: { status: 'accepted', timestamp: new Date(), note: 'Accepted by delivery partner' } },
+        $push: { timeline: { status: 'accepted', timestamp: new Date(), note: `Accepted by ${req.user!.fullName}` } },
       },
       { new: true }
     );
     if (!job) throw new AppError(409, 'Delivery already claimed or unavailable', 'ALREADY_ASSIGNED');
+
+    const ord = await Order.findById(job.orderId).select('_id orderNumber buyerId').lean();
+    if (ord) {
+      await notificationService.dispatch({
+        userId: ord.buyerId,
+        event: 'DELIVERY_ASSIGNED',
+        title: `Delivery Partner Assigned for ${ord.orderNumber}`,
+        message: `${req.user!.fullName} has accepted delivery for your order.`,
+        dedupeKey: `dlv_assign_${job._id}_${partner._id}`,
+        metadata: { orderId: String(ord._id), orderNumber: ord.orderNumber },
+      });
+      await publishDomainEvent({
+        eventType: 'DELIVERY_ASSIGNED',
+        aggregateType: 'Delivery',
+        aggregateId: String(ord._id),
+        payload: { orderId: String(ord._id), orderNumber: ord.orderNumber, partnerName: req.user!.fullName },
+        targetRoles: ['super_admin', 'operations_manager'],
+        targetUserIds: [String(ord.buyerId)],
+      });
+    }
     return ok(res, job, 'Delivery accepted');
   })
 );
@@ -141,6 +161,7 @@ router.patch(
 
     const order = await Order.findById(job.orderId);
     if (order) {
+      const prevOrderStatus = order.status;
       if (req.body.status === 'picked_up') order.status = 'dispatched';
       if (req.body.status === 'in_transit') order.status = 'out_for_delivery';
       if (req.body.status === 'delivered') {
@@ -163,10 +184,13 @@ router.patch(
         if (order.paymentMode === 'cash') order.paymentStatus = 'paid';
       }
       order.statusHistory.push({
+        previousStatus: prevOrderStatus,
         status: order.status,
         timestamp: new Date(),
         updatedBy: req.user!._id,
-        note: req.body.note || `Delivery update: ${req.body.status}`,
+        actorName: req.user!.fullName,
+        actorRole: 'delivery_partner',
+        note: req.body.note || `Delivery update: ${req.body.status.replace(/_/g, ' ')}`,
       });
       await order.save();
       if (req.body.status === 'delivered') {
@@ -197,17 +221,27 @@ router.patch(
           actorName: req.user!.fullName,
         });
       }
-      await notificationAdapter.notify({
+      await notificationService.dispatch({
         userId: order.buyerId,
         event: 'DELIVERY_UPDATE',
         title: `Order ${order.orderNumber} ${req.body.status.replace(/_/g, ' ')}`,
         message: req.body.note || `Delivery status is now ${req.body.status}`,
+        dedupeKey: `dlv_st_${job._id}_${req.body.status}_${job.timeline.length}`,
+        metadata: { orderId: String(order._id), orderNumber: order.orderNumber, status: req.body.status },
       });
       await publishDomainEvent({
         eventType: req.body.status === 'delivered' ? 'ORDER_DELIVERED' : 'ORDER_DISPATCHED',
         aggregateType: 'Delivery',
-        aggregateId: String(job._id),
-        payload: { orderNumber: order.orderNumber, status: req.body.status },
+        aggregateId: String(order._id),
+        payload: { orderId: String(order._id), orderNumber: order.orderNumber, status: order.status, deliveryStatus: req.body.status },
+        targetRoles: ['super_admin', 'operations_manager'],
+        targetUserIds: [String(order.buyerId)],
+      });
+      await publishDomainEvent({
+        eventType: 'order:tracking_updated',
+        aggregateType: 'Order',
+        aggregateId: String(order._id),
+        payload: { orderId: String(order._id), orderNumber: order.orderNumber, status: order.status, deliveryStatus: req.body.status },
         targetRoles: ['super_admin', 'operations_manager'],
         targetUserIds: [String(order.buyerId)],
       });

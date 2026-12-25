@@ -5,13 +5,17 @@ import { validate } from '../../middleware/security.js';
 import { PincodeServiceArea, Shop, Wholesaler } from '../../models/Business.js';
 import { Address, User } from '../../models/User.js';
 import { Notification, SupportTicket, Coupon } from '../../models/Platform.js';
-import { Product } from '../../models/Catalog.js';
+import { Inventory, Product } from '../../models/Catalog.js';
+import { calculateDiscountPct } from '../../utils/money.js';
 import { Refund, WalletTransaction } from '../../models/Finance.js';
-import { Order } from '../../models/Orders.js';
+import { Cart } from '../../models/Orders.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { generateRef } from '../../utils/crypto.js';
 import { checkLocationServiceability } from '../../services/locationService.js';
+import { buildCustomerDashboardOverview } from '../../services/customerDashboardService.js';
+import { publishDomainEvent } from '../../services/events.js';
 import {
+  CouponRedemption,
   LoyaltyAccount,
   LoyaltyCampaign,
   LoyaltyTransaction,
@@ -163,6 +167,34 @@ router.post(
 );
 
 router.get(
+  '/customer/dashboard/overview',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const data = await buildCustomerDashboardOverview({
+      customerId: req.user!._id,
+      range: req.query.range ? String(req.query.range) : 'all',
+      from: req.query.from ? String(req.query.from) : undefined,
+      to: req.query.to ? String(req.query.to) : undefined,
+    });
+    return ok(res, data);
+  })
+);
+
+router.get(
+  '/customer/dashboard/stats',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const data = await buildCustomerDashboardOverview({
+      customerId: req.user!._id,
+      range: req.query.range ? String(req.query.range) : 'all',
+      from: req.query.from ? String(req.query.from) : undefined,
+      to: req.query.to ? String(req.query.to) : undefined,
+    });
+    return ok(res, data.stats);
+  })
+);
+
+router.get(
   '/addresses',
   authenticate,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
@@ -187,6 +219,13 @@ router.post(
         coordinates: [req.body.lng ?? 77.4126, req.body.lat ?? 23.2599],
       },
     });
+    await publishDomainEvent({
+      eventType: 'customer:address_updated',
+      aggregateType: 'Address',
+      aggregateId: String(addr._id),
+      targetUserIds: [String(req.user!._id)],
+      payload: { action: 'created', pincode: addr.pincode },
+    });
     return ok(res, addr, 'Address added', 201);
   })
 );
@@ -203,6 +242,18 @@ router.patch(
     }
     Object.assign(addr, req.body);
     await addr.save();
+    // Revalidate checkout draft if it depended on this address
+    await Cart.updateMany(
+      { userId: req.user!._id, 'checkoutDraft.addressId': String(addr._id) },
+      { $unset: { 'checkoutDraft.slotReservationId': '', 'checkoutDraft.deliverySlot': '' } }
+    );
+    await publishDomainEvent({
+      eventType: 'customer:address_updated',
+      aggregateType: 'Address',
+      aggregateId: String(addr._id),
+      targetUserIds: [String(req.user!._id)],
+      payload: { action: 'updated', pincode: addr.pincode },
+    });
     return ok(res, addr, 'Address updated');
   })
 );
@@ -213,6 +264,17 @@ router.delete(
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const deleted = await Address.findOneAndDelete({ _id: req.params.id, userId: req.user!._id });
     if (!deleted) throw new AppError(404, 'Address not found', 'NOT_FOUND');
+    await Cart.updateMany(
+      { userId: req.user!._id, 'checkoutDraft.addressId': String(deleted._id) },
+      { $unset: { 'checkoutDraft.addressId': '', 'checkoutDraft.slotReservationId': '' } }
+    );
+    await publishDomainEvent({
+      eventType: 'customer:address_updated',
+      aggregateType: 'Address',
+      aggregateId: String(deleted._id),
+      targetUserIds: [String(req.user!._id)],
+      payload: { action: 'deleted', pincode: deleted.pincode },
+    });
     return ok(res, { deleted: true });
   })
 );
@@ -221,8 +283,20 @@ router.get(
   '/wishlist',
   authenticate,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    const products = await Product.find({ _id: { $in: req.user!.wishlistProductIds }, isActive: true });
-    return ok(res, products);
+    const products = await Product.find({ _id: { $in: req.user!.wishlistProductIds }, isActive: true }).lean();
+    if (products.length === 0) return ok(res, []);
+    const invRows = await Inventory.find({ productId: { $in: products.map((p) => p._id) } }).lean();
+    const shopIds = [...new Set(products.filter((p) => p.sellerType === 'shop').map((p) => String(p.sellerId)))];
+    const shops = shopIds.length > 0 ? await Shop.find({ _id: { $in: shopIds } }).select('name slug estimatedDeliveryMins serviceablePincodes isOpen approvalStatus accountStatus').lean() : [];
+    const invMap = new Map(invRows.map((i) => [`${i.sellerId}:${i.productId}`, i.availableStock]));
+    const shopMap = new Map(shops.map((s) => [String(s._id), s]));
+    const enriched = products.map((p) => ({
+      ...p,
+      availableStock: invMap.get(`${p.sellerId}:${p._id}`) ?? 0,
+      discountPct: calculateDiscountPct(p.mrpPaise, p.sellingPricePaise),
+      sellerInfo: shopMap.get(String(p.sellerId)) || null,
+    }));
+    return ok(res, enriched);
   })
 );
 
@@ -240,7 +314,193 @@ router.post(
       user.wishlistProductIds.push(pid as unknown as typeof user.wishlistProductIds[number]);
     }
     await user.save();
+    await publishDomainEvent({
+      eventType: 'wishlist:updated',
+      aggregateType: 'User',
+      aggregateId: String(user._id),
+      targetUserIds: [String(user._id)],
+      payload: { productId: pid, added: !exists },
+    });
     return ok(res, { wishlistProductIds: user.wishlistProductIds, added: !exists });
+  })
+);
+
+router.post(
+  '/wishlist/:productId/move-to-cart',
+  authenticate,
+  validate(
+    z.object({
+      pincode: z.string().regex(/^\d{6}$/).optional(),
+      quantity: z.number().int().min(1).max(100).default(1),
+      removeAfterMove: z.boolean().default(true),
+    }).optional()
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const pid = String(req.params.productId);
+    const product = await Product.findById(pid).lean();
+    if (!product || !product.isActive || product.moderationStatus !== 'approved') {
+      throw new AppError(400, 'This product is currently unavailable or inactive', 'PRODUCT_UNAVAILABLE');
+    }
+    if (product.sellerType === 'shop') {
+      const shop = await Shop.findById(product.sellerId).lean();
+      if (
+        !shop ||
+        shop.approvalStatus !== 'approved' ||
+        (shop.accountStatus && shop.accountStatus !== 'active') ||
+        !shop.isOpen
+      ) {
+        throw new AppError(400, `${shop?.name || 'Retailer'} is currently unavailable or closed`, 'RETAILER_UNAVAILABLE');
+      }
+      const reqPin = req.body?.pincode || req.user!.deliveryLocation?.pincode;
+      if (reqPin && !shop.serviceablePincodes.includes(reqPin)) {
+        throw new AppError(400, `${shop.name} does not deliver to pincode ${reqPin}`, 'PINCODE_NOT_SERVICEABLE');
+      }
+    }
+    const inv = await Inventory.findOne({ productId: product._id, sellerId: product.sellerId }).lean();
+    const qty = req.body?.quantity || 1;
+    if (!inv || inv.availableStock < qty) {
+      throw new AppError(409, 'Product is currently out of stock', 'OUT_OF_STOCK');
+    }
+
+    let cart = await Cart.findOne({ userId: req.user!._id, mode: 'b2c' });
+    if (!cart) {
+      cart = await Cart.create({
+        userId: req.user!._id,
+        mode: 'b2c',
+        selectedShopId: product.sellerType === 'shop' ? product.sellerId : undefined,
+        items: [{
+          productId: product._id,
+          sellerType: product.sellerType,
+          sellerId: product.sellerId,
+          selectedUnit: product.packSize || product.unit || 'unit',
+          priceSnapshotPaise: product.sellingPricePaise,
+          quantity: qty,
+          addedAt: new Date(),
+        }],
+      });
+    } else {
+      const existing = cart.items.find((ci) => String(ci.productId) === pid);
+      if (existing) {
+        existing.quantity = Math.min(inv.availableStock, existing.quantity + qty);
+        existing.priceSnapshotPaise = product.sellingPricePaise;
+      } else {
+        cart.items.push({
+          productId: product._id,
+          sellerType: product.sellerType,
+          sellerId: product.sellerId,
+          selectedUnit: product.packSize || product.unit || 'unit',
+          priceSnapshotPaise: product.sellingPricePaise,
+          quantity: qty,
+          addedAt: new Date(),
+        });
+      }
+      await cart.save();
+    }
+
+    if (req.body?.removeAfterMove !== false) {
+      await User.updateOne({ _id: req.user!._id }, { $pull: { wishlistProductIds: product._id } });
+    }
+    await publishDomainEvent({
+      eventType: 'wishlist:updated',
+      aggregateType: 'Cart',
+      aggregateId: String(cart._id),
+      targetUserIds: [String(req.user!._id)],
+      payload: { productId: pid, movedToCart: true },
+    });
+    return ok(res, { cart, moved: true }, 'Item verified and moved to cart');
+  })
+);
+
+router.get(
+  '/notifications/preferences',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const user = await User.findById(req.user!._id).select('notificationPrefs').lean();
+    const p = user?.notificationPrefs || { inApp: true, email: true, sms: true, whatsapp: false, promotionalConsent: true };
+    return ok(res, {
+      inApp: true,
+      email: p.email !== false,
+      sms: p.sms !== false,
+      whatsapp: p.whatsapp === true,
+      promotionalConsent: p.promotionalConsent !== false,
+      categories: {
+        orders: true,
+        delivery: true,
+        payments: true,
+        credit: true,
+        repayments: true,
+        refunds: true,
+        promotions: p.promotionalConsent !== false && p.categories?.promotions !== false,
+      },
+    });
+  })
+);
+
+router.patch(
+  '/notifications/preferences',
+  authenticate,
+  validate(
+    z.object({
+      inApp: z.boolean().optional(),
+      email: z.boolean().optional(),
+      sms: z.boolean().optional(),
+      whatsapp: z.boolean().optional(),
+      promotionalConsent: z.boolean().optional(),
+      categories: z
+        .object({
+          orders: z.boolean().optional(),
+          delivery: z.boolean().optional(),
+          payments: z.boolean().optional(),
+          credit: z.boolean().optional(),
+          repayments: z.boolean().optional(),
+          refunds: z.boolean().optional(),
+          promotions: z.boolean().optional(),
+        })
+        .optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const cur = req.user!.notificationPrefs || { inApp: true, email: true, sms: true, whatsapp: false, promotionalConsent: true };
+    // Transactional mandatory alerts remain protected for in-app; promotions consent is independently controllable
+    const promoOpt =
+      req.body.promotionalConsent !== undefined
+        ? req.body.promotionalConsent
+        : req.body.categories?.promotions !== undefined
+          ? req.body.categories.promotions
+          : cur.promotionalConsent !== false;
+
+    const nextPrefs = {
+      inApp: true,
+      email: req.body.email !== undefined ? req.body.email : cur.email !== false,
+      sms: req.body.sms !== undefined ? req.body.sms : cur.sms !== false,
+      whatsapp: req.body.whatsapp !== undefined ? req.body.whatsapp : cur.whatsapp === true,
+      promotionalConsent: promoOpt,
+      categories: {
+        orders: true,
+        delivery: true,
+        payments: true,
+        credit: true,
+        repayments: true,
+        refunds: true,
+        promotions: promoOpt,
+      },
+    };
+    req.user!.notificationPrefs = nextPrefs;
+    await req.user!.save();
+    return ok(res, nextPrefs, 'Notification preferences saved');
+  })
+);
+
+router.get(
+  '/notifications/unread-count',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const unreadCount = await Notification.countDocuments({
+      userId: req.user!._id,
+      isRead: false,
+      isArchived: { $ne: true },
+    });
+    return ok(res, { unreadCount });
   })
 );
 
@@ -248,9 +508,40 @@ router.get(
   '/notifications',
   authenticate,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    const list = await Notification.find({ userId: req.user!._id }).sort({ createdAt: -1 }).limit(50);
-    const unreadCount = await Notification.countDocuments({ userId: req.user!._id, isRead: false });
-    return ok(res, { items: list, unreadCount });
+    const page = Math.max(1, Number(req.query.page || 1));
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit || 25)));
+    const skip = (page - 1) * limit;
+
+    const filter: Record<string, unknown> = { userId: req.user!._id };
+    if (String(req.query.archived || '') === 'true') {
+      filter.isArchived = true;
+    } else {
+      filter.isArchived = { $ne: true };
+    }
+    if (req.query.category && req.query.category !== 'all') {
+      filter.category = String(req.query.category);
+    }
+    if (req.query.readStatus === 'unread') {
+      filter.isRead = false;
+    } else if (req.query.readStatus === 'read') {
+      filter.isRead = true;
+    }
+    if (req.query.search && String(req.query.search).trim()) {
+      const safe = String(req.query.search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      filter.$or = [{ title: { $regex: safe, $options: 'i' } }, { message: { $regex: safe, $options: 'i' } }];
+    }
+
+    const [list, total, unreadCount] = await Promise.all([
+      Notification.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+      Notification.countDocuments(filter),
+      Notification.countDocuments({ userId: req.user!._id, isRead: false, isArchived: { $ne: true } }),
+    ]);
+
+    return ok(res, {
+      items: list,
+      unreadCount,
+      pagination: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) },
+    });
   })
 );
 
@@ -258,8 +549,31 @@ router.patch(
   '/notifications/:id/read',
   authenticate,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    await Notification.updateOne({ _id: req.params.id, userId: req.user!._id }, { isRead: true });
+    await Notification.updateOne({ _id: req.params.id, userId: req.user!._id }, { $set: { isRead: true, readAt: new Date() } });
+    await publishDomainEvent({
+      eventType: 'notification:created',
+      aggregateType: 'Notification',
+      aggregateId: String(req.params.id),
+      targetUserIds: [String(req.user!._id)],
+      payload: { syncRead: true },
+    });
     return ok(res, { read: true });
+  })
+);
+
+router.patch(
+  '/notifications/:id/archive',
+  authenticate,
+  validate(z.object({ archived: z.boolean().default(true) }).optional()),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const archived = req.body?.archived !== false;
+    const updated = await Notification.findOneAndUpdate(
+      { _id: req.params.id, userId: req.user!._id },
+      { $set: { isArchived: archived } },
+      { new: true }
+    );
+    if (!updated) throw new AppError(404, 'Notification not found', 'NOT_FOUND');
+    return ok(res, updated);
   })
 );
 
@@ -267,7 +581,14 @@ router.post(
   '/notifications/read-all',
   authenticate,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    await Notification.updateMany({ userId: req.user!._id, isRead: false }, { isRead: true });
+    await Notification.updateMany({ userId: req.user!._id, isRead: false }, { $set: { isRead: true, readAt: new Date() } });
+    await publishDomainEvent({
+      eventType: 'notification:created',
+      aggregateType: 'Notification',
+      aggregateId: String(req.user!._id),
+      targetUserIds: [String(req.user!._id)],
+      payload: { syncReadAll: true },
+    });
     return ok(res, { readAll: true });
   })
 );
@@ -276,7 +597,7 @@ router.patch(
   '/notifications/read-all',
   authenticate,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    await Notification.updateMany({ userId: req.user!._id, isRead: false }, { isRead: true });
+    await Notification.updateMany({ userId: req.user!._id, isRead: false }, { $set: { isRead: true, readAt: new Date() } });
     return ok(res, { readAll: true });
   })
 );
@@ -313,9 +634,19 @@ router.get(
     const totalRefundsPaise = settledRefunds
       .filter((r) => r.status === 'processed')
       .reduce((s, r) => s + r.amountPaise, 0);
+    const pendingBalancePaise = settledRefunds
+      .filter((r) => ['requested', 'approved', 'processing'].includes(r.status))
+      .reduce((s, r) => s + r.amountPaise, 0);
+    const balancePaise = Math.max(0, creditTotal - debitTotal);
 
     return ok(res, {
-      balancePaise: Math.max(0, creditTotal - debitTotal),
+      balancePaise,
+      availableBalancePaise: balancePaise,
+      pendingBalancePaise,
+      cashbackBalancePaise: totalCashbackPaise,
+      refundBalancePaise: totalRefundsPaise,
+      totalCreditsPaise: creditTotal,
+      totalDebitsPaise: debitTotal,
       totalCashbackPaise,
       totalRefundsPaise,
       transactions: walletTxns,
@@ -347,6 +678,8 @@ router.get(
       referralTransactions,
       referralCount,
       activeCoupons,
+      appliedCoupons,
+      cashbackWalletTxns,
     ] = await Promise.all([
       getOrCreateLoyaltyAccount(req.user!._id),
       LoyaltyTransaction.find({ customerId: req.user!._id }).sort({ createdAt: -1 }).limit(30).lean(),
@@ -369,6 +702,15 @@ router.get(
         .sort({ priority: 1, createdAt: -1 })
         .limit(20)
         .lean(),
+      CouponRedemption.find({ customerId: req.user!._id, status: 'redeemed' })
+        .populate('couponId', 'code title description validUntil')
+        .sort({ createdAt: -1 })
+        .limit(30)
+        .lean(),
+      WalletTransaction.find({ userId: req.user!._id, type: { $in: ['cashback', 'referral'] } })
+        .sort({ createdAt: -1 })
+        .limit(30)
+        .lean(),
     ]);
 
     if (referralCode) {
@@ -383,8 +725,14 @@ router.get(
       .filter((rt) => String(rt.referrerId) === String(req.user!._id) && rt.status === 'rewarded')
       .reduce((s, rt) => s + (rt.referrerRewardPaise || 0), 0);
 
+    const cashbackEarnedPaise = cashbackWalletTxns.reduce((s, t) => s + t.amountPaise, 0);
+    const pendingCashbackPaise = referralTransactions
+      .filter((rt) => String(rt.referrerId) === String(req.user!._id) && ['registered', 'pending_qualification', 'qualified'].includes(rt.status))
+      .reduce((s, rt) => s + (rt.referrerRewardPaise || 0), 0);
+
     return ok(res, {
       referralCode: referralCode || 'RASHANVIP',
+      shareableReferralLink: `/register?ref=${encodeURIComponent(referralCode || 'RASHANVIP')}`,
       referralCount,
       referralRewardPaise: totalReferralRewardPaise,
       loyaltyPoints: loyaltyAcct.availablePoints,
@@ -394,6 +742,13 @@ router.get(
       activeReferralCampaigns,
       referralTransactions,
       activeCoupons,
+      appliedCoupons,
+      cashbackSummary: {
+        totalEarnedPaise: cashbackEarnedPaise,
+        availablePaise: cashbackEarnedPaise,
+        pendingPaise: pendingCashbackPaise,
+        entries: cashbackWalletTxns,
+      },
     });
   })
 );

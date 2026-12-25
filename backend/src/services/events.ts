@@ -5,16 +5,24 @@ import { EventEmitter } from 'events';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import { DomainEventOutbox } from '../models/Enterprise.js';
+import { DeliveryPartner, Shop } from '../models/Business.js';
+import { Delivery, Order } from '../models/Orders.js';
+import { SupportTicket } from '../models/Platform.js';
 import { generateRef } from '../utils/crypto.js';
 import { RoleName, User } from '../models/User.js';
 
 export type DomainEventType =
   | 'ORDER_CREATED'
+  | 'ORDER_CONFIRMED'
   | 'ORDER_ACCEPTED'
   | 'ORDER_REJECTED'
+  | 'ORDER_PROCESSING'
+  | 'ORDER_PACKED'
   | 'ORDER_DISPATCHED'
   | 'ORDER_DELIVERED'
   | 'ORDER_CANCELLED'
+  | 'DELIVERY_ASSIGNED'
+  | 'DELIVERY_STATUS_UPDATED'
   | 'PAYMENT_VERIFIED'
   | 'PAYMENT_FAILED'
   | 'REFUND_REQUESTED'
@@ -36,6 +44,7 @@ export type DomainEventType =
   | 'CUSTOMER_WALLET_UPDATED'
   | 'COMPLAINT_UPDATED'
   | 'RETAILER_STATUS_UPDATED'
+  | 'RETAILER_STORE_UPDATED'
   | 'RETAILER_DOC_VERIFIED'
   | 'PAYOUT_UPDATED'
   | 'AGREEMENT_ASSIGNED'
@@ -276,12 +285,67 @@ export type DomainEventType =
   | 'settings.security.updated'
   | 'settings.session.revoked'
   | 'HOMEPAGE_UPDATED'
-  | 'HOMEPAGE_PREVIEW_UPDATED';
+  | 'HOMEPAGE_PREVIEW_UPDATED'
+  | 'CART_UPDATED'
+  | 'PRODUCT_PRICE_UPDATED'
+  | 'checkout:address_changed'
+  | 'checkout:retailer_validated'
+  | 'checkout:slot_updated'
+  | 'checkout:slot_unavailable'
+  | 'checkout:coupon_updated'
+  | 'checkout:payment_status_changed'
+  | 'checkout:price_changed'
+  | 'checkout:stock_changed'
+  | 'checkout:validation_required'
+  | 'checkout:order_confirmed'
+  | 'credit:request_created'
+  | 'credit:request_approved'
+  | 'credit:request_rejected'
+  | 'credit:request_updated'
+  | 'credit:facility_activated'
+  | 'credit:facility_suspended'
+  | 'credit:limit_updated'
+  | 'credit:purchase_created'
+  | 'credit:balance_updated'
+  | 'credit:repayment_received'
+  | 'credit:repayment_failed'
+  | 'credit:due_date_updated'
+  | 'credit:overdue_updated'
+  | 'lender:products_updated'
+  | 'lender:application_created'
+  | 'lender:application_submitted'
+  | 'lender:kyc_status_updated'
+  | 'lender:application_status_updated'
+  | 'lender:application_approved'
+  | 'lender:application_rejected'
+  | 'lender:facility_activated'
+  | 'lender:credit_limit_updated'
+  | 'lender:utilization_updated'
+  | 'lender:repayment_updated'
+  | 'lender:refund_updated'
+  | 'customer:profile_updated'
+  | 'customer:address_updated'
+  | 'order:status_updated'
+  | 'order:tracking_updated'
+  | 'order:cancelled'
+  | 'order:delivered'
+  | 'order:refund_updated'
+  | 'credit:repayment_updated'
+  | 'lender:facility_updated'
+  | 'wallet:balance_updated'
+  | 'wallet:transaction_created'
+  | 'wishlist:updated'
+  | 'offer:updated'
+  | 'loyalty:points_updated'
+  | 'support:ticket_updated'
+  | 'notification:created';
 
 interface AuthedSocket {
   ws: WebSocket;
   userId: string;
   roles: RoleName[];
+  subscribedOrderIds: Set<string>;
+  subscribedTicketIds: Set<string>;
 }
 
 const clients = new Set<AuthedSocket>();
@@ -314,9 +378,62 @@ export function attachWebSocketServer(server: http.Server) {
         return;
       }
 
-      const client: AuthedSocket = { ws, userId: String(user._id), roles: user.roles };
+      const client: AuthedSocket = {
+        ws,
+        userId: String(user._id),
+        roles: user.roles,
+        subscribedOrderIds: new Set<string>(),
+        subscribedTicketIds: new Set<string>(),
+      };
       clients.add(client);
       ws.send(JSON.stringify({ eventType: 'CONNECTED', type: 'CONNECTED', userId: client.userId, timestamp: new Date().toISOString() }));
+
+      ws.on('message', async (raw) => {
+        try {
+          const msg = JSON.parse(String(raw || '{}')) as { action?: string; orderId?: string; ticketId?: string };
+          if (msg.action === 'subscribe_order' && msg.orderId) {
+            const ord = await Order.findById(msg.orderId).select('buyerId sellerId').lean();
+            let authorized = Boolean(
+              ord &&
+                (String(ord.buyerId) === client.userId ||
+                  client.roles.some((r) => ['super_admin', 'admin', 'operations_manager'].includes(r)))
+            );
+            if (!authorized && ord) {
+              const ownedShop = await Shop.findOne({ _id: ord.sellerId, ownerId: client.userId }).select('_id').lean();
+              if (ownedShop) authorized = true;
+            }
+            if (!authorized && ord) {
+              const dp = await DeliveryPartner.findOne({ userId: client.userId }).select('_id').lean();
+              if (dp && (await Delivery.exists({ orderId: ord._id, deliveryPartnerId: dp._id }))) {
+                authorized = true;
+              }
+            }
+            if (!authorized) {
+              ws.send(JSON.stringify({ type: 'SUBSCRIPTION_DENIED', scope: 'order', id: msg.orderId }));
+              return;
+            }
+            client.subscribedOrderIds.add(String(msg.orderId));
+            ws.send(JSON.stringify({ type: 'SUBSCRIBED', scope: 'order', id: String(msg.orderId) }));
+          } else if (msg.action === 'subscribe_ticket' && msg.ticketId) {
+            const tkt = await SupportTicket.findById(msg.ticketId).select('userId').lean();
+            const authorized = Boolean(
+              tkt &&
+                (String(tkt.userId) === client.userId ||
+                  client.roles.some((r) => ['super_admin', 'admin', 'customer_support'].includes(r)))
+            );
+            if (!authorized) {
+              ws.send(JSON.stringify({ type: 'SUBSCRIPTION_DENIED', scope: 'ticket', id: msg.ticketId }));
+              return;
+            }
+            client.subscribedTicketIds.add(String(msg.ticketId));
+            ws.send(JSON.stringify({ type: 'SUBSCRIBED', scope: 'ticket', id: String(msg.ticketId) }));
+          } else if (msg.action === 'subscribe_notifications') {
+            ws.send(JSON.stringify({ type: 'SUBSCRIBED', scope: 'notifications', id: client.userId }));
+          }
+        } catch {
+          // ignore malformed client messages
+        }
+      });
 
       ws.on('close', () => {
         clients.delete(client);

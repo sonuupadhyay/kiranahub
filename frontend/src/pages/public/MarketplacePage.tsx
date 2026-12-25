@@ -16,6 +16,7 @@ import {
 import { api, API_BASE_URL, getApiError } from '../../services/api';
 import { countActiveSearchFilters, useAppStore } from '../../store/useAppStore';
 import { ProductCard, ProductItem } from '../../components/ProductCard';
+import { StoreSwitchModal } from '../../components/StoreSwitchModal';
 import { Button, EmptyState } from '../../components/ui/Primitives';
 import { GradientSection } from '../../components/gradient/MouseGradientSystem';
 import { useLanguage } from '../../hooks/useLanguage';
@@ -97,6 +98,13 @@ export function MarketplacePage() {
   const [localSearch, setLocalSearch] = useState(searchFilters.query || urlSearch);
   const [brandSearch, setBrandSearch] = useState('');
   const [actionMsg, setActionMsg] = useState('');
+  const [conflictModal, setConflictModal] = useState<{
+    open: boolean;
+    currentStoreName: string;
+    targetStoreName: string;
+    existingItemCount: number;
+    pendingAdd?: () => Promise<void>;
+  }>({ open: false, currentStoreName: '', targetStoreName: '', existingItemCount: 0 });
 
   // Debounce local search into global filter store (250ms) to avoid excessive API churn
   useEffect(() => {
@@ -280,7 +288,12 @@ export function MarketplacePage() {
 
   const products: ProductItem[] = prodData?.items || [];
 
-  const handleAdd = async (productId: string, quantity: number, variantId?: string) => {
+  const handleAdd = async (
+    productId: string,
+    quantity: number,
+    variantId?: string,
+    conflictAction?: 'clear_and_switch'
+  ) => {
     if (!user) {
       const p = products.find((x) => x._id === productId);
       if (!p) return;
@@ -312,9 +325,31 @@ export function MarketplacePage() {
         quantity,
         pincode,
         ...(variantId ? { variantId } : {}),
+        ...(conflictAction ? { conflictAction } : {}),
       });
       await qc.invalidateQueries({ queryKey: ['cart'] });
-    } catch (err) {
+    } catch (err: unknown) {
+      const e = err as {
+        response?: {
+          status?: number;
+          data?: {
+            code?: string;
+            details?: { currentStore?: { name?: string }; targetStore?: { name?: string }; existingItemCount?: number };
+          };
+        };
+      };
+      if (e.response?.status === 409 && e.response.data?.code === 'CART_STORE_CONFLICT') {
+        setConflictModal({
+          open: true,
+          currentStoreName: e.response.data.details?.currentStore?.name || selectedShopName || 'Current Store',
+          targetStoreName: e.response.data.details?.targetStore?.name || 'New Store',
+          existingItemCount: e.response.data.details?.existingItemCount || 1,
+          pendingAdd: async () => {
+            await handleAdd(productId, quantity, variantId, 'clear_and_switch');
+          },
+        });
+        return;
+      }
       setActionMsg(getApiError(err));
       window.setTimeout(() => setActionMsg(''), 2800);
     }
@@ -390,6 +425,18 @@ export function MarketplacePage() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+      <StoreSwitchModal
+        open={conflictModal.open}
+        currentStoreName={conflictModal.currentStoreName}
+        targetStoreName={conflictModal.targetStoreName}
+        existingItemCount={conflictModal.existingItemCount}
+        onKeepCurrent={() => setConflictModal({ open: false, currentStoreName: '', targetStoreName: '', existingItemCount: 0 })}
+        onClearAndSwitch={async () => {
+          if (conflictModal.pendingAdd) await conflictModal.pendingAdd();
+          setConflictModal({ open: false, currentStoreName: '', targetStoreName: '', existingItemCount: 0 });
+        }}
+        onCancel={() => setConflictModal({ open: false, currentStoreName: '', targetStoreName: '', existingItemCount: 0 })}
+      />
       {actionMsg && (
         <div className="fixed bottom-20 right-6 z-40 px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs font-bold shadow-xl">
           {actionMsg}

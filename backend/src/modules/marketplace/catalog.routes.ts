@@ -5,7 +5,8 @@ import path from 'path';
 import { z } from 'zod';
 import { PincodeServiceArea, Shop, Wholesaler } from '../../models/Business.js';
 import { Category, Inventory, MasterProduct, Product, QuantityPriceSlab } from '../../models/Catalog.js';
-import { CMSPage, Coupon, FAQ, Review } from '../../models/Platform.js';
+import { CMSPage, ContactEnquiry, Coupon, FAQ, Review } from '../../models/Platform.js';
+import { CMSContentVersion } from '../../models/CmsManagement.js';
 import { AdCampaign } from '../../models/Enterprise.js';
 import { CatalogTaxonomy, PromotionCampaign } from '../../models/EnterpriseGovernance.js';
 import {
@@ -23,14 +24,24 @@ import {
   sanitizeCmsHtml,
 } from '../../services/cmsService.js';
 import { Order } from '../../models/Orders.js';
+import { ShopkeeperCreditAccount, ShopkeeperCreditRequest } from '../../models/Finance.js';
 import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.js';
 import { calculateDiscountPct } from '../../utils/money.js';
 import { authenticate, AuthenticatedRequest, optionalAuth } from '../../middleware/auth.js';
-import { validate } from '../../middleware/security.js';
+import { otpLimiter, validate } from '../../middleware/security.js';
+import { generateRef } from '../../utils/crypto.js';
+import { publishDomainEvent } from '../../services/events.js';
 import { LocationNode } from '../../models/EnterpriseGovernance.js';
 import { HomepageAnalyticsEvent } from '../../models/HomepageManagement.js';
 import { buildPublicCustomerHomepagePayload } from '../../services/homepageService.js';
 import { checkLocationServiceability } from '../../services/locationService.js';
+import {
+  evaluateShopEligibility,
+  findShopByIdOrSlug,
+  getEligibleProductCountsByShop,
+  sanitizePublicShop,
+} from '../../services/shopDiscoveryService.js';
+import { User } from '../../models/User.js';
 
 const router = Router();
 
@@ -258,69 +269,410 @@ router.get(
   })
 );
 
+async function discoverEligibleShops(params: {
+  pincode?: string;
+  search?: string;
+  lat?: number;
+  lng?: number;
+  openNow?: boolean;
+  deliverable?: boolean;
+  khataOnly?: boolean;
+  minRating?: number;
+  maxDeliveryFeePaise?: number;
+  maxMinOrderPaise?: number;
+  sort?: string;
+  page?: number;
+  limit?: number;
+}) {
+  if (params.pincode && !/^\d{6}$/.test(params.pincode)) {
+    throw new AppError(400, 'Enter a valid 6-digit Indian pincode', 'INVALID_PINCODE');
+  }
+
+  const filter: Record<string, unknown> = {
+    approvalStatus: 'approved',
+    $or: [{ accountStatus: 'active' }, { accountStatus: { $exists: false } }],
+    discoveryVisible: { $ne: false },
+    verificationStatus: { $ne: 'rejected' },
+  };
+  if (params.pincode) {
+    filter.serviceablePincodes = params.pincode;
+  }
+  if (params.openNow) {
+    filter.isOpen = { $ne: false };
+    filter.temporarilyClosed = { $ne: true };
+    filter.acceptingOrders = { $ne: false };
+  }
+  if (params.deliverable) {
+    filter.deliveryAvailable = { $ne: false };
+    filter.temporarilyClosed = { $ne: true };
+    filter.isOpen = { $ne: false };
+  }
+  if (params.khataOnly) {
+    filter.creditEnabled = true;
+  }
+  if (params.minRating && !Number.isNaN(params.minRating) && params.minRating > 0) {
+    filter.ratingAvg = { $gte: params.minRating };
+  }
+  if (params.maxDeliveryFeePaise !== undefined && !Number.isNaN(params.maxDeliveryFeePaise)) {
+    filter.deliveryFeePaise = { $lte: params.maxDeliveryFeePaise };
+  }
+  if (params.maxMinOrderPaise !== undefined && !Number.isNaN(params.maxMinOrderPaise)) {
+    filter.minOrderPaise = { $lte: params.maxMinOrderPaise };
+  }
+  if (params.search?.trim()) {
+    const rx = { $regex: escapeRegex(params.search.trim()), $options: 'i' };
+    filter.$and = [
+      ...(Array.isArray(filter.$and) ? (filter.$and as Record<string, unknown>[]) : []),
+      {
+        $or: [
+          { name: rx },
+          { businessName: rx },
+          { pincode: rx },
+          { areaName: rx },
+          { address: rx },
+          { city: rx },
+        ],
+      },
+    ];
+  }
+
+  let rawShops: Array<Record<string, unknown>> = [];
+  if (
+    params.lat !== undefined &&
+    params.lng !== undefined &&
+    !Number.isNaN(params.lat) &&
+    !Number.isNaN(params.lng)
+  ) {
+    rawShops = (await Shop.aggregate([
+      {
+        $geoNear: {
+          near: { type: 'Point', coordinates: [params.lng, params.lat] },
+          distanceField: 'distanceMeters',
+          spherical: true,
+          query: filter,
+        },
+      },
+      { $limit: 120 },
+    ])) as Array<Record<string, unknown>>;
+  } else {
+    rawShops = (await Shop.find(filter).sort({ isFeatured: -1, ratingAvg: -1 }).limit(120).lean()) as Array<Record<string, unknown>>;
+  }
+
+  const shopObjectIds = rawShops.map((s) => new mongoose.Types.ObjectId(String(s._id)));
+  const countMap = await getEligibleProductCountsByShop(shopObjectIds);
+
+  let sanitized = rawShops.map((s) =>
+    sanitizePublicShop(s as Parameters<typeof sanitizePublicShop>[0], {
+      pincode: params.pincode,
+      lat: params.lat,
+      lng: params.lng,
+      eligibleProductCount: countMap.get(String(s._id)) || 0,
+    })
+  );
+
+  // Exclude shops whose PIN serviceAreaConfig marked deliveryAvailable: false or isActive: false
+  if (params.pincode) {
+    sanitized = sanitized.filter((s) => s.availabilityStatus !== 'out_of_range' && s.availabilityStatus !== 'unavailable');
+  }
+  if (params.maxDeliveryFeePaise !== undefined && !Number.isNaN(params.maxDeliveryFeePaise)) {
+    sanitized = sanitized.filter((s) => (s.deliveryFeePaise ?? 0) <= params.maxDeliveryFeePaise!);
+  }
+  if (params.maxMinOrderPaise !== undefined && !Number.isNaN(params.maxMinOrderPaise)) {
+    sanitized = sanitized.filter((s) => (s.minOrderPaise ?? 0) <= params.maxMinOrderPaise!);
+  }
+
+  const sortKey = params.sort || 'featured';
+  sanitized.sort((a, b) => {
+    if (sortKey === 'distance') {
+      const da = a.distanceKm ?? Number.MAX_SAFE_INTEGER;
+      const db = b.distanceKm ?? Number.MAX_SAFE_INTEGER;
+      if (da !== db) return da - db;
+    } else if (sortKey === 'rating') {
+      if (b.ratingAvg !== a.ratingAvg) return b.ratingAvg - a.ratingAvg;
+    } else if (sortKey === 'delivery_fee') {
+      if (a.deliveryFeePaise !== b.deliveryFeePaise) return a.deliveryFeePaise - b.deliveryFeePaise;
+    } else if (sortKey === 'min_order') {
+      if (a.minOrderPaise !== b.minOrderPaise) return a.minOrderPaise - b.minOrderPaise;
+    } else if (sortKey === 'eta') {
+      if (a.estimatedDeliveryMins !== b.estimatedDeliveryMins) return a.estimatedDeliveryMins - b.estimatedDeliveryMins;
+    }
+    if (a.canSelect !== b.canSelect) return a.canSelect ? -1 : 1;
+    if (a.isFeatured !== b.isFeatured) return a.isFeatured ? -1 : 1;
+    return b.ratingAvg - a.ratingAvg;
+  });
+
+  const total = sanitized.length;
+  const page = Math.max(1, params.page || 1);
+  const limit = Math.min(60, Math.max(1, params.limit || 24));
+  const skip = (page - 1) * limit;
+  const paged = sanitized.slice(skip, skip + limit);
+
+  return {
+    items: paged,
+    total,
+    pagination: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) },
+  };
+}
+
+router.get(
+  '/shops/discover',
+  optionalAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
+    const lat = req.query.lat !== undefined && req.query.lat !== '' ? Number(req.query.lat) : undefined;
+    const lng = req.query.lng !== undefined && req.query.lng !== '' ? Number(req.query.lng) : undefined;
+    const result = await discoverEligibleShops({
+      pincode,
+      search: req.query.search ? String(req.query.search) : undefined,
+      lat,
+      lng,
+      openNow: req.query.openNow === 'true',
+      deliverable: req.query.deliverable === 'true',
+      khataOnly: req.query.khataOnly === 'true',
+      minRating: req.query.minRating ? Number(req.query.minRating) : undefined,
+      maxDeliveryFeePaise: req.query.maxDeliveryFeePaise ? Number(req.query.maxDeliveryFeePaise) : undefined,
+      maxMinOrderPaise: req.query.maxMinOrderPaise ? Number(req.query.maxMinOrderPaise) : undefined,
+      sort: req.query.sort ? String(req.query.sort) : 'featured',
+      page: req.query.page ? Number(req.query.page) : 1,
+      limit: req.query.limit ? Number(req.query.limit) : 24,
+    });
+
+    let recentlyVisitedStores: unknown[] = [];
+    if (req.user) {
+      const userDoc = await User.findById(req.user._id).select('recentlyVisitedShopIds').lean();
+      const recentIds = (userDoc?.recentlyVisitedShopIds || []).slice(0, 8);
+      if (recentIds.length > 0) {
+        const recentRaw = await Shop.find({
+          _id: { $in: recentIds },
+          approvalStatus: 'approved',
+          $or: [{ accountStatus: 'active' }, { accountStatus: { $exists: false } }],
+          discoveryVisible: { $ne: false },
+        }).lean();
+        const cntMap = await getEligibleProductCountsByShop(recentRaw.map((s) => s._id));
+        const byId = new Map(recentRaw.map((s) => [String(s._id), s]));
+        recentlyVisitedStores = recentIds
+          .map((rid) => byId.get(String(rid)))
+          .filter((x): x is NonNullable<typeof x> => Boolean(x))
+          .map((s) =>
+            sanitizePublicShop(s as Parameters<typeof sanitizePublicShop>[0], {
+              pincode,
+              lat,
+              lng,
+              eligibleProductCount: cntMap.get(String(s._id)) || 0,
+            })
+          );
+      }
+    }
+
+    return ok(res, {
+      pincode: pincode || null,
+      totalEligible: result.total,
+      items: result.items,
+      recentlyVisitedStores,
+      pagination: result.pagination,
+    });
+  })
+);
+
 router.get(
   '/shops',
   asyncHandler(async (req, res) => {
     const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
-    const search = req.query.search ? String(req.query.search).trim() : undefined;
-    const lat = req.query.lat ? Number(req.query.lat) : undefined;
-    const lng = req.query.lng ? Number(req.query.lng) : undefined;
+    const lat = req.query.lat !== undefined && req.query.lat !== '' ? Number(req.query.lat) : undefined;
+    const lng = req.query.lng !== undefined && req.query.lng !== '' ? Number(req.query.lng) : undefined;
+    const result = await discoverEligibleShops({
+      pincode,
+      search: req.query.search ? String(req.query.search) : undefined,
+      lat,
+      lng,
+      openNow: req.query.openNow === 'true',
+      deliverable: req.query.deliverable === 'true',
+      khataOnly: req.query.khataOnly === 'true',
+      minRating: req.query.minRating ? Number(req.query.minRating) : undefined,
+      maxDeliveryFeePaise: req.query.maxDeliveryFeePaise ? Number(req.query.maxDeliveryFeePaise) : undefined,
+      maxMinOrderPaise: req.query.maxMinOrderPaise ? Number(req.query.maxMinOrderPaise) : undefined,
+      sort: req.query.sort ? String(req.query.sort) : 'featured',
+      page: req.query.page ? Number(req.query.page) : 1,
+      limit: req.query.limit ? Number(req.query.limit) : 30,
+    });
+    return ok(res, result.items);
+  })
+);
 
-    const filter: Record<string, unknown> = {
-      approvalStatus: 'approved',
-      accountStatus: { $nin: ['blocked', 'suspended', 'inactive'] },
-    };
-    if (pincode) {
-      filter.serviceablePincodes = pincode;
+router.get(
+  '/shops/:idOrSlug/availability',
+  asyncHandler(async (req, res) => {
+    const shop = await findShopByIdOrSlug(String(req.params.idOrSlug));
+    if (!shop) throw new AppError(404, 'Shop not found', 'NOT_FOUND');
+    const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
+    if (pincode && !/^\d{6}$/.test(pincode)) {
+      throw new AppError(400, 'Enter a valid 6-digit Indian pincode', 'INVALID_PINCODE');
     }
-    if (search) {
-      filter.name = { $regex: search, $options: 'i' };
-    }
-
-    let shops;
-    if (lat !== undefined && lng !== undefined && !Number.isNaN(lat) && !Number.isNaN(lng)) {
-      shops = await Shop.aggregate([
-        {
-          $geoNear: {
-            near: { type: 'Point', coordinates: [lng, lat] },
-            distanceField: 'distanceMeters',
-            spherical: true,
-            query: filter,
-          },
-        },
-        { $limit: 30 },
-      ]);
-    } else {
-      shops = await Shop.find(filter).sort({ isFeatured: -1, ratingAvg: -1 }).limit(30).lean();
-    }
-    return ok(res, shops);
+    const lat = req.query.lat !== undefined && req.query.lat !== '' ? Number(req.query.lat) : undefined;
+    const lng = req.query.lng !== undefined && req.query.lng !== '' ? Number(req.query.lng) : undefined;
+    const countMap = await getEligibleProductCountsByShop([shop._id]);
+    const sanitized = sanitizePublicShop(shop as Parameters<typeof sanitizePublicShop>[0], {
+      pincode,
+      lat,
+      lng,
+      eligibleProductCount: countMap.get(String(shop._id)) || 0,
+    });
+    const evalInfo = evaluateShopEligibility(shop, pincode);
+    return ok(res, {
+      ...sanitized,
+      ...evalInfo,
+    });
   })
 );
 
 router.get(
   '/shops/:idOrSlug',
-  asyncHandler(async (req, res) => {
+  optionalAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
     const key = String(req.params.idOrSlug);
-    const isId = /^[0-9a-fA-F]{24}$/.test(key);
-    const shop = await Shop.findOne(isId ? { _id: key } : { slug: key });
+    const shop = await findShopByIdOrSlug(key);
     if (!shop) throw new AppError(404, 'Shop not found', 'NOT_FOUND');
+    if (
+      shop.approvalStatus !== 'approved' ||
+      ['blocked', 'suspended'].includes(String(shop.accountStatus || 'active')) ||
+      shop.verificationStatus === 'rejected'
+    ) {
+      throw new AppError(404, 'This store is currently unavailable', 'SHOP_UNAVAILABLE');
+    }
 
-    const products = await Product.find({ sellerType: 'shop', sellerId: shop._id, isActive: true })
-      .populate('categoryId', 'name slug')
-      .lean();
-    const invList = await Inventory.find({ sellerId: shop._id }).lean();
+    const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
+    if (pincode && !/^\d{6}$/.test(pincode)) {
+      throw new AppError(400, 'Enter a valid 6-digit Indian pincode', 'INVALID_PINCODE');
+    }
+    const lat = req.query.lat !== undefined && req.query.lat !== '' ? Number(req.query.lat) : undefined;
+    const lng = req.query.lng !== undefined && req.query.lng !== '' ? Number(req.query.lng) : undefined;
+    const search = req.query.search ? String(req.query.search).trim() : '';
+    const categorySlug = req.query.categorySlug ? String(req.query.categorySlug).trim() : '';
+
+    // Persist recently visited shop for authenticated customers
+    if (req.user) {
+      await User.updateOne(
+        { _id: req.user._id },
+        [
+          {
+            $set: {
+              recentlyVisitedShopIds: {
+                $slice: [
+                  {
+                    $concatArrays: [
+                      [shop._id],
+                      {
+                        $filter: {
+                          input: { $ifNull: ['$recentlyVisitedShopIds', []] },
+                          as: 'sid',
+                          cond: { $ne: ['$$sid', shop._id] },
+                        },
+                      },
+                    ],
+                  },
+                  8,
+                ],
+              },
+            },
+          },
+        ]
+      ).catch(() => undefined);
+    }
+
+    const prodFilter: Record<string, unknown> = {
+      sellerType: 'shop',
+      sellerId: shop._id,
+      isActive: true,
+      moderationStatus: 'approved',
+      approvalStatus: { $nin: ['rejected', 'draft'] },
+    };
+    if (categorySlug) {
+      const catDoc = await Category.findOne({ slug: categorySlug }).select('_id').lean();
+      if (catDoc) prodFilter.categoryId = catDoc._id;
+      else prodFilter.categoryId = { $in: [] };
+    }
+    if (search) {
+      prodFilter.$or = await buildProductSearchOrClause(search);
+    }
+
+    const [products, invList, reviews, countMap] = await Promise.all([
+      Product.find(prodFilter)
+        .populate('categoryId', 'name nameI18n slug')
+        .sort({ isFeatured: -1, isBestSeller: -1, ratingAvg: -1 })
+        .lean(),
+      Inventory.find({ sellerId: shop._id }).lean(),
+      Review.find({ targetType: 'shop', targetId: shop._id })
+        .populate('authorId', 'fullName')
+        .sort({ createdAt: -1 })
+        .limit(15)
+        .lean(),
+      getEligibleProductCountsByShop([shop._id]),
+    ]);
     const invMap = new Map(invList.map((i) => [String(i.productId), i]));
+    const sanitizedShop = sanitizePublicShop(shop as Parameters<typeof sanitizePublicShop>[0], {
+      pincode,
+      lat,
+      lng,
+      eligibleProductCount: countMap.get(String(shop._id)) || 0,
+    });
 
+    const catBuckets = new Map<string, { _id: string; name: string; slug: string; count: number }>();
     const enriched = products.map((p) => {
       const inv = invMap.get(String(p._id));
+      const cObj = p.categoryId as unknown as { _id?: mongoose.Types.ObjectId; name?: string; slug?: string } | null;
+      if (cObj?._id && cObj?.name && cObj?.slug) {
+        const ck = String(cObj._id);
+        const cur = catBuckets.get(ck);
+        if (cur) cur.count += 1;
+        else catBuckets.set(ck, { _id: ck, name: cObj.name, slug: cObj.slug, count: 1 });
+      }
       return {
         ...p,
         discountPct: calculateDiscountPct(p.mrpPaise, p.sellingPricePaise),
         availableStock: inv?.availableStock ?? 0,
+        sellerInfo: {
+          name: sanitizedShop.name,
+          estimatedDeliveryMins: sanitizedShop.estimatedDeliveryMins,
+        },
       };
     });
 
-    return ok(res, { shop, products: enriched });
+    let customerCreditFacility: unknown = null;
+    if (req.user) {
+      const [acct, openReq] = await Promise.all([
+        ShopkeeperCreditAccount.findOne({ shopId: shop._id, customerId: req.user._id }).lean(),
+        ShopkeeperCreditRequest.findOne({
+          shopId: shop._id,
+          customerId: req.user._id,
+          status: { $in: ['pending', 'under_review', 'more_info_required'] },
+        })
+          .sort({ createdAt: -1 })
+          .lean(),
+      ]);
+      customerCreditFacility = { account: acct, openRequest: openReq };
+    }
+
+    return ok(res, {
+      shop: {
+        ...sanitizedShop,
+        creditPolicy: {
+          creditEnabled: Boolean(shop.creditEnabled),
+          creditPolicyText: shop.creditPolicyText || 'Interest-free monthly household Khata credit for verified shoppers.',
+          creditMaxLimitPaise: shop.creditMaxLimitPaise ?? 5000000,
+          creditMinOrderPaise: shop.creditMinOrderPaise ?? 0,
+          creditMaxOrderPaise: shop.creditMaxOrderPaise ?? 2500000,
+          creditDefaultTenureDays: shop.creditDefaultTenureDays ?? 15,
+          creditDueDateRule: shop.creditDueDateRule || 'days_after_purchase',
+          creditAllowPartialRepayment: shop.creditAllowPartialRepayment !== false,
+          creditAllowCashRepayment: shop.creditAllowCashRepayment !== false,
+          creditRequireDocs: Boolean(shop.creditRequireDocs),
+        },
+      },
+      customerCreditFacility,
+      products: enriched,
+      categories: Array.from(catBuckets.values()),
+      reviews,
+    });
   })
 );
 
@@ -1365,6 +1717,12 @@ router.get(
       throw new AppError(404, 'Published content is not yet effective', 'NOT_EFFECTIVE');
     }
 
+    const versionHistory = await CMSContentVersion.find({ slug, status: 'published' })
+      .select('versionNumber effectiveDate changeSummary publishedAt createdAt')
+      .sort({ versionNumber: -1 })
+      .limit(10)
+      .lean();
+
     return ok(res, {
       ...page,
       sanitizedHtml: page.sanitizedHtml || sanitizeCmsHtml(page.content),
@@ -1373,7 +1731,58 @@ router.get(
         en: Boolean(page.content || page.sanitizedHtml),
         hi: Boolean(page.contentI18n?.hi || page.sanitizedHtmlHi),
       },
+      versionHistory,
     });
+  })
+);
+
+router.post(
+  '/contact-enquiries',
+  optionalAuth,
+  otpLimiter,
+  validate(
+    z.object({
+      name: z.string().trim().min(2).max(120),
+      email: z.string().trim().email().max(160),
+      phone: z.string().trim().regex(/^[6-9]\d{9}$/).optional().or(z.literal('')),
+      subject: z.string().trim().min(3).max(200),
+      message: z.string().trim().min(10).max(3000),
+      _hpWebsite: z.string().max(200).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    if (req.body._hpWebsite && String(req.body._hpWebsite).trim().length > 0) {
+      throw new AppError(400, 'Spam submission detected', 'SPAM_DETECTED');
+    }
+    const enquiry = await ContactEnquiry.create({
+      enquiryNumber: generateRef('ENQ'),
+      userId: req.user?._id,
+      name: req.body.name,
+      email: req.body.email,
+      phone: req.body.phone || undefined,
+      subject: req.body.subject,
+      message: req.body.message,
+      status: 'new',
+      ipAddress: req.ip,
+    });
+    await publishDomainEvent({
+      eventType: 'SUPPORT_TICKET_CREATED',
+      aggregateType: 'ContactEnquiry',
+      aggregateId: String(enquiry._id),
+      payload: { enquiryNumber: enquiry.enquiryNumber, subject: enquiry.subject },
+      targetRoles: ['super_admin', 'admin', 'customer_support'],
+    });
+    return ok(
+      res,
+      {
+        id: String(enquiry._id),
+        enquiryNumber: enquiry.enquiryNumber,
+        status: enquiry.status,
+        createdAt: (enquiry as unknown as { createdAt?: Date }).createdAt,
+      },
+      'Contact enquiry submitted successfully',
+      201
+    );
   })
 );
 
@@ -1448,6 +1857,13 @@ router.get(
     }
     if (req.query.category && req.query.category !== 'all') {
       q.category = String(req.query.category);
+    }
+    if (req.query.q && String(req.query.q).trim()) {
+      const safe = String(req.query.q).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      q.$and = [
+        ...(Array.isArray(q.$and) ? q.$and : []),
+        { $or: [{ question: { $regex: safe, $options: 'i' } }, { answer: { $regex: safe, $options: 'i' } }] },
+      ];
     }
     const faqs = await FAQ.find(q).sort({ displayOrder: 1 }).lean();
     return ok(

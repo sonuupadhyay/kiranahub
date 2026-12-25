@@ -7,6 +7,7 @@ import { Order } from '../../models/Orders.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { generateRef, signHmac } from '../../utils/crypto.js';
 import { notificationAdapter, paymentGatewayAdapter } from '../../integrations/adapters.js';
+import { notificationService } from '../../services/notifications.js';
 import { publishDomainEvent } from '../../services/events.js';
 import {
   evaluateAndRecognizeOrderCommission,
@@ -64,6 +65,19 @@ router.post(
     if (!isValid || req.body.gatewayOrderId !== payment.gatewayOrderId) {
       payment.status = 'failed';
       await payment.save();
+      await notificationService.dispatch({
+        userId: payment.payerId,
+        event: 'PAYMENT_FAILED',
+        category: 'payments',
+        entityType: 'Order',
+        entityId: String(payment.orderId),
+        actionUrl: `/orders/${payment.orderId}`,
+        title: `Payment Failed (${payment.paymentRef})`,
+        titleHi: `भुगतान विफल (${payment.paymentRef})`,
+        message: `Online payment verification failed for ₹${(payment.amountPaise / 100).toFixed(2)}. No money was captured.`,
+        dedupeKey: `pay_fail_${payment._id}`,
+        metadata: { orderId: String(payment.orderId), paymentRef: payment.paymentRef },
+      });
       throw new AppError(400, 'Payment signature verification failed', 'PAYMENT_VERIFICATION_FAILED');
     }
 
@@ -108,11 +122,18 @@ router.post(
       actorName: req.user!.fullName,
     });
 
-    await notificationAdapter.notify({
+    await notificationService.dispatch({
       userId: payment.payerId,
       event: 'PAYMENT_SUCCESS',
+      category: 'payments',
+      entityType: 'Order',
+      entityId: String(payment.orderId),
+      actionUrl: `/orders/${payment.orderId}`,
       title: `Payment Verified (${payment.paymentRef})`,
+      titleHi: `भुगतान सत्यापित (${payment.paymentRef})`,
       message: `Payment of ₹${(payment.amountPaise / 100).toFixed(2)} confirmed.`,
+      dedupeKey: `pay_ok_${payment.paymentRef}`,
+      metadata: { orderId: String(payment.orderId), paymentRef: payment.paymentRef, amount: `₹${(payment.amountPaise / 100).toFixed(2)}` },
     });
 
     await publishDomainEvent({
@@ -123,8 +144,95 @@ router.post(
       targetRoles: ['super_admin', 'finance_manager'],
       targetUserIds: [String(payment.payerId)],
     });
+    await publishDomainEvent({
+      eventType: 'checkout:payment_status_changed',
+      aggregateType: 'Payment',
+      aggregateId: String(payment._id),
+      payload: { paymentRef: payment.paymentRef, orderId: String(payment.orderId), status: 'verified' },
+      targetUserIds: [String(payment.payerId)],
+    });
 
     return ok(res, { payment, order }, 'Payment verified server-side');
+  })
+);
+
+router.get(
+  '/payments/:paymentRef/status',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const payment = await Payment.findOne({ paymentRef: req.params.paymentRef, payerId: req.user!._id }).lean();
+    if (!payment) throw new AppError(404, 'Payment record not found', 'NOT_FOUND');
+    const order = await Order.findById(payment.orderId)
+      .select('orderNumber status paymentStatus paymentMode totalPaise')
+      .lean();
+    return ok(res, { payment, order });
+  })
+);
+
+router.post(
+  '/payments/:paymentRef/retry',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const payment = await Payment.findOne({ paymentRef: req.params.paymentRef, payerId: req.user!._id });
+    if (!payment) throw new AppError(404, 'Payment record not found', 'NOT_FOUND');
+    if (payment.status === 'verified') {
+      return ok(res, { alreadyVerified: true, payment }, 'Payment already verified');
+    }
+    const order = await Order.findById(payment.orderId).select('orderNumber totalPaise status paymentStatus').lean();
+    if (!order || ['cancelled', 'rejected'].includes(order.status)) {
+      throw new AppError(400, 'Order cannot be retried for payment', 'ORDER_NOT_RETRYABLE');
+    }
+    const gw = await paymentGatewayAdapter.initiateGatewayOrder({
+      paymentRef: payment.paymentRef,
+      amountPaise: payment.amountPaise,
+      orderNumber: order.orderNumber,
+    });
+    payment.status = 'pending';
+    payment.gatewayOrderId = gw.gatewayOrderId;
+    await payment.save();
+    await publishDomainEvent({
+      eventType: 'checkout:payment_status_changed',
+      aggregateType: 'Payment',
+      aggregateId: String(payment._id),
+      payload: { paymentRef: payment.paymentRef, orderId: String(payment.orderId), status: 'pending' },
+      targetUserIds: [String(payment.payerId)],
+    });
+    return ok(res, {
+      orderId: order._id,
+      orderNumber: order.orderNumber,
+      paymentRef: payment.paymentRef,
+      gateway: gw,
+    }, 'Payment gateway session re-initiated');
+  })
+);
+
+router.post(
+  '/payments/:paymentRef/fail',
+  authenticate,
+  validate(z.object({ reason: z.string().max(240).optional(), releaseReservation: z.boolean().optional() }).optional()),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const payment = await Payment.findOne({ paymentRef: req.params.paymentRef, payerId: req.user!._id });
+    if (!payment) throw new AppError(404, 'Payment record not found', 'NOT_FOUND');
+    if (payment.status === 'verified') {
+      throw new AppError(409, 'Verified payment cannot be marked failed', 'ALREADY_VERIFIED');
+    }
+    payment.status = 'failed';
+    await payment.save();
+    await Order.updateOne({ _id: payment.orderId, paymentStatus: { $ne: 'paid' } }, { $set: { paymentStatus: 'failed' } });
+    await notificationAdapter.notify({
+      userId: payment.payerId,
+      event: 'PAYMENT_FAILED',
+      title: `Payment Failed (${payment.paymentRef})`,
+      message: req.body?.reason || 'Online payment could not be completed. You can retry safely from Checkout or My Orders.',
+    });
+    await publishDomainEvent({
+      eventType: 'checkout:payment_status_changed',
+      aggregateType: 'Payment',
+      aggregateId: String(payment._id),
+      payload: { paymentRef: payment.paymentRef, orderId: String(payment.orderId), status: 'failed' },
+      targetUserIds: [String(payment.payerId)],
+    });
+    return ok(res, { payment }, 'Payment marked failed; retry available');
   })
 );
 
@@ -191,6 +299,13 @@ router.post(
       resourceType: 'Payment',
       resourceId: payment.paymentRef,
       details: { eventId, eventType },
+    });
+    await publishDomainEvent({
+      eventType: 'checkout:payment_status_changed',
+      aggregateType: 'Payment',
+      aggregateId: String(payment._id),
+      payload: { paymentRef: payment.paymentRef, orderId: String(payment.orderId), status: payment.status, eventType },
+      targetUserIds: [String(payment.payerId)],
     });
 
     return ok(res, { processed: true });

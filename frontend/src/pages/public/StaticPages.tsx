@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { api } from '../../services/api';
-import { Badge, Card } from '../../components/ui/Primitives';
+import { ChevronDown, ChevronUp, HelpCircle, MailCheck, Search, Send } from 'lucide-react';
+import { api, getApiError } from '../../services/api';
+import { Badge, Button, Card } from '../../components/ui/Primitives';
 import { useLanguage } from '../../hooks/useLanguage';
 import { localizeCatalogText, localizeField } from '../../i18n/helpers';
 import { formatDateIST } from '../../utils/format';
 import { CURRENT_PORTAL } from '../../utils/portal';
+import { useAppStore } from '../../store/useAppStore';
 
 const FALLBACK_PAGES: Record<string, { titleEn: string; titleHi: string; contentEn: string; contentHi: string; type: 'legal' | 'info' }> = {
   'about-us': {
@@ -58,6 +60,7 @@ const FALLBACK_PAGES: Record<string, { titleEn: string; titleHi: string; content
 
 export function CmsPageView({ defaultSlug }: { defaultSlug?: string }) {
   const { isHindi, language } = useLanguage();
+  const { user } = useAppStore();
   const { slug: paramSlug } = useParams();
   const slug = (paramSlug || defaultSlug || 'about-us').toLowerCase();
   const { data, isLoading } = useQuery({
@@ -65,6 +68,17 @@ export function CmsPageView({ defaultSlug }: { defaultSlug?: string }) {
     queryFn: async () => (await api.get(`/cms/${slug}`)).data.data,
     retry: false,
   });
+  const [contactForm, setContactForm] = useState({
+    name: user?.fullName || '',
+    email: user?.email || '',
+    phone: user?.mobile || '',
+    subject: '',
+    message: '',
+    _hpWebsite: '',
+  });
+  const [contactSubmitting, setContactSubmitting] = useState(false);
+  const [contactDone, setContactDone] = useState<{ enquiryNumber: string } | null>(null);
+  const [contactErr, setContactErr] = useState('');
 
   useEffect(() => {
     if (!data) return;
@@ -173,6 +187,144 @@ export function CmsPageView({ defaultSlug }: { defaultSlug?: string }) {
         ) : (
           <div className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">{plainFallback}</div>
         )}
+
+        {Array.isArray(data?.versionHistory) && data.versionHistory.length > 0 && (
+          <div className="pt-4 border-t border-slate-100 space-y-2">
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+              {isHindi ? 'प्रकाशन संस्करण इतिहास' : 'Published Version History'}
+            </h3>
+            <div className="flex flex-wrap gap-2 text-[11px]">
+              {data.versionHistory.map((vh: { versionNumber: number; effectiveDate?: string; changeSummary?: string }) => (
+                <span key={vh.versionNumber} className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-slate-600">
+                  v{vh.versionNumber}
+                  {vh.effectiveDate ? ` • ${formatDateIST(vh.effectiveDate)}` : ''}
+                  {vh.changeSummary ? ` (${vh.changeSummary})` : ''}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {slug === 'contact-us' && (
+          <div className="pt-6 border-t border-slate-200 space-y-4">
+            <div>
+              <h2 className="text-lg font-extrabold text-slate-900">
+                {isHindi ? 'संपर्क पूछताछ फ़ॉर्म' : 'Send Us an Enquiry'}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {isHindi
+                  ? 'आपकी पूछताछ सीधे सहायता टीम के पास सुरक्षित रूप से दर्ज होती है।'
+                  : 'Submitted enquiries are recorded securely and routed directly to our authorized support team.'}
+              </p>
+            </div>
+            {contactDone && (
+              <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-start gap-2.5">
+                <MailCheck className="w-5 h-5 text-emerald-600 shrink-0" />
+                <div>
+                  <div className="font-extrabold">
+                    {isHindi ? 'पूछताछ सफलतापूर्वक सबमिट हो गई!' : 'Enquiry Submitted Successfully'}
+                  </div>
+                  <p className="mt-0.5">
+                    {isHindi ? 'संदर्भ संख्या:' : 'Reference Number:'}{' '}
+                    <span className="font-mono font-bold">{contactDone.enquiryNumber}</span>
+                  </p>
+                </div>
+              </div>
+            )}
+            {contactErr && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-800">
+                {contactErr}
+              </div>
+            )}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setContactErr('');
+                setContactSubmitting(true);
+                try {
+                  const res = await api.post('/contact-enquiries', contactForm);
+                  setContactDone({ enquiryNumber: res.data.data.enquiryNumber });
+                  setContactForm({ ...contactForm, subject: '', message: '', _hpWebsite: '' });
+                } catch (err) {
+                  setContactErr(getApiError(err));
+                } finally {
+                  setContactSubmitting(false);
+                }
+              }}
+              className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs"
+            >
+              <input
+                type="text"
+                tabIndex={-1}
+                autoComplete="off"
+                aria-hidden="true"
+                value={contactForm._hpWebsite}
+                onChange={(e) => setContactForm({ ...contactForm, _hpWebsite: e.target.value })}
+                className="hidden"
+              />
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'पूरा नाम' : 'Full Name'} *</label>
+                <input
+                  required
+                  minLength={2}
+                  value={contactForm.name}
+                  onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'ईमेल पता' : 'Email Address'} *</label>
+                <input
+                  required
+                  type="email"
+                  value={contactForm.email}
+                  onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'मोबाइल नंबर (वैकल्पिक)' : 'Phone Number (Optional)'}</label>
+                <input
+                  pattern="^[6-9]\d{9}$"
+                  placeholder="10-digit mobile"
+                  value={contactForm.phone}
+                  onChange={(e) => setContactForm({ ...contactForm, phone: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'विषय' : 'Subject'} *</label>
+                <input
+                  required
+                  minLength={3}
+                  value={contactForm.subject}
+                  onChange={(e) => setContactForm({ ...contactForm, subject: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'संदेश' : 'Message'} *</label>
+                <textarea
+                  required
+                  minLength={10}
+                  rows={4}
+                  value={contactForm.message}
+                  onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
+                <Button type="submit" disabled={contactSubmitting}>
+                  <Send className="w-3.5 h-3.5 mr-1.5" />
+                  {contactSubmitting ? (isHindi ? 'भेजा जा रहा है...' : 'Submitting...') : isHindi ? 'संदेश भेजें' : 'Submit Enquiry'}
+                </Button>
+                <Link to="/dashboard/customer?tab=support" className="text-xs font-bold text-blue-600 hover:underline">
+                  {isHindi ? 'ऑर्डर टिकट की स्थिति देखें →' : 'Track existing support ticket →'}
+                </Link>
+              </div>
+            </form>
+          </div>
+        )}
       </Card>
     </div>
   );
@@ -181,10 +333,29 @@ export function CmsPageView({ defaultSlug }: { defaultSlug?: string }) {
 export function FaqPage() {
   const { isHindi, language } = useLanguage();
   const [audienceFilter, setAudienceFilter] = useState('all');
-  const { data: faqs = [] } = useQuery({
-    queryKey: ['faqs', audienceFilter],
-    queryFn: async () => (await api.get('/faqs', { params: audienceFilter !== 'all' ? { audience: audienceFilter } : {} })).data.data,
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [openIds, setOpenIds] = useState<Record<string, boolean>>({});
+  const { data: faqs = [], isLoading } = useQuery({
+    queryKey: ['faqs', audienceFilter, searchQuery],
+    queryFn: async () =>
+      (
+        await api.get('/faqs', {
+          params: {
+            ...(audienceFilter !== 'all' ? { audience: audienceFilter } : {}),
+            ...(searchQuery.trim() ? { q: searchQuery.trim() } : {}),
+          },
+        })
+      ).data.data,
   });
+
+  const categories = Array.from(new Set(faqs.map((f: { category: string }) => f.category).filter(Boolean))) as string[];
+  const visibleFaqs =
+    categoryFilter === 'all' ? faqs : faqs.filter((f: { category: string }) => f.category === categoryFilter);
+
+  const toggleItem = (id: string) => {
+    setOpenIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-10 space-y-6">
@@ -215,40 +386,121 @@ export function FaqPage() {
           <option value="business_buyer">{isHindi ? 'बिज़नेस खरीदार' : 'Business Buyers'}</option>
         </select>
       </div>
-      <div className="space-y-3">
-        {faqs.map(
-          (f: {
-            _id: string;
-            question: string;
-            questionI18n?: { en?: string; hi?: string };
-            answer: string;
-            answerI18n?: { en?: string; hi?: string };
-            answerHtml?: string;
-            answerHtmlHi?: string;
-            category: string;
-          }) => {
-            const ansHtml = isHindi && f.answerHtmlHi ? f.answerHtmlHi : f.answerHtml;
-            return (
-              <Card key={f._id} className="p-5">
-                <Badge tone="green" className="mb-2">
-                  {localizeCatalogText(f.category, language)}
-                </Badge>
-                <h3 className="font-bold text-slate-900">{localizeField(f.question, f.questionI18n, language)}</h3>
-                {ansHtml ? (
-                  <div
-                    className="prose prose-sm max-w-none text-slate-600 mt-1.5 leading-relaxed"
-                    dangerouslySetInnerHTML={{ __html: ansHtml }}
-                  />
-                ) : (
-                  <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
-                    {localizeField(f.answer, f.answerI18n, language)}
-                  </p>
-                )}
-              </Card>
-            );
-          }
+
+      <Card className="p-3.5 space-y-3">
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={isHindi ? 'प्रश्न खोजें...' : 'Search FAQs by keyword...'}
+            className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-xs"
+          />
+        </div>
+        {categories.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('all')}
+              className={`px-3 py-1 rounded-full text-xs font-bold border ${
+                categoryFilter === 'all' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200'
+              }`}
+            >
+              {isHindi ? 'सभी श्रेणियाँ' : 'All Categories'}
+            </button>
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategoryFilter(cat)}
+                className={`px-3 py-1 rounded-full text-xs font-bold border ${
+                  categoryFilter === cat ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200'
+                }`}
+              >
+                {localizeCatalogText(cat, language)}
+              </button>
+            ))}
+          </div>
         )}
-      </div>
+      </Card>
+
+      {isLoading ? (
+        <div className="text-xs text-slate-500">{isHindi ? 'लोड हो रहा है...' : 'Loading FAQs...'}</div>
+      ) : visibleFaqs.length === 0 ? (
+        <Card className="p-6 text-center text-xs text-slate-500">
+          {isHindi ? 'कोई मेल खाने वाला प्रश्न नहीं मिला।' : 'No matching FAQs found.'}
+        </Card>
+      ) : (
+        <div className="space-y-3">
+          {visibleFaqs.map(
+            (f: {
+              _id: string;
+              question: string;
+              questionI18n?: { en?: string; hi?: string };
+              answer: string;
+              answerI18n?: { en?: string; hi?: string };
+              answerHtml?: string;
+              answerHtmlHi?: string;
+              category: string;
+            }) => {
+              const ansHtml = isHindi && f.answerHtmlHi ? f.answerHtmlHi : f.answerHtml;
+              const isOpen = openIds[f._id] !== false && Object.keys(openIds).length === 0 ? false : Boolean(openIds[f._id]);
+              return (
+                <Card key={f._id} className="p-4 sm:p-5">
+                  <button
+                    type="button"
+                    onClick={() => toggleItem(f._id)}
+                    aria-expanded={isOpen}
+                    className="w-full text-left flex items-start justify-between gap-3"
+                  >
+                    <div>
+                      <Badge tone="green" className="mb-1.5">
+                        {localizeCatalogText(f.category, language)}
+                      </Badge>
+                      <h3 className="font-bold text-slate-900">{localizeField(f.question, f.questionI18n, language)}</h3>
+                    </div>
+                    {isOpen ? <ChevronUp className="w-4 h-4 text-slate-500 shrink-0 mt-1" /> : <ChevronDown className="w-4 h-4 text-slate-500 shrink-0 mt-1" />}
+                  </button>
+                  {isOpen && (
+                    <div className="mt-3 pt-3 border-t border-slate-100">
+                      {ansHtml ? (
+                        <div
+                          className="prose prose-sm max-w-none text-slate-600 leading-relaxed"
+                          dangerouslySetInnerHTML={{ __html: ansHtml }}
+                        />
+                      ) : (
+                        <p className="text-sm text-slate-600 leading-relaxed">
+                          {localizeField(f.answer, f.answerI18n, language)}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </Card>
+              );
+            }
+          )}
+        </div>
+      )}
+
+      <Card className="p-5 bg-blue-50/70 border-blue-200 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 text-xs">
+          <HelpCircle className="w-5 h-5 text-blue-600 shrink-0" />
+          <div>
+            <div className="font-extrabold text-slate-900">{isHindi ? 'अभी भी सहायता चाहिए?' : 'Still need help?'}</div>
+            <p className="text-slate-600">
+              {isHindi ? 'हमारी सहायता टीम से सीधे संपर्क करें या टिकट दर्ज करें।' : 'Reach out directly via Contact Us or raise a Support Ticket.'}
+            </p>
+          </div>
+        </div>
+        <div className="flex gap-2">
+          <Link to="/contact-us" className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-800 hover:bg-slate-50">
+            {isHindi ? 'संपर्क करें' : 'Contact Us'}
+          </Link>
+          <Link to="/dashboard/customer?tab=support" className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700">
+            {isHindi ? 'सहायता टिकट' : 'Support Desk'}
+          </Link>
+        </div>
+      </Card>
     </div>
   );
 }

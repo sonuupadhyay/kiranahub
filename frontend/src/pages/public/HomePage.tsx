@@ -802,7 +802,7 @@ export function HomePage() {
               sec,
               t('customer:home.nearbyKirana'),
               t('customer:home.nearbyKirana'),
-              '/marketplace',
+              '/stores',
               <Store className="w-5 h-5 text-blue-600" />
             )}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -860,9 +860,8 @@ export function HomePage() {
                     <button
                       type="button"
                       onClick={() => {
-                        setSelectedShop(shop._id, shop.name);
                         trackEvent('shop_click', { sectionKey: 'nearby_shops', entityType: 'shop', entityId: shop._id });
-                        navigate(`/marketplace?shopId=${shop._id}`);
+                        navigate(`/stores/${shop.slug}`);
                       }}
                       className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold shrink-0"
                     >

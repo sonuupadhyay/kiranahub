@@ -44,6 +44,13 @@ export const LENDER_SIDEBAR_TABS = new Set([
   'lnd-events',
   'lnd-reports',
   'lnd-settings',
+  'lnd-apps',
+  'lnd-kyc',
+  'lnd-facilities',
+  'lnd-rejected',
+  'lnd-utilization',
+  'lnd-repayments',
+  'lnd-refunds',
 ]);
 
 function tone(s?: string): 'green' | 'amber' | 'red' | 'blue' | 'slate' {
@@ -238,6 +245,42 @@ export function AdminLenderManagement({
     queryKey: ['admin-lnd-settings'],
     enabled: tab === 'lnd-settings',
     queryFn: async () => (await api.get('/admin/lender-management/settings')).data.data,
+  });
+
+  const appsMonitorQ = useQuery({
+    queryKey: ['admin-lnd-apps-mon', tab],
+    enabled: tab === 'lnd-apps' || tab === 'lnd-rejected',
+    queryFn: async () =>
+      (await api.get('/admin/lender-management/applications', {
+        params: tab === 'lnd-rejected' ? { status: 'rejected' } : undefined,
+      })).data.data || [],
+  });
+
+  const kycMonitorQ = useQuery({
+    queryKey: ['admin-lnd-kyc-mon'],
+    enabled: tab === 'lnd-kyc',
+    queryFn: async () => (await api.get('/admin/lender-management/kyc-monitoring')).data.data || [],
+  });
+
+  const facilitiesMonitorQ = useQuery({
+    queryKey: ['admin-lnd-fac-mon'],
+    enabled: tab === 'lnd-facilities',
+    queryFn: async () => (await api.get('/admin/lender-management/facilities')).data.data || [],
+  });
+
+  const utilizationsMonitorQ = useQuery({
+    queryKey: ['admin-lnd-utl-mon', tab],
+    enabled: tab === 'lnd-utilization' || tab === 'lnd-refunds',
+    queryFn: async () =>
+      (await api.get('/admin/lender-management/utilizations', {
+        params: tab === 'lnd-refunds' ? { refundOnly: 'true' } : undefined,
+      })).data.data || [],
+  });
+
+  const repaymentsMonitorQ = useQuery({
+    queryKey: ['admin-lnd-rep-mon'],
+    enabled: tab === 'lnd-repayments',
+    queryFn: async () => (await api.get('/admin/lender-management/repayments')).data.data || [],
   });
   const [settingsDraft, setSettingsDraft] = useState<any>(null);
   const currentSettings = settingsDraft || settingsQ.data;
@@ -1165,6 +1208,157 @@ export function AdminLenderManagement({
             <Button size="sm" disabled={busy} onClick={handleSaveSettings}>{l('saveSettingsBtn', 'Save Lender Settings')}</Button>
           </Card>
         )}
+      </div>
+    );
+  }
+
+  if (tab === 'lnd-apps' || tab === 'lnd-rejected') {
+    const items: any[] = appsMonitorQ.data || [];
+    return (
+      <div className="space-y-4">
+        <div>
+          <h1 className="text-lg font-bold text-slate-900">{tab === 'lnd-rejected' ? 'Rejected Lender Applications' : 'Application Monitoring'}</h1>
+          <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 px-3 py-2 rounded-lg mt-1">
+            Compliance Notice: Third-party lender decisions come strictly from authorized lender APIs / signed webhooks. Admins cannot approve or override lender credit decisions.
+          </p>
+        </div>
+        <Card className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 border-b text-slate-600 uppercase">
+              <tr><th className="p-3">App #</th><th className="p-3">Lender</th><th className="p-3">Customer</th><th className="p-3 text-right">Requested</th><th className="p-3 text-right">Approved Limit</th><th className="p-3">KYC</th><th className="p-3">Status</th><th className="p-3">Updated</th></tr>
+            </thead>
+            <tbody className="divide-y">
+              {items.length === 0 ? <tr><td colSpan={8} className="p-6 text-center text-slate-500">No applications found.</td></tr> : items.map((a) => (
+                <tr key={a._id}>
+                  <td className="p-3 font-mono font-bold">{a.applicationNumber} {a.isTestData && <Badge tone="amber">SANDBOX</Badge>}</td>
+                  <td className="p-3 font-semibold">{a.lenderCode}</td>
+                  <td className="p-3">{a.applicantId?.fullName || 'Customer'} ({a.applicantId?.mobile})</td>
+                  <td className="p-3 text-right">{formatINR(a.requestedAmountPaise)}</td>
+                  <td className="p-3 text-right font-bold">{formatINR(a.approvedLimitPaise)}</td>
+                  <td className="p-3"><Badge tone={tone(a.kycStatus)}>{a.kycStatus}</Badge></td>
+                  <td className="p-3"><Badge tone={tone(a.status)}>{st(a.status)}</Badge></td>
+                  <td className="p-3">{formatDateIST(a.updatedAt || a.createdAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      </div>
+    );
+  }
+
+  if (tab === 'lnd-kyc') {
+    const items: any[] = kycMonitorQ.data || [];
+    return (
+      <div className="space-y-4">
+        <h1 className="text-lg font-bold text-slate-900">KYC Integration Monitoring (Privacy-Masked)</h1>
+        <Card className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 border-b text-slate-600 uppercase">
+              <tr><th className="p-3">App #</th><th className="p-3">Lender</th><th className="p-3">Customer</th><th className="p-3">Method</th><th className="p-3">Session Ref</th><th className="p-3">KYC Status</th><th className="p-3">Reason</th></tr>
+            </thead>
+            <tbody className="divide-y">
+              {items.length === 0 ? <tr><td colSpan={7} className="p-6 text-center text-slate-500">No KYC sessions recorded yet.</td></tr> : items.map((k) => (
+                <tr key={k._id}>
+                  <td className="p-3 font-mono font-bold">{k.applicationNumber}</td>
+                  <td className="p-3">{k.lenderCode}</td>
+                  <td className="p-3">{k.applicantId?.fullName || 'Customer'}</td>
+                  <td className="p-3">{k.kycMethod || 'provider_api'}</td>
+                  <td className="p-3 font-mono">{k.kycSessionRef || '—'}</td>
+                  <td className="p-3"><Badge tone={tone(k.kycStatus)}>{k.kycStatus}</Badge></td>
+                  <td className="p-3 text-slate-500">{k.kycFailureReason || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      </div>
+    );
+  }
+
+  if (tab === 'lnd-facilities') {
+    const items: any[] = facilitiesMonitorQ.data || [];
+    return (
+      <div className="space-y-4">
+        <h1 className="text-lg font-bold text-slate-900">Approved Lender Facilities</h1>
+        <Card className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 border-b text-slate-600 uppercase">
+              <tr><th className="p-3">Facility Ref</th><th className="p-3">Lender / Product</th><th className="p-3">Customer</th><th className="p-3 text-right">Approved Limit</th><th className="p-3 text-right">Available</th><th className="p-3 text-right">Outstanding</th><th className="p-3">Status</th></tr>
+            </thead>
+            <tbody className="divide-y">
+              {items.length === 0 ? <tr><td colSpan={7} className="p-6 text-center text-slate-500">No approved lender facilities yet.</td></tr> : items.map((f) => (
+                <tr key={f._id}>
+                  <td className="p-3 font-mono font-bold">{f.facilityRef}</td>
+                  <td className="p-3">{f.lenderName} ({f.productName})</td>
+                  <td className="p-3">{f.customerId?.fullName || 'Customer'} ({f.customerId?.mobile})</td>
+                  <td className="p-3 text-right font-bold">{formatINR(f.approvedLimitPaise)}</td>
+                  <td className="p-3 text-right text-emerald-700 font-semibold">{formatINR(f.availableCreditPaise)}</td>
+                  <td className="p-3 text-right text-rose-600 font-semibold">{formatINR(f.outstandingPaise)}</td>
+                  <td className="p-3"><Badge tone={tone(f.facilityStatus)}>{st(f.facilityStatus)}</Badge></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      </div>
+    );
+  }
+
+  if (tab === 'lnd-utilization' || tab === 'lnd-refunds') {
+    const items: any[] = utilizationsMonitorQ.data || [];
+    return (
+      <div className="space-y-4">
+        <h1 className="text-lg font-bold text-slate-900">{tab === 'lnd-refunds' ? 'Lender Refund Monitoring' : 'Lender Credit Utilization'}</h1>
+        <Card className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 border-b text-slate-600 uppercase">
+              <tr><th className="p-3">Utilization Ref</th><th className="p-3">Lender</th><th className="p-3">Order #</th><th className="p-3">Customer</th><th className="p-3 text-right">Authorized</th><th className="p-3 text-right">Refunded</th><th className="p-3">Status</th></tr>
+            </thead>
+            <tbody className="divide-y">
+              {items.length === 0 ? <tr><td colSpan={7} className="p-6 text-center text-slate-500">No records found.</td></tr> : items.map((u) => (
+                <tr key={u._id}>
+                  <td className="p-3 font-mono font-bold">{u.utilizationRef}</td>
+                  <td className="p-3">{u.lenderCode}</td>
+                  <td className="p-3 font-mono">{u.orderNumber}</td>
+                  <td className="p-3">{u.customerId?.fullName || 'Customer'}</td>
+                  <td className="p-3 text-right font-bold">{formatINR(u.authorizedAmountPaise)}</td>
+                  <td className="p-3 text-right text-emerald-700">{formatINR(u.refundAmountPaise)}</td>
+                  <td className="p-3"><Badge tone={tone(u.utilizationStatus)}>{u.utilizationStatus}</Badge></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      </div>
+    );
+  }
+
+  if (tab === 'lnd-repayments') {
+    const items: any[] = repaymentsMonitorQ.data || [];
+    return (
+      <div className="space-y-4">
+        <h1 className="text-lg font-bold text-slate-900">Lender Repayment Monitoring</h1>
+        <Card className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 border-b text-slate-600 uppercase">
+              <tr><th className="p-3">Ref</th><th className="p-3">Lender</th><th className="p-3">Customer</th><th className="p-3 text-right">Due</th><th className="p-3 text-right">Paid</th><th className="p-3">Due Date</th><th className="p-3">Status</th></tr>
+            </thead>
+            <tbody className="divide-y">
+              {items.length === 0 ? <tr><td colSpan={7} className="p-6 text-center text-slate-500">No repayments recorded yet.</td></tr> : items.map((r) => (
+                <tr key={r._id}>
+                  <td className="p-3 font-mono font-bold">{r.repaymentRef}</td>
+                  <td className="p-3">{r.lenderCode}</td>
+                  <td className="p-3">{r.customerId?.fullName || 'Customer'}</td>
+                  <td className="p-3 text-right">{formatINR(r.amountDuePaise)}</td>
+                  <td className="p-3 text-right font-bold text-emerald-700">{formatINR(r.amountPaidPaise)}</td>
+                  <td className="p-3">{formatDateIST(r.dueDate)}</td>
+                  <td className="p-3"><Badge tone={tone(r.paymentStatus)}>{r.paymentStatus}</Badge></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
       </div>
     );
   }

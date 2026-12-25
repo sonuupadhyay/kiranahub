@@ -4,7 +4,13 @@ import { z } from 'zod';
 import { AuthenticatedRequest, recordAudit, requirePermission } from '../../middleware/auth.js';
 import { validate } from '../../middleware/security.js';
 import { LenderApiLog, LenderProduct, LenderWebhookEvent } from '../../models/CreditManagement.js';
-import { LenderConfig } from '../../models/Finance.js';
+import {
+  LenderApplication,
+  LenderConfig,
+  LenderFacility,
+  LenderRepayment,
+  LenderUtilization,
+} from '../../models/Finance.js';
 import {
   AGREEMENT_STATUSES,
   LenderAgreement,
@@ -1155,6 +1161,88 @@ router.put(
     await settings.save();
     await recordAudit({ actorId: req.user!._id, actorRole: req.adminStaffRoleCode, action: 'LENDER_SETTINGS_UPDATED', resourceType: 'LenderGlobalSettings', resourceId: String(settings._id), req });
     return ok(res, settings, 'Lender settings updated');
+  })
+);
+
+// 13. MONITORING APIS (Strict Admin Boundary: Read-only & KYC masked; never self-approve or alter lender limits)
+router.get(
+  '/applications',
+  requirePermission('lenders.view'),
+  asyncHandler(async (req, res) => {
+    const q: Record<string, unknown> = {};
+    if (req.query.status && req.query.status !== 'all') q.status = String(req.query.status);
+    if (req.query.lenderCode && req.query.lenderCode !== 'all') q.lenderCode = String(req.query.lenderCode).toUpperCase();
+    const apps = await LenderApplication.find(q)
+      .populate('applicantId', 'fullName mobile')
+      .select('-kycRedirectUrl') // Never expose ephemeral KYC token URLs to general admins
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .lean();
+    return ok(res, apps);
+  })
+);
+
+router.get(
+  '/kyc-monitoring',
+  requirePermission('lenders.view'),
+  asyncHandler(async (req, res) => {
+    const q: Record<string, unknown> = {};
+    if (req.query.kycStatus && req.query.kycStatus !== 'all') q.kycStatus = String(req.query.kycStatus);
+    if (req.query.lenderCode && req.query.lenderCode !== 'all') q.lenderCode = String(req.query.lenderCode).toUpperCase();
+    const apps = await LenderApplication.find(q)
+      .populate('applicantId', 'fullName mobile')
+      .select('applicationNumber lenderCode kycStatus kycMethod kycSessionRef kycExpiresAt kycFailureReason kycVerifiedAt status applicantId createdAt')
+      .sort({ updatedAt: -1 })
+      .limit(200)
+      .lean();
+    return ok(res, apps);
+  })
+);
+
+router.get(
+  '/facilities',
+  requirePermission('lenders.view'),
+  asyncHandler(async (req, res) => {
+    const q: Record<string, unknown> = {};
+    if (req.query.lenderCode && req.query.lenderCode !== 'all') q.lenderCode = String(req.query.lenderCode).toUpperCase();
+    if (req.query.facilityStatus && req.query.facilityStatus !== 'all') q.facilityStatus = String(req.query.facilityStatus);
+    const items = await LenderFacility.find(q)
+      .populate('customerId', 'fullName mobile')
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .lean();
+    return ok(res, items);
+  })
+);
+
+router.get(
+  '/utilizations',
+  requirePermission('lenders.view'),
+  asyncHandler(async (req, res) => {
+    const q: Record<string, unknown> = {};
+    if (req.query.lenderCode && req.query.lenderCode !== 'all') q.lenderCode = String(req.query.lenderCode).toUpperCase();
+    if (req.query.refundOnly === 'true') q.refundStatus = { $ne: 'none' };
+    const items = await LenderUtilization.find(q)
+      .populate('customerId', 'fullName mobile')
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .lean();
+    return ok(res, items);
+  })
+);
+
+router.get(
+  '/repayments',
+  requirePermission('lenders.view'),
+  asyncHandler(async (req, res) => {
+    const q: Record<string, unknown> = {};
+    if (req.query.lenderCode && req.query.lenderCode !== 'all') q.lenderCode = String(req.query.lenderCode).toUpperCase();
+    const items = await LenderRepayment.find(q)
+      .populate('customerId', 'fullName mobile')
+      .sort({ dueDate: -1 })
+      .limit(200)
+      .lean();
+    return ok(res, items);
   })
 );
 

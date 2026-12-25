@@ -430,18 +430,74 @@ export function AdminRetailerDetailPage({
               </Button>
             )}
             {can.serviceAreas && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setPinsInput((profile.serviceablePincodes || [profile.pincode]).join(', '));
-                  setZoneInput(profile.primaryZoneCode || '');
-                  setPinsModal(true);
-                }}
-              >
-                <MapPin className="w-3.5 h-3.5 mr-1" />
-                {t('admin:retailerMgmt.actions.updateServiceAreas')}
-              </Button>
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setPinsInput((profile.serviceablePincodes || [profile.pincode]).join(', '));
+                    setZoneInput(profile.primaryZoneCode || '');
+                    setPinsModal(true);
+                  }}
+                >
+                  <MapPin className="w-3.5 h-3.5 mr-1" />
+                  {t('admin:retailerMgmt.actions.updateServiceAreas')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await api.patch(`/admin/retailers/${profile._id}/discovery`, {
+                        discoveryVisible: profile.discoveryVisible === false,
+                      });
+                      onNotify(
+                        profile.discoveryVisible === false
+                          ? 'Store enabled in customer discovery'
+                          : 'Store hidden from customer discovery'
+                      );
+                      refreshAll();
+                    } catch (e) {
+                      onNotify(getApiError(e));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  {profile.discoveryVisible === false
+                    ? isHindi ? 'डिस्कवरी दिखाएँ' : 'Show in Discovery'
+                    : isHindi ? 'डिस्कवरी छिपाएँ' : 'Hide Discovery'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await api.patch(`/admin/retailers/${profile._id}/discovery`, {
+                        acceptingOrders: profile.acceptingOrders === false,
+                      });
+                      onNotify(
+                        profile.acceptingOrders === false
+                          ? 'Store enabled for accepting orders'
+                          : 'Store paused from accepting new orders'
+                      );
+                      refreshAll();
+                    } catch (e) {
+                      onNotify(getApiError(e));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  {profile.acceptingOrders === false
+                    ? isHindi ? 'ऑर्डर चालू करें' : 'Allow Orders'
+                    : isHindi ? 'ऑर्डर रोकें' : 'Pause Orders'}
+                </Button>
+              </>
             )}
             {can.status && profile.accountStatus !== 'blocked' && (
               <Button size="sm" variant="danger" onClick={() => setStatusModal('blocked')}>

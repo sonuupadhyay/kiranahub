@@ -5,16 +5,20 @@ import { authenticate, AuthenticatedRequest, recordAudit } from '../../middlewar
 import { couponApplyLimiter, validate } from '../../middleware/security.js';
 import { withTransactionOrFallback } from '../../config/db.js';
 import { Inventory, MasterProduct, Product, StockMovement } from '../../models/Catalog.js';
-import { Cart, Delivery, Order, OrderDispute, OrderReturn } from '../../models/Orders.js';
+import { Cart, Delivery, DeliverySlotReservation, Order, OrderDispute, OrderReturn } from '../../models/Orders.js';
 import { Shop, Wholesaler } from '../../models/Business.js';
 import { Address, User } from '../../models/User.js';
 import {
   FinancialLedgerEntry,
   LenderApplication,
+  LenderFacility,
+  LenderUtilization,
   Payment,
   Refund,
   ShopkeeperCreditAccount,
+  ShopkeeperCreditRequest,
   ShopkeeperCreditTransaction,
+  ShopkeeperRepaymentObligation,
   WalletTransaction,
 } from '../../models/Finance.js';
 import { Coupon, FamilyList, MonthlyBudget, Subscription, SystemSetting } from '../../models/Platform.js';
@@ -26,8 +30,15 @@ import {
 } from '../../models/CustomerPromotions.js';
 import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.js';
 import { applyBps, calculateGstPaise } from '../../utils/money.js';
-import { generateRef } from '../../utils/crypto.js';
+import { generateRef, signHmac } from '../../utils/crypto.js';
 import { notificationAdapter, paymentGatewayAdapter } from '../../integrations/adapters.js';
+import { notificationService } from '../../services/notifications.js';
+import { buildAuthoritativeOrderTracking, canViewOrderTracking } from '../../services/orderTrackingService.js';
+import {
+  atomicReserveAndAuthorizeUtilization,
+  compensateFailedLenderUtilization,
+  processLenderOrderRefund,
+} from '../../services/thirdPartyLenderService.js';
 import {
   calculateOrderCommission,
   linkOrderToCommissionRecord,
@@ -36,12 +47,30 @@ import {
 import { publishDomainEvent } from '../../services/events.js';
 import { checkLocationServiceability } from '../../services/locationService.js';
 import {
+  evaluateShopEligibility,
+  getEligibleProductCountsByShop,
+  sanitizePublicShop,
+} from '../../services/shopDiscoveryService.js';
+import {
   deductLoyaltyPointsAtomic,
   evaluateCartPromotions,
   releaseFlashSaleStockAtomic,
   reserveFlashSaleStockAtomic,
   reverseOrderPromotions,
 } from '../../services/promotionEngine.js';
+import {
+  evaluateCheckoutPaymentMethods,
+  getDynamicDeliverySlots,
+  reserveDeliverySlotAtomic,
+  sanitizeDeliveryInstructions,
+} from '../../services/checkoutService.js';
+import {
+  applyVerifiedCreditRepayment,
+  buildCustomerCreditDashboard,
+  compensateFailedCreditPurchase,
+  generateCreditStatementPayload,
+  postAtomicCreditPurchase,
+} from '../../services/retailerCreditService.js';
 
 const router = Router();
 
@@ -215,6 +244,9 @@ interface VariantAwareProduct {
   mrpPaise: number;
   gstBps?: number;
   moq?: number;
+  maxOrderQty?: number | null;
+  isActive?: boolean;
+  masterProductId?: Types.ObjectId | null;
   variants?: Array<{
     variantId: string;
     label: string;
@@ -225,6 +257,7 @@ interface VariantAwareProduct {
     sellingPricePaise?: number;
     wholesalePricePaise?: number;
     stockQty?: number;
+    maxOrderQty?: number | null;
     imageUrl?: string;
     status?: string;
   }>;
@@ -251,10 +284,30 @@ function resolveProductVariantInfo(
   const unit = variant?.unit || prod.unit;
   const sku = variant?.sku || prod.sku || '';
   const image = variant?.imageUrl || prod.images?.[0];
+  const moq = Math.max(1, Number(prod.moq || 1));
+  const rawMax = variant?.maxOrderQty ?? prod.maxOrderQty ?? 500;
+  const maxOrderQty = Math.max(moq, Number(rawMax) || 500);
   const availableStock =
     variant && typeof variant.stockQty === 'number' && variant.stockQty > 0
       ? Math.min(invAvailableStock, variant.stockQty)
       : invAvailableStock;
+  const activeVariants = (prod.variants || [])
+    .filter((v) => v.status !== 'inactive')
+    .map((v) => ({
+      variantId: v.variantId,
+      label: v.label,
+      sku: v.sku || prod.sku || '',
+      unit: v.unit || prod.unit,
+      packSize: v.packSize || prod.packSize,
+      unitPricePaise:
+        mode === 'b2b'
+          ? Number(v.wholesalePricePaise || baseSell)
+          : Number(v.sellingPricePaise ?? v.wholesalePricePaise ?? baseSell),
+      mrpPaise: Number(v.mrpPaise || prod.mrpPaise || baseSell),
+      availableStock:
+        typeof v.stockQty === 'number' ? Math.min(invAvailableStock, Math.max(0, v.stockQty)) : invAvailableStock,
+      imageUrl: v.imageUrl || prod.images?.[0] || null,
+    }));
 
   return {
     variantId: variant?.variantId || (cleanVariantId || undefined),
@@ -266,7 +319,525 @@ function resolveProductVariantInfo(
     unit,
     sku,
     image,
+    moq,
+    maxOrderQty,
     availableStock,
+    activeVariants,
+  };
+}
+
+async function emitCartUpdated(userId: Types.ObjectId | string, action: string, extra?: Record<string, unknown>) {
+  await publishDomainEvent({
+    eventType: 'CART_UPDATED',
+    aggregateType: 'Cart',
+    aggregateId: String(userId),
+    payload: { userId: String(userId), action, ...(extra || {}) },
+    targetUserIds: [String(userId)],
+  });
+}
+
+async function buildEvaluatedCartPayload(params: {
+  userId: Types.ObjectId;
+  mode: 'b2c' | 'b2b';
+  pincode?: string;
+  couponCode?: string;
+  loyaltyPoints?: number;
+}) {
+  const { userId, mode } = params;
+  const requestedPincode = params.pincode ? String(params.pincode).trim() : '';
+  let activePincode = /^\d{6}$/.test(requestedPincode) ? requestedPincode : '';
+  if (!activePincode) {
+    const [u, defAddr] = await Promise.all([
+      User.findById(userId).select('deliveryLocation').lean(),
+      Address.findOne({ userId }).sort({ isDefault: -1 }).lean(),
+    ]);
+    activePincode = u?.deliveryLocation?.pincode || defAddr?.pincode || '';
+  }
+
+  const cart = await Cart.findOne({ userId, mode }).populate('items.productId').lean();
+  const loyaltyAccount =
+    mode === 'b2c'
+      ? await LoyaltyAccount.findOne({ customerId: userId }).select('availablePoints tier').lean()
+      : null;
+
+  if (!cart) {
+    return {
+      mode,
+      activePincode: activePincode || null,
+      selectedShopId: null,
+      selectedStore: null,
+      couponCode: null,
+      appliedCoupon: null,
+      couponError: null,
+      appliedDiscountRules: [],
+      flashSaleDiscountPaise: 0,
+      rulesDiscountPaise: 0,
+      loyaltyPointsRedeemed: 0,
+      loyaltyDiscountPaise: 0,
+      loyaltyError: null,
+      availableLoyaltyPoints: loyaltyAccount?.availablePoints || 0,
+      loyaltyTier: loyaltyAccount?.tier || 'bronze',
+      items: [],
+      shopGroups: [],
+      totalItemsCount: 0,
+      totalQuantity: 0,
+      subtotalPaise: 0,
+      productDiscountPaise: 0,
+      couponDiscountPaise: 0,
+      deliveryFeePaise: 0,
+      taxPaise: 0,
+      grandTotalPaise: 0,
+      hasUnavailableItems: false,
+      hasPriceChanges: false,
+      priceChanges: [],
+      validationIssues: [],
+      canCheckout: true,
+      multiSellerSplitCount: 0,
+    };
+  }
+
+  const sellerIds = [...new Set(cart.items.map((i) => String(i.sellerId)))];
+  if (cart.selectedShopId && !sellerIds.includes(String(cart.selectedShopId))) {
+    sellerIds.push(String(cart.selectedShopId));
+  }
+  const productIds = cart.items
+    .map((i) => {
+      const p = i.productId as unknown as { _id?: Types.ObjectId } | Types.ObjectId;
+      return p && typeof p === 'object' && '_id' in p ? p._id : p;
+    })
+    .filter(Boolean);
+
+  const [shops, wholesalers, inventories] = await Promise.all([
+    Shop.find({ _id: { $in: sellerIds } })
+      .select(
+        'name slug address city pincode minOrderPaise deliveryFeePaise freeDeliveryAbovePaise serviceablePincodes serviceAreaConfigs creditEnabled estimatedDeliveryMins approvalStatus accountStatus verificationStatus discoveryVisible isOpen acceptingOrders temporarilyClosed closureReason deliveryAvailable pickupAvailable'
+      )
+      .lean(),
+    Wholesaler.find({ _id: { $in: sellerIds } })
+      .select('companyName slug minOrderPaise deliveryChargePaise freeDeliveryAbovePaise serviceablePincodes')
+      .lean(),
+    Inventory.find({ productId: { $in: productIds } }).lean(),
+  ]);
+  const shopMap = new Map(shops.map((s) => [String(s._id), s]));
+  const wsMap = new Map(wholesalers.map((w) => [String(w._id), w]));
+  const invMap = new Map(inventories.map((i) => [`${i.sellerId}:${i.productId}`, i]));
+
+  const masterIds = [
+    ...new Set(
+      cart.items
+        .map((i) => (i.productId as unknown as VariantAwareProduct)?.masterProductId)
+        .filter(Boolean)
+        .map((id) => String(id))
+    ),
+  ];
+  const masterProducts =
+    masterIds.length > 0
+      ? await MasterProduct.find({ _id: { $in: masterIds } }).select('isActive status').lean()
+      : [];
+  const masterMap = new Map(masterProducts.map((m) => [String(m._id), m]));
+
+  let subtotalPaise = 0;
+  let productDiscountPaise = 0;
+  let taxPaise = 0;
+  let totalQuantity = 0;
+  let hasUnavailableItems = false;
+  const priceChanges: Array<{
+    productId: string;
+    variantId: string | null;
+    name: string;
+    previousPricePaise: number;
+    currentPricePaise: number;
+    diffPaise: number;
+  }> = [];
+  const validationIssues: Array<{
+    code: string;
+    severity: 'blocking' | 'warning';
+    productId?: string;
+    variantId?: string | null;
+    sellerId?: string;
+    message: string;
+  }> = [];
+
+  const groupsMap = new Map<
+    string,
+    {
+      sellerId: string;
+      sellerName: string;
+      sellerSlug?: string;
+      sellerAddress?: string;
+      sellerCity?: string;
+      minOrderPaise: number;
+      deliveryFeePaise: number;
+      freeDeliveryAbovePaise: number;
+      creditEnabled: boolean;
+      estimatedDeliveryMins?: number;
+      serviceablePincodes: string[];
+      isServiceableForPincode: boolean;
+      canOrder: boolean;
+      availabilityStatus: string;
+      unavailableReason: string | null;
+      items: unknown[];
+      subtotalPaise: number;
+      taxPaise: number;
+    }
+  >();
+
+  for (const item of cart.items) {
+    const prod = item.productId as unknown as VariantAwareProduct;
+    if (!prod || !prod._id) continue;
+    const inv = invMap.get(`${item.sellerId}:${prod._id}`);
+    const baseStock = inv?.availableStock ?? 0;
+    const vInfo = resolveProductVariantInfo(prod, item.variantId, mode, baseStock);
+    const mp = prod.masterProductId ? masterMap.get(String(prod.masterProductId)) : undefined;
+    const mpActive = !mp || (mp.isActive && !['rejected', 'inactive', 'discontinued', 'suspended', 'archived'].includes(String(mp.status)));
+    const prodIsActive = prod.isActive !== false && mpActive;
+
+    const unitPrice = vInfo.unitPricePaise;
+    const lineTotal = unitPrice * item.quantity;
+    const lineTax = calculateGstPaise(lineTotal, prod.gstBps || 0);
+    const mrpUnit = vInfo.mrpPaise || unitPrice;
+    const mrpDiff = Math.max(0, mrpUnit - unitPrice) * item.quantity;
+    subtotalPaise += lineTotal;
+    taxPaise += lineTax;
+    productDiscountPaise += mrpDiff;
+    totalQuantity += item.quantity;
+
+    const availableStock = vInfo.availableStock;
+    const inStock = prodIsActive && vInfo.variantFound && availableStock >= item.quantity;
+    if (!inStock) hasUnavailableItems = true;
+
+    const sid = String(item.sellerId);
+    if (!groupsMap.has(sid)) {
+      const s = shopMap.get(sid);
+      const w = wsMap.get(sid);
+      const shopEval = s ? evaluateShopEligibility(s as Parameters<typeof evaluateShopEligibility>[0], activePincode || undefined) : null;
+      const pins = s?.serviceablePincodes || w?.serviceablePincodes || [];
+      const isServiceableForPincode = shopEval ? shopEval.isServiceableForPincode : !activePincode || pins.includes(activePincode);
+      const canOrder = shopEval ? shopEval.canOrder : isServiceableForPincode;
+      if (!isServiceableForPincode || (shopEval && !shopEval.isApprovedAndActive)) {
+        hasUnavailableItems = true;
+      }
+      if (!isServiceableForPincode) {
+        validationIssues.push({
+          code: 'PINCODE_NOT_SERVICEABLE',
+          severity: 'blocking',
+          sellerId: sid,
+          message: `${s?.name || w?.companyName || 'Store'} does not deliver to pincode ${activePincode}`,
+        });
+      } else if (shopEval && !shopEval.canOrder) {
+        validationIssues.push({
+          code: 'STORE_UNAVAILABLE',
+          severity: 'blocking',
+          sellerId: sid,
+          message: shopEval.unavailableReason || `${s?.name || 'Store'} is currently closed`,
+        });
+      }
+      groupsMap.set(sid, {
+        sellerId: sid,
+        sellerName: s?.name || w?.companyName || 'Seller',
+        sellerSlug: s?.slug || w?.slug,
+        sellerAddress: s?.address,
+        sellerCity: s?.city,
+        minOrderPaise: shopEval?.effectiveMinOrderPaise ?? s?.minOrderPaise ?? w?.minOrderPaise ?? 0,
+        deliveryFeePaise: shopEval?.effectiveDeliveryFeePaise ?? s?.deliveryFeePaise ?? w?.deliveryChargePaise ?? 0,
+        freeDeliveryAbovePaise: s?.freeDeliveryAbovePaise ?? w?.freeDeliveryAbovePaise ?? 0,
+        creditEnabled: Boolean(s?.creditEnabled),
+        estimatedDeliveryMins: s?.estimatedDeliveryMins,
+        serviceablePincodes: pins,
+        isServiceableForPincode,
+        canOrder,
+        availabilityStatus: shopEval?.availabilityStatus || (isServiceableForPincode ? 'open' : 'unserviceable'),
+        unavailableReason: shopEval?.unavailableReason || null,
+        items: [],
+        subtotalPaise: 0,
+        taxPaise: 0,
+      });
+    }
+    const grp = groupsMap.get(sid)!;
+
+    let stockStatus: 'in_stock' | 'low_stock' | 'limited' | 'out_of_stock' | 'unavailable' = 'in_stock';
+    if (!prodIsActive || !vInfo.variantFound) {
+      stockStatus = 'unavailable';
+      validationIssues.push({
+        code: 'PRODUCT_UNAVAILABLE',
+        severity: 'blocking',
+        productId: String(prod._id),
+        variantId: vInfo.variantId || null,
+        sellerId: sid,
+        message: `${prod.name} is currently unavailable`,
+      });
+    } else if (availableStock <= 0) {
+      stockStatus = 'out_of_stock';
+      validationIssues.push({
+        code: 'OUT_OF_STOCK',
+        severity: 'blocking',
+        productId: String(prod._id),
+        variantId: vInfo.variantId || null,
+        sellerId: sid,
+        message: `${prod.name} is out of stock`,
+      });
+    } else if (availableStock < item.quantity) {
+      stockStatus = 'limited';
+      validationIssues.push({
+        code: 'INSUFFICIENT_STOCK',
+        severity: 'blocking',
+        productId: String(prod._id),
+        variantId: vInfo.variantId || null,
+        sellerId: sid,
+        message: `Only ${availableStock} unit(s) of ${prod.name} left in stock`,
+      });
+    } else if (availableStock <= 5) {
+      stockStatus = 'low_stock';
+    }
+
+    if (item.quantity < vInfo.moq) {
+      validationIssues.push({
+        code: 'MIN_QTY_NOT_MET',
+        severity: 'blocking',
+        productId: String(prod._id),
+        variantId: vInfo.variantId || null,
+        sellerId: sid,
+        message: `${prod.name} requires a minimum quantity of ${vInfo.moq}`,
+      });
+    } else if (item.quantity > vInfo.maxOrderQty) {
+      validationIssues.push({
+        code: 'MAX_QTY_EXCEEDED',
+        severity: 'blocking',
+        productId: String(prod._id),
+        variantId: vInfo.variantId || null,
+        sellerId: sid,
+        message: `Maximum allowed quantity for ${prod.name} is ${vInfo.maxOrderQty}`,
+      });
+    }
+
+    const previousPricePaise = typeof item.priceSnapshotPaise === 'number' ? item.priceSnapshotPaise : unitPrice;
+    const priceChanged = typeof item.priceSnapshotPaise === 'number' && item.priceSnapshotPaise !== unitPrice;
+    if (priceChanged) {
+      priceChanges.push({
+        productId: String(prod._id),
+        variantId: vInfo.variantId || null,
+        name: vInfo.variantLabel ? `${prod.name} (${vInfo.variantLabel})` : prod.name,
+        previousPricePaise,
+        currentPricePaise: unitPrice,
+        diffPaise: unitPrice - previousPricePaise,
+      });
+      validationIssues.push({
+        code: 'PRICE_CHANGED',
+        severity: 'warning',
+        productId: String(prod._id),
+        variantId: vInfo.variantId || null,
+        sellerId: sid,
+        message: `Price for ${prod.name} changed from ₹${(previousPricePaise / 100).toFixed(2)} to ₹${(unitPrice / 100).toFixed(2)}`,
+      });
+    }
+
+    const discountPerUnitPaise = Math.max(0, mrpUnit - unitPrice);
+    const discountPct = mrpUnit > unitPrice ? Math.round((discountPerUnitPaise / mrpUnit) * 100) : 0;
+
+    grp.items.push({
+      productId: prod._id,
+      categoryId: prod.categoryId,
+      sellerId: item.sellerId,
+      variantId: vInfo.variantId || null,
+      variantLabel: vInfo.variantLabel || null,
+      variants: vInfo.activeVariants,
+      name: prod.name,
+      brand: prod.brand,
+      sku: vInfo.sku,
+      image: vInfo.image,
+      packSize: vInfo.packSize,
+      unit: vInfo.unit,
+      selectedUnit: item.selectedUnit || vInfo.unit,
+      moq: vInfo.moq,
+      maxOrderQty: vInfo.maxOrderQty,
+      quantity: item.quantity,
+      availableStock,
+      inStock,
+      stockStatus,
+      unitPricePaise: unitPrice,
+      mrpPaise: vInfo.mrpPaise,
+      discountPaise: discountPerUnitPaise,
+      discountPct,
+      priceSnapshotPaise: previousPricePaise,
+      previousPricePaise: priceChanged ? previousPricePaise : null,
+      priceChanged,
+      priceDiffPaise: priceChanged ? unitPrice - previousPricePaise : 0,
+      taxPaise: lineTax,
+      gstBps: prod.gstBps || 0,
+      lineTotalPaise: lineTotal,
+      isAvailableForPincode: grp.isServiceableForPincode && inStock,
+    });
+    grp.subtotalPaise += lineTotal;
+    grp.taxPaise += lineTax;
+  }
+
+  const shopGroups = Array.from(groupsMap.values()).map((grp) => {
+    const effectiveDeliveryFee = grp.subtotalPaise >= grp.freeDeliveryAbovePaise ? 0 : grp.deliveryFeePaise;
+    const minOrderMet = grp.subtotalPaise >= grp.minOrderPaise;
+    const remainingForMinOrderPaise = Math.max(0, grp.minOrderPaise - grp.subtotalPaise);
+    if (!minOrderMet && grp.items.length > 0) {
+      validationIssues.push({
+        code: 'MIN_ORDER_NOT_MET',
+        severity: 'blocking',
+        sellerId: grp.sellerId,
+        message: `Add ₹${(remainingForMinOrderPaise / 100).toFixed(2)} more from ${grp.sellerName} to meet the ₹${(grp.minOrderPaise / 100).toFixed(2)} minimum order`,
+      });
+    }
+    return {
+      ...grp,
+      effectiveDeliveryFeePaise: effectiveDeliveryFee,
+      minOrderMet,
+      remainingForMinOrderPaise,
+    };
+  });
+  const deliveryFeePaise = shopGroups.reduce((s, g) => s + g.effectiveDeliveryFeePaise, 0);
+
+  const reqCouponCode = params.couponCode ? String(params.couponCode).trim().toUpperCase() : cart.couponCode;
+  const reqLoyaltyPoints =
+    params.loyaltyPoints !== undefined
+      ? Math.max(0, Number(params.loyaltyPoints) || 0)
+      : cart.loyaltyPointsToRedeem || 0;
+  let couponDiscountPaise = 0;
+  let flashSaleDiscountPaise = 0;
+  let rulesDiscountPaise = 0;
+  let loyaltyPointsRedeemed = 0;
+  let loyaltyDiscountPaise = 0;
+  let appliedDiscountRules: Array<{ ruleId: string; code: string; name: string; nameHi?: string; discountPaise: number }> = [];
+  let appliedCoupon: { code: string; title: string; discountPaise: number } | null = null;
+  let couponError: string | undefined;
+  let loyaltyError: string | undefined;
+
+  if (mode === 'b2c' && subtotalPaise > 0) {
+    const evalInputs = shopGroups.flatMap((g) =>
+      (
+        g.items as Array<{
+          productId: Types.ObjectId;
+          categoryId?: Types.ObjectId;
+          sellerId: Types.ObjectId;
+          brand?: string;
+          name: string;
+          quantity: number;
+          unitPricePaise: number;
+        }>
+      ).map((it) => ({
+        productId: it.productId,
+        sellerId: it.sellerId,
+        categoryId: it.categoryId,
+        brand: it.brand,
+        name: it.name,
+        quantity: it.quantity,
+        baseUnitPricePaise: it.unitPricePaise,
+      }))
+    );
+    const promoEval = await evaluateCartPromotions({
+      userId,
+      items: evalInputs,
+      pincode: activePincode || undefined,
+      couponCode: reqCouponCode,
+      redeemLoyaltyPoints: reqLoyaltyPoints,
+      strictCoupon: false,
+      strictLoyalty: false,
+    });
+    flashSaleDiscountPaise = promoEval.flashSaleDiscountPaise;
+    rulesDiscountPaise = promoEval.rulesDiscountPaise;
+    appliedDiscountRules = promoEval.appliedDiscountRules;
+    couponDiscountPaise = promoEval.couponDiscountPaise;
+    appliedCoupon = promoEval.appliedCoupon
+      ? {
+          code: promoEval.appliedCoupon.code,
+          title: promoEval.appliedCoupon.title,
+          discountPaise: promoEval.appliedCoupon.discountPaise,
+        }
+      : null;
+    couponError = promoEval.couponError;
+    loyaltyPointsRedeemed = promoEval.loyaltyPointsRedeemed;
+    loyaltyDiscountPaise = promoEval.loyaltyDiscountPaise;
+    loyaltyError = promoEval.loyaltyError;
+  } else if (reqCouponCode && subtotalPaise > 0) {
+    const now = new Date();
+    const coupon = await Coupon.findOne({
+      code: reqCouponCode,
+      isActive: true,
+      validFrom: { $lte: now },
+      validUntil: { $gte: now },
+    }).lean();
+    if (coupon && subtotalPaise >= coupon.minOrderPaise) {
+      couponDiscountPaise =
+        coupon.discountType === 'flat' ? coupon.discountValue : applyBps(subtotalPaise, coupon.discountValue);
+      if (coupon.maxDiscountPaise) couponDiscountPaise = Math.min(couponDiscountPaise, coupon.maxDiscountPaise);
+      couponDiscountPaise = Math.min(couponDiscountPaise, subtotalPaise);
+      appliedCoupon = { code: coupon.code, title: coupon.title, discountPaise: couponDiscountPaise };
+    }
+  }
+
+  if (couponError && reqCouponCode) {
+    validationIssues.push({
+      code: 'COUPON_INVALID',
+      severity: 'warning',
+      message: couponError,
+    });
+  }
+
+  const totalPromoSavingsPaise = flashSaleDiscountPaise + rulesDiscountPaise + couponDiscountPaise + loyaltyDiscountPaise;
+  const selShopDoc = cart.selectedShopId ? shopMap.get(String(cart.selectedShopId)) : undefined;
+  const primaryGroup = shopGroups[0];
+  const selectedStore = selShopDoc
+    ? {
+        _id: String(selShopDoc._id),
+        name: selShopDoc.name,
+        slug: selShopDoc.slug,
+        address: selShopDoc.address,
+        city: selShopDoc.city,
+        estimatedDeliveryMins: selShopDoc.estimatedDeliveryMins,
+        minOrderPaise: selShopDoc.minOrderPaise,
+      }
+    : shopGroups.length === 1 && primaryGroup
+    ? {
+        _id: primaryGroup.sellerId,
+        name: primaryGroup.sellerName,
+        slug: primaryGroup.sellerSlug,
+        address: primaryGroup.sellerAddress,
+        city: primaryGroup.sellerCity,
+        estimatedDeliveryMins: primaryGroup.estimatedDeliveryMins,
+        minOrderPaise: primaryGroup.minOrderPaise,
+      }
+    : null;
+
+  const blockingIssues = validationIssues.filter((v) => v.severity === 'blocking');
+
+  return {
+    mode,
+    activePincode: activePincode || null,
+    selectedShopId: cart.selectedShopId ? String(cart.selectedShopId) : null,
+    selectedStore,
+    couponCode: appliedCoupon?.code || cart.couponCode,
+    appliedCoupon,
+    couponError: couponError || null,
+    appliedDiscountRules,
+    flashSaleDiscountPaise,
+    rulesDiscountPaise,
+    loyaltyPointsRedeemed,
+    loyaltyDiscountPaise,
+    loyaltyError: loyaltyError || null,
+    availableLoyaltyPoints: loyaltyAccount?.availablePoints || 0,
+    loyaltyTier: loyaltyAccount?.tier || 'bronze',
+    items: cart.items,
+    shopGroups,
+    totalItemsCount: cart.items.length,
+    totalQuantity,
+    subtotalPaise,
+    productDiscountPaise,
+    couponDiscountPaise,
+    deliveryFeePaise,
+    taxPaise,
+    grandTotalPaise: Math.max(0, subtotalPaise - totalPromoSavingsPaise + taxPaise + deliveryFeePaise),
+    hasUnavailableItems,
+    hasPriceChanges: priceChanges.length > 0,
+    priceChanges,
+    validationIssues,
+    blockingIssues,
+    canCheckout: cart.items.length > 0 && blockingIssues.length === 0,
+    multiSellerSplitCount: groupsMap.size,
   };
 }
 
@@ -275,251 +846,94 @@ router.get(
   authenticate,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const mode = req.query.mode === 'b2b' ? 'b2b' : 'b2c';
-    const requestedPincode = req.query.pincode ? String(req.query.pincode).trim() : '';
-    let activePincode = /^\d{6}$/.test(requestedPincode) ? requestedPincode : '';
-    if (!activePincode) {
-      const [u, defAddr] = await Promise.all([
-        User.findById(req.user!._id).select('deliveryLocation').lean(),
-        Address.findOne({ userId: req.user!._id }).sort({ isDefault: -1 }).lean(),
-      ]);
-      activePincode = u?.deliveryLocation?.pincode || defAddr?.pincode || '';
-    }
-
-    const cart = await Cart.findOne({ userId: req.user!._id, mode }).populate('items.productId').lean();
-    if (!cart) {
-      return ok(res, {
-        mode,
-        activePincode: activePincode || null,
-        items: [],
-        shopGroups: [],
-        subtotalPaise: 0,
-        productDiscountPaise: 0,
-        couponDiscountPaise: 0,
-        deliveryFeePaise: 0,
-        taxPaise: 0,
-        grandTotalPaise: 0,
-        hasUnavailableItems: false,
-      });
-    }
-
-    const sellerIds = [...new Set(cart.items.map((i) => String(i.sellerId)))];
-    const productIds = cart.items
-      .map((i) => {
-        const p = i.productId as unknown as { _id?: Types.ObjectId } | Types.ObjectId;
-        return p && typeof p === 'object' && '_id' in p ? p._id : p;
-      })
-      .filter(Boolean);
-
-    const [shops, wholesalers, inventories] = await Promise.all([
-      Shop.find({ _id: { $in: sellerIds } })
-        .select('name slug minOrderPaise deliveryFeePaise freeDeliveryAbovePaise serviceablePincodes creditEnabled estimatedDeliveryMins')
-        .lean(),
-      Wholesaler.find({ _id: { $in: sellerIds } })
-        .select('companyName slug minOrderPaise deliveryChargePaise freeDeliveryAbovePaise serviceablePincodes')
-        .lean(),
-      Inventory.find({ productId: { $in: productIds } }).lean(),
-    ]);
-    const shopMap = new Map(shops.map((s) => [String(s._id), s]));
-    const wsMap = new Map(wholesalers.map((w) => [String(w._id), w]));
-    const invMap = new Map(inventories.map((i) => [`${i.sellerId}:${i.productId}`, i]));
-
-    let subtotalPaise = 0;
-    let productDiscountPaise = 0;
-    let taxPaise = 0;
-    let hasUnavailableItems = false;
-    const groupsMap = new Map<
-      string,
-      {
-        sellerId: string;
-        sellerName: string;
-        minOrderPaise: number;
-        deliveryFeePaise: number;
-        freeDeliveryAbovePaise: number;
-        creditEnabled: boolean;
-        estimatedDeliveryMins?: number;
-        serviceablePincodes: string[];
-        isServiceableForPincode: boolean;
-        items: unknown[];
-        subtotalPaise: number;
-        taxPaise: number;
-      }
-    >();
-
-    for (const item of cart.items) {
-      const prod = item.productId as unknown as VariantAwareProduct;
-      if (!prod) continue;
-      const inv = invMap.get(`${item.sellerId}:${prod._id}`);
-      const baseStock = inv?.availableStock ?? 0;
-      const vInfo = resolveProductVariantInfo(prod, item.variantId, mode, baseStock);
-      const unitPrice = vInfo.unitPricePaise;
-      const lineTotal = unitPrice * item.quantity;
-      const lineTax = calculateGstPaise(lineTotal, prod.gstBps || 0);
-      const mrpDiff = Math.max(0, (vInfo.mrpPaise || unitPrice) - unitPrice) * item.quantity;
-      subtotalPaise += lineTotal;
-      taxPaise += lineTax;
-      productDiscountPaise += mrpDiff;
-
-      const availableStock = vInfo.availableStock;
-      const inStock = vInfo.variantFound && availableStock >= item.quantity;
-      if (!inStock) hasUnavailableItems = true;
-
-      const sid = String(item.sellerId);
-      if (!groupsMap.has(sid)) {
-        const s = shopMap.get(sid);
-        const w = wsMap.get(sid);
-        const pins = s?.serviceablePincodes || w?.serviceablePincodes || [];
-        const isServiceableForPincode = !activePincode || pins.includes(activePincode);
-        if (!isServiceableForPincode) hasUnavailableItems = true;
-        groupsMap.set(sid, {
-          sellerId: sid,
-          sellerName: s?.name || w?.companyName || 'Seller',
-          minOrderPaise: s?.minOrderPaise ?? w?.minOrderPaise ?? 0,
-          deliveryFeePaise: s?.deliveryFeePaise ?? w?.deliveryChargePaise ?? 0,
-          freeDeliveryAbovePaise: s?.freeDeliveryAbovePaise ?? w?.freeDeliveryAbovePaise ?? 0,
-          creditEnabled: Boolean(s?.creditEnabled),
-          estimatedDeliveryMins: s?.estimatedDeliveryMins,
-          serviceablePincodes: pins,
-          isServiceableForPincode,
-          items: [],
-          subtotalPaise: 0,
-          taxPaise: 0,
-        });
-      }
-      const grp = groupsMap.get(sid)!;
-      grp.items.push({
-        productId: prod._id,
-        categoryId: prod.categoryId,
-        sellerId: item.sellerId,
-        variantId: vInfo.variantId || null,
-        variantLabel: vInfo.variantLabel || null,
-        name: prod.name,
-        brand: prod.brand,
-        image: vInfo.image,
-        packSize: vInfo.packSize,
-        unit: vInfo.unit,
-        quantity: item.quantity,
-        availableStock,
-        inStock,
-        unitPricePaise: unitPrice,
-        mrpPaise: vInfo.mrpPaise,
-        taxPaise: lineTax,
-        lineTotalPaise: lineTotal,
-        isAvailableForPincode: grp.isServiceableForPincode && inStock,
-      });
-      grp.subtotalPaise += lineTotal;
-      grp.taxPaise += lineTax;
-    }
-
-    const shopGroups = Array.from(groupsMap.values()).map((grp) => {
-      const effectiveDeliveryFee = grp.subtotalPaise >= grp.freeDeliveryAbovePaise ? 0 : grp.deliveryFeePaise;
-      return { ...grp, effectiveDeliveryFeePaise: effectiveDeliveryFee };
-    });
-    const deliveryFeePaise = shopGroups.reduce((s, g) => s + g.effectiveDeliveryFeePaise, 0);
-
-    const reqCouponCode = req.query.couponCode ? String(req.query.couponCode).trim().toUpperCase() : cart.couponCode;
-    const reqLoyaltyPoints =
-      req.query.loyaltyPoints !== undefined
-        ? Math.max(0, Number(req.query.loyaltyPoints) || 0)
-        : cart.loyaltyPointsToRedeem || 0;
-    let couponDiscountPaise = 0;
-    let flashSaleDiscountPaise = 0;
-    let rulesDiscountPaise = 0;
-    let loyaltyPointsRedeemed = 0;
-    let loyaltyDiscountPaise = 0;
-    let appliedDiscountRules: Array<{ ruleId: string; code: string; name: string; nameHi?: string; discountPaise: number }> = [];
-    let appliedCoupon: { code: string; title: string; discountPaise: number } | null = null;
-    let couponError: string | undefined;
-    let loyaltyError: string | undefined;
-
-    if (mode === 'b2c' && subtotalPaise > 0) {
-      const evalInputs = shopGroups.flatMap((g) =>
-        (g.items as Array<{
-          productId: Types.ObjectId;
-          categoryId?: Types.ObjectId;
-          sellerId: Types.ObjectId;
-          brand?: string;
-          name: string;
-          quantity: number;
-          unitPricePaise: number;
-        }>).map((it) => ({
-          productId: it.productId,
-          sellerId: it.sellerId,
-          categoryId: it.categoryId,
-          brand: it.brand,
-          name: it.name,
-          quantity: it.quantity,
-          baseUnitPricePaise: it.unitPricePaise,
-        }))
-      );
-      const promoEval = await evaluateCartPromotions({
-        userId: req.user!._id,
-        items: evalInputs,
-        pincode: activePincode || undefined,
-        couponCode: reqCouponCode,
-        redeemLoyaltyPoints: reqLoyaltyPoints,
-        strictCoupon: false,
-        strictLoyalty: false,
-      });
-      flashSaleDiscountPaise = promoEval.flashSaleDiscountPaise;
-      rulesDiscountPaise = promoEval.rulesDiscountPaise;
-      appliedDiscountRules = promoEval.appliedDiscountRules;
-      couponDiscountPaise = promoEval.couponDiscountPaise;
-      appliedCoupon = promoEval.appliedCoupon
-        ? {
-            code: promoEval.appliedCoupon.code,
-            title: promoEval.appliedCoupon.title,
-            discountPaise: promoEval.appliedCoupon.discountPaise,
-          }
-        : null;
-      couponError = promoEval.couponError;
-      loyaltyPointsRedeemed = promoEval.loyaltyPointsRedeemed;
-      loyaltyDiscountPaise = promoEval.loyaltyDiscountPaise;
-      loyaltyError = promoEval.loyaltyError;
-    } else if (reqCouponCode && subtotalPaise > 0) {
-      const now = new Date();
-      const coupon = await Coupon.findOne({
-        code: reqCouponCode,
-        isActive: true,
-        validFrom: { $lte: now },
-        validUntil: { $gte: now },
-      }).lean();
-      if (coupon && subtotalPaise >= coupon.minOrderPaise) {
-        couponDiscountPaise =
-          coupon.discountType === 'flat' ? coupon.discountValue : applyBps(subtotalPaise, coupon.discountValue);
-        if (coupon.maxDiscountPaise) couponDiscountPaise = Math.min(couponDiscountPaise, coupon.maxDiscountPaise);
-        couponDiscountPaise = Math.min(couponDiscountPaise, subtotalPaise);
-        appliedCoupon = { code: coupon.code, title: coupon.title, discountPaise: couponDiscountPaise };
-      }
-    }
-
-    const loyaltyAccount = mode === 'b2c' ? await LoyaltyAccount.findOne({ customerId: req.user!._id }).select('availablePoints tier').lean() : null;
-    const totalPromoSavingsPaise = flashSaleDiscountPaise + rulesDiscountPaise + couponDiscountPaise + loyaltyDiscountPaise;
-
-    return ok(res, {
+    const payload = await buildEvaluatedCartPayload({
+      userId: req.user!._id,
       mode,
-      activePincode: activePincode || null,
-      couponCode: appliedCoupon?.code || cart.couponCode,
-      appliedCoupon,
-      couponError: couponError || null,
-      appliedDiscountRules,
-      flashSaleDiscountPaise,
-      rulesDiscountPaise,
-      loyaltyPointsRedeemed,
-      loyaltyDiscountPaise,
-      loyaltyError: loyaltyError || null,
-      availableLoyaltyPoints: loyaltyAccount?.availablePoints || 0,
-      loyaltyTier: loyaltyAccount?.tier || 'bronze',
-      items: cart.items,
-      shopGroups,
-      subtotalPaise,
-      productDiscountPaise,
-      couponDiscountPaise,
-      deliveryFeePaise,
-      taxPaise,
-      grandTotalPaise: Math.max(0, subtotalPaise - totalPromoSavingsPaise + taxPaise + deliveryFeePaise),
-      hasUnavailableItems,
-      multiSellerSplitCount: groupsMap.size,
+      pincode: req.query.pincode ? String(req.query.pincode) : undefined,
+      couponCode: req.query.couponCode ? String(req.query.couponCode) : undefined,
+      loyaltyPoints: req.query.loyaltyPoints !== undefined ? Number(req.query.loyaltyPoints) : undefined,
     });
+    return ok(res, payload);
+  })
+);
+
+router.post(
+  '/carts/recalculate',
+  authenticate,
+  validate(
+    z.object({
+      mode: z.enum(['b2c', 'b2b']).default('b2c'),
+      pincode: z.string().regex(/^\d{6}$/).optional(),
+      couponCode: z.string().max(40).optional(),
+      loyaltyPoints: z.number().int().min(0).max(100000).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const payload = await buildEvaluatedCartPayload({
+      userId: req.user!._id,
+      mode: req.body.mode,
+      pincode: req.body.pincode,
+      couponCode: req.body.couponCode,
+      loyaltyPoints: req.body.loyaltyPoints,
+    });
+    return ok(res, payload, 'Cart recalculated');
+  })
+);
+
+router.post(
+  '/carts/validate',
+  authenticate,
+  validate(
+    z.object({
+      mode: z.enum(['b2c', 'b2b']).default('b2c'),
+      pincode: z.string().regex(/^\d{6}$/).optional(),
+      couponCode: z.string().max(40).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const payload = await buildEvaluatedCartPayload({
+      userId: req.user!._id,
+      mode: req.body.mode,
+      pincode: req.body.pincode,
+      couponCode: req.body.couponCode,
+    });
+    return ok(res, {
+      valid: payload.canCheckout && !payload.hasPriceChanges,
+      canCheckout: payload.canCheckout,
+      hasPriceChanges: payload.hasPriceChanges,
+      hasUnavailableItems: payload.hasUnavailableItems,
+      priceChanges: payload.priceChanges,
+      blockingIssues: payload.blockingIssues,
+      validationIssues: payload.validationIssues,
+      cart: payload,
+    });
+  })
+);
+
+router.post(
+  '/carts/acknowledge-price-changes',
+  authenticate,
+  validate(z.object({ mode: z.enum(['b2c', 'b2b']).default('b2c'), pincode: z.string().optional() })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const mode = req.body.mode as 'b2c' | 'b2b';
+    const cart = await Cart.findOne({ userId: req.user!._id, mode }).populate('items.productId');
+    if (!cart) throw new AppError(404, 'Cart not found', 'NOT_FOUND');
+
+    for (const ci of cart.items) {
+      const prod = ci.productId as unknown as VariantAwareProduct;
+      if (!prod?._id) continue;
+      const vInfo = resolveProductVariantInfo(prod, ci.variantId, mode, 9999);
+      ci.priceSnapshotPaise = vInfo.unitPricePaise;
+      ci.selectedUnit = vInfo.unit;
+    }
+    await cart.save();
+    await emitCartUpdated(req.user!._id, 'price_acknowledged', { mode });
+    const payload = await buildEvaluatedCartPayload({
+      userId: req.user!._id,
+      mode,
+      pincode: req.body.pincode,
+    });
+    return ok(res, payload, 'Updated prices acknowledged');
   })
 );
 
@@ -571,6 +985,7 @@ router.post(
 
       cart.couponCode = code;
       await cart.save();
+      await emitCartUpdated(req.user!._id, 'coupon_applied', { mode, couponCode: code });
       await PromotionEvent.create({
         entityType: 'coupon',
         entityId: new Types.ObjectId(promoEval.appliedCoupon!.couponId),
@@ -601,6 +1016,7 @@ router.post(
     if (!coupon) throw new AppError(400, 'Invalid or expired coupon code', 'INVALID_COUPON');
     cart.couponCode = code;
     await cart.save();
+    await emitCartUpdated(req.user!._id, 'coupon_applied', { mode, couponCode: code });
     return ok(res, { couponCode: code, title: coupon.title }, `Coupon ${code} applied`);
   })
 );
@@ -653,6 +1069,7 @@ router.post(
     });
     cart.loyaltyPointsToRedeem = promoEval.loyaltyPointsRedeemed;
     await cart.save();
+    await emitCartUpdated(req.user!._id, 'loyalty_updated', { points: promoEval.loyaltyPointsRedeemed });
     return ok(
       res,
       {
@@ -670,7 +1087,179 @@ router.delete(
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const mode = req.query.mode === 'b2b' ? 'b2b' : 'b2c';
     await Cart.updateOne({ userId: req.user!._id, mode }, { $unset: { couponCode: 1 } });
+    await emitCartUpdated(req.user!._id, 'coupon_removed', { mode });
     return ok(res, { couponCode: null }, 'Coupon removed');
+  })
+);
+
+// ---------- CUSTOMER SELECTED STORE ENDPOINTS ----------
+router.get(
+  '/customer/selected-store',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const user = await User.findById(req.user!._id)
+      .select('selectedShopId recentlyVisitedShopIds deliveryLocation')
+      .lean();
+    const activePin = req.query.pincode
+      ? String(req.query.pincode).trim()
+      : user?.deliveryLocation?.pincode;
+
+    let selectedStore: unknown = null;
+    if (user?.selectedShopId) {
+      const shop = await Shop.findById(user.selectedShopId).lean();
+      if (shop) {
+        const evalRes = evaluateShopEligibility(shop, activePin);
+        if (evalRes.isApprovedAndActive && evalRes.isServiceableForPincode) {
+          const countMap = await getEligibleProductCountsByShop([shop._id]);
+          selectedStore = sanitizePublicShop(shop as Parameters<typeof sanitizePublicShop>[0], {
+            pincode: activePin,
+            eligibleProductCount: countMap.get(String(shop._id)) || 0,
+          });
+        } else {
+          await User.updateOne({ _id: req.user!._id }, { $set: { selectedShopId: null } });
+        }
+      }
+    }
+
+    const recentIds = (user?.recentlyVisitedShopIds || []).slice(0, 8);
+    let recentlyVisitedStores: unknown[] = [];
+    if (recentIds.length > 0) {
+      const recentShops = await Shop.find({
+        _id: { $in: recentIds },
+        approvalStatus: 'approved',
+        $or: [{ accountStatus: 'active' }, { accountStatus: { $exists: false } }],
+        discoveryVisible: { $ne: false },
+      }).lean();
+      const cntMap = await getEligibleProductCountsByShop(recentShops.map((s) => s._id));
+      const byId = new Map(recentShops.map((s) => [String(s._id), s]));
+      recentlyVisitedStores = recentIds
+        .map((id) => byId.get(String(id)))
+        .filter((x): x is NonNullable<typeof x> => Boolean(x))
+        .map((s) =>
+          sanitizePublicShop(s as Parameters<typeof sanitizePublicShop>[0], {
+            pincode: activePin,
+            eligibleProductCount: cntMap.get(String(s._id)) || 0,
+          })
+        );
+    }
+
+    return ok(res, { selectedStore, recentlyVisitedStores });
+  })
+);
+
+router.post(
+  '/customer/select-store',
+  authenticate,
+  validate(
+    z.object({
+      shopId: z.string(),
+      pincode: z.string().regex(/^\d{6}$/).optional(),
+      conflictAction: z.enum(['keep_current', 'clear_and_switch']).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const { shopId, pincode, conflictAction } = req.body as {
+      shopId: string;
+      pincode?: string;
+      conflictAction?: 'keep_current' | 'clear_and_switch';
+    };
+    if (!Types.ObjectId.isValid(shopId)) {
+      throw new AppError(400, 'Invalid store identifier', 'INVALID_SHOP_ID');
+    }
+    const shop = await Shop.findById(shopId).lean();
+    if (!shop) throw new AppError(404, 'Store not found', 'SHOP_NOT_FOUND');
+
+    const evalRes = evaluateShopEligibility(shop, pincode);
+    if (!evalRes.isApprovedAndActive) {
+      throw new AppError(403, evalRes.unavailableReason || 'Store is not active or approved', 'STORE_UNAVAILABLE');
+    }
+    if (!evalRes.isServiceableForPincode) {
+      throw new AppError(400, `Store "${shop.name}" does not deliver to pincode ${pincode}`, 'PINCODE_NOT_SERVICEABLE');
+    }
+    if (!evalRes.canSelect) {
+      throw new AppError(400, evalRes.unavailableReason || 'Store is currently not accepting orders', 'STORE_UNAVAILABLE');
+    }
+
+    const cart = await Cart.findOne({ userId: req.user!._id, mode: 'b2c' });
+    const otherShopItems = cart
+      ? cart.items.filter((i) => String(i.sellerId) !== String(shop._id))
+      : [];
+
+    if (otherShopItems.length > 0 && !conflictAction) {
+      const otherShop = await Shop.findById(otherShopItems[0].sellerId).select('name slug').lean();
+      return res.status(409).json({
+        success: false,
+        code: 'CART_STORE_CONFLICT',
+        message: `You currently have ${otherShopItems.length} item(s) from "${otherShop?.name || 'another store'}" in your cart. Switching to "${shop.name}" will clear your existing cart items.`,
+        details: {
+          currentStore: otherShop ? { _id: String(otherShop._id), name: otherShop.name, slug: otherShop.slug } : null,
+          targetStore: { _id: String(shop._id), name: shop.name, slug: shop.slug },
+          existingItemCount: otherShopItems.length,
+        },
+      });
+    }
+
+    if (conflictAction === 'keep_current') {
+      return ok(res, { switched: false, keptCurrent: true }, 'Kept current store and cart');
+    }
+
+    let cartCleared = false;
+    if (cart) {
+      if (otherShopItems.length > 0 && conflictAction === 'clear_and_switch') {
+        cart.items = cart.items.filter((i) => String(i.sellerId) === String(shop._id));
+        cart.couponCode = undefined;
+        cart.loyaltyPointsToRedeem = 0;
+        cartCleared = true;
+      }
+      cart.selectedShopId = shop._id;
+      await cart.save();
+    } else {
+      await Cart.create({
+        userId: req.user!._id,
+        mode: 'b2c',
+        selectedShopId: shop._id,
+        items: [],
+      });
+    }
+
+    await User.updateOne(
+      { _id: req.user!._id },
+      {
+        $set: {
+          selectedShopId: shop._id,
+          ...(pincode ? { 'deliveryLocation.pincode': pincode, 'deliveryLocation.updatedAt': new Date() } : {}),
+        },
+      }
+    );
+    await emitCartUpdated(req.user!._id, 'store_selected', { shopId: String(shop._id), cartCleared });
+
+    const countMap = await getEligibleProductCountsByShop([shop._id]);
+    const sanitized = sanitizePublicShop(shop as Parameters<typeof sanitizePublicShop>[0], {
+      pincode,
+      eligibleProductCount: countMap.get(String(shop._id)) || 0,
+    });
+
+    return ok(
+      res,
+      { switched: true, cartCleared, selectedStore: sanitized },
+      `Selected store: ${shop.name}`
+    );
+  })
+);
+
+router.delete(
+  '/customer/selected-store',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const clearCart = req.query.clearCart === 'true';
+    await User.updateOne({ _id: req.user!._id }, { $set: { selectedShopId: null } });
+    if (clearCart) {
+      await Cart.deleteOne({ userId: req.user!._id, mode: 'b2c' });
+    } else {
+      await Cart.updateOne({ userId: req.user!._id, mode: 'b2c' }, { $set: { selectedShopId: null } });
+    }
+    await emitCartUpdated(req.user!._id, 'store_cleared', { clearCart });
+    return ok(res, { selectedStore: null, cartCleared: clearCart });
   })
 );
 
@@ -684,10 +1273,12 @@ router.post(
       variantId: z.string().max(80).optional(),
       quantity: z.number().int().min(1).max(10000).default(1),
       pincode: z.string().regex(/^\d{6}$/).optional(),
+      enforceSingleStore: z.boolean().optional(),
+      conflictAction: z.enum(['clear_and_switch']).optional(),
     })
   ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    const { mode, productId, variantId, quantity, pincode } = req.body;
+    const { mode, productId, variantId, quantity, pincode, enforceSingleStore, conflictAction } = req.body;
     const product = await Product.findById(productId);
     if (!product || !product.isActive) {
       throw new AppError(404, 'Product unavailable', 'PRODUCT_UNAVAILABLE');
@@ -698,11 +1289,25 @@ router.post(
         throw new AppError(404, 'Product is suspended or unavailable in the Master Catalogue', 'PRODUCT_UNAVAILABLE');
       }
     }
-    if (pincode) {
+    if (product.sellerType === 'shop') {
+      const shopDoc = await Shop.findById(product.sellerId).lean();
+      if (!shopDoc) {
+        throw new AppError(404, 'Retailer store not found', 'SHOP_UNAVAILABLE');
+      }
+      const shopEval = evaluateShopEligibility(shopDoc, pincode);
+      if (!shopEval.isServiceableForPincode) {
+        throw new AppError(
+          400,
+          'Sorry! This product is currently unavailable for delivery to your pincode.',
+          'PINCODE_NOT_SERVICEABLE'
+        );
+      }
+      if (!shopEval.canOrder) {
+        throw new AppError(400, shopEval.unavailableReason || 'Store is currently unavailable', 'STORE_UNAVAILABLE');
+      }
+    } else if (pincode) {
       const sellerPins =
-        product.sellerType === 'wholesaler'
-          ? (await Wholesaler.findById(product.sellerId).select('serviceablePincodes').lean())?.serviceablePincodes || []
-          : (await Shop.findById(product.sellerId).select('serviceablePincodes').lean())?.serviceablePincodes || [];
+        (await Wholesaler.findById(product.sellerId).select('serviceablePincodes').lean())?.serviceablePincodes || [];
       if (!sellerPins.includes(pincode)) {
         throw new AppError(
           400,
@@ -721,49 +1326,107 @@ router.post(
     if (!vInfo.variantFound) {
       throw new AppError(400, 'Selected variant is unavailable for this product', 'VARIANT_UNAVAILABLE');
     }
-    if (!inv || vInfo.availableStock < quantity) {
-      throw new AppError(409, 'Requested quantity exceeds available stock', 'INSUFFICIENT_STOCK');
-    }
 
     const normalizedVarId = vInfo.variantId || '';
     let cart = await Cart.findOne({ userId: req.user!._id, mode });
+    const existingItem = cart
+      ? cart.items.find((i) => String(i.productId) === String(product._id) && String(i.variantId || '') === normalizedVarId)
+      : undefined;
+    const projectedQty = (existingItem ? existingItem.quantity : 0) + quantity;
+    if (projectedQty < vInfo.moq) {
+      throw new AppError(400, `Minimum order quantity is ${vInfo.moq}`, 'MIN_ORDER_QTY');
+    }
+    if (projectedQty > vInfo.maxOrderQty) {
+      throw new AppError(400, `Maximum allowed quantity per order is ${vInfo.maxOrderQty}`, 'MAX_ORDER_QTY_EXCEEDED');
+    }
+    if (!inv || vInfo.availableStock < projectedQty) {
+      throw new AppError(409, 'Requested quantity exceeds available stock', 'INSUFFICIENT_STOCK');
+    }
+    if (mode === 'b2c' && cart && product.sellerType === 'shop') {
+      const lockedShopId = cart.selectedShopId ? String(cart.selectedShopId) : null;
+      const otherItems = cart.items.filter((i) => String(i.sellerId) !== String(product.sellerId));
+      const hasStoreMismatch =
+        (lockedShopId && lockedShopId !== String(product.sellerId) && cart.items.length > 0) ||
+        (enforceSingleStore && otherItems.length > 0);
+      if (hasStoreMismatch) {
+        if (conflictAction === 'clear_and_switch') {
+          cart.items = cart.items.filter((i) => String(i.sellerId) === String(product.sellerId));
+          cart.selectedShopId = product.sellerId;
+          cart.couponCode = undefined;
+          cart.loyaltyPointsToRedeem = 0;
+          await User.updateOne({ _id: req.user!._id }, { $set: { selectedShopId: product.sellerId } });
+        } else {
+          const curShop = await Shop.findById(lockedShopId || otherItems[0]?.sellerId).select('name slug').lean();
+          const tgtShop = await Shop.findById(product.sellerId).select('name slug').lean();
+          return res.status(409).json({
+            success: false,
+            code: 'CART_STORE_CONFLICT',
+            message: `Your cart currently contains items from "${curShop?.name || 'another store'}". Clear cart and switch to "${tgtShop?.name || 'this store'}"?`,
+            details: {
+              currentStore: curShop ? { _id: String(curShop._id), name: curShop.name, slug: curShop.slug } : null,
+              targetStore: tgtShop ? { _id: String(tgtShop._id), name: tgtShop.name, slug: tgtShop.slug } : null,
+              existingItemCount: cart.items.length,
+            },
+          });
+        }
+      } else if (lockedShopId && cart.items.length === 0 && lockedShopId !== String(product.sellerId)) {
+        if (enforceSingleStore) {
+          cart.selectedShopId = product.sellerId;
+        }
+      }
+    }
+
     if (!cart) {
       cart = await Cart.create({
         userId: req.user!._id,
         mode,
+        ...(enforceSingleStore && mode === 'b2c' && product.sellerType === 'shop' ? { selectedShopId: product.sellerId } : {}),
         items: [
           {
             productId: product._id,
             sellerType: product.sellerType,
             sellerId: product.sellerId,
             ...(normalizedVarId ? { variantId: normalizedVarId } : {}),
+            selectedUnit: vInfo.unit,
+            priceSnapshotPaise: vInfo.unitPricePaise,
             quantity,
             addedAt: new Date(),
           },
         ],
       });
     } else {
+      if (enforceSingleStore && mode === 'b2c' && product.sellerType === 'shop' && !cart.selectedShopId) {
+        cart.selectedShopId = product.sellerId;
+      }
       const idx = cart.items.findIndex(
         (i) => String(i.productId) === String(product._id) && String(i.variantId || '') === normalizedVarId
       );
       if (idx >= 0) {
         const nextQty = cart.items[idx].quantity + quantity;
+        if (nextQty > vInfo.maxOrderQty) {
+          throw new AppError(400, `Maximum allowed quantity per order is ${vInfo.maxOrderQty}`, 'MAX_ORDER_QTY_EXCEEDED');
+        }
         if (vInfo.availableStock < nextQty) {
           throw new AppError(409, 'Requested total exceeds available stock', 'INSUFFICIENT_STOCK');
         }
         cart.items[idx].quantity = nextQty;
+        cart.items[idx].selectedUnit = vInfo.unit;
+        cart.items[idx].priceSnapshotPaise = vInfo.unitPricePaise;
       } else {
         cart.items.push({
           productId: product._id,
           sellerType: product.sellerType,
           sellerId: product.sellerId,
           ...(normalizedVarId ? { variantId: normalizedVarId } : {}),
+          selectedUnit: vInfo.unit,
+          priceSnapshotPaise: vInfo.unitPricePaise,
           quantity,
           addedAt: new Date(),
         });
       }
       await cart.save();
     }
+    await emitCartUpdated(req.user!._id, 'item_added', { mode, productId: String(product._id) });
     return ok(res, cart, 'Item added to cart');
   })
 );
@@ -817,14 +1480,109 @@ router.patch(
             mode,
             inv?.availableStock ?? 0
           )
-        : { availableStock: inv?.availableStock ?? 0 };
+        : { availableStock: inv?.availableStock ?? 0, moq: 1, maxOrderQty: 500, unitPricePaise: item.priceSnapshotPaise ?? 0, unit: item.selectedUnit };
+      if (quantity < vInfo.moq) {
+        throw new AppError(400, `Minimum order quantity is ${vInfo.moq}`, 'MIN_ORDER_QTY');
+      }
+      if (quantity > vInfo.maxOrderQty) {
+        throw new AppError(400, `Maximum allowed quantity per order is ${vInfo.maxOrderQty}`, 'MAX_ORDER_QTY_EXCEEDED');
+      }
       if (!inv || vInfo.availableStock < quantity) {
         throw new AppError(409, 'Insufficient stock', 'INSUFFICIENT_STOCK');
       }
       item.quantity = quantity;
+      if (vInfo.unitPricePaise > 0) item.priceSnapshotPaise = vInfo.unitPricePaise;
+      if (vInfo.unit) item.selectedUnit = vInfo.unit;
     }
     await cart.save();
+    await emitCartUpdated(req.user!._id, quantity === 0 ? 'item_removed' : 'quantity_updated', {
+      mode,
+      productId: req.params.productId,
+    });
     return ok(res, cart, 'Cart updated');
+  })
+);
+
+router.patch(
+  '/carts/items/:productId/variant',
+  authenticate,
+  validate(
+    z.object({
+      mode: z.enum(['b2c', 'b2b']).default('b2c'),
+      currentVariantId: z.string().max(80).optional().nullable(),
+      newVariantId: z.string().min(1).max(80),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const { mode, currentVariantId, newVariantId } = req.body as {
+      mode: 'b2c' | 'b2b';
+      currentVariantId?: string | null;
+      newVariantId: string;
+    };
+    const cart = await Cart.findOne({ userId: req.user!._id, mode });
+    if (!cart) throw new AppError(404, 'Cart not found', 'NOT_FOUND');
+
+    const curVar = currentVariantId ? String(currentVariantId).trim() : '';
+    const itemIdx = cart.items.findIndex(
+      (i) => String(i.productId) === req.params.productId && String(i.variantId || '') === curVar
+    );
+    const fallbackIdx =
+      itemIdx >= 0 ? itemIdx : cart.items.findIndex((i) => String(i.productId) === req.params.productId);
+    if (fallbackIdx < 0) throw new AppError(404, 'Item not in cart', 'NOT_FOUND');
+
+    const item = cart.items[fallbackIdx];
+    const [inv, prod] = await Promise.all([
+      Inventory.findOne({ sellerId: item.sellerId, productId: item.productId }),
+      Product.findById(item.productId).lean(),
+    ]);
+    if (!prod || !prod.isActive) {
+      throw new AppError(404, 'Product unavailable', 'PRODUCT_UNAVAILABLE');
+    }
+    const vInfo = resolveProductVariantInfo(
+      prod as unknown as VariantAwareProduct,
+      newVariantId,
+      mode,
+      inv?.availableStock ?? 0
+    );
+    if (!vInfo.variantFound || !vInfo.variantId) {
+      throw new AppError(400, 'Selected variant is unavailable for this product', 'VARIANT_UNAVAILABLE');
+    }
+
+    const existingTargetIdx = cart.items.findIndex(
+      (i, idx) =>
+        idx !== fallbackIdx &&
+        String(i.productId) === req.params.productId &&
+        String(i.variantId || '') === vInfo.variantId
+    );
+    const combinedQty =
+      existingTargetIdx >= 0 ? cart.items[existingTargetIdx].quantity + item.quantity : item.quantity;
+
+    if (combinedQty > vInfo.maxOrderQty) {
+      throw new AppError(400, `Maximum allowed quantity per order is ${vInfo.maxOrderQty}`, 'MAX_ORDER_QTY_EXCEEDED');
+    }
+    if (!inv || vInfo.availableStock < combinedQty) {
+      throw new AppError(409, 'Requested variant does not have enough stock', 'INSUFFICIENT_STOCK');
+    }
+
+    if (existingTargetIdx >= 0) {
+      cart.items[existingTargetIdx].quantity = combinedQty;
+      cart.items[existingTargetIdx].selectedUnit = vInfo.unit;
+      cart.items[existingTargetIdx].priceSnapshotPaise = vInfo.unitPricePaise;
+      cart.items.splice(fallbackIdx, 1);
+    } else {
+      item.variantId = vInfo.variantId;
+      item.selectedUnit = vInfo.unit;
+      item.priceSnapshotPaise = vInfo.unitPricePaise;
+    }
+
+    await cart.save();
+    await emitCartUpdated(req.user!._id, 'variant_updated', {
+      mode,
+      productId: req.params.productId,
+      variantId: vInfo.variantId,
+    });
+    const evaluated = await buildEvaluatedCartPayload({ userId: req.user!._id, mode });
+    return ok(res, evaluated, 'Product pack/variant updated');
   })
 );
 
@@ -895,6 +1653,10 @@ router.post(
       }
 
       const normalizedVarId = vInfo.variantId || '';
+      if (mode === 'b2c' && cart.selectedShopId && String(product.sellerId) !== String(cart.selectedShopId)) {
+        skipped.push({ productId: reqItem.productId, reason: 'Item belongs to another store' });
+        continue;
+      }
       const existingIdx = cart.items.findIndex(
         (ci) =>
           String(ci.productId) === String(product._id) &&
@@ -902,15 +1664,19 @@ router.post(
           String(ci.variantId || '') === normalizedVarId
       );
       if (existingIdx >= 0) {
-        const nextQty = Math.min(vInfo.availableStock, cart.items[existingIdx].quantity + reqItem.quantity);
-        cart.items[existingIdx].quantity = Math.max(product.moq || 1, nextQty);
+        const nextQty = Math.min(vInfo.maxOrderQty, vInfo.availableStock, cart.items[existingIdx].quantity + reqItem.quantity);
+        cart.items[existingIdx].quantity = Math.max(vInfo.moq, nextQty);
+        cart.items[existingIdx].selectedUnit = vInfo.unit;
+        cart.items[existingIdx].priceSnapshotPaise = vInfo.unitPricePaise;
       } else {
-        const initialQty = Math.min(vInfo.availableStock, Math.max(product.moq || 1, reqItem.quantity));
+        const initialQty = Math.min(vInfo.maxOrderQty, vInfo.availableStock, Math.max(vInfo.moq, reqItem.quantity));
         cart.items.push({
           productId: product._id,
           sellerType: product.sellerType,
           sellerId: product.sellerId,
           ...(normalizedVarId ? { variantId: normalizedVarId } : {}),
+          selectedUnit: vInfo.unit,
+          priceSnapshotPaise: vInfo.unitPricePaise,
           quantity: initialQty,
           addedAt: new Date(),
         });
@@ -918,6 +1684,7 @@ router.post(
     }
 
     await cart.save();
+    await emitCartUpdated(req.user!._id, 'guest_merged', { mode });
     return ok(res, { cart, skipped }, 'Guest cart merged with verified backend stock');
   })
 );
@@ -960,11 +1727,15 @@ router.post(
       const idx = cart.items.findIndex((ci) => String(ci.productId) === String(product._id));
       if (idx >= 0) {
         cart.items[idx].quantity = Math.min(maxAvail, cart.items[idx].quantity + targetQty);
+        cart.items[idx].selectedUnit = product.unit;
+        cart.items[idx].priceSnapshotPaise = product.sellingPricePaise;
       } else {
         cart.items.push({
           productId: product._id,
           sellerType: product.sellerType,
           sellerId: product.sellerId,
+          selectedUnit: product.unit,
+          priceSnapshotPaise: product.sellingPricePaise,
           quantity: targetQty,
           addedAt: new Date(),
         });
@@ -976,6 +1747,7 @@ router.post(
       throw new AppError(400, 'None of the items from this order are currently available for reorder', 'REORDER_UNAVAILABLE');
     }
     await cart.save();
+    await emitCartUpdated(req.user!._id, 'reordered', { orderId: req.params.orderId });
     return ok(res, { cart, addedCount, skipped }, `Added ${addedCount} available item(s) to cart`);
   })
 );
@@ -986,7 +1758,483 @@ router.delete(
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const mode = req.query.mode === 'b2b' ? 'b2b' : 'b2c';
     await Cart.deleteOne({ userId: req.user!._id, mode });
+    await emitCartUpdated(req.user!._id, 'cleared', { mode });
     return ok(res, { cleared: true });
+  })
+);
+
+// ---------- MODULE 7: CHECKOUT SESSION, ADDRESS VALIDATION, DYNAMIC SLOTS & REVIEW ----------
+router.get(
+  '/checkout/session',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const requestedAddrId = req.query.addressId ? String(req.query.addressId) : undefined;
+    const requestedShopId = req.query.shopId ? String(req.query.shopId) : undefined;
+    const requestedFulfillment =
+      req.query.fulfillmentType === 'platform_delivery' || req.query.fulfillmentType === 'store_pickup'
+        ? req.query.fulfillmentType
+        : undefined;
+    const requestedCoupon = req.query.couponCode ? String(req.query.couponCode) : undefined;
+
+    const [addresses, userDoc, cartDoc] = await Promise.all([
+      Address.find({ userId: req.user!._id }).sort({ isDefault: -1, createdAt: -1 }).lean(),
+      User.findById(req.user!._id).select('fullName mobile email status deliveryLocation selectedShopId').lean(),
+      Cart.findOne({ userId: req.user!._id, mode: 'b2c' }).lean(),
+    ]);
+
+    const draft = cartDoc?.checkoutDraft;
+    const activeAddress =
+      (requestedAddrId ? addresses.find((a) => String(a._id) === requestedAddrId) : undefined) ||
+      (draft?.addressId ? addresses.find((a) => String(a._id) === String(draft.addressId)) : undefined) ||
+      addresses[0] ||
+      null;
+
+    const activePincode =
+      (req.query.pincode && /^\d{6}$/.test(String(req.query.pincode)) ? String(req.query.pincode) : undefined) ||
+      activeAddress?.pincode ||
+      userDoc?.deliveryLocation?.pincode ||
+      '462001';
+
+    const cartPayload = await buildEvaluatedCartPayload({
+      userId: req.user!._id,
+      mode: 'b2c',
+      pincode: activePincode,
+      couponCode: requestedCoupon,
+    });
+
+    const primaryShopId =
+      requestedShopId ||
+      (cartPayload.shopGroups.length === 1 ? cartPayload.shopGroups[0].sellerId : cartPayload.selectedShopId) ||
+      undefined;
+
+    const primaryShop = primaryShopId ? await Shop.findById(primaryShopId).lean() : null;
+    const fulfillmentType =
+      requestedFulfillment ||
+      ((draft?.fulfillmentType === 'platform_delivery' || draft?.fulfillmentType === 'store_pickup'
+        ? draft.fulfillmentType
+        : 'shop_delivery') as 'shop_delivery' | 'platform_delivery' | 'store_pickup');
+
+    const [locSvc, slotData, activeReservation] = await Promise.all([
+      checkLocationServiceability({ pincode: activePincode, portal: 'b2c', fulfillmentType }),
+      primaryShop
+        ? getDynamicDeliverySlots({
+            shopId: primaryShop._id,
+            pincode: activePincode,
+            fulfillmentType,
+          })
+        : Promise.resolve(null),
+      DeliverySlotReservation.findOne({
+        userId: req.user!._id,
+        status: 'reserved',
+        expiresAt: { $gt: new Date() },
+      })
+        .sort({ createdAt: -1 })
+        .lean(),
+    ]);
+
+    const isMultiShopSplit = !requestedShopId && cartPayload.shopGroups.length > 1;
+    const paymentElig = await evaluateCheckoutPaymentMethods({
+      userId: req.user!._id,
+      userStatus: userDoc?.status || 'active',
+      shop: primaryShop as Parameters<typeof evaluateCheckoutPaymentMethods>[0]['shop'],
+      pincode: activePincode,
+      fulfillmentType,
+      subtotalPaise: cartPayload.subtotalPaise,
+      grandTotalPaise: cartPayload.grandTotalPaise,
+      isMultiShopSplit,
+    });
+
+    const shopEval = primaryShop
+      ? evaluateShopEligibility(primaryShop, fulfillmentType === 'store_pickup' ? undefined : activePincode)
+      : null;
+
+    return ok(res, {
+      customer: {
+        id: String(req.user!._id),
+        fullName: userDoc?.fullName || '',
+        mobile: userDoc?.mobile || '',
+        email: userDoc?.email || '',
+      },
+      addresses,
+      selectedAddress: activeAddress,
+      activePincode,
+      locationServiceability: {
+        isServiceable: locSvc.isServiceable,
+        reason: locSvc.reason || null,
+        codAvailable: locSvc.codAvailable,
+        onlinePaymentAvailable: locSvc.onlinePaymentAvailable,
+        estimatedDeliveryMins: locSvc.estimatedDeliveryMins,
+        deliveryChargePaise: locSvc.deliveryChargePaise,
+        freeDeliveryAbovePaise: locSvc.freeDeliveryAbovePaise,
+      },
+      cart: cartPayload,
+      retailer: primaryShop
+        ? {
+            _id: String(primaryShop._id),
+            name: primaryShop.name,
+            slug: primaryShop.slug,
+            shopPhotoUrl: primaryShop.shopPhotoUrl || null,
+            address: primaryShop.address,
+            city: primaryShop.city,
+            pincode: primaryShop.pincode,
+            mobile: primaryShop.showPublicContact !== false ? primaryShop.mobile : null,
+            operatingHours: primaryShop.operatingHours,
+            estimatedDeliveryMins: primaryShop.estimatedDeliveryMins,
+            minOrderPaise: shopEval?.effectiveMinOrderPaise ?? primaryShop.minOrderPaise,
+            deliveryFeePaise: shopEval?.effectiveDeliveryFeePaise ?? primaryShop.deliveryFeePaise,
+            freeDeliveryAbovePaise: primaryShop.freeDeliveryAbovePaise,
+            availabilityStatus: shopEval?.availabilityStatus || 'open',
+            canOrder: shopEval?.canOrder ?? false,
+            isServiceableForPincode: shopEval?.isServiceableForPincode ?? false,
+            unavailableReason: shopEval?.unavailableReason || null,
+            codEnabled: primaryShop.codEnabled !== false,
+            codFeePaise: primaryShop.codFeePaise ?? 0,
+            creditEnabled: Boolean(primaryShop.creditEnabled),
+          }
+        : null,
+      deliverySlots: slotData?.slots || [],
+      expressAvailable: slotData?.expressAvailable ?? false,
+      activeReservation,
+      paymentMethods: paymentElig.methods,
+      paymentGatewayMode: paymentElig.paymentGatewayMode,
+      lenderMode: paymentElig.lenderMode,
+      checkoutDraft: draft || null,
+    });
+  })
+);
+
+router.patch(
+  '/checkout/draft',
+  authenticate,
+  validate(
+    z.object({
+      addressId: z.string().optional().nullable(),
+      selectedShopId: z.string().optional().nullable(),
+      fulfillmentType: z.enum(['shop_delivery', 'platform_delivery', 'store_pickup']).optional(),
+      deliverySlotKey: z.string().max(80).optional(),
+      deliverySlotDate: z.string().max(20).optional(),
+      slotReservationId: z.string().optional().nullable(),
+      deliveryInstructions: z.string().max(300).optional(),
+      substitutionPreference: z.enum(['accept_similar', 'contact_before_replace', 'cancel_item']).optional(),
+      paymentMode: z.string().max(40).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const cleanInstructions =
+      req.body.deliveryInstructions !== undefined
+        ? sanitizeDeliveryInstructions(req.body.deliveryInstructions)
+        : undefined;
+    let cart = await Cart.findOne({ userId: req.user!._id, mode: 'b2c' });
+    if (!cart) {
+      cart = await Cart.create({ userId: req.user!._id, mode: 'b2c', items: [] });
+    }
+    const prev = cart.checkoutDraft || {};
+    cart.checkoutDraft = {
+      addressId:
+        req.body.addressId !== undefined
+          ? req.body.addressId && Types.ObjectId.isValid(req.body.addressId)
+            ? new Types.ObjectId(req.body.addressId)
+            : null
+          : prev.addressId,
+      selectedShopId:
+        req.body.selectedShopId !== undefined
+          ? req.body.selectedShopId && Types.ObjectId.isValid(req.body.selectedShopId)
+            ? new Types.ObjectId(req.body.selectedShopId)
+            : null
+          : prev.selectedShopId,
+      fulfillmentType: req.body.fulfillmentType ?? prev.fulfillmentType,
+      deliverySlotKey: req.body.deliverySlotKey ?? prev.deliverySlotKey,
+      deliverySlotDate: req.body.deliverySlotDate ?? prev.deliverySlotDate,
+      slotReservationId:
+        req.body.slotReservationId !== undefined
+          ? req.body.slotReservationId && Types.ObjectId.isValid(req.body.slotReservationId)
+            ? new Types.ObjectId(req.body.slotReservationId)
+            : null
+          : prev.slotReservationId,
+      deliveryInstructions: cleanInstructions !== undefined ? cleanInstructions : prev.deliveryInstructions,
+      substitutionPreference: req.body.substitutionPreference ?? prev.substitutionPreference,
+      paymentMode: req.body.paymentMode ?? prev.paymentMode,
+      updatedAt: new Date(),
+    };
+    await cart.save();
+    if (req.body.addressId !== undefined) {
+      await publishDomainEvent({
+        eventType: 'checkout:address_changed',
+        aggregateType: 'Cart',
+        aggregateId: String(cart._id),
+        payload: { addressId: req.body.addressId },
+        targetUserIds: [String(req.user!._id)],
+      });
+    }
+    return ok(res, cart.checkoutDraft, 'Checkout progress saved');
+  })
+);
+
+router.post(
+  '/checkout/validate-address',
+  authenticate,
+  validate(
+    z.object({
+      addressId: z.string().optional(),
+      pincode: z.string().regex(/^\d{6}$/).optional(),
+      shopId: z.string().optional(),
+      fulfillmentType: z.enum(['shop_delivery', 'platform_delivery', 'store_pickup']).default('shop_delivery'),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    let pincode = req.body.pincode;
+    let addressDoc = null;
+    if (req.body.addressId) {
+      addressDoc = await Address.findOne({ _id: req.body.addressId, userId: req.user!._id }).lean();
+      if (!addressDoc) throw new AppError(404, 'Address not found', 'ADDRESS_NOT_FOUND');
+      pincode = addressDoc.pincode;
+    }
+    if (!pincode || !/^\d{6}$/.test(pincode)) {
+      throw new AppError(400, 'Valid 6-digit pincode is required', 'INVALID_PINCODE');
+    }
+
+    const [locSvc, cartPayload] = await Promise.all([
+      checkLocationServiceability({ pincode, portal: 'b2c', fulfillmentType: req.body.fulfillmentType }),
+      buildEvaluatedCartPayload({ userId: req.user!._id, mode: 'b2c', pincode }),
+    ]);
+
+    const targetShopId = req.body.shopId || cartPayload.shopGroups[0]?.sellerId;
+    const shop = targetShopId ? await Shop.findById(targetShopId).lean() : null;
+    const shopEval = shop
+      ? evaluateShopEligibility(shop, req.body.fulfillmentType === 'store_pickup' ? undefined : pincode)
+      : null;
+
+    const slots = shop
+      ? await getDynamicDeliverySlots({ shopId: shop._id, pincode, fulfillmentType: req.body.fulfillmentType })
+      : null;
+
+    const valid =
+      locSvc.isServiceable &&
+      (!shopEval || (shopEval.isApprovedAndActive && (req.body.fulfillmentType === 'store_pickup' || shopEval.isServiceableForPincode)));
+
+    if (addressDoc) {
+      await Cart.updateOne(
+        { userId: req.user!._id, mode: 'b2c' },
+        { $set: { 'checkoutDraft.addressId': addressDoc._id, 'checkoutDraft.updatedAt': new Date() } }
+      );
+      await publishDomainEvent({
+        eventType: 'checkout:address_changed',
+        aggregateType: 'Address',
+        aggregateId: String(addressDoc._id),
+        payload: { pincode, valid },
+        targetUserIds: [String(req.user!._id)],
+      });
+    }
+
+    return ok(res, {
+      valid,
+      pincode,
+      address: addressDoc,
+      locationServiceability: locSvc,
+      retailerEligibility: shopEval,
+      deliveryFeePaise: cartPayload.deliveryFeePaise,
+      slots: slots?.slots || [],
+      cart: cartPayload,
+      reason: !locSvc.isServiceable
+        ? `Location ${pincode} is not serviceable (${locSvc.reason || 'UNAVAILABLE'})`
+        : shopEval && !shopEval.isServiceableForPincode
+          ? `Store "${shop?.name}" does not deliver to pincode ${pincode}`
+          : shopEval && !shopEval.canOrder
+            ? shopEval.unavailableReason || 'Store is unavailable'
+            : null,
+    });
+  })
+);
+
+router.get(
+  '/checkout/slots',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const pincode = String(req.query.pincode || '').trim();
+    const shopId = req.query.shopId ? String(req.query.shopId) : '';
+    const fulfillmentType =
+      req.query.fulfillmentType === 'platform_delivery' || req.query.fulfillmentType === 'store_pickup'
+        ? req.query.fulfillmentType
+        : 'shop_delivery';
+
+    if (!/^\d{6}$/.test(pincode)) {
+      throw new AppError(400, 'Valid 6-digit pincode required', 'INVALID_PINCODE');
+    }
+    let resolvedShopId = shopId;
+    if (!resolvedShopId) {
+      const cart = await Cart.findOne({ userId: req.user!._id, mode: 'b2c' }).lean();
+      resolvedShopId = cart?.selectedShopId ? String(cart.selectedShopId) : String(cart?.items[0]?.sellerId || '');
+    }
+    if (!resolvedShopId) {
+      throw new AppError(400, 'Select a retailer store to view delivery slots', 'SHOP_REQUIRED');
+    }
+    const result = await getDynamicDeliverySlots({
+      shopId: resolvedShopId,
+      pincode,
+      fulfillmentType,
+    });
+    return ok(res, result);
+  })
+);
+
+router.post(
+  '/checkout/slots/reserve',
+  authenticate,
+  validate(
+    z.object({
+      shopId: z.string().optional(),
+      pincode: z.string().regex(/^\d{6}$/),
+      slotKey: z.string().min(2).max(80),
+      fulfillmentType: z.enum(['shop_delivery', 'platform_delivery', 'store_pickup']).default('shop_delivery'),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    let resolvedShopId = req.body.shopId;
+    if (!resolvedShopId) {
+      const cart = await Cart.findOne({ userId: req.user!._id, mode: 'b2c' }).lean();
+      resolvedShopId = cart?.selectedShopId ? String(cart.selectedShopId) : String(cart?.items[0]?.sellerId || '');
+    }
+    if (!resolvedShopId) throw new AppError(400, 'Retailer shop is required', 'SHOP_REQUIRED');
+
+    const resData = await reserveDeliverySlotAtomic({
+      userId: req.user!._id,
+      shopId: resolvedShopId,
+      pincode: req.body.pincode,
+      slotKey: req.body.slotKey,
+      fulfillmentType: req.body.fulfillmentType,
+    });
+
+    await Cart.updateOne(
+      { userId: req.user!._id, mode: 'b2c' },
+      {
+        $set: {
+          'checkoutDraft.deliverySlotKey': resData.slot.slotKey,
+          'checkoutDraft.deliverySlotDate': resData.slot.date,
+          'checkoutDraft.slotReservationId': resData.reservation._id,
+          'checkoutDraft.updatedAt': new Date(),
+        },
+      }
+    );
+
+    await publishDomainEvent({
+      eventType: 'checkout:slot_updated',
+      aggregateType: 'DeliverySlotReservation',
+      aggregateId: String(resData.reservation._id),
+      payload: { slotKey: resData.slot.slotKey, date: resData.slot.date, expiresAt: resData.reservation.expiresAt },
+      targetUserIds: [String(req.user!._id)],
+    });
+
+    return ok(res, resData, 'Delivery slot reserved for 15 minutes');
+  })
+);
+
+router.delete(
+  '/checkout/slots/reserve/:id',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    await DeliverySlotReservation.updateOne(
+      { _id: req.params.id, userId: req.user!._id, status: 'reserved' },
+      { $set: { status: 'released' } }
+    );
+    await Cart.updateOne(
+      { userId: req.user!._id, mode: 'b2c' },
+      { $set: { 'checkoutDraft.slotReservationId': null } }
+    );
+    return ok(res, { released: true });
+  })
+);
+
+router.post(
+  '/checkout/review',
+  authenticate,
+  validate(
+    z.object({
+      addressId: z.string(),
+      shopId: z.string().optional(),
+      fulfillmentType: z.enum(['shop_delivery', 'platform_delivery', 'store_pickup']).default('shop_delivery'),
+      paymentMode: z.enum(['upi', 'card', 'netbanking', 'gateway', 'cash', 'shopkeeper_credit', 'lender_financing']).default('upi'),
+      couponCode: z.string().optional(),
+      redeemLoyaltyPoints: z.number().int().min(0).max(100000).optional(),
+      slotReservationId: z.string().optional(),
+      deliverySlotKey: z.string().optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const address = await Address.findOne({ _id: req.body.addressId, userId: req.user!._id }).lean();
+    if (!address) throw new AppError(404, 'Delivery address not found', 'ADDRESS_NOT_FOUND');
+
+    const cartPayload = await buildEvaluatedCartPayload({
+      userId: req.user!._id,
+      mode: 'b2c',
+      pincode: address.pincode,
+      couponCode: req.body.couponCode,
+      loyaltyPoints: req.body.redeemLoyaltyPoints,
+    });
+    const targetGroups = req.body.shopId
+      ? cartPayload.shopGroups.filter((g) => g.sellerId === req.body.shopId)
+      : cartPayload.shopGroups;
+
+    const primaryShopId = req.body.shopId || targetGroups[0]?.sellerId;
+    const primaryShop = primaryShopId ? await Shop.findById(primaryShopId).lean() : null;
+    const userDoc = await User.findById(req.user!._id).select('fullName mobile email status').lean();
+
+    const paymentElig = await evaluateCheckoutPaymentMethods({
+      userId: req.user!._id,
+      userStatus: userDoc?.status || 'active',
+      shop: primaryShop as Parameters<typeof evaluateCheckoutPaymentMethods>[0]['shop'],
+      pincode: address.pincode,
+      fulfillmentType: req.body.fulfillmentType,
+      subtotalPaise: cartPayload.subtotalPaise,
+      grandTotalPaise: cartPayload.grandTotalPaise,
+      isMultiShopSplit: targetGroups.length > 1,
+    });
+
+    const chosenMethod = paymentElig.methods.find((m) => m.mode === req.body.paymentMode);
+    const codFeePaise = req.body.paymentMode === 'cash' ? chosenMethod?.feePaise || 0 : 0;
+    const deliveryFeePaise = req.body.fulfillmentType === 'store_pickup' ? 0 : cartPayload.deliveryFeePaise;
+    const grandTotalWithFees = Math.max(
+      0,
+      cartPayload.grandTotalPaise - (req.body.fulfillmentType === 'store_pickup' ? cartPayload.deliveryFeePaise : 0) + codFeePaise
+    );
+
+    let slotValid = true;
+    let slotError: string | null = null;
+    if (req.body.slotReservationId) {
+      const rsv = await DeliverySlotReservation.findOne({
+        _id: req.body.slotReservationId,
+        userId: req.user!._id,
+      }).lean();
+      if (!rsv || rsv.status !== 'reserved' || new Date(rsv.expiresAt) <= new Date()) {
+        slotValid = false;
+        slotError = 'Your reserved delivery slot has expired or been released. Please select another slot.';
+      }
+    }
+
+    return ok(res, {
+      customer: userDoc,
+      address,
+      cart: cartPayload,
+      paymentMethods: paymentElig.methods,
+      selectedPaymentMethod: chosenMethod || null,
+      slotValid,
+      slotError,
+      financialSummary: {
+        subtotalPaise: cartPayload.subtotalPaise,
+        productDiscountPaise: cartPayload.productDiscountPaise,
+        flashSaleDiscountPaise: cartPayload.flashSaleDiscountPaise,
+        rulesDiscountPaise: cartPayload.rulesDiscountPaise,
+        couponDiscountPaise: cartPayload.couponDiscountPaise,
+        loyaltyDiscountPaise: cartPayload.loyaltyDiscountPaise,
+        deliveryFeePaise,
+        codFeePaise,
+        taxPaise: cartPayload.taxPaise,
+        finalPayablePaise: grandTotalWithFees,
+      },
+      canConfirm:
+        cartPayload.canCheckout &&
+        slotValid &&
+        (!chosenMethod || chosenMethod.available),
+    });
   })
 );
 
@@ -998,10 +2246,13 @@ const b2cCheckoutSchema = z.object({
   fulfillmentType: z.enum(['shop_delivery', 'platform_delivery', 'store_pickup']).default('shop_delivery'),
   substitutionPreference: z.enum(['accept_similar', 'contact_before_replace', 'cancel_item']).default('contact_before_replace'),
   deliverySlot: z.string().max(60).optional(),
+  slotReservationId: z.string().optional(),
   deliveryInstructions: z.string().max(300).optional(),
   couponCode: z.string().optional(),
   redeemLoyaltyPoints: z.number().int().min(0).max(100000).optional(),
   lenderApplicationId: z.string().optional(),
+  lenderFacilityId: z.string().optional(),
+  acknowledgedPriceChanges: z.boolean().optional(),
   idempotencyKey: z.string().min(8).max(100),
 });
 
@@ -1066,33 +2317,60 @@ router.post(
     const paymentActions = [];
     const reservedTracker: { sellerId: Types.ObjectId; productId: Types.ObjectId; qty: number; orderNum: string }[] = [];
     const flashReservedTracker: { flashSaleProductId: string; qty: number }[] = [];
+    const creditTxnsTracker: string[] = [];
+    const lenderUtilsTracker: string[] = [];
     let couponRedeemedAny = false;
     let redeemedCouponId: string | undefined;
     let loyaltyDeducted = false;
 
     try {
+      if (cart.selectedShopId && !body.shopId && itemsByShop.size > 1) {
+        throw new AppError(
+          400,
+          'Mixed retailer orders are not allowed when a single store is locked. Specify shopId or clear cart.',
+          'MIXED_RETAILER_CART'
+        );
+      }
       for (const [shopId, shopItems] of itemsByShop.entries()) {
         const shop = await Shop.findById(shopId);
-        if (
-          !shop ||
-          shop.approvalStatus !== 'approved' ||
-          (shop.accountStatus && shop.accountStatus !== 'active')
-        ) {
+        const shopEval = shop ? evaluateShopEligibility(shop, body.fulfillmentType === 'store_pickup' ? undefined : address.pincode) : null;
+        if (!shop || !shopEval || !shopEval.isApprovedAndActive) {
           throw new AppError(400, 'One of the selected shops is currently unavailable', 'SHOP_UNAVAILABLE');
         }
-        if (body.fulfillmentType !== 'store_pickup' && !shop.serviceablePincodes.includes(address.pincode)) {
+        if (body.fulfillmentType !== 'store_pickup' && !shopEval.isServiceableForPincode) {
           throw new AppError(
             400,
             `Shop "${shop.name}" does not deliver to pincode ${address.pincode}`,
             'PINCODE_NOT_SERVICEABLE'
           );
         }
+        if (shop.temporarilyClosed || shop.isOpen === false || shop.acceptingOrders === false) {
+          throw new AppError(
+            400,
+            shopEval.unavailableReason || `Shop "${shop.name}" is temporarily closed or not accepting orders`,
+            'STORE_UNAVAILABLE'
+          );
+        }
 
         const orderNumber = generateRef('ORD');
         const loadedProducts = [];
+        const checkoutPriceChanges: Array<{
+          productId: string;
+          variantId: string | null;
+          name: string;
+          previousPricePaise: number;
+          currentPricePaise: number;
+          diffPaise: number;
+        }> = [];
         for (const ci of shopItems) {
           const prod = await Product.findOne({ _id: ci.productId, sellerId: shop._id, isActive: true });
           if (!prod) throw new AppError(404, 'Product no longer available', 'PRODUCT_UNAVAILABLE');
+          if (prod.masterProductId) {
+            const mp = await MasterProduct.findById(prod.masterProductId).select('isActive status').lean();
+            if (mp && (!mp.isActive || ['rejected', 'inactive', 'discontinued', 'suspended', 'archived'].includes(String(mp.status)))) {
+              throw new AppError(404, `${prod.name} is suspended in Master Catalogue`, 'PRODUCT_UNAVAILABLE');
+            }
+          }
           const invDoc = await Inventory.findOne({ sellerId: shop._id, productId: prod._id }).lean();
           const vInfo = resolveProductVariantInfo(
             prod as unknown as VariantAwareProduct,
@@ -1100,10 +2378,35 @@ router.post(
             'b2c',
             invDoc?.availableStock ?? 0
           );
+          if (ci.quantity < vInfo.moq) {
+            throw new AppError(400, `Minimum order quantity for ${prod.name} is ${vInfo.moq}`, 'MIN_ORDER_QTY');
+          }
+          if (ci.quantity > vInfo.maxOrderQty) {
+            throw new AppError(400, `Maximum order quantity for ${prod.name} is ${vInfo.maxOrderQty}`, 'MAX_ORDER_QTY_EXCEEDED');
+          }
           if (!vInfo.variantFound || vInfo.availableStock < ci.quantity) {
             throw new AppError(409, `Insufficient stock for ${prod.name}`, 'INSUFFICIENT_STOCK');
           }
+          if (typeof ci.priceSnapshotPaise === 'number' && ci.priceSnapshotPaise !== vInfo.unitPricePaise) {
+            checkoutPriceChanges.push({
+              productId: String(prod._id),
+              variantId: vInfo.variantId || null,
+              name: vInfo.variantLabel ? `${prod.name} (${vInfo.variantLabel})` : prod.name,
+              previousPricePaise: ci.priceSnapshotPaise,
+              currentPricePaise: vInfo.unitPricePaise,
+              diffPaise: vInfo.unitPricePaise - ci.priceSnapshotPaise,
+            });
+          }
           loadedProducts.push({ ci, prod, vInfo });
+        }
+
+        if (checkoutPriceChanges.length > 0 && !body.acknowledgedPriceChanges) {
+          throw new AppError(
+            409,
+            'Prices for one or more items in your cart have changed since you added them. Please review and confirm the updated prices.',
+            'PRICE_CHANGED',
+            { priceChanges: checkoutPriceChanges }
+          );
         }
 
         const promoEval = await evaluateCartPromotions({
@@ -1186,10 +2489,10 @@ router.post(
           });
         }
 
-        if (subtotalPaise < shop.minOrderPaise) {
+        if (subtotalPaise < shopEval.effectiveMinOrderPaise) {
           throw new AppError(
             400,
-            `Minimum order for ${shop.name} is ₹${(shop.minOrderPaise / 100).toFixed(2)}`,
+            `Minimum order for ${shop.name} is ₹${(shopEval.effectiveMinOrderPaise / 100).toFixed(2)}`,
             'MIN_ORDER_NOT_MET'
           );
         }
@@ -1209,7 +2512,51 @@ router.post(
         const deliveryFeePaise =
           body.fulfillmentType === 'store_pickup' || subtotalPaise >= shop.freeDeliveryAbovePaise
             ? 0
-            : shop.deliveryFeePaise;
+            : shopEval.effectiveDeliveryFeePaise;
+        const cleanInstructions = sanitizeDeliveryInstructions(body.deliveryInstructions);
+
+        // Enforce shop-level COD eligibility & optional COD fee
+        let codFeePaise = 0;
+        const acceptedModes = shop.acceptedPaymentModes || ['upi', 'card', 'netbanking', 'cash', 'shopkeeper_credit', 'lender_financing'];
+        if (body.paymentMode === 'cash') {
+          if (shop.codEnabled === false || !acceptedModes.includes('cash')) {
+            throw new AppError(400, `${shop.name} does not accept Cash on Delivery`, 'COD_UNAVAILABLE');
+          }
+          if (!locSvc.codAvailable) {
+            throw new AppError(400, `Cash on Delivery is unavailable for pincode ${address.pincode}`, 'COD_UNAVAILABLE');
+          }
+          const codMax = shop.codMaxOrderPaise ?? 1000000;
+          if (subtotalPaise > codMax) {
+            throw new AppError(400, `Cash on Delivery is limited to ₹${(codMax / 100).toFixed(0)}`, 'COD_LIMIT_EXCEEDED');
+          }
+          codFeePaise = shop.codFeePaise ?? 0;
+        }
+
+        // Validate delivery slot reservation if provided
+        let confirmedSlotReservation: InstanceType<typeof DeliverySlotReservation> | null = null;
+        let resolvedSlotDate: string | undefined;
+        let resolvedSlotWindow: string | undefined;
+        if (body.slotReservationId) {
+          confirmedSlotReservation = await DeliverySlotReservation.findOne({
+            _id: body.slotReservationId,
+            userId: req.user!._id,
+            shopId: shop._id,
+          });
+          if (
+            !confirmedSlotReservation ||
+            confirmedSlotReservation.status !== 'reserved' ||
+            new Date(confirmedSlotReservation.expiresAt) <= new Date()
+          ) {
+            throw new AppError(
+              409,
+              'Your reserved delivery slot has expired or is no longer available. Please choose another slot.',
+              'SLOT_UNAVAILABLE'
+            );
+          }
+          resolvedSlotDate = confirmedSlotReservation.date;
+          resolvedSlotWindow = confirmedSlotReservation.windowLabel;
+        }
+
         const comm = await calculateOrderCommission({
           channel: 'b2c',
           sellerType: 'shop',
@@ -1228,69 +2575,94 @@ router.post(
           deliveryChargesPaise: deliveryFeePaise,
         });
         const platformFeePaise = comm.platformFeePaise;
-        const totalPaise = Math.max(0, subtotalPaise - discountPaise + taxPaise + deliveryFeePaise);
+        const totalPaise = Math.max(0, subtotalPaise - discountPaise + taxPaise + deliveryFeePaise + codFeePaise);
         const sellerPayablePaise = comm.sellerPayablePaise;
 
         let paymentStatus: 'pending' | 'authorized' | 'paid' = 'pending';
+        let creditTransactionRef: string | undefined;
+        let lenderUtilRef: string | undefined;
+        let resolvedLenderAppId: Types.ObjectId | undefined;
+        let resolvedLenderFacilityId: Types.ObjectId | undefined;
 
         if (body.paymentMode === 'shopkeeper_credit') {
-          if (!shop.creditEnabled) {
-            throw new AppError(400, `${shop.name} does not allow credit orders`, 'CREDIT_DISABLED');
-          }
-          const acct = await ShopkeeperCreditAccount.findOne({ shopId: shop._id, customerId: req.user!._id });
-          if (!acct || acct.status !== 'active' || !acct.isCustomerVerified) {
-            throw new AppError(403, 'You do not have an approved active Khata credit account with this shop', 'CREDIT_NOT_APPROVED');
-          }
-          if (acct.outstandingPaise + totalPaise > acct.creditLimitPaise) {
-            throw new AppError(
-              400,
-              `Insufficient remaining shopkeeper credit limit. Remaining: ₹${((acct.creditLimitPaise - acct.outstandingPaise) / 100).toFixed(2)}`,
-              'CREDIT_LIMIT_EXCEEDED'
-            );
-          }
-          const balanceBefore = acct.outstandingPaise;
-          acct.outstandingPaise += totalPaise;
-          acct.nextDueDate = new Date(Date.now() + acct.durationDays * 86400000);
-          await acct.save();
-
-          const txnRef = generateRef('KHT');
-          await ShopkeeperCreditTransaction.create({
-            transactionRef: txnRef,
-            accountId: acct._id,
-            shopId: shop._id,
+          const postedCredit = await postAtomicCreditPurchase({
+            shop,
             customerId: req.user!._id,
-            type: 'credit_sale',
-            amountPaise: totalPaise,
-            balanceBeforePaise: balanceBefore,
-            balanceAfterPaise: acct.outstandingPaise,
-            dueDate: acct.nextDueDate,
-            notes: `Credit purchase for order ${orderNumber}`,
-            createdBy: req.user!._id,
+            orderNumber,
+            totalPaise,
+            actorId: req.user!._id,
+            actorRole: req.user!.activeRole,
+            idempotencyKey: `${body.idempotencyKey}:kht:${String(shop._id)}`,
           });
-          await FinancialLedgerEntry.create({
-            entryRef: generateRef('LDG'),
-            domain: 'shopkeeper_credit',
-            accountId: String(acct._id),
-            debitPaise: totalPaise,
-            creditPaise: 0,
-            referenceType: 'Order',
-            referenceId: orderNumber,
-            description: `Shopkeeper credit sale ${orderNumber}`,
+          creditTransactionRef = postedCredit.transaction.transactionRef;
+        if (postedCredit.account.creditLimitPaise > 0 && postedCredit.account.outstandingPaise >= Math.round(postedCredit.account.creditLimitPaise * 0.85)) {
+          await notificationService.dispatch({
+            userId: req.user!._id,
+            event: 'RETAILER_CREDIT_NEAR_EXHAUSTION',
+            category: 'credit',
+            entityType: 'ShopkeeperCreditAccount',
+            entityId: String(postedCredit.account._id),
+            actionUrl: '/dashboard/customer?tab=credit&subtab=retailer',
+            title: `Retailer Credit Limit Alert (${shop.name})`,
+            titleHi: `रिटेलर क्रेडिट सीमा चेतावनी (${shop.name})`,
+            message: `Your Retailer Credit (Digital Khata) utilization with ${shop.name} has reached >= 85% of your approved limit.`,
+            dedupeKey: `kht_limit85_${postedCredit.account._id}_${new Date().toISOString().slice(0, 10)}`,
+            metadata: { accountId: String(postedCredit.account._id), creditType: 'retailer' },
           });
+        }
+        if (!postedCredit.idempotentReplay) {
+          creditTxnsTracker.push(creditTransactionRef);
+        }
           paymentStatus = 'authorized';
         } else if (body.paymentMode === 'lender_financing') {
-          if (!body.lenderApplicationId) {
-            throw new AppError(400, 'Approved lender application ID is required', 'LENDER_APP_REQUIRED');
+          if (body.lenderFacilityId) {
+            const utilRes = await atomicReserveAndAuthorizeUtilization({
+              customerId: req.user!._id,
+              facilityId: body.lenderFacilityId,
+              orderNumber,
+              requestedAmountPaise: totalPaise,
+              idempotencyKey: `${body.idempotencyKey}:lnd:${String(shop._id)}`,
+            });
+            lenderUtilRef = utilRes.utilization.utilizationRef;
+            resolvedLenderAppId = utilRes.utilization.applicationId as Types.ObjectId;
+            resolvedLenderFacilityId = utilRes.utilization.facilityId as Types.ObjectId;
+            if (!utilRes.idempotentReplay) {
+              lenderUtilsTracker.push(lenderUtilRef);
+            }
+            paymentStatus = utilRes.utilization.utilizationStatus === 'confirmed' ? 'paid' : 'authorized';
+          } else {
+            if (!body.lenderApplicationId) {
+              throw new AppError(400, 'Approved lender facility or application ID is required', 'LENDER_APP_REQUIRED');
+            }
+            const facByApp = await LenderFacility.findOne({ applicationId: body.lenderApplicationId, customerId: req.user!._id }).lean();
+            if (facByApp) {
+              const utilRes = await atomicReserveAndAuthorizeUtilization({
+                customerId: req.user!._id,
+                facilityId: String(facByApp._id),
+                orderNumber,
+                requestedAmountPaise: totalPaise,
+                idempotencyKey: `${body.idempotencyKey}:lnd:${String(shop._id)}`,
+              });
+              lenderUtilRef = utilRes.utilization.utilizationRef;
+              resolvedLenderAppId = facByApp.applicationId as Types.ObjectId;
+              resolvedLenderFacilityId = facByApp._id as Types.ObjectId;
+              if (!utilRes.idempotentReplay) {
+                lenderUtilsTracker.push(lenderUtilRef);
+              }
+              paymentStatus = utilRes.utilization.utilizationStatus === 'confirmed' ? 'paid' : 'authorized';
+            } else {
+              const loan = await LenderApplication.findOne({
+                _id: body.lenderApplicationId,
+                applicantId: req.user!._id,
+                status: { $in: ['approved', 'disbursed'] },
+              });
+              if (!loan || loan.approvedLimitPaise < totalPaise) {
+                throw new AppError(400, 'Lender application is not approved or limit insufficient', 'LENDER_NOT_APPROVED');
+              }
+              resolvedLenderAppId = loan._id;
+              paymentStatus = loan.status === 'disbursed' ? 'paid' : 'authorized';
+            }
           }
-          const loan = await LenderApplication.findOne({
-            _id: body.lenderApplicationId,
-            applicantId: req.user!._id,
-            status: { $in: ['approved', 'disbursed'] },
-          });
-          if (!loan || loan.approvedLimitPaise < totalPaise) {
-            throw new AppError(400, 'Lender application is not approved or limit insufficient', 'LENDER_NOT_APPROVED');
-          }
-          paymentStatus = loan.status === 'disbursed' ? 'paid' : 'authorized';
         }
 
         const orderIdempotencyKey =
@@ -1309,9 +2681,12 @@ router.post(
           paymentStatus,
           fulfillmentType: body.fulfillmentType,
           deliveryAddress: {
+            label: address.label,
+            addressType: address.addressType,
             recipientName: address.recipientName,
             mobile: address.mobile,
             line1: address.line1,
+            landmark: address.landmark,
             pincode: address.pincode,
             city: address.city,
             state: address.state,
@@ -1328,8 +2703,18 @@ router.post(
                 estimatedDeliveryMins: locSvc.estimatedDeliveryMins,
               },
           substitutionPreference: body.substitutionPreference,
-          deliverySlot: body.deliverySlot || 'express_18m',
-          deliveryInstructions: body.deliveryInstructions,
+          deliverySlot: confirmedSlotReservation?.slotKey || body.deliverySlot || 'express_18m',
+          deliverySlotDate: resolvedSlotDate,
+          deliverySlotWindow: resolvedSlotWindow,
+          slotReservationId: confirmedSlotReservation?._id,
+          deliveryInstructions: cleanInstructions,
+          codFeePaise,
+          creditTransactionRef,
+          lenderApplicationId: resolvedLenderAppId || (body.lenderApplicationId && Types.ObjectId.isValid(body.lenderApplicationId)
+            ? new Types.ObjectId(body.lenderApplicationId)
+            : undefined),
+          lenderFacilityId: resolvedLenderFacilityId,
+          lenderUtilizationRef: lenderUtilRef,
           couponCode: promoEval.appliedCoupon?.code,
           appliedDiscountRules: appliedOrderRules,
           flashSaleDiscountPaise: promoEval.flashSaleDiscountPaise,
@@ -1344,6 +2729,16 @@ router.post(
           totalPaise,
           idempotencyKey: orderIdempotencyKey,
         });
+
+        if (creditTransactionRef) {
+          await Promise.all([
+            ShopkeeperCreditTransaction.updateOne({ transactionRef: creditTransactionRef }, { $set: { orderId: order._id } }),
+            ShopkeeperRepaymentObligation.updateOne({ creditTxnRef: creditTransactionRef }, { $set: { orderId: order._id } }),
+          ]);
+        }
+        if (lenderUtilRef) {
+          await LenderUtilization.updateOne({ utilizationRef: lenderUtilRef }, { $set: { orderId: order._id } });
+        }
 
         await linkOrderToCommissionRecord({
           orderNumber,
@@ -1450,6 +2845,22 @@ router.post(
           paymentActions.push({ orderId: order._id, orderNumber, paymentRef: pay.paymentRef, gateway: gw });
         }
 
+        await notificationService.dispatch({
+          userId: req.user!._id,
+          event: ['cash', 'shopkeeper_credit', 'lender_financing'].includes(body.paymentMode)
+            ? 'ORDER_CONFIRMATION'
+            : 'ORDER_CREATED',
+          category: 'orders',
+          entityType: 'Order',
+          entityId: String(order._id),
+          actionUrl: `/orders/${order._id}`,
+          title: `Order Placed (${orderNumber})`,
+          titleHi: `ऑर्डर दर्ज हुआ (${orderNumber})`,
+          message: `${shop.name} received your order worth ₹${(totalPaise / 100).toFixed(2)}.`,
+          dedupeKey: `ord_placed_${order._id}`,
+          metadata: { orderId: String(order._id), orderNumber, sellerName: shop.name, totalPaise },
+        });
+
         await notificationAdapter.notify({
           userId: shop.ownerId,
           event: 'NEW_ORDER',
@@ -1458,6 +2869,12 @@ router.post(
           metadata: { orderId: order._id },
         });
 
+        if (confirmedSlotReservation) {
+          confirmedSlotReservation.status = 'confirmed';
+          confirmedSlotReservation.orderId = order._id;
+          await confirmedSlotReservation.save();
+        }
+
         await publishDomainEvent({
           eventType: 'ORDER_CREATED',
           aggregateType: 'Order',
@@ -1465,6 +2882,13 @@ router.post(
           payload: { orderNumber, orderType: 'b2c', totalPaise, sellerId: String(shop._id) },
           targetRoles: ['super_admin', 'operations_manager'],
           targetUserIds: [String(req.user!._id), String(shop.ownerId)],
+        });
+        await publishDomainEvent({
+          eventType: 'checkout:order_confirmed',
+          aggregateType: 'Order',
+          aggregateId: String(order._id),
+          payload: { orderNumber, totalPaise, paymentStatus, paymentMode: body.paymentMode },
+          targetUserIds: [String(req.user!._id)],
         });
 
         createdOrders.push(order);
@@ -1487,6 +2911,16 @@ router.post(
           qty: fr.qty,
         });
       }
+      for (const txnRef of creditTxnsTracker) {
+        await compensateFailedCreditPurchase({
+          transactionRef: txnRef,
+          actorId: req.user!._id,
+          reason: 'B2C order creation rolled back',
+        });
+      }
+      for (const uRef of lenderUtilsTracker) {
+        await compensateFailedLenderUtilization(uRef, 'B2C order creation rolled back');
+      }
       throw err;
     }
 
@@ -1505,8 +2939,10 @@ router.post(
       cart.items = [];
       cart.couponCode = undefined;
       cart.loyaltyPointsToRedeem = 0;
+      cart.checkoutDraft = undefined;
     }
     await cart.save();
+    await emitCartUpdated(req.user!._id, 'checkout_completed', { orderCount: createdOrders.length });
 
     await recordAudit({
       actorId: req.user!._id,
@@ -1539,13 +2975,45 @@ router.get(
     const { page, limit, skip } = parsePagination(req.query as Record<string, unknown>);
     const filter: Record<string, unknown> = { buyerId: req.user!._id };
     if (req.query.orderType) filter.orderType = req.query.orderType;
-    if (req.query.status) filter.status = req.query.status;
+    if (req.query.status && req.query.status !== 'all') {
+      const st = String(req.query.status);
+      if (st === 'return_refund') filter.status = { $in: ['refund_requested', 'refunded'] };
+      else if (st.includes(',')) filter.status = { $in: st.split(',') };
+      else filter.status = st;
+    }
+    if (req.query.paymentStatus && req.query.paymentStatus !== 'all') {
+      filter.paymentStatus = String(req.query.paymentStatus);
+    }
+    if (req.query.sellerId && Types.ObjectId.isValid(String(req.query.sellerId))) {
+      filter.sellerId = new Types.ObjectId(String(req.query.sellerId));
+    }
+    if (req.query.search) {
+      filter.orderNumber = { $regex: String(req.query.search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+    }
+    if (req.query.from || req.query.to) {
+      const dtCond: Record<string, Date> = {};
+      if (req.query.from) dtCond.$gte = new Date(String(req.query.from));
+      if (req.query.to) dtCond.$lte = new Date(new Date(String(req.query.to)).getTime() + 86399999);
+      filter.createdAt = dtCond;
+    }
 
     const [orders, total] = await Promise.all([
       Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
       Order.countDocuments(filter),
     ]);
-    return ok(res, { items: orders, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+    const shopIds = [...new Set(orders.filter((o) => o.sellerType === 'shop').map((o) => String(o.sellerId)))];
+    const shops = shopIds.length > 0 ? await Shop.find({ _id: { $in: shopIds } }).select('name shopPhotoUrl estimatedDeliveryMins').lean() : [];
+    const shopMap = new Map(shops.map((s) => [String(s._id), s]));
+    const items = orders.map((o) => {
+      const sh = shopMap.get(String(o.sellerId));
+      return {
+        ...o,
+        sellerName: sh?.name || 'Local Store',
+        sellerLogoUrl: sh?.shopPhotoUrl || '',
+        estimatedDeliveryMins: sh?.estimatedDeliveryMins || null,
+      };
+    });
+    return ok(res, { items, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
   })
 );
 
@@ -1553,19 +3021,52 @@ router.get(
   '/orders/:id',
   authenticate,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    const order = await Order.findById(req.params.id).lean();
-    if (!order) throw new AppError(404, 'Order not found', 'NOT_FOUND');
-    const isBuyer = String(order.buyerId) === String(req.user!._id);
-    const isAdmin = req.user!.roles.includes('super_admin');
-    if (!isBuyer && !isAdmin) {
-      // Check seller ownership
-      const shop = await Shop.findOne({ _id: order.sellerId, ownerId: req.user!._id });
-      if (!shop) throw new AppError(403, 'Access denied to this order', 'FORBIDDEN');
-    }
-    const delivery = await Delivery.findOne({ orderId: order._id }).lean();
-    const payments = await Payment.find({ orderId: order._id }).lean();
-    const shop = order.sellerType === 'shop' ? await Shop.findById(order.sellerId).select('name address mobile pincode estimatedDeliveryMins').lean() : null;
-    return ok(res, { order, delivery, payments, shop });
+    const allowed = await canViewOrderTracking(String(req.params.id), String(req.user!._id), req.user!.roles);
+    if (allowed === null) throw new AppError(404, 'Order not found', 'NOT_FOUND');
+    if (allowed === false) throw new AppError(403, 'Access denied to this order', 'FORBIDDEN');
+    const tracking = await buildAuthoritativeOrderTracking({
+      order: allowed,
+      includeDriverContact: String(allowed.buyerId) === String(req.user!._id) || req.user!.roles.includes('super_admin'),
+    });
+    return ok(res, {
+      order: allowed,
+      delivery: tracking.delivery,
+      deliveryPartner: tracking.deliveryPartner,
+      payments: tracking.payments,
+      shop: tracking.shop,
+      tracking,
+    });
+  })
+);
+
+router.get(
+  '/orders/:id/tracking',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const allowed = await canViewOrderTracking(String(req.params.id), String(req.user!._id), req.user!.roles);
+    if (allowed === null) throw new AppError(404, 'Order not found', 'NOT_FOUND');
+    if (allowed === false) throw new AppError(403, 'Access denied to order tracking', 'FORBIDDEN');
+    const tracking = await buildAuthoritativeOrderTracking({
+      order: allowed,
+      includeDriverContact: String(allowed.buyerId) === String(req.user!._id) || req.user!.roles.includes('super_admin'),
+    });
+    return ok(res, { order: allowed, ...tracking });
+  })
+);
+
+router.get(
+  '/orders/:id/history',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const allowed = await canViewOrderTracking(String(req.params.id), String(req.user!._id), req.user!.roles);
+    if (allowed === null) throw new AppError(404, 'Order not found', 'NOT_FOUND');
+    if (allowed === false) throw new AppError(403, 'Access denied to order history', 'FORBIDDEN');
+    return ok(res, {
+      orderId: String(allowed._id),
+      orderNumber: allowed.orderNumber,
+      currentStatus: allowed.status,
+      statusHistory: allowed.statusHistory || [],
+    });
   })
 );
 
@@ -1813,6 +3314,15 @@ router.post(
       actorId: req.user!._id,
       actorName: req.user!.fullName,
     });
+    if (order.paymentMode === 'lender_financing') {
+      await processLenderOrderRefund({
+        orderId: order._id,
+        orderNumber: order.orderNumber,
+        refundAmountPaise: order.totalPaise,
+        reason: `Customer cancelled: ${req.body.reason}`,
+        customerId: req.user!._id,
+      }).catch(() => undefined);
+    }
     return ok(res, order, 'Order cancelled and reserved stock released');
   })
 );
@@ -1824,27 +3334,53 @@ router.post(
     const order = await Order.findOne({ _id: req.params.id, buyerId: req.user!._id });
     if (!order) throw new AppError(404, 'Order not found', 'NOT_FOUND');
     const mode = order.orderType;
+    const shop = order.sellerType === 'shop' ? await Shop.findById(order.sellerId).lean() : null;
+    if (
+      order.sellerType === 'shop' &&
+      (!shop || shop.approvalStatus !== 'approved' || (shop.accountStatus && shop.accountStatus !== 'active') || !shop.isOpen)
+    ) {
+      throw new AppError(400, `${shop?.name || 'Retailer'} is currently unavailable for reorders`, 'RETAILER_UNAVAILABLE');
+    }
+
     let cart = await Cart.findOne({ userId: req.user!._id, mode });
-    if (!cart) cart = await Cart.create({ userId: req.user!._id, mode, items: [] });
+    if (!cart) cart = await Cart.create({ userId: req.user!._id, mode, selectedShopId: order.sellerType === 'shop' ? order.sellerId : undefined, items: [] });
+
+    let addedCount = 0;
+    const unavailableItems: Array<{ name: string; reason: string }> = [];
 
     for (const item of order.items) {
-      const inv = await Inventory.findOne({ sellerId: order.sellerId, productId: item.productId });
-      if (!inv || inv.availableStock < 1) continue;
+      const [prod, inv] = await Promise.all([
+        Product.findById(item.productId).lean(),
+        Inventory.findOne({ sellerId: order.sellerId, productId: item.productId }).lean(),
+      ]);
+      if (!prod || !prod.isActive || prod.moderationStatus !== 'approved') {
+        unavailableItems.push({ name: item.name, reason: 'Product no longer active' });
+        continue;
+      }
+      if (!inv || inv.availableStock < 1) {
+        unavailableItems.push({ name: item.name, reason: 'Out of stock' });
+        continue;
+      }
       const qty = Math.min(item.quantity, inv.availableStock);
       const existing = cart.items.find((ci) => String(ci.productId) === String(item.productId));
-      if (existing) existing.quantity = Math.min(existing.quantity + qty, inv.availableStock);
-      else {
+      if (existing) {
+        existing.quantity = Math.min(existing.quantity + qty, inv.availableStock);
+        existing.priceSnapshotPaise = prod.sellingPricePaise; // Always use live price
+      } else {
         cart.items.push({
           productId: item.productId,
           sellerType: order.sellerType,
           sellerId: order.sellerId,
+          selectedUnit: prod.packSize || prod.unit,
+          priceSnapshotPaise: prod.sellingPricePaise, // Always use live price
           quantity: qty,
           addedAt: new Date(),
         });
       }
+      addedCount += 1;
     }
     await cart.save();
-    return ok(res, cart, 'Previous items added to cart');
+    return ok(res, { cart, addedCount, unavailableItems }, addedCount > 0 ? 'Eligible items added at current live prices' : 'No eligible items available to reorder');
   })
 );
 
@@ -2020,28 +3556,74 @@ router.patch(
   })
 );
 
-// ---------- CUSTOMER DIGITAL KHATA VIEW & REPAYMENT ----------
+// ---------- CUSTOMER DIGITAL KHATA VIEW, REQUESTS, LEDGER & REPAYMENT ----------
 router.get(
   '/khata/my',
   authenticate,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    const now = new Date();
-    const soonThreshold = new Date(Date.now() + 5 * 86400000);
-    const accounts = await ShopkeeperCreditAccount.find({ customerId: req.user!._id })
-      .populate('shopId', 'name slug mobile pincode')
+    const dashboard = await buildCustomerCreditDashboard(req.user!._id);
+    return ok(res, dashboard);
+  })
+);
+
+router.get(
+  '/khata/my/:accountId',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const acct = await ShopkeeperCreditAccount.findOne({ _id: req.params.accountId, customerId: req.user!._id })
+      .populate(
+        'shopId',
+        'name slug mobile address city pincode shopPhotoUrl creditEnabled creditPolicyText creditDefaultTenureDays creditDueDateRule creditAllowPartialRepayment creditAllowCashRepayment creditMinOrderPaise creditMaxOrderPaise'
+      )
       .lean();
-    const txns = await ShopkeeperCreditTransaction.find({ customerId: req.user!._id })
-      .sort({ createdAt: -1 })
-      .limit(100)
-      .lean();
-    const totalOutstandingPaise = accounts.reduce((sum, a) => sum + a.outstandingPaise, 0);
-    const upcomingDue = accounts.filter(
-      (a) => a.outstandingPaise > 0 && a.nextDueDate && new Date(a.nextDueDate) >= now && new Date(a.nextDueDate) <= soonThreshold
-    );
-    const overdueAccounts = accounts.filter(
-      (a) => a.outstandingPaise > 0 && a.nextDueDate && new Date(a.nextDueDate) < now
-    );
-    return ok(res, { accounts, transactions: txns, totalOutstandingPaise, upcomingDue, overdueAccounts });
+    if (!acct) throw new AppError(404, 'Credit facility not found', 'NOT_FOUND');
+
+    const [entries, obligations, requests] = await Promise.all([
+      ShopkeeperCreditTransaction.find({ accountId: acct._id }).sort({ createdAt: -1 }).lean(),
+      ShopkeeperRepaymentObligation.find({ accountId: acct._id }).sort({ dueDate: 1 }).lean(),
+      ShopkeeperCreditRequest.find({ shopId: acct.shopId, customerId: req.user!._id }).sort({ createdAt: -1 }).lean(),
+    ]);
+    return ok(res, { account: acct, entries, obligations, requests });
+  })
+);
+
+router.get(
+  '/khata/my/:accountId/statement',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const acct = await ShopkeeperCreditAccount.findOne({ _id: req.params.accountId, customerId: req.user!._id }).select('_id').lean();
+    if (!acct) throw new AppError(404, 'Credit facility not found', 'NOT_FOUND');
+
+    const from = req.query.from ? new Date(String(req.query.from)) : undefined;
+    const to = req.query.to ? new Date(String(req.query.to)) : undefined;
+    const typeFilter = req.query.type ? String(req.query.type) : undefined;
+    const payload = await generateCreditStatementPayload({ accountId: acct._id, from, to, typeFilter });
+
+    if (req.query.export === 'csv') {
+      const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const headers = ['Transaction ID', 'Date', 'Type', 'Order #', 'Debit (INR)', 'Credit (INR)', 'Balance Before (INR)', 'Balance After (INR)', 'Status', 'Notes'];
+      const rows = payload.entries.map((e) => {
+        const isDebit = e.type === 'credit_sale' || e.type === 'fee';
+        return [
+          e.transactionRef,
+          new Date((e as { createdAt?: Date }).createdAt || Date.now()).toISOString(),
+          e.type,
+          e.orderNumber || '-',
+          isDebit ? (e.amountPaise / 100).toFixed(2) : '0.00',
+          !isDebit ? (e.amountPaise / 100).toFixed(2) : '0.00',
+          (e.balanceBeforePaise / 100).toFixed(2),
+          (e.balanceAfterPaise / 100).toFixed(2),
+          e.verificationStatus || 'verified',
+          e.notes || '',
+        ];
+      });
+      const csv = `\uFEFF${[headers.map(esc).join(','), ...rows.map((r) => r.map(esc).join(','))].join('\n')}`;
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="khata-statement-${acct._id}.csv"`);
+      return res.status(200).send(csv);
+    }
+
+    return ok(res, payload);
   })
 );
 
@@ -2051,10 +3633,17 @@ router.post(
   validate(
     z.object({
       shopId: z.string().min(12),
-      requestedLimitPaise: z.number().int().min(50000).max(50000000).default(200000),
-      durationDays: z.number().int().refine((d) => [7, 15, 30].includes(d), {
-        message: 'Duration must be 7, 15, or 30 days',
-      }).default(15),
+      requestedLimitPaise: z.number().int().min(10000).max(50000000).default(200000),
+      durationDays: z
+        .number()
+        .int()
+        .refine((d) => [7, 15, 30].includes(d), {
+          message: 'Duration must be 7, 15, or 30 days',
+        })
+        .default(15),
+      reason: z.string().max(400).optional(),
+      supportingDocUrls: z.array(z.string()).max(5).optional(),
+      termsAccepted: z.boolean().optional().default(true),
     })
   ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
@@ -2065,38 +3654,178 @@ router.post(
     if (!shop.creditEnabled) {
       throw new AppError(400, `${shop.name} does not offer Digital Khata`, 'CREDIT_DISABLED');
     }
-    const existing = await ShopkeeperCreditAccount.findOne({ shopId: shop._id, customerId: req.user!._id });
-    if (existing) {
-      if (existing.status === 'active' && existing.isCustomerVerified) {
-        return ok(res, existing, 'You already have an active Khata account with this shop');
-      }
-      existing.creditLimitPaise = req.body.requestedLimitPaise;
-      existing.durationDays = req.body.durationDays as 7 | 15 | 30;
-      existing.status = 'active';
-      existing.isCustomerVerified = false;
-      await existing.save();
-      return ok(res, existing, 'Khata credit request submitted for shopkeeper approval');
+    if (shop.creditMaxLimitPaise && req.body.requestedLimitPaise > shop.creditMaxLimitPaise) {
+      throw new AppError(
+        400,
+        `Requested credit exceeds ${shop.name} maximum limit of ₹${(shop.creditMaxLimitPaise / 100).toFixed(0)}`,
+        'LIMIT_EXCEEDS_POLICY'
+      );
+    }
+    if (shop.creditRequireDocs && (!req.body.supportingDocUrls || req.body.supportingDocUrls.length === 0)) {
+      throw new AppError(400, `${shop.name} requires supporting document(s) for credit requests`, 'DOCS_REQUIRED');
     }
 
-    const acct = await ShopkeeperCreditAccount.create({
+    const activeOpenRequest = await ShopkeeperCreditRequest.findOne({
       shopId: shop._id,
       customerId: req.user!._id,
-      creditLimitPaise: req.body.requestedLimitPaise,
-      outstandingPaise: 0,
-      durationDays: req.body.durationDays as 7 | 15 | 30,
-      status: 'active',
-      isCustomerVerified: false,
+      status: { $in: ['pending', 'under_review', 'more_info_required'] },
+    }).lean();
+    if (activeOpenRequest) {
+      throw new AppError(
+        409,
+        `You already have an open credit request (${activeOpenRequest.requestNumber}) awaiting retailer review`,
+        'DUPLICATE_CREDIT_REQUEST'
+      );
+    }
+
+    let acct = await ShopkeeperCreditAccount.findOne({ shopId: shop._id, customerId: req.user!._id });
+    if (acct && acct.status === 'active' && acct.isCustomerVerified) {
+      return ok(res, acct, 'You already have an active Khata account with this shop');
+    }
+    if (acct) {
+      acct.requestedLimitPaise = req.body.requestedLimitPaise;
+      acct.requestedDurationDays = req.body.durationDays;
+      acct.creditLimitPaise = req.body.requestedLimitPaise;
+      acct.durationDays = req.body.durationDays as 7 | 15 | 30;
+      acct.status = 'active';
+      acct.facilityStatus = 'request_pending';
+      acct.isCustomerVerified = false;
+      acct.termsAcceptedAt = new Date();
+      await acct.save();
+    } else {
+      acct = await ShopkeeperCreditAccount.create({
+        shopId: shop._id,
+        customerId: req.user!._id,
+        creditLimitPaise: req.body.requestedLimitPaise,
+        requestedLimitPaise: req.body.requestedLimitPaise,
+        outstandingPaise: 0,
+        durationDays: req.body.durationDays as 7 | 15 | 30,
+        requestedDurationDays: req.body.durationDays,
+        dueDateRule: shop.creditDueDateRule || 'days_after_purchase',
+        status: 'active',
+        facilityStatus: 'request_pending',
+        isCustomerVerified: false,
+        termsAcceptedAt: new Date(),
+      });
+    }
+
+    const reqDoc = await ShopkeeperCreditRequest.create({
+      requestNumber: generateRef('REQ'),
+      shopId: shop._id,
+      customerId: req.user!._id,
+      accountId: acct._id,
+      requestedLimitPaise: req.body.requestedLimitPaise,
+      preferredTenureDays: req.body.durationDays as 7 | 15 | 30,
+      reason: req.body.reason || 'Regular monthly household grocery Khata facility',
+      supportingDocUrls: req.body.supportingDocUrls || [],
+      termsAcceptedAt: new Date(),
+      status: 'pending',
+      auditHistory: [
+        {
+          action: 'REQUEST_SUBMITTED',
+          actorId: req.user!._id,
+          actorName: req.user!.fullName,
+          actorRole: 'customer',
+          notes: `Requested ₹${(req.body.requestedLimitPaise / 100).toFixed(0)} for ${req.body.durationDays} days`,
+          timestamp: new Date(),
+        },
+      ],
     });
 
-    await notificationAdapter.notify({
-      userId: shop.ownerId,
-      event: 'KHATA_REQUEST',
-      title: 'New Digital Khata Credit Request',
-      message: `${req.user!.fullName} requested ₹${(req.body.requestedLimitPaise / 100).toFixed(0)} Khata limit (${req.body.durationDays} days).`,
-      metadata: { accountId: acct._id },
-    });
+    await Promise.all([
+      notificationAdapter.notify({
+        userId: shop.ownerId,
+        event: 'KHATA_REQUEST',
+        title: `New Digital Khata Request (${reqDoc.requestNumber})`,
+        message: `${req.user!.fullName} requested ₹${(req.body.requestedLimitPaise / 100).toFixed(0)} Khata limit (${req.body.durationDays} days).`,
+        metadata: { accountId: acct._id, requestId: reqDoc._id },
+      }),
+      notificationAdapter.notify({
+        userId: req.user!._id,
+        event: 'KHATA_REQUEST_SUBMITTED',
+        title: `Credit Request Submitted (${reqDoc.requestNumber})`,
+        message: `Your request for ₹${(req.body.requestedLimitPaise / 100).toFixed(0)} credit with ${shop.name} is pending approval.`,
+        metadata: { accountId: acct._id, requestId: reqDoc._id },
+      }),
+      publishDomainEvent({
+        eventType: 'credit:request_created',
+        aggregateType: 'ShopkeeperCreditRequest',
+        aggregateId: String(reqDoc._id),
+        targetUserIds: [String(req.user!._id), String(shop.ownerId)],
+        targetRoles: ['admin', 'super_admin'],
+        payload: {
+          requestId: String(reqDoc._id),
+          requestNumber: reqDoc.requestNumber,
+          shopId: String(shop._id),
+          accountId: String(acct._id),
+          requestedLimitPaise: req.body.requestedLimitPaise,
+        },
+      }),
+    ]);
 
-    return ok(res, acct, 'Khata credit request submitted for shopkeeper approval', 201);
+    return ok(
+      res,
+      acct,
+      'Khata credit request submitted for shopkeeper approval',
+      201
+    );
+  })
+);
+
+router.post(
+  '/khata/requests/:requestId/reply',
+  authenticate,
+  validate(
+    z.object({
+      customerInfoReply: z.string().min(3).max(500),
+      supportingDocUrls: z.array(z.string()).max(5).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const reqDoc = await ShopkeeperCreditRequest.findOne({ _id: req.params.requestId, customerId: req.user!._id });
+    if (!reqDoc) throw new AppError(404, 'Credit request not found', 'NOT_FOUND');
+    if (!['more_info_required', 'pending', 'under_review'].includes(reqDoc.status)) {
+      throw new AppError(400, `Cannot update request in status ${reqDoc.status}`, 'INVALID_STATE');
+    }
+
+    reqDoc.customerInfoReply = req.body.customerInfoReply;
+    if (req.body.supportingDocUrls?.length) {
+      reqDoc.supportingDocUrls.push(...req.body.supportingDocUrls);
+    }
+    reqDoc.status = 'under_review';
+    reqDoc.auditHistory.push({
+      action: 'CUSTOMER_SUBMITTED_INFO',
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+      actorRole: 'customer',
+      notes: req.body.customerInfoReply,
+      timestamp: new Date(),
+    });
+    await reqDoc.save();
+
+    if (reqDoc.accountId) {
+      await ShopkeeperCreditAccount.updateOne({ _id: reqDoc.accountId }, { $set: { facilityStatus: 'under_review' } });
+    }
+
+    const shop = await Shop.findById(reqDoc.shopId).select('ownerId name').lean();
+    if (shop) {
+      await notificationAdapter.notify({
+        userId: shop.ownerId,
+        event: 'KHATA_INFO_SUBMITTED',
+        title: `Customer Submitted Additional Info (${reqDoc.requestNumber})`,
+        message: `${req.user!.fullName} replied: ${req.body.customerInfoReply}`,
+        metadata: { requestId: reqDoc._id },
+      });
+      await publishDomainEvent({
+        eventType: 'credit:request_updated',
+        aggregateType: 'ShopkeeperCreditRequest',
+        aggregateId: String(reqDoc._id),
+        targetUserIds: [String(req.user!._id), String(shop.ownerId)],
+        payload: { requestId: String(reqDoc._id), status: 'under_review' },
+      });
+    }
+
+    return ok(res, reqDoc, 'Additional information submitted to retailer');
   })
 );
 
@@ -2108,6 +3837,36 @@ router.post(
       amountPaise: z.number().int().positive(),
       paymentMethod: z.enum(['upi', 'card', 'netbanking', 'cash']).default('upi'),
       paymentReference: z.string().min(3).optional(),
+      idempotencyKey: z.string().optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const acct = await ShopkeeperCreditAccount.findOne({ _id: req.params.accountId, customerId: req.user!._id });
+    if (!acct) throw new AppError(404, 'Credit account not found', 'NOT_FOUND');
+
+    const result = await applyVerifiedCreditRepayment({
+      accountId: acct._id,
+      amountPaise: req.body.amountPaise,
+      paymentMethod: req.body.paymentMethod,
+      paymentReference: req.body.paymentReference || generateRef('UPI'),
+      actorId: req.user!._id,
+      actorRole: 'customer',
+      notes: 'Customer Khata repayment',
+      idempotencyKey: req.body.idempotencyKey,
+    });
+
+    return ok(res, { account: result.account, transaction: result.transaction }, 'Repayment recorded');
+  })
+);
+
+router.post(
+  '/khata/my/:accountId/repay/initiate',
+  authenticate,
+  validate(
+    z.object({
+      amountPaise: z.number().int().positive(),
+      paymentMethod: z.enum(['upi', 'card', 'netbanking', 'cash']).default('upi'),
+      idempotencyKey: z.string().min(6).max(100).optional(),
     })
   ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
@@ -2117,52 +3876,199 @@ router.post(
       throw new AppError(400, 'Repayment exceeds outstanding balance', 'OVERPAYMENT');
     }
 
-    const before = acct.outstandingPaise;
-    acct.outstandingPaise -= req.body.amountPaise;
-    await acct.save();
+    const shop = await Shop.findById(acct.shopId).lean();
+    if (shop && shop.creditAllowPartialRepayment === false && req.body.amountPaise < acct.outstandingPaise) {
+      throw new AppError(400, `${shop.name} requires full repayment`, 'PARTIAL_REPAYMENT_DISABLED');
+    }
 
-    const txnRef = generateRef('KHT-RPY');
-    const txn = await ShopkeeperCreditTransaction.create({
-      transactionRef: txnRef,
-      accountId: acct._id,
-      shopId: acct.shopId,
-      customerId: acct.customerId,
-      type: 'repayment',
-      amountPaise: req.body.amountPaise,
-      balanceBeforePaise: before,
-      balanceAfterPaise: acct.outstandingPaise,
-      paymentMethod: req.body.paymentMethod,
-      paymentReference: req.body.paymentReference || generateRef('UPI'),
-      notes: 'Customer Khata repayment',
-      createdBy: req.user!._id,
-    });
-
-    await FinancialLedgerEntry.create({
-      entryRef: generateRef('LDG'),
-      domain: 'shopkeeper_credit',
-      accountId: String(acct._id),
-      debitPaise: 0,
-      creditPaise: req.body.amountPaise,
-      referenceType: 'ShopkeeperCreditTransaction',
-      referenceId: txnRef,
-      description: `Customer repayment ${txnRef}`,
-    });
-
-    await publishDomainEvent({
-      eventType: 'CREDIT_REPAID',
-      aggregateType: 'ShopkeeperCreditAccount',
-      aggregateId: String(acct._id),
-      targetUserIds: [String(acct.customerId)],
-      targetRoles: ['super_admin', 'admin', 'finance_manager', 'retail_shopkeeper'],
-      payload: {
-        accountId: String(acct._id),
-        txnRef,
+    // In-person cash repayment awaits retailer confirmation (balance NOT updated yet)
+    if (req.body.paymentMethod === 'cash') {
+      if (shop && shop.creditAllowCashRepayment === false) {
+        throw new AppError(400, `${shop.name} does not accept in-person cash Khata repayments`, 'CASH_REPAY_DISABLED');
+      }
+      const txnRef = generateRef('KHT-CASH');
+      const pendingTxn = await ShopkeeperCreditTransaction.create({
+        transactionRef: txnRef,
+        idempotencyKey: req.body.idempotencyKey || `kht_cash_${txnRef}`,
+        accountId: acct._id,
+        shopId: acct.shopId,
+        customerId: acct.customerId,
+        type: req.body.amountPaise === acct.outstandingPaise ? 'full_repayment' : 'partial_repayment',
         amountPaise: req.body.amountPaise,
-        outstandingPaise: acct.outstandingPaise,
-      },
+        balanceBeforePaise: acct.outstandingPaise,
+        balanceAfterPaise: acct.outstandingPaise,
+        paymentMethod: 'cash',
+        paymentReference: txnRef,
+        verificationStatus: 'pending_verification',
+        notes: 'Customer requested in-person cash repayment — awaiting retailer confirmation',
+        actorRole: 'customer',
+        createdBy: req.user!._id,
+      });
+      if (shop) {
+        await notificationAdapter.notify({
+          userId: shop.ownerId,
+          event: 'KHATA_CASH_REPAY_PENDING',
+          title: `Cash Repayment Confirmation Requested (${txnRef})`,
+          message: `${req.user!.fullName} initiated in-person cash repayment of ₹${(req.body.amountPaise / 100).toFixed(2)}. Please confirm once received.`,
+          metadata: { accountId: acct._id, txnRef },
+        });
+      }
+      return ok(res, { mode: 'cash_pending_confirmation', transaction: pendingTxn }, 'Cash repayment submitted; awaiting retailer confirmation', 201);
+    }
+
+    // Online payment initiation: create Payment gateway session without touching outstandingPaise yet
+    const paymentRef = generateRef('RPY');
+    const gw = await paymentGatewayAdapter.initiateGatewayOrder({
+      paymentRef,
+      amountPaise: req.body.amountPaise,
+      orderNumber: `KHATA-${String(acct._id).slice(-6)}`,
+    });
+    const payDoc = await Payment.create({
+      paymentRef,
+      idempotencyKey: req.body.idempotencyKey || `rpy_${paymentRef}`,
+      orderId: acct._id, // links repayment to credit account cleanly for gateway tracking
+      payerId: req.user!._id,
+      mode: req.body.paymentMethod,
+      amountPaise: req.body.amountPaise,
+      status: 'pending',
+      gatewayOrderId: gw.gatewayOrderId,
+      isSandbox: gw.isSandbox,
     });
 
-    return ok(res, { account: acct, transaction: txn }, 'Repayment recorded');
+    return ok(
+      res,
+      {
+        mode: 'gateway',
+        accountId: String(acct._id),
+        paymentRef: payDoc.paymentRef,
+        gateway: gw,
+      },
+      'Repayment gateway initiated; verify payment to update Khata balance',
+      201
+    );
+  })
+);
+
+router.post(
+  '/khata/repayments/:paymentRef/verify',
+  authenticate,
+  validate(
+    z.object({
+      gatewayOrderId: z.string(),
+      gatewayPaymentId: z.string(),
+      signature: z.string().optional(),
+      sandboxSimulateSuccess: z.boolean().optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const payment = await Payment.findOne({ paymentRef: req.params.paymentRef, payerId: req.user!._id });
+    if (!payment) throw new AppError(404, 'Repayment payment session not found', 'NOT_FOUND');
+
+    if (payment.status === 'verified') {
+      const acct = await ShopkeeperCreditAccount.findById(payment.orderId);
+      const txn = await ShopkeeperCreditTransaction.findOne({ paymentId: payment._id }).lean();
+      return ok(res, { account: acct, transaction: txn, idempotent: true }, 'Repayment already verified');
+    }
+
+    const sigToCheck =
+      payment.isSandbox && req.body.sandboxSimulateSuccess && !req.body.signature
+        ? signHmac(`${req.body.gatewayOrderId}|${req.body.gatewayPaymentId}`)
+        : req.body.signature || '';
+
+    const isValid = paymentGatewayAdapter.verifyGatewayCallback(
+      req.body.gatewayOrderId,
+      req.body.gatewayPaymentId,
+      sigToCheck
+    );
+    if (!isValid || req.body.gatewayOrderId !== payment.gatewayOrderId) {
+      payment.status = 'failed';
+      await payment.save();
+      await publishDomainEvent({
+        eventType: 'credit:repayment_failed',
+        aggregateType: 'Payment',
+        aggregateId: String(payment._id),
+        targetUserIds: [String(req.user!._id)],
+        payload: { paymentRef: payment.paymentRef, reason: 'Invalid gateway signature' },
+      });
+      throw new AppError(400, 'Repayment gateway signature verification failed', 'PAYMENT_VERIFICATION_FAILED');
+    }
+
+    payment.status = 'verified';
+    payment.gatewayPaymentId = req.body.gatewayPaymentId;
+    payment.webhookVerified = true;
+    await payment.save();
+
+    const result = await applyVerifiedCreditRepayment({
+      accountId: payment.orderId,
+      amountPaise: payment.amountPaise,
+      paymentMethod: payment.mode,
+      paymentReference: req.body.gatewayPaymentId,
+      paymentId: payment._id,
+      actorId: req.user!._id,
+      actorRole: 'customer',
+      notes: `Verified ${payment.mode.toUpperCase()} Khata repayment (${payment.paymentRef})`,
+      idempotencyKey: `kht_pay_${payment.paymentRef}`,
+    });
+
+    return ok(res, { payment, account: result.account, transaction: result.transaction }, 'Repayment verified & Khata balance updated');
+  })
+);
+
+router.post(
+  '/khata/repayments/:paymentRef/fail',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const payment = await Payment.findOne({ paymentRef: req.params.paymentRef, payerId: req.user!._id });
+    if (!payment) throw new AppError(404, 'Repayment session not found', 'NOT_FOUND');
+    if (payment.status === 'verified') {
+      throw new AppError(409, 'Verified repayment cannot be marked failed', 'ALREADY_VERIFIED');
+    }
+    payment.status = 'failed';
+    await payment.save();
+    await publishDomainEvent({
+      eventType: 'credit:repayment_failed',
+      aggregateType: 'Payment',
+      aggregateId: String(payment._id),
+      targetUserIds: [String(req.user!._id)],
+      payload: { paymentRef: payment.paymentRef, reason: 'Cancelled or declined at gateway' },
+    });
+    return ok(res, { payment }, 'Repayment marked failed; outstanding balance unchanged');
+  })
+);
+
+router.post(
+  '/khata/transactions/:txnRef/dispute',
+  authenticate,
+  validate(z.object({ disputeNotes: z.string().min(5).max(400) })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const txn = await ShopkeeperCreditTransaction.findOne({
+      transactionRef: req.params.txnRef,
+      customerId: req.user!._id,
+    });
+    if (!txn) throw new AppError(404, 'Transaction not found', 'NOT_FOUND');
+    txn.disputed = true;
+    txn.disputeNotes = req.body.disputeNotes;
+    txn.disputedBy = req.user!._id;
+    txn.disputedAt = new Date();
+    await txn.save();
+
+    if (txn.obligationId) {
+      await ShopkeeperRepaymentObligation.updateOne(
+        { _id: txn.obligationId },
+        { $set: { disputed: true, disputeReason: req.body.disputeNotes } }
+      );
+    }
+    const shop = await Shop.findById(txn.shopId).select('ownerId name').lean();
+    if (shop) {
+      await notificationAdapter.notify({
+        userId: shop.ownerId,
+        event: 'CREDIT_TXN_DISPUTED',
+        title: `Transaction Disputed (${txn.transactionRef})`,
+        message: `${req.user!.fullName} flagged a dispute: ${req.body.disputeNotes}`,
+        metadata: { txnRef: txn.transactionRef, accountId: txn.accountId },
+      });
+    }
+    return ok(res, txn, 'Dispute recorded on transaction');
   })
 );
 

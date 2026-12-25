@@ -223,13 +223,33 @@ const reviewSchema = new Schema<IReview>(
 
 export const Review = mongoose.model<IReview>('Review', reviewSchema);
 
+export type NotificationCategory =
+  | 'orders'
+  | 'delivery'
+  | 'payments'
+  | 'credit'
+  | 'repayments'
+  | 'refunds'
+  | 'promotions'
+  | 'support'
+  | 'security'
+  | 'system';
+
 export interface INotification extends Document {
   userId: Types.ObjectId;
   event: string;
+  category?: NotificationCategory;
   title: string;
   message: string;
   channel: 'in_app' | 'email' | 'sms' | 'whatsapp';
   isRead: boolean;
+  readAt?: Date;
+  isArchived?: boolean;
+  entityType?: string;
+  entityId?: string;
+  actionUrl?: string;
+  deliveryStatus?: 'delivered' | 'sandbox' | 'failed' | 'pending';
+  dedupeKey?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -237,16 +257,65 @@ const notificationSchema = new Schema<INotification>(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     event: { type: String, required: true },
+    category: {
+      type: String,
+      enum: ['orders', 'delivery', 'payments', 'credit', 'repayments', 'refunds', 'promotions', 'support', 'security', 'system'],
+      default: 'system',
+      index: true,
+    },
     title: { type: String, required: true },
     message: { type: String, required: true },
     channel: { type: String, enum: ['in_app', 'email', 'sms', 'whatsapp'], default: 'in_app' },
     isRead: { type: Boolean, default: false, index: true },
+    readAt: Date,
+    isArchived: { type: Boolean, default: false, index: true },
+    entityType: String,
+    entityId: String,
+    actionUrl: String,
+    deliveryStatus: { type: String, enum: ['delivered', 'sandbox', 'failed', 'pending'], default: 'delivered' },
+    dedupeKey: { type: String, sparse: true, unique: true },
     metadata: Schema.Types.Mixed,
   },
   { timestamps: true }
 );
+notificationSchema.index({ userId: 1, isArchived: 1, category: 1, isRead: 1, createdAt: -1 });
 
 export const Notification = mongoose.model<INotification>('Notification', notificationSchema);
+
+export interface IContactEnquiry extends Document {
+  enquiryNumber: string;
+  userId?: Types.ObjectId;
+  name: string;
+  email: string;
+  phone?: string;
+  subject: string;
+  message: string;
+  status: 'new' | 'in_review' | 'responded' | 'closed';
+  adminNotes?: string;
+  respondedBy?: Types.ObjectId;
+  respondedAt?: Date;
+  ipAddress?: string;
+}
+
+const contactEnquirySchema = new Schema<IContactEnquiry>(
+  {
+    enquiryNumber: { type: String, required: true, unique: true },
+    userId: { type: Schema.Types.ObjectId, ref: 'User', index: true },
+    name: { type: String, required: true, trim: true, maxlength: 120 },
+    email: { type: String, required: true, trim: true, lowercase: true, maxlength: 160 },
+    phone: { type: String, trim: true, maxlength: 20 },
+    subject: { type: String, required: true, trim: true, maxlength: 200 },
+    message: { type: String, required: true, trim: true, maxlength: 3000 },
+    status: { type: String, enum: ['new', 'in_review', 'responded', 'closed'], default: 'new', index: true },
+    adminNotes: String,
+    respondedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    respondedAt: Date,
+    ipAddress: String,
+  },
+  { timestamps: true }
+);
+
+export const ContactEnquiry = mongoose.model<IContactEnquiry>('ContactEnquiry', contactEnquirySchema);
 
 export type SupportCategory =
   | 'order'
@@ -280,6 +349,7 @@ export type SupportStatus =
   | 'assigned'
   | 'in_progress'
   | 'waiting_for_customer'
+  | 'waiting_for_retailer'
   | 'waiting_for_internal'
   | 'escalated'
   | 'resolved'
@@ -325,6 +395,12 @@ export interface ISupportTicket extends Document {
   resolvedBy?: Types.ObjectId;
   resolvedByName?: string;
   closedAt?: Date;
+  expectedResolutionAt?: Date;
+  customerFeedback?: {
+    rating: number;
+    comment?: string;
+    submittedAt: Date;
+  };
   firstResponseAt?: Date;
   firstResponseDeadline?: Date;
   slaDeadline?: Date;
@@ -348,6 +424,7 @@ export interface ISupportTicket extends Document {
     newStatus: string;
     actorId?: Types.ObjectId;
     actorName?: string;
+    actorRole?: string;
     notes?: string;
     timestamp: Date;
   }>;
@@ -437,6 +514,7 @@ const supportTicketSchema = new Schema<ISupportTicket>(
         'assigned',
         'in_progress',
         'waiting_for_customer',
+        'waiting_for_retailer',
         'waiting_for_internal',
         'escalated',
         'resolved',
@@ -452,6 +530,12 @@ const supportTicketSchema = new Schema<ISupportTicket>(
     resolvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     resolvedByName: String,
     closedAt: Date,
+    expectedResolutionAt: Date,
+    customerFeedback: {
+      rating: { type: Number, min: 1, max: 5 },
+      comment: String,
+      submittedAt: Date,
+    },
     firstResponseAt: Date,
     firstResponseDeadline: { type: Date, index: true },
     slaDeadline: { type: Date, index: true },
@@ -483,6 +567,7 @@ const supportTicketSchema = new Schema<ISupportTicket>(
         newStatus: { type: String, required: true },
         actorId: { type: Schema.Types.ObjectId, ref: 'User' },
         actorName: String,
+        actorRole: String,
         notes: String,
         timestamp: { type: Date, default: Date.now },
       },

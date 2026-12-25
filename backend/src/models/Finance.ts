@@ -1,13 +1,46 @@
 import mongoose, { Document, Schema, Types } from 'mongoose';
 
+export const SHOPKEEPER_FACILITY_STATUSES = [
+  'not_requested',
+  'request_pending',
+  'under_review',
+  'approved',
+  'active',
+  'suspended',
+  'rejected',
+  'expired',
+  'closed',
+] as const;
+export type ShopkeeperFacilityStatus = (typeof SHOPKEEPER_FACILITY_STATUSES)[number];
+
 export interface IShopkeeperCreditAccount extends Document {
   shopId: Types.ObjectId;
   customerId: Types.ObjectId;
   creditLimitPaise: number;
   outstandingPaise: number;
+  requestedLimitPaise?: number;
   durationDays: 7 | 15 | 30;
+  requestedDurationDays?: number;
+  dueDateRule?: 'fixed_tenure' | 'days_after_purchase' | 'fixed_calendar_day';
+  fixedCalendarDay?: number;
+  repaymentTerms?: string;
+  conditions?: string;
   status: 'active' | 'blocked';
+  facilityStatus?: ShopkeeperFacilityStatus;
   isCustomerVerified: boolean;
+  activatedAt?: Date;
+  expiresAt?: Date;
+  approvedBy?: Types.ObjectId;
+  approvedAt?: Date;
+  suspendedAt?: Date;
+  suspensionReason?: string;
+  rejectedAt?: Date;
+  rejectionReason?: string;
+  termsAcceptedAt?: Date;
+  totalPurchasesPaise?: number;
+  totalRepaidPaise?: number;
+  lastPurchaseAt?: Date;
+  lastRepaymentAt?: Date;
   nextDueDate?: Date;
   lastReminderAt?: Date;
 }
@@ -18,9 +51,33 @@ const shopkeeperCreditAccountSchema = new Schema<IShopkeeperCreditAccount>(
     customerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     creditLimitPaise: { type: Number, required: true, min: 0 },
     outstandingPaise: { type: Number, required: true, default: 0, min: 0 },
+    requestedLimitPaise: { type: Number, min: 0 },
     durationDays: { type: Number, enum: [7, 15, 30], default: 15 },
+    requestedDurationDays: { type: Number },
+    dueDateRule: {
+      type: String,
+      enum: ['fixed_tenure', 'days_after_purchase', 'fixed_calendar_day'],
+      default: 'days_after_purchase',
+    },
+    fixedCalendarDay: { type: Number, min: 1, max: 28 },
+    repaymentTerms: String,
+    conditions: String,
     status: { type: String, enum: ['active', 'blocked'], default: 'active', index: true },
+    facilityStatus: { type: String, enum: SHOPKEEPER_FACILITY_STATUSES, default: 'active', index: true },
     isCustomerVerified: { type: Boolean, default: true },
+    activatedAt: Date,
+    expiresAt: Date,
+    approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    approvedAt: Date,
+    suspendedAt: Date,
+    suspensionReason: String,
+    rejectedAt: Date,
+    rejectionReason: String,
+    termsAcceptedAt: Date,
+    totalPurchasesPaise: { type: Number, default: 0, min: 0 },
+    totalRepaidPaise: { type: Number, default: 0, min: 0 },
+    lastPurchaseAt: Date,
+    lastRepaymentAt: Date,
     nextDueDate: Date,
     lastReminderAt: Date,
   },
@@ -33,22 +90,45 @@ export const ShopkeeperCreditAccount = mongoose.model<IShopkeeperCreditAccount>(
   shopkeeperCreditAccountSchema
 );
 
+export const SHOPKEEPER_TXN_TYPES = [
+  'credit_sale',
+  'repayment',
+  'partial_repayment',
+  'full_repayment',
+  'credit_adjustment',
+  'refund_adjustment',
+  'reversal',
+  'fee',
+] as const;
+
 export interface IShopkeeperCreditTransaction extends Document {
   transactionRef: string;
+  idempotencyKey?: string;
   accountId: Types.ObjectId;
   shopId: Types.ObjectId;
   customerId: Types.ObjectId;
-  type: 'credit_sale' | 'repayment' | 'reversal';
+  type: (typeof SHOPKEEPER_TXN_TYPES)[number];
   amountPaise: number;
   balanceBeforePaise: number;
   balanceAfterPaise: number;
   paymentMethod?: string;
   paymentReference?: string;
+  paymentId?: Types.ObjectId;
   orderId?: Types.ObjectId;
+  orderNumber?: string;
   posBillId?: Types.ObjectId;
+  obligationId?: Types.ObjectId;
   reversedTransactionRef?: string;
+  verificationStatus?: 'verified' | 'pending_verification' | 'rejected';
+  verifiedBy?: Types.ObjectId;
+  verifiedAt?: Date;
   dueDate?: Date;
   notes?: string;
+  actorRole?: string;
+  disputed?: boolean;
+  disputeNotes?: string;
+  disputedBy?: Types.ObjectId;
+  disputedAt?: Date;
   createdBy: Types.ObjectId;
   isImmutable: boolean;
 }
@@ -56,20 +136,37 @@ export interface IShopkeeperCreditTransaction extends Document {
 const shopkeeperCreditTxnSchema = new Schema<IShopkeeperCreditTransaction>(
   {
     transactionRef: { type: String, required: true, unique: true },
+    idempotencyKey: { type: String, unique: true, sparse: true },
     accountId: { type: Schema.Types.ObjectId, ref: 'ShopkeeperCreditAccount', required: true, index: true },
     shopId: { type: Schema.Types.ObjectId, ref: 'Shop', required: true, index: true },
     customerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-    type: { type: String, enum: ['credit_sale', 'repayment', 'reversal'], required: true },
+    type: { type: String, enum: SHOPKEEPER_TXN_TYPES, required: true },
     amountPaise: { type: Number, required: true, min: 1 },
     balanceBeforePaise: { type: Number, required: true },
     balanceAfterPaise: { type: Number, required: true },
     paymentMethod: String,
     paymentReference: String,
+    paymentId: { type: Schema.Types.ObjectId, ref: 'Payment' },
     orderId: { type: Schema.Types.ObjectId, ref: 'Order' },
+    orderNumber: String,
     posBillId: { type: Schema.Types.ObjectId, ref: 'PosBill' },
+    obligationId: { type: Schema.Types.ObjectId, ref: 'ShopkeeperRepaymentObligation' },
     reversedTransactionRef: String,
+    verificationStatus: {
+      type: String,
+      enum: ['verified', 'pending_verification', 'rejected'],
+      default: 'verified',
+      index: true,
+    },
+    verifiedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    verifiedAt: Date,
     dueDate: Date,
     notes: String,
+    actorRole: String,
+    disputed: { type: Boolean, default: false },
+    disputeNotes: String,
+    disputedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    disputedAt: Date,
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     isImmutable: { type: Boolean, default: true, immutable: true },
   },
@@ -294,10 +391,15 @@ const lenderConfigSchema = new Schema<ILenderConfig>(
 export const LenderConfig = mongoose.model<ILenderConfig>('LenderConfig', lenderConfigSchema);
 
 export const LENDER_STATUSES = [
+  'draft',
   'initiated',
   'consent_pending',
   'kyc_pending',
+  'kyc_in_progress',
+  'kyc_failed',
   'eligibility_pending',
+  'under_review',
+  'additional_info_required',
   'approved',
   'rejected',
   'agreement_pending',
@@ -306,6 +408,7 @@ export const LENDER_STATUSES = [
   'repayment_pending',
   'closed',
   'cancelled',
+  'expired',
   'failed',
 ] as const;
 
@@ -313,10 +416,14 @@ export type LenderStatus = (typeof LENDER_STATUSES)[number];
 
 export interface ILenderApplication extends Document {
   applicationNumber: string;
+  externalApplicationRef?: string;
+  idempotencyKey?: string;
   applicantId: Types.ObjectId;
   lendingType: 'b2c_personal' | 'b2b_business';
   orderId?: Types.ObjectId;
   lenderCode: string;
+  productId?: Types.ObjectId;
+  productCode?: string;
   requestedAmountPaise: number;
   approvedLimitPaise: number;
   outstandingPaise: number;
@@ -326,7 +433,20 @@ export interface ILenderApplication extends Document {
   isTestData: boolean;
   consentCapturedAt?: Date;
   consentIp?: string;
-  kycStatus: 'not_started' | 'initiated' | 'verified' | 'failed';
+  consentRecordIds?: Types.ObjectId[];
+  kycStatus: 'not_started' | 'initiated' | 'pending' | 'in_progress' | 'verified' | 'failed' | 'expired' | 'additional_info_required';
+  kycMethod?: 'redirect' | 'embedded' | 'provider_api' | 'document_upload' | 'video_kyc';
+  kycSessionRef?: string;
+  kycRedirectUrl?: string;
+  kycExpiresAt?: Date;
+  kycFailureReason?: string;
+  kycVerifiedAt?: Date;
+  additionalInfoRequiredNote?: string;
+  customerInfoReply?: string;
+  submittedAt?: Date;
+  lastVerifiedAt?: Date;
+  expiresAt?: Date;
+  providerResponseSummary?: Record<string, unknown>;
   kfsDocument?: {
     principalPaise: number;
     interestPaise: number;
@@ -345,15 +465,25 @@ export interface ILenderApplication extends Document {
     paidAt?: Date;
   }[];
   rejectionReason?: string;
+  auditHistory?: Array<{
+    status: string;
+    actorRole: string;
+    note?: string;
+    timestamp: Date;
+  }>;
 }
 
 const lenderApplicationSchema = new Schema<ILenderApplication>(
   {
     applicationNumber: { type: String, required: true, unique: true },
+    externalApplicationRef: { type: String, sparse: true, index: true },
+    idempotencyKey: { type: String, unique: true, sparse: true },
     applicantId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     lendingType: { type: String, enum: ['b2c_personal', 'b2b_business'], required: true },
     orderId: { type: Schema.Types.ObjectId, ref: 'Order' },
     lenderCode: { type: String, required: true },
+    productId: { type: Schema.Types.ObjectId, ref: 'LenderProduct', index: true },
+    productCode: { type: String, uppercase: true, trim: true },
     requestedAmountPaise: { type: Number, required: true },
     approvedLimitPaise: { type: Number, default: 0 },
     outstandingPaise: { type: Number, default: 0 },
@@ -363,7 +493,24 @@ const lenderApplicationSchema = new Schema<ILenderApplication>(
     isTestData: { type: Boolean, default: true },
     consentCapturedAt: Date,
     consentIp: String,
-    kycStatus: { type: String, enum: ['not_started', 'initiated', 'verified', 'failed'], default: 'not_started' },
+    consentRecordIds: { type: [Schema.Types.ObjectId], ref: 'LenderConsentRecord', default: [] },
+    kycStatus: {
+      type: String,
+      enum: ['not_started', 'initiated', 'pending', 'in_progress', 'verified', 'failed', 'expired', 'additional_info_required'],
+      default: 'not_started',
+    },
+    kycMethod: { type: String, enum: ['redirect', 'embedded', 'provider_api', 'document_upload', 'video_kyc'] },
+    kycSessionRef: { type: String, sparse: true, index: true },
+    kycRedirectUrl: String,
+    kycExpiresAt: Date,
+    kycFailureReason: String,
+    kycVerifiedAt: Date,
+    additionalInfoRequiredNote: String,
+    customerInfoReply: String,
+    submittedAt: Date,
+    lastVerifiedAt: Date,
+    expiresAt: Date,
+    providerResponseSummary: Schema.Types.Mixed,
     kfsDocument: {
       principalPaise: Number,
       interestPaise: Number,
@@ -384,6 +531,17 @@ const lenderApplicationSchema = new Schema<ILenderApplication>(
       },
     ],
     rejectionReason: String,
+    auditHistory: {
+      type: [
+        {
+          status: String,
+          actorRole: String,
+          note: String,
+          timestamp: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
   },
   { timestamps: true }
 );
@@ -803,3 +961,402 @@ export const WalletTransaction = mongoose.model<IWalletTransaction>(
   'WalletTransaction',
   walletTransactionSchema
 );
+
+export interface IShopkeeperCreditRequest extends Document {
+  requestNumber: string;
+  shopId: Types.ObjectId;
+  customerId: Types.ObjectId;
+  accountId?: Types.ObjectId;
+  requestedLimitPaise: number;
+  preferredTenureDays: 7 | 15 | 30;
+  reason?: string;
+  supportingDocUrls: string[];
+  termsAcceptedAt?: Date;
+  status: 'pending' | 'under_review' | 'more_info_required' | 'approved' | 'rejected' | 'closed';
+  customerInfoReply?: string;
+  retailerResponseNotes?: string;
+  rejectionReason?: string;
+  approvedLimitPaise?: number;
+  approvedTenureDays?: 7 | 15 | 30;
+  decidedBy?: Types.ObjectId;
+  decidedAt?: Date;
+  auditHistory: Array<{
+    action: string;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    actorRole?: string;
+    notes?: string;
+    timestamp: Date;
+  }>;
+}
+
+const shopkeeperCreditRequestSchema = new Schema<IShopkeeperCreditRequest>(
+  {
+    requestNumber: { type: String, required: true, unique: true },
+    shopId: { type: Schema.Types.ObjectId, ref: 'Shop', required: true, index: true },
+    customerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    accountId: { type: Schema.Types.ObjectId, ref: 'ShopkeeperCreditAccount' },
+    requestedLimitPaise: { type: Number, required: true, min: 10000 },
+    preferredTenureDays: { type: Number, enum: [7, 15, 30], default: 15 },
+    reason: String,
+    supportingDocUrls: { type: [String], default: [] },
+    termsAcceptedAt: Date,
+    status: {
+      type: String,
+      enum: ['pending', 'under_review', 'more_info_required', 'approved', 'rejected', 'closed'],
+      default: 'pending',
+      index: true,
+    },
+    customerInfoReply: String,
+    retailerResponseNotes: String,
+    rejectionReason: String,
+    approvedLimitPaise: Number,
+    approvedTenureDays: Number,
+    decidedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    decidedAt: Date,
+    auditHistory: [
+      {
+        action: { type: String, required: true },
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        actorRole: String,
+        notes: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
+  },
+  { timestamps: true }
+);
+shopkeeperCreditRequestSchema.index({ shopId: 1, customerId: 1, status: 1 });
+
+export const ShopkeeperCreditRequest = mongoose.model<IShopkeeperCreditRequest>(
+  'ShopkeeperCreditRequest',
+  shopkeeperCreditRequestSchema
+);
+
+export interface IShopkeeperRepaymentObligation extends Document {
+  obligationNumber: string;
+  accountId: Types.ObjectId;
+  shopId: Types.ObjectId;
+  customerId: Types.ObjectId;
+  orderId?: Types.ObjectId;
+  orderNumber?: string;
+  creditTxnRef: string;
+  principalPaise: number;
+  paidPaise: number;
+  remainingPaise: number;
+  dueDate: Date;
+  status: 'open' | 'partial' | 'paid' | 'overdue';
+  termsSnapshot: {
+    durationDays: number;
+    dueDateRule: string;
+    fixedCalendarDay?: number;
+    repaymentTerms?: string;
+  };
+  paidAt?: Date;
+  disputed?: boolean;
+  disputeReason?: string;
+  lastReminderAt?: Date;
+}
+
+const shopkeeperRepaymentObligationSchema = new Schema<IShopkeeperRepaymentObligation>(
+  {
+    obligationNumber: { type: String, required: true, unique: true },
+    accountId: { type: Schema.Types.ObjectId, ref: 'ShopkeeperCreditAccount', required: true, index: true },
+    shopId: { type: Schema.Types.ObjectId, ref: 'Shop', required: true, index: true },
+    customerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    orderId: { type: Schema.Types.ObjectId, ref: 'Order', index: true },
+    orderNumber: String,
+    creditTxnRef: { type: String, required: true, index: true },
+    principalPaise: { type: Number, required: true, min: 1 },
+    paidPaise: { type: Number, default: 0, min: 0 },
+    remainingPaise: { type: Number, required: true, min: 0 },
+    dueDate: { type: Date, required: true, index: true },
+    status: {
+      type: String,
+      enum: ['open', 'partial', 'paid', 'overdue'],
+      default: 'open',
+      index: true,
+    },
+    termsSnapshot: {
+      durationDays: { type: Number, default: 15 },
+      dueDateRule: { type: String, default: 'days_after_purchase' },
+      fixedCalendarDay: Number,
+      repaymentTerms: String,
+    },
+    paidAt: Date,
+    disputed: { type: Boolean, default: false },
+    disputeReason: String,
+    lastReminderAt: Date,
+  },
+  { timestamps: true }
+);
+shopkeeperRepaymentObligationSchema.index({ accountId: 1, dueDate: 1, status: 1 });
+
+export const ShopkeeperRepaymentObligation = mongoose.model<IShopkeeperRepaymentObligation>(
+  'ShopkeeperRepaymentObligation',
+  shopkeeperRepaymentObligationSchema
+);
+
+// ============================================================================
+// MODULE 9: THIRD-PARTY LENDER CREDIT FACILITIES, CONSENTS, UTILIZATION & REPAYMENT
+// ============================================================================
+export const LENDER_CONSENT_TYPES = [
+  'data_sharing',
+  'kyc_processing',
+  'identity_verification',
+  'credit_assessment',
+  'communication',
+  'lender_terms',
+  'credit_bureau',
+] as const;
+
+export interface ILenderConsentRecord extends Document {
+  consentRef: string;
+  customerId: Types.ObjectId;
+  providerId?: Types.ObjectId;
+  lenderCode: string;
+  productId?: Types.ObjectId;
+  productCode?: string;
+  applicationId?: Types.ObjectId;
+  applicationNumber?: string;
+  consentType: (typeof LENDER_CONSENT_TYPES)[number];
+  consentVersion: string;
+  mandatory: boolean;
+  consentStatus: 'accepted' | 'declined' | 'withdrawn';
+  termsSnapshotUrl?: string;
+  evidenceText?: string;
+  acceptedAt?: Date;
+  withdrawnAt?: Date;
+  withdrawalReason?: string;
+  ipAddress?: string;
+}
+
+const lenderConsentRecordSchema = new Schema<ILenderConsentRecord>(
+  {
+    consentRef: { type: String, required: true, unique: true },
+    customerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    providerId: { type: Schema.Types.ObjectId, ref: 'LenderConfig' },
+    lenderCode: { type: String, required: true, uppercase: true, index: true },
+    productId: { type: Schema.Types.ObjectId, ref: 'LenderProduct' },
+    productCode: { type: String, uppercase: true },
+    applicationId: { type: Schema.Types.ObjectId, ref: 'LenderApplication', index: true },
+    applicationNumber: { type: String, index: true },
+    consentType: { type: String, enum: LENDER_CONSENT_TYPES, required: true },
+    consentVersion: { type: String, default: 'v1.0' },
+    mandatory: { type: Boolean, default: true },
+    consentStatus: { type: String, enum: ['accepted', 'declined', 'withdrawn'], required: true, index: true },
+    termsSnapshotUrl: String,
+    evidenceText: String,
+    acceptedAt: Date,
+    withdrawnAt: Date,
+    withdrawalReason: String,
+    ipAddress: String,
+  },
+  { timestamps: true }
+);
+
+export const LenderConsentRecord = mongoose.model<ILenderConsentRecord>(
+  'LenderConsentRecord',
+  lenderConsentRecordSchema
+);
+
+export interface ILenderFacility extends Document {
+  facilityRef: string;
+  customerId: Types.ObjectId;
+  providerId?: Types.ObjectId;
+  lenderCode: string;
+  lenderName: string;
+  lenderLogoUrl?: string;
+  productId?: Types.ObjectId;
+  productCode?: string;
+  productName: string;
+  applicationId: Types.ObjectId;
+  applicationNumber: string;
+  externalFacilityRef?: string;
+  approvedLimitPaise: number;
+  usedCreditPaise: number;
+  availableCreditPaise: number;
+  outstandingPaise: number;
+  totalRepaidPaise: number;
+  aprBps: number;
+  processingFeePaise: number;
+  otherChargesPaise: number;
+  taxOnChargesPaise: number;
+  tenureDays: number;
+  repaymentFrequency: string;
+  nextDueDate?: Date;
+  nextInstalmentPaise: number;
+  facilityStatus: 'pending_activation' | 'active' | 'suspended' | 'expired' | 'closed';
+  activatedAt?: Date;
+  expiresAt?: Date;
+  validityConditions?: string;
+  grievanceContact?: string;
+  termsUrl?: string;
+  lastVerifiedSyncAt: Date;
+  isTestData: boolean;
+}
+
+const lenderFacilitySchema = new Schema<ILenderFacility>(
+  {
+    facilityRef: { type: String, required: true, unique: true },
+    customerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    providerId: { type: Schema.Types.ObjectId, ref: 'LenderConfig' },
+    lenderCode: { type: String, required: true, uppercase: true, index: true },
+    lenderName: { type: String, required: true },
+    lenderLogoUrl: String,
+    productId: { type: Schema.Types.ObjectId, ref: 'LenderProduct' },
+    productCode: { type: String, uppercase: true },
+    productName: { type: String, default: 'Lender Credit Line' },
+    applicationId: { type: Schema.Types.ObjectId, ref: 'LenderApplication', required: true, unique: true },
+    applicationNumber: { type: String, required: true, index: true },
+    externalFacilityRef: { type: String, sparse: true, index: true },
+    approvedLimitPaise: { type: Number, required: true, min: 0 },
+    usedCreditPaise: { type: Number, default: 0, min: 0 },
+    availableCreditPaise: { type: Number, required: true, min: 0 },
+    outstandingPaise: { type: Number, default: 0, min: 0 },
+    totalRepaidPaise: { type: Number, default: 0, min: 0 },
+    aprBps: { type: Number, default: 0 },
+    processingFeePaise: { type: Number, default: 0 },
+    otherChargesPaise: { type: Number, default: 0 },
+    taxOnChargesPaise: { type: Number, default: 0 },
+    tenureDays: { type: Number, default: 30 },
+    repaymentFrequency: { type: String, default: 'monthly' },
+    nextDueDate: Date,
+    nextInstalmentPaise: { type: Number, default: 0 },
+    facilityStatus: {
+      type: String,
+      enum: ['pending_activation', 'active', 'suspended', 'expired', 'closed'],
+      default: 'active',
+      index: true,
+    },
+    activatedAt: { type: Date, default: Date.now },
+    expiresAt: Date,
+    validityConditions: String,
+    grievanceContact: String,
+    termsUrl: String,
+    lastVerifiedSyncAt: { type: Date, default: Date.now },
+    isTestData: { type: Boolean, default: true },
+  },
+  { timestamps: true }
+);
+lenderFacilitySchema.index({ customerId: 1, lenderCode: 1, facilityStatus: 1 });
+
+export const LenderFacility = mongoose.model<ILenderFacility>('LenderFacility', lenderFacilitySchema);
+
+export interface ILenderUtilization extends Document {
+  utilizationRef: string;
+  idempotencyKey: string;
+  customerId: Types.ObjectId;
+  facilityId: Types.ObjectId;
+  applicationId: Types.ObjectId;
+  lenderCode: string;
+  orderId?: Types.ObjectId;
+  orderNumber: string;
+  requestedAmountPaise: number;
+  authorizedAmountPaise: number;
+  providerTxnRef?: string;
+  utilizationStatus: 'initiated' | 'pending' | 'authorized' | 'confirmed' | 'failed' | 'cancelled' | 'reversed' | 'refunded';
+  refundAmountPaise: number;
+  refundRef?: string;
+  refundStatus?: 'none' | 'initiated' | 'pending' | 'completed' | 'failed';
+  failureReason?: string;
+  authorizedAt?: Date;
+  confirmedAt?: Date;
+  refundedAt?: Date;
+  isTestData: boolean;
+}
+
+const lenderUtilizationSchema = new Schema<ILenderUtilization>(
+  {
+    utilizationRef: { type: String, required: true, unique: true },
+    idempotencyKey: { type: String, required: true, unique: true },
+    customerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    facilityId: { type: Schema.Types.ObjectId, ref: 'LenderFacility', required: true, index: true },
+    applicationId: { type: Schema.Types.ObjectId, ref: 'LenderApplication', required: true, index: true },
+    lenderCode: { type: String, required: true, uppercase: true, index: true },
+    orderId: { type: Schema.Types.ObjectId, ref: 'Order', index: true },
+    orderNumber: { type: String, required: true, index: true },
+    requestedAmountPaise: { type: Number, required: true, min: 1 },
+    authorizedAmountPaise: { type: Number, default: 0, min: 0 },
+    providerTxnRef: String,
+    utilizationStatus: {
+      type: String,
+      enum: ['initiated', 'pending', 'authorized', 'confirmed', 'failed', 'cancelled', 'reversed', 'refunded'],
+      default: 'initiated',
+      index: true,
+    },
+    refundAmountPaise: { type: Number, default: 0, min: 0 },
+    refundRef: String,
+    refundStatus: { type: String, enum: ['none', 'initiated', 'pending', 'completed', 'failed'], default: 'none' },
+    failureReason: String,
+    authorizedAt: Date,
+    confirmedAt: Date,
+    refundedAt: Date,
+    isTestData: { type: Boolean, default: true },
+  },
+  { timestamps: true }
+);
+
+export const LenderUtilization = mongoose.model<ILenderUtilization>('LenderUtilization', lenderUtilizationSchema);
+
+export interface ILenderRepayment extends Document {
+  repaymentRef: string;
+  idempotencyKey?: string;
+  customerId: Types.ObjectId;
+  facilityId: Types.ObjectId;
+  applicationId: Types.ObjectId;
+  lenderCode: string;
+  installmentNo: number;
+  principalComponentPaise: number;
+  interestComponentPaise: number;
+  chargesPaise: number;
+  amountDuePaise: number;
+  amountPaidPaise: number;
+  remainingPaise: number;
+  paymentMethod?: string;
+  providerPaymentRef?: string;
+  gatewayOrderId?: string;
+  paymentId?: Types.ObjectId;
+  paymentStatus: 'upcoming' | 'due' | 'partially_paid' | 'paid' | 'overdue' | 'pending_verification' | 'failed' | 'cancelled';
+  verificationStatus: 'pending' | 'verified' | 'rejected';
+  receiptUrl?: string;
+  dueDate: Date;
+  paidAt?: Date;
+}
+
+const lenderRepaymentSchema = new Schema<ILenderRepayment>(
+  {
+    repaymentRef: { type: String, required: true, unique: true },
+    idempotencyKey: { type: String, unique: true, sparse: true },
+    customerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    facilityId: { type: Schema.Types.ObjectId, ref: 'LenderFacility', required: true, index: true },
+    applicationId: { type: Schema.Types.ObjectId, ref: 'LenderApplication', required: true, index: true },
+    lenderCode: { type: String, required: true, uppercase: true, index: true },
+    installmentNo: { type: Number, default: 1 },
+    principalComponentPaise: { type: Number, default: 0 },
+    interestComponentPaise: { type: Number, default: 0 },
+    chargesPaise: { type: Number, default: 0 },
+    amountDuePaise: { type: Number, required: true, min: 0 },
+    amountPaidPaise: { type: Number, default: 0, min: 0 },
+    remainingPaise: { type: Number, required: true, min: 0 },
+    paymentMethod: String,
+    providerPaymentRef: String,
+    gatewayOrderId: String,
+    paymentId: { type: Schema.Types.ObjectId, ref: 'Payment' },
+    paymentStatus: {
+      type: String,
+      enum: ['upcoming', 'due', 'partially_paid', 'paid', 'overdue', 'pending_verification', 'failed', 'cancelled'],
+      default: 'upcoming',
+      index: true,
+    },
+    verificationStatus: { type: String, enum: ['pending', 'verified', 'rejected'], default: 'pending' },
+    receiptUrl: String,
+    dueDate: { type: Date, required: true, index: true },
+    paidAt: Date,
+  },
+  { timestamps: true }
+);
+lenderRepaymentSchema.index({ facilityId: 1, dueDate: 1, paymentStatus: 1 });
+
+export const LenderRepayment = mongoose.model<ILenderRepayment>('LenderRepayment', lenderRepaymentSchema);

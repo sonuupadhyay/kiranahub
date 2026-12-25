@@ -644,22 +644,102 @@ export async function verifyAndIngestLenderWebhook(params: {
     return { duplicate: true, event: dup };
   }
 
+  const { LenderFacility, LenderUtilization } = await import('../models/Finance.js');
+  const {
+    applyVerifiedProviderApplicationPayload,
+    applyVerifiedLenderRepayment,
+    completeOrUpdateKycStatus,
+  } = await import('./thirdPartyLenderService.js');
+  const { notificationAdapter } = await import('../integrations/adapters.js');
+
+  const evtUpper = String(params.eventType || '').toUpperCase();
   const app = params.applicationNumber ? await LenderApplication.findOne({ applicationNumber: params.applicationNumber }) : null;
+  let facilityResult: unknown = null;
+
   if (app) {
-    if (params.status) app.status = params.status as any;
-    if (typeof params.approvedLimitPaise === 'number' && params.approvedLimitPaise >= 0) app.approvedLimitPaise = Math.round(params.approvedLimitPaise);
-    if (typeof params.outstandingPaise === 'number' && params.outstandingPaise >= 0) app.outstandingPaise = Math.round(params.outstandingPaise);
-    await app.save();
-    await LenderTransaction.create({
-      transactionRef: generateRef('LTX-WHK'),
-      applicationId: app._id,
-      eventType: params.eventType || 'WEBHOOK_UPDATE',
-      amountPaise: typeof params.outstandingPaise === 'number' ? params.outstandingPaise : 0,
-      status: app.status,
-      isTestData: app.isTestData,
-      webhookId: params.webhookEventId,
-      notes: `Verified webhook from ${code}`,
-    });
+    if (evtUpper.startsWith('KYC_') || typeof params.payload?.kycStatus === 'string') {
+      const nextKyc = (params.payload?.kycStatus as any) ||
+        (evtUpper === 'KYC_VERIFIED' ? 'verified' : evtUpper === 'KYC_FAILED' ? 'failed' : evtUpper === 'KYC_EXPIRED' ? 'expired' : 'additional_info_required');
+      await completeOrUpdateKycStatus({
+        applicationId: String(app._id),
+        kycStatus: nextKyc,
+        reason: typeof params.payload?.reason === 'string' ? params.payload.reason : undefined,
+        verifiedByProvider: true,
+      });
+    } else if (evtUpper === 'REPAYMENT_CONFIRMED' || evtUpper === 'REPAYMENT_RECEIVED') {
+      const fac = await LenderFacility.findOne({ applicationId: app._id });
+      const repayAmt = Number(params.payload?.amountPaise || 0);
+      if (fac && repayAmt > 0) {
+        facilityResult = await applyVerifiedLenderRepayment({
+          facilityId: fac._id,
+          amountPaise: repayAmt,
+          paymentMethod: String(params.payload?.paymentMethod || 'provider_mandate'),
+          providerPaymentRef: params.externalReference || params.webhookEventId,
+          idempotencyKey: `whk_rpy_${params.webhookEventId}`,
+        });
+      }
+    } else if (evtUpper === 'REPAYMENT_FAILED') {
+      await notificationAdapter.notify({
+        userId: app.applicantId,
+        event: 'LENDER_REPAYMENT_FAILED',
+        title: `Lender Repayment Failed (${app.applicationNumber})`,
+        message: String(params.payload?.reason || 'Lender reported repayment failure.'),
+        dedupeKey: `whk_${params.webhookEventId}`,
+      });
+    } else if (evtUpper === 'FACILITY_SUSPENDED') {
+      await LenderFacility.updateOne({ applicationId: app._id }, { $set: { facilityStatus: 'suspended', lastVerifiedSyncAt: new Date() } });
+      await publishDomainEvent({
+        eventType: 'lender:credit_limit_updated',
+        aggregateType: 'LenderFacility',
+        aggregateId: String(app._id),
+        targetUserIds: [String(app.applicantId)],
+        payload: { applicationNumber: app.applicationNumber, facilityStatus: 'suspended' },
+      });
+    } else if (evtUpper === 'REFUND_COMPLETED') {
+      const refundRef = String(params.payload?.refundRef || '');
+      const util = refundRef ? await LenderUtilization.findOne({ refundRef }) : await LenderUtilization.findOne({ applicationId: app._id, refundStatus: 'pending' });
+      if (util && util.refundStatus !== 'completed') {
+        const amt = Number(params.payload?.refundAmountPaise || util.refundAmountPaise || util.authorizedAmountPaise);
+        util.refundStatus = 'completed';
+        util.refundAmountPaise = amt;
+        util.utilizationStatus = 'refunded';
+        util.refundedAt = new Date();
+        await util.save();
+        await LenderFacility.updateOne(
+          { _id: util.facilityId },
+          { $inc: { usedCreditPaise: -amt, availableCreditPaise: amt, outstandingPaise: -amt } }
+        );
+        await publishDomainEvent({
+          eventType: 'lender:refund_updated',
+          aggregateType: 'LenderUtilization',
+          aggregateId: String(util._id),
+          targetUserIds: [String(util.customerId)],
+          payload: { refundRef: util.refundRef, refundStatus: 'completed', amountPaise: amt },
+        });
+      }
+    } else {
+      const nextStatus =
+        params.status ||
+        (evtUpper === 'APPLICATION_APPROVED'
+          ? 'approved'
+          : evtUpper === 'APPLICATION_REJECTED'
+            ? 'rejected'
+            : evtUpper === 'ADDITIONAL_INFO_REQUIRED'
+              ? 'additional_info_required'
+              : evtUpper === 'UNDER_REVIEW'
+                ? 'under_review'
+                : app.status);
+      facilityResult = await applyVerifiedProviderApplicationPayload({
+        app,
+        payload: {
+          ...params.payload,
+          status: nextStatus,
+          externalApplicationRef: params.externalReference || app.externalApplicationRef,
+          ...(typeof params.approvedLimitPaise === 'number' ? { approvedLimitPaise: params.approvedLimitPaise } : {}),
+        },
+        source: `webhook:${params.webhookEventId}`,
+      });
+    }
   }
 
   const stored = await LenderWebhookEvent.create({
@@ -690,5 +770,5 @@ export async function verifyAndIngestLenderWebhook(params: {
     targetRoles: ['super_admin', 'finance_manager'],
   });
 
-  return { duplicate: false, event: stored.toObject(), application: app?.toObject() || null };
+  return { duplicate: false, event: stored.toObject(), application: app?.toObject() || null, facility: facilityResult };
 }

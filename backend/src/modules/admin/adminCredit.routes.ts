@@ -22,6 +22,7 @@ import {
   LenderConfig,
   LenderTransaction,
   ShopkeeperCreditAccount,
+  ShopkeeperCreditRequest,
   ShopkeeperCreditTransaction,
   SupplierCreditAccount,
   SupplierCreditTransaction,
@@ -126,7 +127,7 @@ router.get(
     ] = await Promise.all([
       ShopkeeperCreditAccount.find().select('shopId customerId creditLimitPaise outstandingPaise nextDueDate status').lean(),
       SupplierCreditAccount.find().select('wholesalerId buyerId creditLimitPaise outstandingPaise nextDueDate status').lean(),
-      ShopkeeperCreditTransaction.countDocuments({ type: 'repayment' }),
+      ShopkeeperCreditTransaction.countDocuments({ type: { $in: ['repayment', 'partial_repayment', 'full_repayment'] } }),
       CreditRequest.countDocuments({ creditSystem: 'retailer_wholesaler' }),
       SupplierCreditTransaction.countDocuments({ type: 'repayment' }),
       LenderConfig.countDocuments(),
@@ -254,7 +255,9 @@ router.get(
       if (snap.isNearLimit) crNearLimit += 1;
       if (snap.isOverdue || a.status === 'blocked') crRiskAccounts += 1;
     }
-    const crRepaid = crTxns.filter((t) => t.type === 'repayment').reduce((s, t) => s + t.amountPaise, 0);
+    const crRepaid = crTxns
+      .filter((t) => ['repayment', 'partial_repayment', 'full_repayment'].includes(t.type) && t.verificationStatus !== 'rejected')
+      .reduce((s, t) => s + t.amountPaise, 0);
 
     // System B metrics
     let rwActive = 0;
@@ -391,7 +394,7 @@ router.get(
     const [accounts, metas, txns] = await Promise.all([
       ShopkeeperCreditAccount.find().populate('shopId', 'name pincode city status').lean(),
       CreditAccountMeta.find({ creditSystem: 'customer_retailer' }).lean(),
-      ShopkeeperCreditTransaction.find({ type: 'repayment' }).select('shopId amountPaise').lean(),
+      ShopkeeperCreditTransaction.find({ type: { $in: ['repayment', 'partial_repayment', 'full_repayment'] }, verificationStatus: { $ne: 'rejected' } }).select('shopId amountPaise').lean(),
     ]);
     const metaMap = new Map(metas.map((m) => [String(m.accountId), m]));
     const repaidByShop = new Map<string, number>();
@@ -597,19 +600,51 @@ router.post(
 );
 
 router.get(
+  '/customer-retailer/requests',
+  requirePermission('credit.view'),
+  asyncHandler(async (req, res) => {
+    const statusFilter = req.query.status ? String(req.query.status) : 'all';
+    const filter: Record<string, unknown> = {};
+    if (statusFilter !== 'all') filter.status = statusFilter;
+    const requests = await ShopkeeperCreditRequest.find(filter)
+      .populate('shopId', 'name city pincode')
+      .populate('customerId', 'fullName mobile')
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .lean();
+    return ok(res, requests);
+  })
+);
+
+router.get(
+  '/customer-retailer/disputes',
+  requirePermission('credit.view'),
+  asyncHandler(async (_req, res) => {
+    const disputes = await ShopkeeperCreditTransaction.find({ disputed: true })
+      .populate('shopId', 'name city pincode')
+      .populate('customerId', 'fullName mobile')
+      .sort({ disputedAt: -1, createdAt: -1 })
+      .limit(100)
+      .lean();
+    return ok(res, disputes);
+  })
+);
+
+router.get(
   '/customer-retailer/repayments',
   requirePermission('credit.view'),
   asyncHandler(async (req, res) => {
     const { page, limit, skip } = parsePagination(req.query);
+    const filter = { type: { $in: ['repayment', 'partial_repayment', 'full_repayment'] }, verificationStatus: { $ne: 'rejected' } };
     const [items, total] = await Promise.all([
-      ShopkeeperCreditTransaction.find({ type: 'repayment' })
+      ShopkeeperCreditTransaction.find(filter)
         .populate('shopId', 'name')
         .populate('customerId', 'fullName mobile')
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)
         .lean(),
-      ShopkeeperCreditTransaction.countDocuments({ type: 'repayment' }),
+      ShopkeeperCreditTransaction.countDocuments(filter),
     ]);
     return ok(res, items, 'Success', 200, { total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) });
   })

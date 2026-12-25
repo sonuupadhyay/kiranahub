@@ -7,7 +7,7 @@ import { AuthenticatedRequest, requirePermission } from '../../middleware/auth.j
 import { validate } from '../../middleware/security.js';
 import { AdminStaffAssignment, AdminStaffRole } from '../../models/Enterprise.js';
 import { B2BDispute, OrderDispute } from '../../models/Orders.js';
-import { SupportTicket } from '../../models/Platform.js';
+import { ContactEnquiry, SupportTicket } from '../../models/Platform.js';
 import {
   DISPUTE_KINDS,
   DISPUTE_RESOLUTION_OUTCOMES,
@@ -454,7 +454,9 @@ router.post(
       eventType: 'SUPPORT_TICKET_ASSIGNED',
       aggregateType: 'SupportTicket',
       aggregateId: String(ticket._id),
-      payload: { ticketNumber: ticket.ticketNumber, assignedTo: String(staffUser._id) },
+      payload: { ticketNumber: ticket.ticketNumber, assignedTo: String(staffUser._id), assignedToName: staffUser.fullName },
+      targetRoles: ['super_admin', 'admin', 'customer_support'],
+      targetUserIds: [String(ticket.userId), String(staffUser._id)],
     });
 
     return ok(res, { ticket }, `Assigned to ${staffUser.fullName}`);
@@ -527,6 +529,7 @@ router.post(
         'assigned',
         'in_progress',
         'waiting_for_customer',
+        'waiting_for_retailer',
         'waiting_for_internal',
         'escalated',
         'resolved',
@@ -536,6 +539,7 @@ router.post(
       ]),
       notes: z.string().trim().max(500).optional(),
       resolutionNotes: z.string().trim().max(1500).optional(),
+      expectedResolutionAt: z.string().datetime().optional(),
     })
   ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
@@ -567,6 +571,9 @@ router.post(
     } else if (nextStatus === 'closed') {
       ticket.closedAt = new Date();
     }
+    if (req.body.expectedResolutionAt) {
+      ticket.expectedResolutionAt = new Date(req.body.expectedResolutionAt);
+    }
     ticket.slaStatus = computeSlaState(ticket);
     ticket.statusHistory = ticket.statusHistory || [];
     ticket.statusHistory.push({
@@ -574,17 +581,20 @@ router.post(
       newStatus: nextStatus,
       actorId: req.user!._id,
       actorName: req.user?.fullName || 'Support',
+      actorRole: req.adminStaffRoleCode || req.user?.activeRole || 'support',
       notes: req.body.notes || req.body.resolutionNotes,
       timestamp: new Date(),
     });
     await ticket.save();
 
-    if (['waiting_for_customer', 'resolved', 'closed', 'reopened'].includes(nextStatus)) {
+    if (['under_review', 'in_progress', 'waiting_for_customer', 'waiting_for_retailer', 'resolved', 'closed', 'reopened'].includes(nextStatus)) {
       await notificationService.dispatch({
         userId: ticket.userId,
         event: `SUPPORT_TICKET_${nextStatus.toUpperCase()}`,
         title: `Ticket ${ticket.ticketNumber}: ${nextStatus.replace(/_/g, ' ').toUpperCase()}`,
-        message: req.body.resolutionNotes || req.body.notes || `Your support ticket status changed to ${nextStatus}.`,
+        message: req.body.resolutionNotes || req.body.notes || `Your support ticket status changed to ${nextStatus.replace(/_/g, ' ')}.`,
+        dedupeKey: `tkt_st_${ticket._id}_${nextStatus}_${ticket.statusHistory.length}`,
+        metadata: { ticketId: String(ticket._id), ticketNumber: ticket.ticketNumber, status: nextStatus },
       });
     }
 
@@ -605,6 +615,16 @@ router.post(
       aggregateType: 'SupportTicket',
       aggregateId: String(ticket._id),
       payload: { ticketNumber: ticket.ticketNumber, status: nextStatus },
+      targetRoles: ['super_admin', 'admin', 'customer_support'],
+      targetUserIds: [String(ticket.userId)],
+    });
+    await publishDomainEvent({
+      eventType: 'support:ticket_updated',
+      aggregateType: 'SupportTicket',
+      aggregateId: String(ticket._id),
+      payload: { ticketNumber: ticket.ticketNumber, status: nextStatus },
+      targetRoles: ['super_admin', 'admin', 'customer_support'],
+      targetUserIds: [String(ticket.userId)],
     });
 
     return ok(res, { ticket }, `Status updated to ${nextStatus}`);
@@ -674,6 +694,8 @@ router.post(
       aggregateType: 'SupportTicket',
       aggregateId: String(ticket._id),
       payload: { ticketNumber: ticket.ticketNumber, toTeam: req.body.toTeam },
+      targetRoles: ['super_admin', 'admin', 'customer_support'],
+      targetUserIds: [String(ticket.userId)],
     });
 
     return ok(res, { ticket, escalation }, `Ticket escalated to ${req.body.toTeam}`);
@@ -741,6 +763,16 @@ router.post(
       aggregateType: 'SupportTicket',
       aggregateId: String(ticket._id),
       payload: { ticketNumber: ticket.ticketNumber },
+      targetRoles: ['super_admin', 'admin', 'customer_support'],
+      targetUserIds: [String(ticket.userId)],
+    });
+    await publishDomainEvent({
+      eventType: 'support:ticket_updated',
+      aggregateType: 'SupportTicket',
+      aggregateId: String(ticket._id),
+      payload: { ticketNumber: ticket.ticketNumber, status: ticket.status },
+      targetRoles: ['super_admin', 'admin', 'customer_support'],
+      targetUserIds: [String(ticket.userId)],
     });
 
     return ok(res, { ticket, message: msgDoc }, 'Public reply sent & logged', 201);
@@ -1335,6 +1367,44 @@ router.get(
       SupportAuditLog.countDocuments(q),
     ]);
     return ok(res, { items, total, page, limit });
+  })
+);
+
+router.get(
+  '/contact-enquiries',
+  requirePermission('support.view'),
+  asyncHandler(async (req, res) => {
+    const q: Record<string, unknown> = {};
+    if (req.query.status && req.query.status !== 'all') q.status = String(req.query.status);
+    const items = await ContactEnquiry.find(q).sort({ createdAt: -1 }).limit(100).lean();
+    return ok(res, { items });
+  })
+);
+
+router.patch(
+  '/contact-enquiries/:id',
+  requirePermission('support.reply'),
+  validate(
+    z.object({
+      status: z.enum(['new', 'in_review', 'responded', 'closed']),
+      adminNotes: z.string().trim().max(1000).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const updated = await ContactEnquiry.findByIdAndUpdate(
+      req.params.id,
+      {
+        $set: {
+          status: req.body.status,
+          ...(req.body.adminNotes !== undefined ? { adminNotes: req.body.adminNotes } : {}),
+          respondedBy: req.user!._id,
+          respondedAt: new Date(),
+        },
+      },
+      { new: true }
+    );
+    if (!updated) throw new AppError(404, 'Contact enquiry not found', 'NOT_FOUND');
+    return ok(res, updated, 'Contact enquiry updated');
   })
 );
 

@@ -116,6 +116,7 @@ export function AdminCreditManagement({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [systemFilter, setSystemFilter] = useState('all');
+  const [crSubView, setCrSubView] = useState<'accounts' | 'requests' | 'disputes'>('accounts');
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(false);
 
@@ -192,6 +193,19 @@ export function AdminCreditManagement({
     queryKey: ['admin-cred-cr-repays', page],
     enabled: tab === 'cred-cr-repayments',
     queryFn: async () => (await api.get('/admin/credit-management/customer-retailer/repayments', { params: { page, limit: 15 } })).data,
+  });
+
+  const crRequestsQ = useQuery({
+    queryKey: ['admin-cred-cr-requests', statusFilter],
+    enabled: isCrAccountTab && crSubView === 'requests',
+    queryFn: async () =>
+      (await api.get('/admin/credit-management/customer-retailer/requests', { params: { status: statusFilter } })).data.data || [],
+  });
+
+  const crDisputesQ = useQuery({
+    queryKey: ['admin-cred-cr-disputes'],
+    enabled: isCrAccountTab && crSubView === 'disputes',
+    queryFn: async () => (await api.get('/admin/credit-management/customer-retailer/disputes')).data.data || [],
   });
 
   const rwWholesalersQ = useQuery({
@@ -754,6 +768,8 @@ export function AdminCreditManagement({
 
   if (isCrAccountTab) {
     const items: any[] = crAccountsQ.data?.data?.items || [];
+    const reqItems: any[] = crRequestsQ.data || [];
+    const disputeItems: any[] = crDisputesQ.data || [];
     return (
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -761,11 +777,98 @@ export function AdminCreditManagement({
             <h1 className="text-lg font-bold text-slate-900">{c(`tabs.${tab}`, tab)}</h1>
             <p className="text-xs text-slate-500">{c('crIsolateNote', 'Per customer–retailer relationship isolation: credit from one store does not carry to another.')}</p>
           </div>
-          <Button size="sm" variant="outline" onClick={() => downloadFile(`/admin/credit-management/customer-retailer/accounts?view=${crAcctView}&export=csv`, `customer-credit-${crAcctView}.csv`)}>
-            <Download className="w-3.5 h-3.5 mr-1" /> CSV
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {tab === 'cred-cr-all' && (
+              <div className="flex gap-1 bg-slate-100 p-1 rounded-lg text-xs">
+                {([
+                  ['accounts', c('crSub.accounts', 'Accounts')],
+                  ['requests', c('crSub.requests', 'Credit Requests')],
+                  ['disputes', c('crSub.disputes', 'Disputed Txns')],
+                ] as const).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setCrSubView(id)}
+                    className={`px-2.5 py-1 rounded-md font-semibold ${crSubView === id ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <Button size="sm" variant="outline" onClick={() => downloadFile(`/admin/credit-management/customer-retailer/accounts?view=${crAcctView}&export=csv`, `customer-credit-${crAcctView}.csv`)}>
+              <Download className="w-3.5 h-3.5 mr-1" /> CSV
+            </Button>
+          </div>
         </div>
         {toolbar}
+        {tab === 'cred-cr-all' && crSubView === 'requests' ? (
+          <Card className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 border-b text-slate-600 uppercase">
+                <tr>
+                  <th className="p-3">{c('cols.customer', 'Customer')}</th>
+                  <th className="p-3">{c('cols.retailer', 'Retailer')}</th>
+                  <th className="p-3 text-right">Requested Limit</th>
+                  <th className="p-3">Tenure</th>
+                  <th className="p-3">Status</th>
+                  <th className="p-3">Notes / Reason</th>
+                  <th className="p-3">{c('cols.date', 'Submitted')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {reqItems.length === 0 ? (
+                  <tr><td colSpan={7} className="p-8 text-center text-slate-500">No customer-retailer credit requests found.</td></tr>
+                ) : (
+                  reqItems.map((r) => (
+                    <tr key={r._id}>
+                      <td className="p-3"><div className="font-semibold">{r.customerId?.fullName || 'Customer'}</div><div className="text-[11px] text-slate-500">{r.customerId?.mobile}</div></td>
+                      <td className="p-3">{r.shopId?.name || 'Retail Store'}</td>
+                      <td className="p-3 text-right font-bold">{formatINR(r.requestedLimitPaise)}</td>
+                      <td className="p-3">{r.requestedDurationDays}d</td>
+                      <td className="p-3"><Badge tone={tone(r.status)}>{st(r.status)}</Badge></td>
+                      <td className="p-3 max-w-xs truncate">{r.rejectionReason || r.retailerInfoPrompt || r.customerNotes || '—'}</td>
+                      <td className="p-3">{formatDateIST(r.createdAt)}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </Card>
+        ) : tab === 'cred-cr-all' && crSubView === 'disputes' ? (
+          <Card className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 border-b text-slate-600 uppercase">
+                <tr>
+                  <th className="p-3">Txn Ref</th>
+                  <th className="p-3">{c('cols.customer', 'Customer')}</th>
+                  <th className="p-3">{c('cols.retailer', 'Retailer')}</th>
+                  <th className="p-3">Type</th>
+                  <th className="p-3 text-right">Amount</th>
+                  <th className="p-3">Dispute Reason</th>
+                  <th className="p-3">{c('cols.date', 'Date')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {disputeItems.length === 0 ? (
+                  <tr><td colSpan={7} className="p-8 text-center text-slate-500">No disputed Khata transactions found.</td></tr>
+                ) : (
+                  disputeItems.map((d) => (
+                    <tr key={d._id}>
+                      <td className="p-3 font-semibold">{d.transactionRef}</td>
+                      <td className="p-3">{d.customerId?.fullName || 'Customer'} ({d.customerId?.mobile})</td>
+                      <td className="p-3">{d.shopId?.name || 'Retail Store'}</td>
+                      <td className="p-3">{d.type}</td>
+                      <td className="p-3 text-right font-bold">{formatINR(d.amountPaise)}</td>
+                      <td className="p-3 text-rose-700">{d.disputeNotes || '—'}</td>
+                      <td className="p-3">{formatDateIST(d.disputedAt || d.createdAt)}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </Card>
+        ) : (
         <Card className="overflow-x-auto">
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 border-b text-slate-600 uppercase">
@@ -808,6 +911,7 @@ export function AdminCreditManagement({
             </tbody>
           </table>
         </Card>
+        )}
         {sharedModals}
       </div>
     );

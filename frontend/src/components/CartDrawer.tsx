@@ -28,8 +28,6 @@ export function CartDrawer() {
     enabled: Boolean(user) && isCartDrawerOpen,
   });
 
-  if (!isCartDrawerOpen) return null;
-
   const updateQty = async (productId: string, quantity: number, variantId?: string | null) => {
     if (!user) {
       updateGuestCartQty(productId, quantity, variantId || undefined);
@@ -97,15 +95,18 @@ export function CartDrawer() {
     return Array.from(bySeller.values());
   }, [user, guestCart, isHindi]);
 
+  if (!isCartDrawerOpen) return null;
+
   const groups = user ? cart?.shopGroups || [] : guestGroups;
   const effectiveSubtotalPaise = user
     ? cart?.subtotalPaise || 0
     : guestCart.reduce((sum, i) => sum + (i.sellingPricePaise || 0) * i.quantity, 0);
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/50 backdrop-blur-sm">
-      <div className="w-full max-w-md bg-white h-full flex flex-col shadow-2xl">
-        <div className="px-5 py-4 rh-topbar-fade border-b border-blue-100/70 flex items-center justify-between">
+    <div className="fixed inset-0 z-50 flex flex-col bg-white">
+      <div className="w-full h-full bg-white flex flex-col">
+        <div className="px-4 sm:px-6 py-4 rh-topbar-fade border-b border-blue-100/70">
+          <div className="max-w-5xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-2">
             <ShoppingBag className="w-5 h-5 text-blue-600" />
             <h2 className="text-lg font-extrabold text-slate-900">
@@ -130,9 +131,11 @@ export function CartDrawer() {
               <X className="w-5 h-5" />
             </button>
           </div>
+          </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 rh-ambient-page">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 rh-ambient-page">
+          <div className="max-w-5xl mx-auto space-y-4">
           {!user && groups.length > 0 && (
             <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 flex items-center justify-between gap-2 text-xs text-blue-900">
               <span>
@@ -201,46 +204,66 @@ export function CartDrawer() {
                       <span className="text-xs font-bold text-slate-700">{formatINR(grp.subtotalPaise)}</span>
                     </div>
                     {grp.items.map((item) => (
-                      <div key={`${item.productId}-${item.variantId || 'base'}`} className="flex items-center gap-3">
-                        <img
-                          src={item.image || getProductArt(item.name)}
-                          alt={item.name}
-                          className="w-12 h-12 rounded-xl object-cover bg-surface shrink-0"
-                        />
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-bold text-slate-900 truncate">{item.name}</p>
-                          <p className="text-xs text-slate-500">
-                            {item.variantLabel || item.packSize} • {formatINR(item.unitPricePaise)}
-                          </p>
-                        </div>
-                        <div className="flex items-center bg-blue-600 text-white rounded-lg overflow-hidden">
-                          <button
-                            type="button"
-                            onClick={() => updateQty(item.productId, item.quantity - 1, item.variantId)}
-                            className="px-2 py-1 hover:bg-blue-700"
-                          >
-                            <Minus className="w-3 h-3" />
-                          </button>
-                          <span className="px-2 text-xs font-bold">{item.quantity}</span>
-                          <button
-                            type="button"
-                            onClick={() => updateQty(item.productId, item.quantity + 1, item.variantId)}
-                            className="px-2 py-1 hover:bg-blue-700"
-                          >
-                            <Plus className="w-3 h-3" />
-                          </button>
-                        </div>
+                    <div
+                      key={`${item.productId}-${item.variantId || 'base'}`}
+                      className="flex items-center gap-3"
+                    >
+                      <img
+                        src={item.image || getProductArt(item.name)}
+                        alt={item.name}
+                        className="w-12 h-12 rounded-xl object-cover bg-surface shrink-0"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-bold text-slate-900 truncate">{item.name}</p>
+                        <p className="text-xs text-slate-500">
+                          {item.variantLabel || item.packSize} • {formatINR(item.unitPricePaise)}
+                        </p>
+                        {(item as { priceChanged?: boolean }).priceChanged && (
+                          <span className="inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                            {isHindi ? 'कीमत अपडेट' : 'Price Updated'}
+                          </span>
+                        )}
+                        {(item as { stockStatus?: string }).stockStatus === 'out_of_stock' && (
+                          <span className="inline-block mt-0.5 ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700">
+                            {t('customer:cart.outOfStock')}
+                          </span>
+                        )}
+                        {(item as { stockStatus?: string }).stockStatus === 'low_stock' && (
+                          <span className="inline-block mt-0.5 ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">
+                            {t('customer:cart.lowStock')}
+                          </span>
+                        )}
                       </div>
+                      <div className="flex items-center bg-blue-600 text-white rounded-lg overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => updateQty(item.productId, item.quantity - 1, item.variantId)}
+                          className="px-2 py-1 hover:bg-blue-700"
+                        >
+                          <Minus className="w-3 h-3" />
+                        </button>
+                        <span className="px-2 text-xs font-bold">{item.quantity}</span>
+                        <button
+                          type="button"
+                          onClick={() => updateQty(item.productId, item.quantity + 1, item.variantId)}
+                          className="px-2 py-1 hover:bg-blue-700"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
                     ))}
                   </div>
                 )
               )}
             </>
           )}
+          </div>
         </div>
 
         {groups.length > 0 && (
-          <div className="p-4 border-t border-slate-200 bg-white space-y-3">
+          <div className="p-4 sm:px-6 border-t border-slate-200 bg-white">
+            <div className="max-w-5xl mx-auto space-y-3">
             <div className="flex items-center justify-between text-sm">
               <span className="text-slate-600 font-medium">{t('customer:cart.subtotal')}</span>
               <span className="text-lg font-extrabold text-slate-900">{formatINR(effectiveSubtotalPaise)}</span>
@@ -269,6 +292,7 @@ export function CartDrawer() {
               >
                 {user ? t('customer:cart.proceedCheckout') : isHindi ? 'चेकआउट हेतु लॉगिन करें' : 'Sign In to Checkout'}
               </Button>
+            </div>
             </div>
           </div>
         )}

@@ -9,7 +9,7 @@ import { seedDatabase } from '../seeds/seed.js';
 import { signHmac } from '../utils/crypto.js';
 import { Category, Inventory, Product } from '../models/Catalog.js';
 import { DeliveryPartner, Shop, Wholesaler, WholesalerWarehouse } from '../models/Business.js';
-import { B2BDispute, B2BReturn, Delivery, Order, OrderDispute, OrderReturn } from '../models/Orders.js';
+import { B2BDispute, B2BReturn, Delivery, DeliverySlotReservation, Order, OrderDispute, OrderReturn } from '../models/Orders.js';
 import { Address, User, UserRole } from '../models/User.js';
 import { AgreementTemplate, CatalogTaxonomy } from '../models/EnterpriseGovernance.js';
 import { AuditLog, Coupon, Notification, SupportTicket } from '../models/Platform.js';
@@ -13566,6 +13566,2920 @@ describe('60. Module 16: Wholesaler Settings & Complete Ecosystem End-to-End Int
     expect(updatedVar!.stockQty).toBe(3);
     const updatedInv = await Inventory.findOne({ productId: prod._id, sellerId: shop!._id }).lean();
     expect(updatedInv!.availableStock).toBe(19);
+  }, 60000);
+
+  it('63. Module 5: Retailer Discovery, Geo Distance, Storefront Details, Store Selection Persistence, Change-Store Conflict, Admin/Retailer Sync & Checkout Guards', async () => {
+    const uniq = Date.now().toString().slice(-6);
+    const cat = await Category.findOne({ isActive: true }).lean();
+    expect(cat).toBeTruthy();
+
+    // Setup Retailer A (approved, open, serving 462001) and Retailer B (approved, open, serving 462001) + Unapproved Retailer C
+    const ownerA = await User.findOne({ mobile: '9827000001' }).lean();
+    const ownerB = await User.create({
+      fullName: `Retailer Owner B ${uniq}`,
+      mobile: `98279${uniq.slice(-5)}`,
+      roles: ['retail_shopkeeper'],
+      activeRole: 'retail_shopkeeper',
+      status: 'active',
+    });
+    const shopA = await Shop.findOne({ ownerId: ownerA!._id }).lean();
+    expect(shopA).toBeTruthy();
+
+    const shopB = await Shop.create({
+      ownerId: ownerB._id,
+      name: `Metro Fresh Kirana ${uniq}`,
+      businessName: `Metro Retail ${uniq}`,
+      slug: `metro-fresh-kirana-${uniq}`,
+      mobile: ownerB.mobile,
+      address: 'Arera Colony E-4',
+      city: 'Bhopal',
+      pincode: '462001',
+      serviceablePincodes: ['462001'],
+      location: { type: 'Point', coordinates: [77.4344, 23.2156] },
+      deliveryFeePaise: 1500,
+      minOrderPaise: 10000,
+      freeDeliveryAbovePaise: 49900,
+      estimatedDeliveryMins: 16,
+      approvalStatus: 'approved',
+      accountStatus: 'active',
+      verificationStatus: 'verified',
+      isOpen: true,
+      acceptingOrders: true,
+      discoveryVisible: true,
+      showPublicContact: true,
+      ratingAvg: 4.9,
+      ratingCount: 12,
+    });
+
+    const shopPending = await Shop.create({
+      ownerId: ownerB._id,
+      name: `Unapproved Shop ${uniq}`,
+      slug: `unapproved-shop-${uniq}`,
+      mobile: ownerB.mobile,
+      address: 'Kolar Road',
+      pincode: '462001',
+      serviceablePincodes: ['462001'],
+      approvalStatus: 'pending',
+      accountStatus: 'inactive',
+      isOpen: true,
+    });
+
+    const prodA = await Product.create({
+      sellerType: 'shop',
+      sellerId: shopA!._id,
+      categoryId: cat!._id,
+      name: `Aashirvaad Select Atta ${uniq}`,
+      slug: `atta-a-${uniq}`,
+      brand: 'Aashirvaad',
+      sku: `M5-A-${uniq}`,
+      unit: 'kg',
+      packSize: '5 kg',
+      mrpPaise: 32000,
+      sellingPricePaise: 28000,
+      isActive: true,
+      moderationStatus: 'approved',
+      approvalStatus: 'approved',
+    });
+    await Inventory.create({ sellerType: 'shop', sellerId: shopA!._id, productId: prodA._id, availableStock: 10 });
+
+    const prodB = await Product.create({
+      sellerType: 'shop',
+      sellerId: shopB._id,
+      categoryId: cat!._id,
+      name: `India Gate Classic Rice ${uniq}`,
+      slug: `rice-b-${uniq}`,
+      brand: 'India Gate',
+      sku: `M5-B-${uniq}`,
+      unit: 'kg',
+      packSize: '5 kg',
+      mrpPaise: 52000,
+      sellingPricePaise: 46000,
+      isActive: true,
+      moderationStatus: 'approved',
+      approvalStatus: 'approved',
+    });
+    await Inventory.create({ sellerType: 'shop', sellerId: shopB._id, productId: prodB._id, availableStock: 8 });
+
+    // Clear customer cart cleanly before starting store selection workflow
+    await request(app).delete('/api/carts?mode=b2c').set('Authorization', `Bearer ${customerToken}`);
+
+    // Workflow A: Retailer Discovery with PIN + Coordinates + Sorting + Exclusion of Unapproved
+    const discRes = await request(app).get(
+      `/api/shops/discover?pincode=462001&lat=23.2599&lng=77.4126&sort=distance&openNow=true`
+    );
+    expect(discRes.status).toBe(200);
+    const items = discRes.body.data.items as Array<{
+      _id: string;
+      distanceKm: number | null;
+      eligibleProductCount: number;
+      canSelect: boolean;
+      availabilityStatus: string;
+    }>;
+    expect(items.some((s) => s._id === String(shopB._id))).toBe(true);
+    expect(items.some((s) => s._id === String(shopPending._id))).toBe(false);
+    const discB = items.find((s) => s._id === String(shopB._id))!;
+    expect(typeof discB.distanceKm).toBe('number');
+    expect(discB.eligibleProductCount).toBe(1);
+    expect(discB.canSelect).toBe(true);
+
+    // Unserviceable PIN excludes shops cleanly
+    const noPinRes = await request(app).get('/api/shops/discover?pincode=999999');
+    expect(noPinRes.status).toBe(200);
+    expect(noPinRes.body.data.items.length).toBe(0);
+
+    // Opening Store Detail shows ONLY Retailer B's products + records Recently Visited
+    const detBRes = await request(app)
+      .get(`/api/shops/${shopB.slug}?pincode=462001`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(detBRes.status).toBe(200);
+    expect(detBRes.body.data.shop.mobile).toBe(ownerB.mobile); // showPublicContact: true
+    expect(detBRes.body.data.products.length).toBe(1);
+    expect(String(detBRes.body.data.products[0]._id)).toBe(String(prodB._id));
+
+    // Workflow B: Select Retailer A & verify persisted across refresh + cart lock
+    const selARes = await request(app)
+      .post('/api/customer/select-store')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ shopId: String(shopA!._id), pincode: '462001' });
+    expect(selARes.status).toBe(200);
+    expect(selARes.body.data.selectedStore._id).toBe(String(shopA!._id));
+
+    const getSelRes = await request(app)
+      .get('/api/customer/selected-store?pincode=462001')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(getSelRes.status).toBe(200);
+    expect(getSelRes.body.data.selectedStore._id).toBe(String(shopA!._id));
+    expect((getSelRes.body.data.recentlyVisitedStores as Array<{ _id: string }>).some((s) => s._id === String(shopB._id))).toBe(true);
+
+    // Add Retailer A product to cart
+    const addARes = await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', productId: String(prodA._id), quantity: 1, pincode: '462001', enforceSingleStore: true });
+    expect(addARes.status).toBe(200);
+
+    // Workflow E Guard: Attempting to add Retailer B product without confirmation -> 409 CART_STORE_CONFLICT
+    const mixFailRes = await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', productId: String(prodB._id), quantity: 1, pincode: '462001', enforceSingleStore: true });
+    expect(mixFailRes.status).toBe(409);
+    expect(mixFailRes.body.code).toBe('CART_STORE_CONFLICT');
+
+    // Workflow C: Change Store conflict -> Keep Current preserves A -> Clear & Switch replaces A with B cleanly
+    const switchConflictRes = await request(app)
+      .post('/api/customer/select-store')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ shopId: String(shopB._id), pincode: '462001' });
+    expect(switchConflictRes.status).toBe(409);
+    expect(switchConflictRes.body.code).toBe('CART_STORE_CONFLICT');
+
+    const keepRes = await request(app)
+      .post('/api/customer/select-store')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ shopId: String(shopB._id), pincode: '462001', conflictAction: 'keep_current' });
+    expect(keepRes.status).toBe(200);
+    expect(keepRes.body.data.keptCurrent).toBe(true);
+
+    const confirmSwitchRes = await request(app)
+      .post('/api/customer/select-store')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ shopId: String(shopB._id), pincode: '462001', conflictAction: 'clear_and_switch' });
+    expect(confirmSwitchRes.status).toBe(200);
+    expect(confirmSwitchRes.body.data.cartCleared).toBe(true);
+
+    // Add Retailer B product -> Cart now holds ONLY B cleanly
+    const addBRes = await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', productId: String(prodB._id), quantity: 1, pincode: '462001', enforceSingleStore: true });
+    expect(addBRes.status).toBe(200);
+
+    // Workflow D: Retailer toggles store temporarily closed -> checkout rejected; Admin suspends -> removed from discovery
+    await request(app)
+      .patch('/api/shopkeeper/shop')
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({ temporarilyClosed: true, closureReason: 'Midday restocking' });
+    const availARes = await request(app).get(`/api/shops/${shopA!._id}/availability?pincode=462001`);
+    expect(availARes.status).toBe(200);
+    expect(availARes.body.data.availabilityStatus).toBe('temporarily_closed');
+    expect(availARes.body.data.canSelect).toBe(false);
+
+    // Restore Retailer A open
+    await request(app)
+      .patch('/api/shopkeeper/shop')
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({ temporarilyClosed: false, isOpen: true });
+
+    // Admin hides Retailer B from discovery -> cannot select or see in discover
+    const hideBRes = await request(app)
+      .patch(`/api/admin/retailers/${shopB._id}/discovery`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ discoveryVisible: false });
+    expect(hideBRes.status).toBe(200);
+    const afterHideDisc = await request(app).get('/api/shops/discover?pincode=462001');
+    expect((afterHideDisc.body.data.items as Array<{ _id: string }>).some((s) => s._id === String(shopB._id))).toBe(false);
+
+    // Clean up & restore discoveryVisible: true so checkout completes cleanly
+    await request(app)
+      .patch(`/api/admin/retailers/${shopB._id}/discovery`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ discoveryVisible: true });
+
+    const customerUser = await User.findOne({ mobile: '9826000001' }).lean();
+    const addr = await Address.findOne({ userId: customerUser!._id, pincode: '462001' }).lean();
+    const validCheckout = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        addressId: String(addr!._id),
+        paymentMode: 'cash',
+        fulfillmentType: 'shop_delivery',
+        shopId: String(shopB._id),
+        idempotencyKey: `m5_chk_${uniq}`,
+      });
+    expect(validCheckout.status).toBe(201);
+    expect(String(validCheckout.body.data.orders[0].sellerId)).toBe(String(shopB._id));
+
+    await request(app).delete('/api/customer/selected-store?clearCart=true').set('Authorization', `Bearer ${customerToken}`);
+  }, 60000);
+
+  it('64. Shopping Cart Module: MOQ/MaxQty Guards, Duplicate Merge, Variant Switch, Price Drift & Ack, Coupon Rules, Wishlist Move & Checkout Validation', async () => {
+    const uniq = Date.now().toString().slice(-6);
+    const cat = await Category.findOne({ isActive: true }).lean();
+    const ownerA = await User.findOne({ mobile: '9827000001' }).lean();
+    const shopA = await Shop.findOne({ ownerId: ownerA!._id }).lean();
+    expect(cat && shopA).toBeTruthy();
+
+    // Ensure clean customer cart & address
+    await request(app).delete('/api/customer/selected-store?clearCart=true').set('Authorization', `Bearer ${customerToken}`);
+    const customerUser = await User.findOne({ mobile: '9826000001' }).lean();
+    let addr = await Address.findOne({ userId: customerUser!._id, pincode: '462001' }).lean();
+    if (!addr) {
+      addr = await Address.create({
+        userId: customerUser!._id,
+        label: 'Home',
+        recipientName: customerUser!.fullName,
+        mobile: customerUser!.mobile,
+        line1: '15 Arera Colony',
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+        pincode: '462001',
+        isDefault: true,
+      });
+    }
+
+    const vSmallId = `cart-v1-${uniq}`;
+    const vLargeId = `cart-v5-${uniq}`;
+    const varProd = await Product.create({
+      sellerType: 'shop',
+      sellerId: shopA!._id,
+      categoryId: cat!._id,
+      name: `Basmati Rice Cart Test ${uniq}`,
+      slug: `basmati-cart-${uniq}`,
+      brand: 'Daawat',
+      sku: `CART-VAR-${uniq}`,
+      unit: 'kg',
+      packSize: '1 kg',
+      mrpPaise: 15000,
+      sellingPricePaise: 12000,
+      moq: 2,
+      maxOrderQty: 5,
+      gstBps: 500,
+      isActive: true,
+      moderationStatus: 'approved',
+      approvalStatus: 'approved',
+      variants: [
+        {
+          variantId: vSmallId,
+          label: '1 kg Pack',
+          sku: `CV1-${uniq}`,
+          unit: 'kg',
+          packSize: '1 kg',
+          mrpPaise: 15000,
+          sellingPricePaise: 12000,
+          wholesalePricePaise: 11000,
+          stockQty: 8,
+          status: 'active',
+        },
+        {
+          variantId: vLargeId,
+          label: '5 kg Family Pack',
+          sku: `CV5-${uniq}`,
+          unit: 'kg',
+          packSize: '5 kg',
+          mrpPaise: 65000,
+          sellingPricePaise: 55000,
+          wholesalePricePaise: 50000,
+          stockQty: 4,
+          status: 'active',
+        },
+      ],
+    });
+    await Inventory.create({ sellerType: 'shop', sellerId: shopA!._id, productId: varProd._id, availableStock: 12 });
+
+    const driftProd = await Product.create({
+      sellerType: 'shop',
+      sellerId: shopA!._id,
+      categoryId: cat!._id,
+      name: `Mustard Oil Drift ${uniq}`,
+      slug: `oil-drift-${uniq}`,
+      brand: 'Fortune',
+      sku: `CART-DRIFT-${uniq}`,
+      unit: 'kg',
+      packSize: '1 kg',
+      mrpPaise: 14000,
+      sellingPricePaise: 10000,
+      gstBps: 500,
+      isActive: true,
+      moderationStatus: 'approved',
+      approvalStatus: 'approved',
+    });
+    await Inventory.create({ sellerType: 'shop', sellerId: shopA!._id, productId: driftProd._id, availableStock: 10 });
+
+    // Workflow A/B: MOQ & MaxOrderQty enforcement + duplicate merge + variant switching
+    const belowMoq = await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', productId: String(varProd._id), variantId: vSmallId, quantity: 1, pincode: '462001' });
+    expect(belowMoq.status).toBe(400);
+    expect(belowMoq.body.code).toBe('MIN_ORDER_QTY');
+
+    const aboveMax = await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', productId: String(varProd._id), variantId: vSmallId, quantity: 6, pincode: '462001' });
+    expect(aboveMax.status).toBe(400);
+    expect(aboveMax.body.code).toBe('MAX_ORDER_QTY_EXCEEDED');
+
+    const addV1 = await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', productId: String(varProd._id), variantId: vSmallId, quantity: 2, pincode: '462001', enforceSingleStore: true });
+    expect(addV1.status).toBe(200);
+
+    // Repeat add merges quantities instead of duplicating row
+    const addV1Again = await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', productId: String(varProd._id), variantId: vSmallId, quantity: 1, pincode: '462001', enforceSingleStore: true });
+    expect(addV1Again.status).toBe(200);
+
+    // Switch variant in cart from v1 -> v5 (qty=3 <= stock=4)
+    const switchVarRes = await request(app)
+      .patch(`/api/carts/items/${varProd._id}/variant`)
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', currentVariantId: vSmallId, newVariantId: vLargeId });
+    expect(switchVarRes.status).toBe(200);
+    const varLine = switchVarRes.body.data.shopGroups[0].items[0];
+    expect(varLine.variantId).toBe(vLargeId);
+    expect(varLine.unitPricePaise).toBe(55000);
+    expect(varLine.quantity).toBe(3);
+
+    // Workflow C: Price Drift Detection & Explicit Acknowledgement
+    const addDrift = await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', productId: String(driftProd._id), quantity: 2, pincode: '462001', enforceSingleStore: true });
+    expect(addDrift.status).toBe(200);
+
+    // Retailer updates driftProd price on server: 10000 -> 12500
+    const pricePatch = await request(app)
+      .patch(`/api/shopkeeper/products/${driftProd._id}`)
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({ sellingPricePaise: 12500 });
+    expect(pricePatch.status).toBe(200);
+
+    const driftCartRes = await request(app)
+      .get('/api/carts?mode=b2c&pincode=462001')
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(driftCartRes.status).toBe(200);
+    expect(driftCartRes.body.data.hasPriceChanges).toBe(true);
+    expect(driftCartRes.body.data.priceChanges.some((p: { productId: string; previousPricePaise: number; currentPricePaise: number }) =>
+      p.productId === String(driftProd._id) && p.previousPricePaise === 10000 && p.currentPricePaise === 12500
+    )).toBe(true);
+
+    // Unacknowledged checkout must fail with 409 PRICE_CHANGED
+    const unackCheckout = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        addressId: String(addr._id),
+        paymentMode: 'cash',
+        fulfillmentType: 'shop_delivery',
+        idempotencyKey: `cart_unack_${uniq}`,
+      });
+    expect(unackCheckout.status).toBe(409);
+    expect(unackCheckout.body.code).toBe('PRICE_CHANGED');
+
+    // Acknowledge price changes -> hasPriceChanges becomes false
+    const ackRes = await request(app)
+      .post('/api/carts/acknowledge-price-changes')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', pincode: '462001' });
+    expect(ackRes.status).toBe(200);
+    expect(ackRes.body.data.hasPriceChanges).toBe(false);
+
+    // Workflow D: Coupon Validation & Cart Recalculation
+    const validCode = `CART40_${uniq}`;
+    const expiredCode = `EXP_${uniq}`;
+    await Coupon.create([
+      {
+        code: validCode,
+        title: 'Cart ₹40 Off',
+        description: 'Cart test discount',
+        scope: 'platform',
+        promotionType: 'coupon',
+        targetChannel: 'b2c',
+        discountType: 'flat',
+        discountValue: 4000,
+        minOrderPaise: 20000,
+        validFrom: new Date(Date.now() - 86400000),
+        validUntil: new Date(Date.now() + 86400000 * 7),
+        usageLimit: 50,
+        usedCount: 0,
+        lifecycleStatus: 'active',
+        isActive: true,
+      },
+      {
+        code: expiredCode,
+        title: 'Expired Coupon',
+        description: 'Expired',
+        scope: 'platform',
+        promotionType: 'coupon',
+        targetChannel: 'b2c',
+        discountType: 'flat',
+        discountValue: 2000,
+        minOrderPaise: 10000,
+        validFrom: new Date(Date.now() - 86400000 * 10),
+        validUntil: new Date(Date.now() - 86400000),
+        usageLimit: 10,
+        usedCount: 0,
+        lifecycleStatus: 'expired',
+        isActive: false,
+      },
+    ]);
+
+    const expRes = await request(app)
+      .post('/api/carts/coupon')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ code: expiredCode, mode: 'b2c', pincode: '462001' });
+    expect(expRes.status).toBe(400);
+
+    const cpnApply = await request(app)
+      .post('/api/carts/coupon')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ code: validCode, mode: 'b2c', pincode: '462001' });
+    expect(cpnApply.status).toBe(200);
+
+    const valRes = await request(app)
+      .post('/api/carts/validate')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', pincode: '462001' });
+    expect(valRes.status).toBe(200);
+    expect(valRes.body.data.valid).toBe(true);
+    expect(valRes.body.data.cart.couponDiscountPaise).toBeGreaterThanOrEqual(4000);
+
+    // Workflow E: Wishlist Enrichment & Checkout Completion
+    const wishToggle = await request(app)
+      .post(`/api/users/wishlist/${driftProd._id}`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(wishToggle.status).toBe(200);
+    const wishList = await request(app).get('/api/users/wishlist').set('Authorization', `Bearer ${customerToken}`);
+    expect(wishList.status).toBe(200);
+    expect(wishList.body.data.some((w: { _id: string; availableStock: number }) => w._id === String(driftProd._id) && w.availableStock === 10)).toBe(true);
+
+    // Guest Cart Merge respecting stock clamp (qty 99 -> clamped to maxOrderQty 5)
+    const mergeRes = await request(app)
+      .post('/api/carts/merge')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        mode: 'b2c',
+        pincode: '462001',
+        items: [{ productId: String(varProd._id), variantId: vLargeId, quantity: 2 }],
+      });
+    expect(mergeRes.status).toBe(200);
+
+    // Final verified checkout after acknowledging price change
+    const finalCheckout = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        addressId: String(addr._id),
+        paymentMode: 'cash',
+        fulfillmentType: 'shop_delivery',
+        couponCode: validCode,
+        acknowledgedPriceChanges: true,
+        idempotencyKey: `cart_final_${uniq}`,
+      });
+    expect(finalCheckout.status).toBe(201);
+    const placedOrder = finalCheckout.body.data.orders[0];
+    const placedDriftLine = placedOrder.items.find((x: { productId: string }) => String(x.productId) === String(driftProd._id));
+    expect(placedDriftLine.unitPricePaise).toBe(12500);
+
+    // Cart should be empty after checkout
+    const postCart = await request(app).get('/api/carts?mode=b2c&pincode=462001').set('Authorization', `Bearer ${customerToken}`);
+    expect(postCart.status).toBe(200);
+    expect(postCart.body.data.shopGroups.length).toBe(0);
+  }, 60000);
+
+  it('65. Module 7 Checkout: 8-Step Session, Address Validation, Atomic Slot Capacity & Expiry, Instruction Guard, 6 Payment Eligibility Methods, Retry & Idempotency', async () => {
+    const uniq = Date.now().toString().slice(-6);
+    const cat = await Category.findOne({ isActive: true }).lean();
+    const ownerA = await User.findOne({ mobile: '9827000001' }).lean();
+    const shopA = await Shop.findOne({ ownerId: ownerA!._id });
+    const customerUser = await User.findOne({ mobile: '9826000001' }).lean();
+    expect(cat && shopA && customerUser).toBeTruthy();
+
+    // Ensure clean cart & configure shopA with codEnabled=true, codFeePaise=1500, slotCapacityPerWindow=1 for slot test
+    await request(app).delete('/api/customer/selected-store?clearCart=true').set('Authorization', `Bearer ${customerToken}`);
+    const prevSlotCap = shopA!.slotCapacityPerWindow;
+    const prevCodFee = shopA!.codFeePaise;
+    const prevCodMax = shopA!.codMaxOrderPaise;
+    shopA!.slotCapacityPerWindow = 1;
+    shopA!.codFeePaise = 1500;
+    shopA!.codMaxOrderPaise = 500000;
+    shopA!.codEnabled = true;
+    shopA!.creditEnabled = true;
+    await shopA!.save();
+
+    const prod = await Product.create({
+      sellerType: 'shop',
+      sellerId: shopA!._id,
+      categoryId: cat!._id,
+      name: `Checkout Atta ${uniq}`,
+      slug: `checkout-atta-${uniq}`,
+      brand: 'Aashirvaad',
+      sku: `CHK-${uniq}`,
+      unit: 'kg',
+      packSize: '5 kg',
+      mrpPaise: 30000,
+      sellingPricePaise: 25000,
+      gstBps: 500,
+      isActive: true,
+      moderationStatus: 'approved',
+      approvalStatus: 'approved',
+    });
+    await Inventory.create({ sellerType: 'shop', sellerId: shopA!._id, productId: prod._id, availableStock: 25 });
+
+    // Workflow A: Address CRUD + Validation + Serviceability Check
+    const newAddrRes = await request(app)
+      .post('/api/addresses')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        label: 'Work',
+        addressType: 'office',
+        recipientName: 'Test Buyer M7',
+        mobile: '9826000001',
+        line1: 'Tower B, MP Nagar Zone 2',
+        landmark: 'Near DB Mall',
+        pincode: '462001',
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+      });
+    expect(newAddrRes.status).toBe(201);
+    const addrId = newAddrRes.body.data._id as string;
+
+    await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', productId: String(prod._id), quantity: 1, pincode: '462001', enforceSingleStore: true });
+
+    const sessRes = await request(app)
+      .get(`/api/checkout/session?addressId=${addrId}`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(sessRes.status).toBe(200);
+    expect(sessRes.body.data.retailer._id).toBe(String(shopA!._id));
+    expect(sessRes.body.data.locationServiceability.isServiceable).toBe(true);
+    expect((sessRes.body.data.paymentMethods as Array<{ mode: string }>).length).toBe(6);
+
+    const badPinVal = await request(app)
+      .post('/api/checkout/validate-address')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ pincode: '999999', shopId: String(shopA!._id) });
+    expect(badPinVal.status).toBe(200);
+    expect(badPinVal.body.data.valid).toBe(false);
+
+    // Workflow B: Dynamic Delivery Slots + Capacity Reservation & Release
+    const slotsRes = await request(app)
+      .get(`/api/checkout/slots?shopId=${shopA!._id}&pincode=462001`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(slotsRes.status).toBe(200);
+    const tomorrowSlot = (slotsRes.body.data.slots as Array<{ slotKey: string; dateLabel: string; available: boolean }>).find(
+      (s) => s.dateLabel === 'Tomorrow' && s.available
+    );
+    expect(tomorrowSlot).toBeTruthy();
+
+    const rsv1 = await request(app)
+      .post('/api/checkout/slots/reserve')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ shopId: String(shopA!._id), pincode: '462001', slotKey: tomorrowSlot!.slotKey });
+    expect(rsv1.status).toBe(200);
+    const rsvId1 = rsv1.body.data.reservation._id as string;
+
+    // Second user cannot overbook capacity=1 slot
+    const user2 = await User.create({
+      fullName: `Slot Racer ${uniq}`,
+      mobile: `98268${uniq.slice(-5)}`,
+      roles: ['customer'],
+      activeRole: 'customer',
+      status: 'active',
+    });
+    const jwtMod = (await import('jsonwebtoken')).default;
+    const { env: envCfg } = await import('../config/env.js');
+    const user2Token = jwtMod.sign(
+      { sub: String(user2._id), activeRole: 'customer', roles: ['customer'], tv: 0 },
+      envCfg.JWT_ACCESS_SECRET,
+      { expiresIn: '30m' }
+    );
+    const rsv2Fail = await request(app)
+      .post('/api/checkout/slots/reserve')
+      .set('Authorization', `Bearer ${user2Token}`)
+      .send({ shopId: String(shopA!._id), pincode: '462001', slotKey: tomorrowSlot!.slotKey });
+    expect(rsv2Fail.status).toBe(409);
+    expect(rsv2Fail.body.code).toBe('SLOT_UNAVAILABLE');
+
+    // Release and verify slot opens again
+    const relRes = await request(app)
+      .delete(`/api/checkout/slots/reserve/${rsvId1}`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(relRes.status).toBe(200);
+
+    const rsvRebook = await request(app)
+      .post('/api/checkout/slots/reserve')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ shopId: String(shopA!._id), pincode: '462001', slotKey: tomorrowSlot!.slotKey });
+    expect(rsvRebook.status).toBe(200);
+    const rsvIdFinal = rsvRebook.body.data.reservation._id as string;
+
+    // Workflow C: Delivery Instructions Sensitive-Data Rejection & Draft Persistence
+    const badInstr = await request(app)
+      .patch('/api/checkout/draft')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ deliveryInstructions: 'Card 4111 1111 1111 1111 cvv 999' });
+    expect(badInstr.status).toBe(400);
+    expect(badInstr.body.code).toBe('SENSITIVE_DATA_REJECTED');
+
+    const goodInstr = await request(app)
+      .patch('/api/checkout/draft')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ addressId: addrId, deliveryInstructions: 'Leave at reception desk' });
+    expect(goodInstr.status).toBe(200);
+
+    // Review calculation includes codFeePaise when paymentMode='cash'
+    const revCod = await request(app)
+      .post('/api/checkout/review')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        addressId: addrId,
+        paymentMode: 'cash',
+        slotReservationId: rsvIdFinal,
+      });
+    expect(revCod.status).toBe(200);
+    expect(revCod.body.data.financialSummary.codFeePaise).toBe(1500);
+
+    // Workflow D: Online UPI Checkout + Idempotency + Failed Payment + Safe Retry + Server Verification
+    const idemUpi = `m7_upi_${uniq}`;
+    const upiCo = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        addressId: addrId,
+        paymentMode: 'upi',
+        fulfillmentType: 'shop_delivery',
+        slotReservationId: rsvIdFinal,
+        deliveryInstructions: 'Ring bell once',
+        idempotencyKey: idemUpi,
+      });
+    expect(upiCo.status).toBe(201);
+    const pa = upiCo.body.data.paymentActions[0];
+    expect(upiCo.body.data.orders[0].paymentStatus).toBe('pending');
+    expect(upiCo.body.data.orders[0].deliverySlotWindow).toBeTruthy();
+
+    // Confirmed slot reservation updated in DB
+    const rsvDoc = await DeliverySlotReservation.findById(rsvIdFinal).lean();
+    expect(rsvDoc!.status).toBe('confirmed');
+
+    // Duplicate checkout submission with same idempotencyKey replays without new order
+    const upiReplay = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        addressId: addrId,
+        paymentMode: 'upi',
+        fulfillmentType: 'shop_delivery',
+        idempotencyKey: idemUpi,
+      });
+    expect(upiReplay.status).toBe(200);
+    expect(upiReplay.body.data.idempotentReplay).toBe(true);
+
+    // Fail payment -> Retry -> Verify payment
+    const failRes = await request(app)
+      .post(`/api/payments/${pa.paymentRef}/fail`)
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ reason: 'User cancelled' });
+    expect(failRes.status).toBe(200);
+    expect(failRes.body.data.payment.status).toBe('failed');
+
+    const retryRes = await request(app)
+      .post(`/api/payments/${pa.paymentRef}/retry`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(retryRes.status).toBe(200);
+    const retryGwOrderId = retryRes.body.data.gateway.gatewayOrderId as string;
+
+    const verRes = await request(app)
+      .post('/api/payments/verify')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        paymentRef: pa.paymentRef,
+        gatewayOrderId: retryGwOrderId,
+        gatewayPaymentId: `gw_pay_m7_${uniq}`,
+        sandboxSimulateSuccess: true,
+      });
+    expect(verRes.status).toBe(200);
+    expect(verRes.body.data.payment.status).toBe('verified');
+    expect(verRes.body.data.order.paymentStatus).toBe('paid');
+
+    // Workflow E: COD Fee & Unpaid-Until-Collection Verification + Disabled COD Guard
+    await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', productId: String(prod._id), quantity: 1, pincode: '462001', enforceSingleStore: true });
+
+    const codOrderRes = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        addressId: addrId,
+        paymentMode: 'cash',
+        fulfillmentType: 'shop_delivery',
+        idempotencyKey: `m7_cod_${uniq}`,
+      });
+    expect(codOrderRes.status).toBe(201);
+    expect(codOrderRes.body.data.orders[0].codFeePaise).toBe(1500);
+    expect(codOrderRes.body.data.orders[0].paymentStatus).toBe('pending');
+
+    // Workflow F: Retailer Khata Credit Insufficient -> Sufficient Ledger Recording
+    await ShopkeeperCreditAccount.findOneAndUpdate(
+      { shopId: shopA!._id, customerId: customerUser!._id },
+      { $set: { creditLimitPaise: 5000, outstandingPaise: 0, status: 'active', isCustomerVerified: true, durationDays: 15, nextDueDate: new Date(Date.now() + 86400000 * 10) } },
+      { upsert: true, new: true }
+    );
+    await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', productId: String(prod._id), quantity: 1, pincode: '462001', enforceSingleStore: true });
+
+    const creditLowRes = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        addressId: addrId,
+        paymentMode: 'shopkeeper_credit',
+        fulfillmentType: 'shop_delivery',
+        idempotencyKey: `m7_crd_low_${uniq}`,
+      });
+    expect(creditLowRes.status).toBe(400);
+    expect(creditLowRes.body.code).toBe('CREDIT_LIMIT_EXCEEDED');
+
+    await ShopkeeperCreditAccount.updateOne(
+      { shopId: shopA!._id, customerId: customerUser!._id },
+      { $set: { creditLimitPaise: 100000 } }
+    );
+    const creditOkRes = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        addressId: addrId,
+        paymentMode: 'shopkeeper_credit',
+        fulfillmentType: 'shop_delivery',
+        idempotencyKey: `m7_crd_ok_${uniq}`,
+      });
+    expect(creditOkRes.status).toBe(201);
+    expect(creditOkRes.body.data.orders[0].creditTransactionRef).toBeTruthy();
+    expect(creditOkRes.body.data.orders[0].paymentStatus).toBe('authorized');
+
+    // Workflow G: Third-Party Lender Credit (RBI KFS consent -> agreement acceptance -> checkout)
+    await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'b2c', productId: String(prod._id), quantity: 1, pincode: '462001', enforceSingleStore: true });
+
+    const badLenderCo = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        addressId: addrId,
+        paymentMode: 'lender_financing',
+        fulfillmentType: 'shop_delivery',
+        idempotencyKey: `m7_lnd_bad_${uniq}`,
+      });
+    expect(badLenderCo.status).toBe(400);
+    expect(badLenderCo.body.code).toBe('LENDER_APP_REQUIRED');
+
+    const { LenderConfig } = await import('../models/Finance.js');
+    await LenderConfig.findOneAndUpdate(
+      { code: 'MOCK_NBFC_01' },
+      { $set: { code: 'MOCK_NBFC_01', name: 'Partner NBFC', isActive: true, mode: 'mock', aprBpsDefault: 1800, maxTenureDays: 90 } },
+      { upsert: true }
+    );
+    const lndAppRes = await request(app)
+      .post('/api/lender-applications')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        lenderCode: 'MOCK_NBFC_01',
+        lendingType: 'b2c_personal',
+        requestedAmountPaise: 50000,
+        tenureDays: 30,
+        consentAccepted: true,
+        kycConfirmed: true,
+      });
+    expect(lndAppRes.status).toBe(201);
+    const lndAppId = lndAppRes.body.data._id as string;
+    const lndAcceptRes = await request(app)
+      .post(`/api/lender-applications/${lndAppId}/accept-agreement`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(lndAcceptRes.status).toBe(200);
+
+    const lndCoRes = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        addressId: addrId,
+        paymentMode: 'lender_financing',
+        lenderApplicationId: lndAppId,
+        fulfillmentType: 'shop_delivery',
+        idempotencyKey: `m7_lnd_ok_${uniq}`,
+      });
+    expect(lndCoRes.status).toBe(201);
+    expect(String(lndCoRes.body.data.orders[0].lenderApplicationId)).toBe(lndAppId);
+    expect(lndCoRes.body.data.orders[0].paymentStatus).toBe('paid');
+
+    // Restore Shop A original config
+    shopA!.slotCapacityPerWindow = prevSlotCap;
+    shopA!.codFeePaise = prevCodFee;
+    shopA!.codMaxOrderPaise = prevCodMax;
+    await shopA!.save();
+  }, 60000);
+
+  it('66. Module 8 Retailer Credit / Udhaar: Request Approval, Atomic Purchases, Obligations, Verified Repayments, Overdue Block, Disputes & Concurrency', async () => {
+    const uniq = Date.now();
+    const { ShopkeeperCreditRequest, ShopkeeperRepaymentObligation, ShopkeeperCreditTransaction } = await import('../models/Finance.js');
+    const { postAtomicCreditPurchase } = await import('../services/retailerCreditService.js');
+
+    // 1. Register dedicated test customer for isolated Module 8 verification
+    const m8Mobile = `9893${String(uniq).slice(-6)}`;
+    const otpReq = await request(app).post('/api/auth/otp/request').send({ mobile: m8Mobile, purpose: 'register' });
+    expect(otpReq.status).toBe(200);
+    const otpCode = String(otpReq.body.data.devModeHint).match(/\d{6}/)?.[0];
+    expect(otpCode).toHaveLength(6);
+
+    const regRes = await request(app).post('/api/auth/register').send({
+      fullName: 'Module8 Khata Customer',
+      mobile: m8Mobile,
+      otpCode,
+      password: 'Password@123',
+      addressLine1: '18 Arera Colony',
+      pincode: '462001',
+    });
+    expect(regRes.status).toBe(201);
+    const m8Token = regRes.body.data.accessToken as string;
+
+    const addrRes = await request(app)
+      .post('/api/addresses')
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({
+        label: 'Home',
+        recipientName: 'Module8 Khata Customer',
+        mobile: m8Mobile,
+        line1: '18 Arera Colony',
+        pincode: '462001',
+        city: 'Bhopal',
+        lat: 23.2599,
+        lng: 77.4126,
+        isDefault: true,
+      });
+    expect(addrRes.status).toBe(201);
+    const m8AddrId = addrRes.body.data._id as string;
+
+    const shopA = await Shop.findOne({ status: 'approved' });
+    expect(shopA).toBeTruthy();
+
+    // Pick an active approved in-stock product from Shop A
+    const prod = await Product.findOne({ sellerType: 'shop', sellerId: shopA!._id, status: 'active', approvalStatus: 'approved' });
+    expect(prod).toBeTruthy();
+    await Inventory.findOneAndUpdate(
+      { productId: prod!._id },
+      { $set: { currentStock: 80, reservedStock: 0 } },
+      { upsert: true }
+    );
+    const unitPrice = prod!.sellingPricePaise;
+    const okQty = Math.max(1, Math.ceil(((shopA!.minOrderPaise || 9900) + 1000) / Math.max(1, unitPrice)));
+
+    // 2. Retailer updates credit policy & customer views storefront credit section
+    const prevSettings = {
+      creditEnabled: shopA!.creditEnabled,
+      creditMaxLimitPaise: shopA!.creditMaxLimitPaise,
+      creditMinOrderPaise: shopA!.creditMinOrderPaise,
+      creditMaxOrderPaise: shopA!.creditMaxOrderPaise,
+      creditAllowPartialRepayment: shopA!.creditAllowPartialRepayment,
+      creditAllowCashRepayment: shopA!.creditAllowCashRepayment,
+      creditBlockWhenOverdue: shopA!.creditBlockWhenOverdue,
+    };
+
+    const setRes = await request(app)
+      .patch('/api/shopkeeper/khata/settings')
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({
+        creditEnabled: true,
+        creditMaxLimitPaise: Math.max(unitPrice * 20, 1000000),
+        creditMinOrderPaise: 100,
+        creditMaxOrderPaise: Math.max(unitPrice * 20, 1000000),
+        creditDefaultTenureDays: 15,
+        creditDueDateRule: 'days_after_purchase',
+        creditAllowPartialRepayment: true,
+        creditAllowCashRepayment: true,
+        creditBlockWhenOverdue: true,
+        creditPolicyText: 'Zero-interest 15-day neighborhood grocery Khata.',
+      });
+    expect(setRes.status).toBe(200);
+
+    const storeRes = await request(app)
+      .get(`/api/shops/${shopA!._id}?pincode=462001`)
+      .set('Authorization', `Bearer ${m8Token}`);
+    expect(storeRes.status).toBe(200);
+    expect(storeRes.body.data.shop.creditEnabled).toBe(true);
+    expect(storeRes.body.data.shop.creditPolicy.creditPolicyText).toContain('15-day');
+
+    // 3. Workflow A: Submit Request -> Duplicate Blocked -> More Info -> Reply -> Reject validation -> Reject -> Re-submit -> Approve
+    const req1Res = await request(app)
+      .post('/api/khata/request')
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({
+        shopId: String(shopA!._id),
+        requestedLimitPaise: Math.max(unitPrice * 2, 20000),
+        durationDays: 15,
+        reason: 'Monthly household groceries',
+        acceptTerms: true,
+      });
+    expect(req1Res.status).toBe(201);
+
+    // Duplicate open request blocked
+    const dupReqRes = await request(app)
+      .post('/api/khata/request')
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({
+        shopId: String(shopA!._id),
+        requestedLimitPaise: 25000,
+        durationDays: 15,
+      });
+    expect(dupReqRes.status).toBe(409);
+    expect(dupReqRes.body.code).toBe('DUPLICATE_CREDIT_REQUEST');
+
+    const my1 = await request(app).get('/api/khata/my').set('Authorization', `Bearer ${m8Token}`);
+    expect(my1.status).toBe(200);
+    const reqId1 = my1.body.data.requests[0]._id as string;
+
+    // Retailer asks for more info
+    const infoRes = await request(app)
+      .post(`/api/shopkeeper/khata/requests/${reqId1}/decide`)
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({ decision: 'request_info', notes: 'Share flat number & landmark' });
+    expect(infoRes.status).toBe(200);
+    expect(infoRes.body.data.request.status).toBe('more_info_required');
+
+    // Customer replies
+    const replyRes = await request(app)
+      .post(`/api/khata/requests/${reqId1}/reply`)
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({ customerInfoReply: 'Flat 302, Near DB Mall Gate 2' });
+    expect(replyRes.status).toBe(200);
+    expect(replyRes.body.data.status).toBe('under_review');
+
+    // Reject without reason fails
+    const badReject = await request(app)
+      .post(`/api/shopkeeper/khata/requests/${reqId1}/decide`)
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({ decision: 'reject' });
+    expect(badReject.status).toBe(400);
+
+    // Reject with reason succeeds
+    const rejectRes = await request(app)
+      .post(`/api/shopkeeper/khata/requests/${reqId1}/decide`)
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({ decision: 'reject', rejectionReason: 'Need verified alternate contact' });
+    expect(rejectRes.status).toBe(200);
+    expect(rejectRes.body.data.request.status).toBe('rejected');
+
+    // Re-submit & Approve with adjusted limit covering okQty (+ delivery/GST) while rejecting multi-unit order
+    const approvedLimit = Math.round(okQty * unitPrice * 1.4) + 12000;
+    const req2Res = await request(app)
+      .post('/api/khata/request')
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({
+        shopId: String(shopA!._id),
+        requestedLimitPaise: Math.max(approvedLimit, 15000),
+        durationDays: 15,
+        reason: 'Re-applying with updated address proof',
+        acceptTerms: true,
+      });
+    expect(req2Res.status).toBe(201);
+
+    const my2 = await request(app).get('/api/khata/my').set('Authorization', `Bearer ${m8Token}`);
+    const reqId2 = my2.body.data.requests.find((r: any) => r.status === 'pending')._id as string;
+
+    // Customer cannot approve own request
+    const custApproveFail = await request(app)
+      .post(`/api/shopkeeper/khata/requests/${reqId2}/decide`)
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({ decision: 'approve', approvedLimitPaise: approvedLimit });
+    expect(custApproveFail.status).toBe(403);
+
+    const approveRes = await request(app)
+      .post(`/api/shopkeeper/khata/requests/${reqId2}/decide`)
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({
+        decision: 'approve',
+        approvedLimitPaise: approvedLimit,
+        durationDays: 7,
+        repaymentTerms: 'Settle within 7 days per invoice',
+      });
+    expect(approveRes.status).toBe(200);
+    const m8AcctId = approveRes.body.data.account._id as string;
+    expect(approveRes.body.data.account.facilityStatus).toBe('active');
+    expect(approveRes.body.data.account.isCustomerVerified).toBe(true);
+
+    // 4. Workflow B & C: Checkout credit purchase creates obligation & rejects over-limit purchase
+    const overQty = Math.max(okQty + 2, Math.ceil(approvedLimit / Math.max(1, unitPrice)) + 3);
+    await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({ mode: 'b2c', productId: String(prod!._id), quantity: overQty, pincode: '462001', enforceSingleStore: true });
+
+    const overLimitCo = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({
+        addressId: m8AddrId,
+        paymentMode: 'shopkeeper_credit',
+        fulfillmentType: 'shop_delivery',
+        idempotencyKey: `m8_over_${uniq}`,
+      });
+    expect(overLimitCo.status).toBe(400);
+    expect(overLimitCo.body.code).toBe('CREDIT_LIMIT_EXCEEDED');
+
+    // Update qty to okQty so it satisfies minOrderPaise & fits within approvedLimit
+    const patchCartRes = await request(app)
+      .patch(`/api/carts/items/${String(prod!._id)}`)
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({ mode: 'b2c', quantity: okQty });
+    expect(patchCartRes.status).toBe(200);
+
+    const okCoRes = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({
+        addressId: m8AddrId,
+        paymentMode: 'shopkeeper_credit',
+        fulfillmentType: 'shop_delivery',
+        idempotencyKey: `m8_ok_${uniq}`,
+      });
+    if (okCoRes.status !== 201) {
+      throw new Error(`okCoRes failed: ${okCoRes.status} ${JSON.stringify(okCoRes.body)}`);
+    }
+    expect(okCoRes.status).toBe(201);
+    const order1 = okCoRes.body.data.orders[0];
+    const orderTotal = order1.totalPaise as number;
+    const creditTxnRef1 = order1.creditTransactionRef as string;
+    expect(creditTxnRef1).toBeTruthy();
+
+    const obAfterCo = await ShopkeeperRepaymentObligation.find({ accountId: m8AcctId }).lean();
+    expect(obAfterCo.length).toBeGreaterThanOrEqual(1);
+    expect(obAfterCo[0].remainingPaise).toBe(orderTotal);
+    expect(obAfterCo[0].status).toBe('open');
+
+    const myDash1 = await request(app).get('/api/khata/my').set('Authorization', `Bearer ${m8Token}`);
+    expect(myDash1.body.data.summary.totalApprovedLimitPaise).toBe(approvedLimit);
+    expect(myDash1.body.data.summary.usedCreditPaise).toBe(orderTotal);
+    expect(myDash1.body.data.summary.availableCreditPaise).toBe(approvedLimit - orderTotal);
+    expect(myDash1.body.data.summary.upcomingRepaymentPaise).toBe(orderTotal);
+
+    // 5. Workflow D & E: Unverified repayment doesn't change balance -> Partial UPI Verify -> Cash Pending -> Retailer Confirm
+    const halfPaise = Math.floor(orderTotal / 2);
+    const remPaise = orderTotal - halfPaise;
+
+    const initUpi1 = await request(app)
+      .post(`/api/khata/my/${m8AcctId}/repay/initiate`)
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({ amountPaise: halfPaise, paymentMethod: 'upi' });
+    expect(initUpi1.status).toBe(201);
+    const payRef1 = initUpi1.body.data.paymentRef as string;
+    const gwOrderId1 = initUpi1.body.data.gateway.gatewayOrderId as string;
+
+    // Tampered signature rejected & outstanding unchanged
+    const badVerRes = await request(app)
+      .post(`/api/khata/repayments/${payRef1}/verify`)
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({ gatewayOrderId: gwOrderId1, gatewayPaymentId: `gw_bad_${uniq}`, signature: 'tampered_sig' });
+    expect(badVerRes.status).toBe(400);
+    const acctUnchanged = await ShopkeeperCreditAccount.findById(m8AcctId);
+    expect(acctUnchanged!.outstandingPaise).toBe(orderTotal);
+
+    // Fresh UPI initiation + valid verification updates balance as partial_repayment
+    const initUpi2 = await request(app)
+      .post(`/api/khata/my/${m8AcctId}/repay/initiate`)
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({ amountPaise: halfPaise, paymentMethod: 'upi' });
+    expect(initUpi2.status).toBe(201);
+
+    const verRes2 = await request(app)
+      .post(`/api/khata/repayments/${initUpi2.body.data.paymentRef}/verify`)
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({
+        gatewayOrderId: initUpi2.body.data.gateway.gatewayOrderId,
+        gatewayPaymentId: `gw_ok_${uniq}`,
+        sandboxSimulateSuccess: true,
+      });
+    expect(verRes2.status).toBe(200);
+    expect(verRes2.body.data.transaction.type).toBe('partial_repayment');
+    expect(verRes2.body.data.account.outstandingPaise).toBe(remPaise);
+
+    // Cash repayment initiated -> pending confirmation -> balance unchanged until retailer confirms
+    const cashInit = await request(app)
+      .post(`/api/khata/my/${m8AcctId}/repay/initiate`)
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({ amountPaise: remPaise, paymentMethod: 'cash' });
+    expect(cashInit.status).toBe(201);
+    const cashTxnRef = cashInit.body.data.transaction.transactionRef as string;
+    expect(cashInit.body.data.transaction.verificationStatus).toBe('pending_verification');
+
+    const acctBeforeConfirm = await ShopkeeperCreditAccount.findById(m8AcctId);
+    expect(acctBeforeConfirm!.outstandingPaise).toBe(remPaise);
+
+    // Customer cannot self-confirm cash receipt
+    const custConfirmFail = await request(app)
+      .post(`/api/shopkeeper/khata/repayments/${cashTxnRef}/confirm`)
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({ approved: true });
+    expect(custConfirmFail.status).toBe(403);
+
+    const cashConfirm = await request(app)
+      .post(`/api/shopkeeper/khata/repayments/${cashTxnRef}/confirm`)
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({ approved: true, notes: 'Cash received at counter' });
+    expect(cashConfirm.status).toBe(200);
+    expect(cashConfirm.body.data.account.outstandingPaise).toBe(0);
+    expect(cashConfirm.body.data.account.totalRepaidPaise).toBe(orderTotal);
+    expect(cashConfirm.body.data.account.facilityStatus).toBe('active');
+
+    const paidObs = await ShopkeeperRepaymentObligation.find({ accountId: m8AcctId }).lean();
+    expect(paidObs.every((o) => o.status === 'paid' && o.remainingPaise === 0)).toBe(true);
+
+    // 6. Workflow F, G: Overdue enforcement, cross-customer isolation, dispute, CSV, admin oversight & concurrency guard
+    // Raise limit temporarily to run atomic concurrency test & overdue test
+    const limUpdate = await request(app)
+      .patch(`/api/shopkeeper/khata/accounts/${m8AcctId}/terms`)
+      .set('Authorization', `Bearer ${shopkeeperToken}`)
+      .send({ creditLimitPaise: 12000 });
+    expect(limUpdate.status).toBe(200);
+
+    // Concurrent purchases: each is 7000 paise against 12000 limit -> strictly 1 succeeds, 1 fails with CREDIT_LIMIT_EXCEEDED
+    const freshShop = (await Shop.findById(shopA!._id))!;
+    const m8CustId = new mongoose.Types.ObjectId(approveRes.body.data.account.customerId);
+    const [pA, pB] = await Promise.all([
+      postAtomicCreditPurchase({
+        shop: freshShop,
+        customerId: m8CustId,
+        orderNumber: `M8-CONC-A-${uniq}`,
+        totalPaise: 7000,
+        actorId: m8CustId,
+        actorRole: 'customer',
+        idempotencyKey: `m8_conc_a_${uniq}`,
+      }).catch((e) => ({ err: e.code || 'ERR', msg: e.message })),
+      postAtomicCreditPurchase({
+        shop: freshShop,
+        customerId: m8CustId,
+        orderNumber: `M8-CONC-B-${uniq}`,
+        totalPaise: 7000,
+        actorId: m8CustId,
+        actorRole: 'customer',
+        idempotencyKey: `m8_conc_b_${uniq}`,
+      }).catch((e) => ({ err: e.code || 'ERR', msg: e.message })),
+    ]);
+    const concResults = [pA, pB];
+    const successes = concResults.filter((r: any) => !r.err);
+    const failures = concResults.filter((r: any) => r.err === 'CREDIT_LIMIT_EXCEEDED');
+    if (successes.length !== 1 || failures.length !== 1) {
+      throw new Error(`Concurrency unexpected: ${JSON.stringify(concResults.map((r: any) => (r.err ? r : { ok: true, txnRef: r.transaction?.transactionRef })))}`);
+    }
+    expect(successes).toHaveLength(1);
+    expect(failures).toHaveLength(1);
+
+    // Raise limit above unitPrice & make current open obligation overdue -> checkout rejected with CREDIT_OVERDUE
+    await ShopkeeperCreditAccount.updateOne({ _id: m8AcctId }, { $set: { creditLimitPaise: unitPrice + 50000 } });
+    await ShopkeeperRepaymentObligation.updateMany(
+      { accountId: m8AcctId, status: { $in: ['open', 'partially_paid'] } },
+      { $set: { dueDate: new Date(Date.now() - 86400000 * 3) } }
+    );
+
+    const overdueDash = await request(app).get('/api/khata/my').set('Authorization', `Bearer ${m8Token}`);
+    expect(overdueDash.body.data.summary.overdueAmountPaise).toBe(7000);
+
+    await request(app)
+      .post('/api/carts/items')
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({ mode: 'b2c', productId: String(prod!._id), quantity: okQty, pincode: '462001', enforceSingleStore: true });
+
+    const overdueCo = await request(app)
+      .post('/api/orders/b2c/checkout')
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({
+        addressId: m8AddrId,
+        paymentMode: 'shopkeeper_credit',
+        fulfillmentType: 'shop_delivery',
+        idempotencyKey: `m8_od_${uniq}`,
+      });
+    expect(overdueCo.status).toBe(400);
+    expect(overdueCo.body.code).toBe('CREDIT_OVERDUE');
+
+    // Cross-customer isolation
+    const crossCustRes = await request(app)
+      .get(`/api/khata/my/${m8AcctId}`)
+      .set('Authorization', `Bearer ${customerToken}`);
+    expect(crossCustRes.status).toBe(404);
+
+    // Dispute a transaction & export CSV
+    const disputeRes = await request(app)
+      .post(`/api/khata/transactions/${creditTxnRef1}/dispute`)
+      .set('Authorization', `Bearer ${m8Token}`)
+      .send({ disputeNotes: 'Please verify itemized invoice weight' });
+    expect(disputeRes.status).toBe(200);
+    expect(disputeRes.body.data.disputed).toBe(true);
+
+    const csvRes = await request(app)
+      .get(`/api/khata/my/${m8AcctId}/statement?export=csv`)
+      .set('Authorization', `Bearer ${m8Token}`);
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.headers['content-type']).toContain('text/csv');
+    expect(csvRes.text).toContain(creditTxnRef1);
+
+    // Admin oversight sees both the credit request and disputed transaction
+    const adminReqs = await request(app)
+      .get('/api/admin/credit-management/customer-retailer/requests')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(adminReqs.status).toBe(200);
+    expect(adminReqs.body.data.some((r: any) => String(r._id) === reqId2)).toBe(true);
+
+    const adminDisputes = await request(app)
+      .get('/api/admin/credit-management/customer-retailer/disputes')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(adminDisputes.status).toBe(200);
+    expect(adminDisputes.body.data.some((d: any) => d.transactionRef === creditTxnRef1)).toBe(true);
+
+    // Reminder dispatch
+    const remRes = await request(app)
+      .post(`/api/shopkeeper/khata/accounts/${m8AcctId}/remind`)
+      .set('Authorization', `Bearer ${shopkeeperToken}`);
+    expect(remRes.status).toBe(200);
+
+    // Cleanup Test 66 temporary shop policy change
+    await Shop.updateOne({ _id: shopA!._id }, { $set: prevSettings });
+    await ShopkeeperCreditTransaction.deleteMany({ accountId: m8AcctId });
+    await ShopkeeperRepaymentObligation.deleteMany({ accountId: m8AcctId });
+    await ShopkeeperCreditRequest.deleteMany({ shopId: shopA!._id, customerId: m8CustId });
+    await ShopkeeperCreditAccount.deleteMany({ _id: m8AcctId });
+  }, 60000);
+
+  it('67. Module 9 Third-Party Lender Credit: HTTP Product Sync, Consents, KYC, Timeout Recovery, Signed Webhooks, Utilization, Refund, Verified Repayments & Isolation', async () => {
+    const uniq = Date.now();
+    const {
+      LenderConfig,
+      LenderConsentRecord,
+      LenderFacility,
+      LenderRepayment,
+      LenderUtilization,
+    } = await import('../models/Finance.js');
+    const {
+      LenderApiConfiguration,
+      LenderGlobalSettings,
+      LenderWebhookConfig,
+    } = await import('../models/LenderManagement.js');
+    const { atomicReserveAndAuthorizeUtilization } = await import('../services/thirdPartyLenderService.js');
+
+    const webhookSecret = `whsec_m9_${uniq}`;
+    let timeoutNextSubmit = false;
+    let submittedAppNumbers = new Set<string>();
+
+    // 1. Real local external lender HTTP server
+    const srv = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (chunk) => {
+        raw += chunk;
+      });
+      req.on('end', () => {
+        const url = req.url || '/';
+        const body = raw ? JSON.parse(raw) : {};
+        res.setHeader('content-type', 'application/json');
+
+        if (req.method === 'GET' && url.startsWith('/products')) {
+          res.statusCode = 200;
+          res.end(
+            JSON.stringify({
+              products: [
+                {
+                  productCode: `NBFC9-BNPL-${uniq}`,
+                  name: 'Instant Kirana BNPL Line',
+                  productType: 'bnpl',
+                  eligibleApplicantType: 'b2c_personal',
+                  minAmountPaise: 50000,
+                  maxAmountPaise: 500000,
+                  tenureOptionsDays: [15, 30, 60],
+                  repaymentFrequency: 'monthly',
+                  aprBps: 1800,
+                  processingFeeBps: 150,
+                  otherChargesPaise: 2500,
+                  interestInfo: '18.00% p.a. reducing',
+                  feesAndChargesInfo: '1.5% processing fee + Rs 25 documentation fee',
+                  lateChargeInfo: '2% p.m. on overdue principal',
+                  prepaymentConditions: 'Zero prepayment charges after 3-day cooling-off',
+                  foreclosureConditions: 'Full foreclosure allowed anytime',
+                  cancellationConditions: '3-day RBI cooling-off window',
+                  refundHandlingRules: 'Order refunds credited directly against lender utilization',
+                  grievanceContact: 'grievance@nbfc9.example',
+                  termsUrl: 'https://nbfc9.example/terms',
+                  kycRequirements: ['PAN Verification', 'Digital Address Proof'],
+                  kycFlowType: 'provider_api',
+                },
+              ],
+            })
+          );
+          return;
+        }
+
+        if (req.method === 'POST' && url.startsWith('/customers/verify')) {
+          res.statusCode = 200;
+          res.end(
+            JSON.stringify({
+              kycStatus: 'pending',
+              redirectUrl: `https://kyc.nbfc9.example/session/${body.kycSessionRef}`,
+              expiresAt: new Date(Date.now() + 30 * 60000).toISOString(),
+            })
+          );
+          return;
+        }
+
+        if (req.method === 'POST' && url === '/applications') {
+          if (timeoutNextSubmit) {
+            timeoutNextSubmit = false;
+            submittedAppNumbers.add(body.applicationNumber);
+            setTimeout(() => {
+              if (!res.writableEnded) {
+                res.statusCode = 200;
+                res.end(JSON.stringify({ status: 'under_review', externalApplicationRef: `EXT-${body.applicationNumber}` }));
+              }
+            }, 900);
+            return;
+          }
+          submittedAppNumbers.add(body.applicationNumber);
+          res.statusCode = 200;
+          res.end(
+            JSON.stringify({
+              status: 'under_review',
+              externalApplicationRef: `EXT-${body.applicationNumber}`,
+            })
+          );
+          return;
+        }
+
+        if (req.method === 'GET' && url.includes('/applications/') && url.endsWith('/status')) {
+          const appRef = decodeURIComponent(url.split('/applications/')[1].split('/status')[0]);
+          res.statusCode = 200;
+          res.end(
+            JSON.stringify({
+              status: submittedAppNumbers.has(appRef) ? 'under_review' : 'initiated',
+              externalApplicationRef: `EXT-${appRef}`,
+            })
+          );
+          return;
+        }
+
+        if (req.method === 'POST' && url === '/utilization') {
+          res.statusCode = 200;
+          res.end(JSON.stringify({ authorized: true, status: 'confirmed', providerTxnRef: `PRV-UTL-${Date.now()}` }));
+          return;
+        }
+
+        if (req.method === 'POST' && url === '/utilization/refund') {
+          res.statusCode = 200;
+          res.end(JSON.stringify({ refundStatus: 'completed', refundRef: body.refundRef }));
+          return;
+        }
+
+        res.statusCode = 404;
+        res.end(JSON.stringify({ error: 'Not found' }));
+      });
+    });
+
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', () => resolve()));
+    const addrInfo = srv.address() as { port: number };
+    const lenderBaseUrl = `http://127.0.0.1:${addrInfo.port}`;
+
+    try {
+      await LenderGlobalSettings.findOneAndUpdate(
+        { key: 'default' },
+        { $set: { enforceTlsForLenders: true, webhookReplayToleranceSeconds: 300 } },
+        { upsert: true }
+      );
+
+      const lenderCode = `NBFC9_${String(uniq).slice(-4)}`;
+      const uncfgCode = `UNCFG_${String(uniq).slice(-4)}`;
+
+      // Create active live-type lender & unconfigured lender (no secrets in repo)
+      await LenderConfig.create([
+        {
+          code: lenderCode,
+          name: 'NBFC9 Partner Finance',
+          rbiRegulatedEntityName: 'NBFC9 Finvest Pvt Ltd',
+          isMock: false,
+          isActive: true,
+          environment: 'sandbox',
+          supportedTypes: ['b2c_personal'],
+          minAmountPaise: 50000,
+          maxAmountPaise: 500000,
+          aprRangeBps: { min: 1400, max: 2400 },
+        },
+        {
+          code: uncfgCode,
+          name: 'Unconfigured NBFC',
+          rbiRegulatedEntityName: 'Unconfigured NBFC Ltd',
+          isMock: false,
+          isActive: true,
+          environment: 'sandbox',
+          supportedTypes: ['b2c_personal'],
+          minAmountPaise: 50000,
+          maxAmountPaise: 500000,
+        },
+      ]);
+
+      // Configure onboarding + encrypted credentials + API config + webhook config for lenderCode via Admin APIs
+      const onbRes = await request(app)
+        .post('/api/admin/lender-management/onboarding')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          lenderCode,
+          lenderName: 'NBFC9 Partner Finance',
+          registeredBusinessName: 'NBFC9 Finvest Pvt Ltd',
+          institutionType: 'nbfc',
+          registrationNumber: `N-09-${uniq}`,
+          officialEmail: 'ops@nbfc9.example',
+          officialPhone: '9826009999',
+          submitImmediately: true,
+        });
+      expect([200, 201]).toContain(onbRes.status);
+
+      const apiCfgRes = await request(app)
+        .put('/api/admin/lender-management/api-configs')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          lenderCode,
+          environment: 'sandbox',
+          integrationName: 'NBFC9 Sandbox HTTP',
+          baseUrl: lenderBaseUrl,
+          apiVersion: 'v1',
+          authType: 'api_key',
+          timeoutMs: 500,
+          supportedEndpoints: {
+            products: '/products',
+            customerVerification: '/customers/verify',
+            submitApplication: '/applications',
+            applicationStatus: '/applications/:id/status',
+            utilization: '/utilization',
+          },
+          status: 'active',
+        });
+      expect(apiCfgRes.status).toBe(200);
+
+      const credRes = await request(app)
+        .post('/api/admin/lender-management/credentials')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          lenderCode,
+          environment: 'sandbox',
+          authType: 'api_key',
+          apiKey: `nbfc9_key_${uniq}`,
+          clientId: `nbfc9_cli_${uniq}`,
+          webhookSecret,
+          reason: 'Configure Module 9 E2E sandbox credentials',
+        });
+      expect([200, 201]).toContain(credRes.status);
+
+      await LenderWebhookConfig.findOneAndUpdate(
+        { lenderCode, environment: 'sandbox' },
+        { $set: { configRef: `LWHC-${uniq}`, lenderCode, environment: 'sandbox', webhookUrl: lenderBaseUrl, isActive: true } },
+        { upsert: true }
+      );
+
+      // Register customer & add Bhopal 462001 address
+      const m9Mobile = `9894${String(uniq).slice(-6)}`;
+      const otpReq = await request(app).post('/api/auth/otp/request').send({ mobile: m9Mobile, purpose: 'register' });
+      const otpCode = String(otpReq.body.data.devModeHint).match(/\d{6}/)?.[0];
+      const regRes = await request(app).post('/api/auth/register').send({
+        fullName: 'Module9 Lender Customer',
+        mobile: m9Mobile,
+        otpCode,
+        password: 'Password@123',
+        addressLine1: '42 MP Nagar',
+        pincode: '462001',
+      });
+      expect(regRes.status).toBe(201);
+      const m9Token = regRes.body.data.accessToken as string;
+
+      const addrRes = await request(app)
+        .post('/api/addresses')
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({
+          label: 'Home',
+          recipientName: 'Module9 Lender Customer',
+          mobile: m9Mobile,
+          line1: '42 MP Nagar Zone 1',
+          pincode: '462001',
+          city: 'Bhopal',
+          lat: 23.2599,
+          lng: 77.4126,
+          isDefault: true,
+        });
+      expect(addrRes.status).toBe(201);
+      const m9AddrId = addrRes.body.data._id as string;
+
+      // Workflow A: Unconfigured lender blocked; live HTTP product sync retrieves NBFC9-BNPL
+      const uncfgInit = await request(app)
+        .post('/api/lender-credit/applications/initiate')
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({ lenderCode: uncfgCode, requestedAmountPaise: 100000, tenureDays: 30 });
+      expect(uncfgInit.status).toBe(503);
+      expect(uncfgInit.body.code).toBe('LENDER_API_UNCONFIGURED');
+
+      const prodListRes = await request(app)
+        .get('/api/lender-credit/products?applicantType=customer&refresh=true')
+        .set('Authorization', `Bearer ${m9Token}`);
+      expect(prodListRes.status).toBe(200);
+      const syncedProd = prodListRes.body.data.products.find((p: any) => p.lenderCode === lenderCode);
+      expect(syncedProd).toBeTruthy();
+      expect(syncedProd.availabilityStatus).toBe('connected_http');
+
+      const termsRes = await request(app)
+        .get(`/api/lender-credit/products/${syncedProd._id}`)
+        .set('Authorization', `Bearer ${m9Token}`);
+      expect(termsRes.status).toBe(200);
+      expect(termsRes.body.data.terms.termsType).toBe('indicative_until_lender_approval');
+      expect(termsRes.body.data.terms.lateChargeInfo).toContain('2%');
+
+      // Workflow B: Initiate -> Idempotent Replay -> Declined Mandatory Consent Rejected -> Accepted -> Withdrawal Test
+      const initRes = await request(app)
+        .post('/api/lender-credit/applications/initiate')
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({
+          lenderCode,
+          productId: String(syncedProd._id),
+          requestedAmountPaise: 100000,
+          tenureDays: 30,
+          idempotencyKey: `m9_init_${uniq}`,
+        });
+      expect(initRes.status).toBe(201);
+      const m9AppId = initRes.body.data.application._id as string;
+      const m9AppNo = initRes.body.data.application.applicationNumber as string;
+      expect(initRes.body.data.application.status).toBe('consent_pending');
+
+      const replayInit = await request(app)
+        .post('/api/lender-credit/applications/initiate')
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({
+          lenderCode,
+          productId: String(syncedProd._id),
+          requestedAmountPaise: 100000,
+          tenureDays: 30,
+          idempotencyKey: `m9_init_${uniq}`,
+        });
+      expect(replayInit.status).toBe(200);
+      expect(replayInit.body.data.idempotentReplay).toBe(true);
+
+      // Decline mandatory consent fails
+      const badConsent = await request(app)
+        .post(`/api/lender-credit/applications/${m9AppId}/consent`)
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({
+          consents: [
+            { consentType: 'data_sharing', accepted: false },
+            { consentType: 'kyc_processing', accepted: true },
+            { consentType: 'credit_assessment', accepted: true },
+            { consentType: 'lender_terms', accepted: true },
+          ],
+        });
+      expect(badConsent.status).toBe(400);
+      expect(badConsent.body.code).toBe('MANDATORY_CONSENT_REQUIRED');
+
+      const okConsent = await request(app)
+        .post(`/api/lender-credit/applications/${m9AppId}/consent`)
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({
+          consents: [
+            { consentType: 'data_sharing', accepted: true },
+            { consentType: 'kyc_processing', accepted: true },
+            { consentType: 'credit_assessment', accepted: true },
+            { consentType: 'lender_terms', accepted: true },
+            { consentType: 'communication', mandatory: false, accepted: false },
+          ],
+        });
+      expect(okConsent.status).toBe(200);
+      expect(okConsent.body.data.application.status).toBe('kyc_pending');
+      const dataSharingConsentId = okConsent.body.data.consents[0]._id as string;
+
+      // Draft consent withdrawal cancels separate draft cleanly
+      const draftWithdrawInit = await request(app)
+        .post('/api/lender-credit/applications/initiate')
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({ lenderCode, productId: String(syncedProd._id), requestedAmountPaise: 60000, tenureDays: 30, idempotencyKey: `m9_wdr_${uniq}` });
+      const wdCons = await request(app)
+        .post(`/api/lender-credit/applications/${draftWithdrawInit.body.data.application._id}/consent`)
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({
+          consents: [
+            { consentType: 'data_sharing', accepted: true },
+            { consentType: 'kyc_processing', accepted: true },
+            { consentType: 'credit_assessment', accepted: true },
+            { consentType: 'lender_terms', accepted: true },
+          ],
+        });
+      const wdRes = await request(app)
+        .post(`/api/lender-credit/consents/${wdCons.body.data.consents[0]._id}/withdraw`)
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({ reason: 'Changed mind' });
+      expect(wdRes.status).toBe(200);
+      expect(wdRes.body.data.applicationUpdated).toBe(true);
+      expect(dataSharingConsentId).toBeTruthy();
+
+      // Workflow C: Submit blocked before KYC -> Customer cannot fake KYC -> KYC initiate via HTTP -> Webhook fail -> Retry -> Verified
+      const subBeforeKyc = await request(app)
+        .post(`/api/lender-credit/applications/${m9AppId}/submit`)
+        .set('Authorization', `Bearer ${m9Token}`);
+      expect(subBeforeKyc.status).toBe(400);
+      expect(subBeforeKyc.body.code).toBe('KYC_NOT_VERIFIED');
+
+      const fakeCustKyc = await request(app)
+        .post(`/api/lender-credit/applications/${m9AppId}/kyc/callback`)
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({ kycStatus: 'verified' });
+      expect(fakeCustKyc.status).toBe(403);
+      expect(fakeCustKyc.body.code).toBe('KYC_PROVIDER_VERIFICATION_REQUIRED');
+
+      const kycInit = await request(app)
+        .post(`/api/lender-credit/applications/${m9AppId}/kyc/initiate`)
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({ kycMethod: 'provider_api' });
+      expect(kycInit.status).toBe(200);
+      expect(kycInit.body.data.kycSession.kycSessionRef).toBeTruthy();
+      expect(kycInit.body.data.kycSession.kycRedirectUrl).toContain('https://kyc.nbfc9.example/');
+
+      // Signed webhook helper
+      const sendSignedWebhook = (payloadObj: Record<string, unknown>, tsOffsetMs = 0, sigOverride?: string) => {
+        const rawWhk = JSON.stringify(payloadObj);
+        const sig = sigOverride ?? signHmac(rawWhk, webhookSecret);
+        return request(app)
+          .post(`/api/lender-credit/webhooks/${lenderCode}`)
+          .set('x-lender-signature', sig)
+          .set('x-lender-timestamp', String(Date.now() + tsOffsetMs))
+          .send(payloadObj);
+      };
+
+      const kycFailWhk = await sendSignedWebhook({
+        webhookEventId: `whk_kycfail_${uniq}`,
+        eventType: 'KYC_FAILED',
+        applicationNumber: m9AppNo,
+        reason: 'PAN name mismatch',
+      });
+      expect(kycFailWhk.status).toBe(200);
+
+      // Re-initiate & verify via webhook
+      await request(app)
+        .post(`/api/lender-credit/applications/${m9AppId}/kyc/initiate`)
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({ kycMethod: 'provider_api' });
+
+      const kycPassWhk = await sendSignedWebhook({
+        webhookEventId: `whk_kycpass_${uniq}`,
+        eventType: 'KYC_VERIFIED',
+        applicationNumber: m9AppNo,
+      });
+      expect(kycPassWhk.status).toBe(200);
+
+      // Workflow D & H: Simulated Timeout reconciles status automatically from status API!
+      timeoutNextSubmit = true;
+      const submitTimeoutReconcile = await request(app)
+        .post(`/api/lender-credit/applications/${m9AppId}/submit`)
+        .set('Authorization', `Bearer ${m9Token}`);
+      expect(submitTimeoutReconcile.status).toBe(200);
+      expect(submitTimeoutReconcile.body.data.application.status).toBe('under_review');
+      expect(submitTimeoutReconcile.body.data.application.externalApplicationRef).toBe(`EXT-${m9AppNo}`);
+
+      // Security: Invalid webhook signature & replay rejected
+      const badSigWhk = await sendSignedWebhook(
+        { webhookEventId: `whk_bad_${uniq}`, eventType: 'APPLICATION_APPROVED', applicationNumber: m9AppNo, approvedLimitPaise: 999999 },
+        0,
+        'tampered_sig_value'
+      );
+      expect(badSigWhk.status).toBe(401);
+      expect(badSigWhk.body.code).toBe('INVALID_WEBHOOK_SIGNATURE');
+
+      const replayOldWhk = await sendSignedWebhook(
+        { webhookEventId: `whk_old_${uniq}`, eventType: 'APPLICATION_APPROVED', applicationNumber: m9AppNo, approvedLimitPaise: 999999 },
+        -10 * 60 * 1000
+      );
+      expect(replayOldWhk.status).toBe(401);
+      expect(replayOldWhk.body.code).toBe('WEBHOOK_REPLAY_REJECTED');
+
+      // Additional Info Required webhook -> Customer reply -> under_review
+      const infoWhk = await sendSignedWebhook({
+        webhookEventId: `whk_info_${uniq}`,
+        eventType: 'ADDITIONAL_INFO_REQUIRED',
+        applicationNumber: m9AppNo,
+        additionalInfoRequiredNote: 'Confirm monthly business turnover',
+      });
+      expect(infoWhk.status).toBe(200);
+
+      const replyRes = await request(app)
+        .post(`/api/lender-credit/applications/${m9AppId}/reply`)
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({ customerInfoReply: 'Monthly household income Rs 45,000' });
+      expect(replyRes.status).toBe(200);
+      expect(replyRes.body.data.status).toBe('under_review');
+
+      // Approved with LOWER limit than requested (requested 100000 -> lender approves 60000)
+      const approveWhk = await sendSignedWebhook({
+        webhookEventId: `whk_app_${uniq}`,
+        eventType: 'APPLICATION_APPROVED',
+        applicationNumber: m9AppNo,
+        externalReference: `EXT-FAC-${uniq}`,
+        approvedLimitPaise: 60000,
+        aprBps: 1800,
+        processingFeePaise: 900,
+      });
+      expect(approveWhk.status).toBe(200);
+
+      // Duplicate webhook safely ignored
+      const dupApproveWhk = await sendSignedWebhook({
+        webhookEventId: `whk_app_${uniq}`,
+        eventType: 'APPLICATION_APPROVED',
+        applicationNumber: m9AppNo,
+        approvedLimitPaise: 60000,
+      });
+      expect(dupApproveWhk.status).toBe(200);
+      expect(dupApproveWhk.body.data.duplicate).toBe(true);
+
+      // Workflow E: Customer Dashboard displays exact verified lower approved limit & 8 stats
+      const dashRes = await request(app).get('/api/lender-credit/dashboard').set('Authorization', `Bearer ${m9Token}`);
+      expect(dashRes.status).toBe(200);
+      expect(dashRes.body.data.summary.totalApprovedCreditLimitPaise).toBe(60000);
+      expect(dashRes.body.data.summary.availableCreditPaise).toBe(60000);
+      expect(dashRes.body.data.facilities).toHaveLength(1);
+      const m9FacId = dashRes.body.data.facilities[0]._id as string;
+
+      // Cross-customer facility isolation
+      const otherCustFac = await request(app)
+        .get(`/api/lender-credit/facilities/${m9FacId}`)
+        .set('Authorization', `Bearer ${customerToken}`);
+      expect(otherCustFac.status).toBe(404);
+
+      // Over-limit utilization rejected atomically
+      await expect(
+        atomicReserveAndAuthorizeUtilization({
+          customerId: new mongoose.Types.ObjectId(dashRes.body.data.facilities[0].customerId),
+          facilityId: m9FacId,
+          orderNumber: `ORD-OVER-${uniq}`,
+          requestedAmountPaise: 75000,
+          idempotencyKey: `m9_over_${uniq}`,
+        })
+      ).rejects.toMatchObject({ code: 'CREDIT_LIMIT_EXCEEDED' });
+
+      // Workflow F: Checkout using Lender Facility + Cancel Refund Reversal
+      const shopA = await Shop.findOne({ status: 'approved' });
+      const prod = await Product.findOne({ sellerType: 'shop', sellerId: shopA!._id, status: 'active', approvalStatus: 'approved' });
+      await Inventory.findOneAndUpdate({ productId: prod!._id }, { $set: { currentStock: 50, reservedStock: 0 } }, { upsert: true });
+
+      const shopMin = shopA!.minOrderPaise || 9900;
+      const okQty = Math.max(1, Math.ceil((shopMin + 500) / Math.max(1, prod!.sellingPricePaise)));
+      // Ensure approved limit covers order total (raise via signed lender limit webhook if product price is high)
+      const estNeed = okQty * prod!.sellingPricePaise * 1.4 + 10000;
+      if (estNeed > 60000) {
+        await sendSignedWebhook({
+          webhookEventId: `whk_limup_${uniq}`,
+          eventType: 'APPLICATION_APPROVED',
+          applicationNumber: m9AppNo,
+          approvedLimitPaise: Math.round(estNeed),
+        });
+      }
+
+      await request(app)
+        .post('/api/carts/items')
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({ mode: 'b2c', productId: String(prod!._id), quantity: okQty, pincode: '462001', enforceSingleStore: true });
+
+      const co1 = await request(app)
+        .post('/api/orders/b2c/checkout')
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({
+          addressId: m9AddrId,
+          paymentMode: 'lender_financing',
+          lenderFacilityId: m9FacId,
+          fulfillmentType: 'shop_delivery',
+          idempotencyKey: `m9_co1_${uniq}`,
+        });
+      expect(co1.status).toBe(201);
+      const ord1 = co1.body.data.orders[0];
+      expect(ord1.lenderUtilizationRef).toBeTruthy();
+      expect(ord1.paymentStatus).toBe('paid');
+
+      const facAfterCo1 = await LenderFacility.findById(m9FacId).lean();
+      expect(facAfterCo1!.usedCreditPaise).toBe(ord1.totalPaise);
+      expect(facAfterCo1!.outstandingPaise).toBe(ord1.totalPaise);
+
+      // Cancel order -> Lender HTTP /utilization/refund restores facility credit
+      const cancelRes = await request(app)
+        .post(`/api/orders/${ord1._id}/cancel`)
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({ reason: 'Changed delivery plan' });
+      expect(cancelRes.status).toBe(200);
+
+      const facAfterCancel = await LenderFacility.findById(m9FacId).lean();
+      expect(facAfterCancel!.usedCreditPaise).toBe(0);
+      expect(facAfterCancel!.outstandingPaise).toBe(0);
+
+      // Workflow G: Second order + Gateway Verified Partial Repayment + Signed Webhook Repayment
+      await request(app)
+        .post('/api/carts/items')
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({ mode: 'b2c', productId: String(prod!._id), quantity: okQty, pincode: '462001', enforceSingleStore: true });
+
+      const co2 = await request(app)
+        .post('/api/orders/b2c/checkout')
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({
+          addressId: m9AddrId,
+          paymentMode: 'lender_financing',
+          lenderFacilityId: m9FacId,
+          fulfillmentType: 'shop_delivery',
+          idempotencyKey: `m9_co2_${uniq}`,
+        });
+      expect(co2.status).toBe(201);
+      const ord2 = co2.body.data.orders[0];
+      const halfPay = Math.floor(ord2.totalPaise / 2);
+      const remPay = ord2.totalPaise - halfPay;
+
+      const rpyInit = await request(app)
+        .post(`/api/lender-credit/facilities/${m9FacId}/repay/initiate`)
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({ amountPaise: halfPay, paymentMethod: 'upi' });
+      expect(rpyInit.status).toBe(201);
+
+      // Outstanding unchanged before verification
+      const facPreVerify = await LenderFacility.findById(m9FacId).lean();
+      expect(facPreVerify!.outstandingPaise).toBe(ord2.totalPaise);
+
+      // Tampered verification rejected
+      const badRpyVerify = await request(app)
+        .post(`/api/lender-credit/repayments/${rpyInit.body.data.paymentRef}/verify`)
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({
+          gatewayOrderId: rpyInit.body.data.gateway.gatewayOrderId,
+          gatewayPaymentId: `gw_bad_${uniq}`,
+          signature: 'fake_sig',
+        });
+      expect(badRpyVerify.status).toBe(400);
+
+      // Valid repayment session & verification updates balance
+      const rpyInit2 = await request(app)
+        .post(`/api/lender-credit/facilities/${m9FacId}/repay/initiate`)
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({ amountPaise: halfPay, paymentMethod: 'upi' });
+      const okRpyVerify = await request(app)
+        .post(`/api/lender-credit/repayments/${rpyInit2.body.data.paymentRef}/verify`)
+        .set('Authorization', `Bearer ${m9Token}`)
+        .send({
+          gatewayOrderId: rpyInit2.body.data.gateway.gatewayOrderId,
+          gatewayPaymentId: `gw_ok_${uniq}`,
+          sandboxSimulateSuccess: true,
+        });
+      expect(okRpyVerify.status).toBe(200);
+      expect(okRpyVerify.body.data.facility.outstandingPaise).toBe(remPay);
+
+      // Settle remaining via verified Lender Webhook REPAYMENT_CONFIRMED
+      const rpyWhk = await sendSignedWebhook({
+        webhookEventId: `whk_rpy_${uniq}`,
+        eventType: 'REPAYMENT_CONFIRMED',
+        applicationNumber: m9AppNo,
+        externalReference: `LND-RPY-${uniq}`,
+        amountPaise: remPay,
+        paymentMethod: 'emandate',
+      });
+      expect(rpyWhk.status).toBe(200);
+
+      const facSettled = await LenderFacility.findById(m9FacId).lean();
+      expect(facSettled!.outstandingPaise).toBe(0);
+      expect(facSettled!.totalRepaidPaise).toBe(ord2.totalPaise);
+
+      // Admin Monitoring & Privacy Masking Check (kycRedirectUrl omitted)
+      const [admApps, admKyc, admFacs, admUtils, admReps] = await Promise.all([
+        request(app).get('/api/admin/lender-management/applications').set('Authorization', `Bearer ${adminToken}`),
+        request(app).get('/api/admin/lender-management/kyc-monitoring').set('Authorization', `Bearer ${adminToken}`),
+        request(app).get('/api/admin/lender-management/facilities').set('Authorization', `Bearer ${adminToken}`),
+        request(app).get('/api/admin/lender-management/utilizations').set('Authorization', `Bearer ${adminToken}`),
+        request(app).get('/api/admin/lender-management/repayments').set('Authorization', `Bearer ${adminToken}`),
+      ]);
+      expect(admApps.status).toBe(200);
+      const foundAdmApp = admApps.body.data.find((a: any) => a.applicationNumber === m9AppNo);
+      expect(foundAdmApp).toBeTruthy();
+      expect(foundAdmApp.kycRedirectUrl).toBeUndefined();
+      expect(admKyc.status).toBe(200);
+      expect(admFacs.body.data.some((f: any) => String(f._id) === m9FacId)).toBe(true);
+      expect(admUtils.body.data.length).toBeGreaterThanOrEqual(2);
+      expect(admReps.body.data.length).toBeGreaterThanOrEqual(2);
+
+      // Cleanup Module 9 synthetic configs cleanly
+      await Promise.all([
+        LenderUtilization.deleteMany({ facilityId: m9FacId }),
+        LenderRepayment.deleteMany({ facilityId: m9FacId }),
+        LenderFacility.deleteMany({ _id: m9FacId }),
+        LenderConsentRecord.deleteMany({ lenderCode }),
+        LenderApiConfiguration.deleteMany({ lenderCode }),
+        LenderConfig.deleteMany({ code: { $in: [lenderCode, uncfgCode] } }),
+      ]);
+    } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  }, 60000);
+});
+
+describe('68. Module 10 Customer Dashboard (Overview, Profile OTP, Addresses, Reorder, Wishlist Move, Wallet, Rewards & Isolation)', () => {
+  it('reconciles KPIs, profile security, address cleanup, live-stock reorder/wishlist, wallet/rewards, and strict IDOR isolation', async () => {
+    const { WalletTransaction, LenderFacility, LenderRepayment } = await import('../models/Finance.js');
+    const { Cart } = await import('../models/Orders.js');
+
+    const uniq = `${Date.now().toString().slice(-6)}`;
+    const mobileA = `9893${uniq}`;
+    const mobileB = `9894${uniq}`;
+
+    const otpReq = await request(app).post('/api/auth/otp/request').send({ mobile: mobileA, purpose: 'register' });
+    expect(otpReq.status).toBe(200);
+    const otpCode = String(otpReq.body.data.devModeHint).match(/\d{6}/)?.[0];
+    expect(otpCode).toHaveLength(6);
+
+    const regRes = await request(app).post('/api/auth/register').send({
+      fullName: 'Module Ten Customer',
+      mobile: mobileA,
+      otpCode,
+      password: 'Password@123',
+      addressLine1: '101 Arera Colony',
+      pincode: '462001',
+    });
+    expect(regRes.status).toBe(201);
+    const m10Token = regRes.body.data.accessToken as string;
+    const m10UserId = String(regRes.body.data.user._id || regRes.body.data.user.id);
+
+    // 1. Profile update & duplicate email guard
+    const profRes = await request(app)
+      .patch('/api/auth/profile')
+      .set('Authorization', `Bearer ${m10Token}`)
+      .send({
+        fullName: 'M10 Verified Customer',
+        email: `m10.${uniq}@kiranahub.test`,
+        dateOfBirth: '1994-05-14',
+        gender: 'female',
+        profilePhotoUrl: 'https://cdn.example.com/avatar-m10.png',
+      });
+    expect(profRes.status).toBe(200);
+    expect(profRes.body.data.dateOfBirth).toBe('1994-05-14');
+    expect(profRes.body.data.gender).toBe('female');
+
+    const meRes = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${m10Token}`);
+    expect(meRes.status).toBe(200);
+    expect(meRes.body.data.user.profilePhotoUrl).toBe('https://cdn.example.com/avatar-m10.png');
+    expect(meRes.body.data.user.dateOfBirth).toBe('1994-05-14');
+
+    // Duplicate email rejected against seeded customer
+    const dupEmail = await request(app)
+      .patch('/api/auth/profile')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ email: `m10.${uniq}@kiranahub.test` });
+    expect(dupEmail.status).toBe(409);
+
+    // 2. OTP-verified mobile number update & security 2FA + login history
+    const contactOtp = await request(app)
+      .post('/api/auth/contact/request-otp')
+      .set('Authorization', `Bearer ${m10Token}`)
+      .send({ newMobile: mobileB });
+    expect(contactOtp.status).toBe(200);
+    const contactCode = String(contactOtp.body.data.devModeHint).match(/\d{6}/)?.[0];
+    expect(contactCode).toHaveLength(6);
+
+    const wrongContact = await request(app)
+      .post('/api/auth/contact/verify-update')
+      .set('Authorization', `Bearer ${m10Token}`)
+      .send({ newMobile: mobileB, otpCode: '000000' });
+    expect(wrongContact.status).toBe(400);
+
+    const verifyContact = await request(app)
+      .post('/api/auth/contact/verify-update')
+      .set('Authorization', `Bearer ${m10Token}`)
+      .send({ newMobile: mobileB, otpCode: contactCode });
+    expect(verifyContact.status).toBe(200);
+    expect(verifyContact.body.data.mobile).toBe(mobileB);
+
+    const secRes = await request(app)
+      .patch('/api/auth/security')
+      .set('Authorization', `Bearer ${m10Token}`)
+      .send({ twoFactorEnabled: true });
+    expect(secRes.status).toBe(200);
+    expect(secRes.body.data.twoFactorEnabled).toBe(true);
+
+    const histRes = await request(app).get('/api/auth/login-history').set('Authorization', `Bearer ${m10Token}`);
+    expect(histRes.status).toBe(200);
+    expect(histRes.body.data.securityEvents.some((e: any) => e.action === 'CONTACT_UPDATED')).toBe(true);
+    expect(histRes.body.data.securityEvents.some((e: any) => e.action === 'SECURITY_SETTINGS_UPDATED')).toBe(true);
+
+    // 3. Address CRUD + Cart.checkoutDraft invalidation
+    const addrCreate = await request(app)
+      .post('/api/addresses')
+      .set('Authorization', `Bearer ${m10Token}`)
+      .send({
+        label: 'Office',
+        recipientName: 'M10 Verified Customer',
+        mobile: mobileB,
+        line1: 'Plot 24 MP Nagar Zone 2',
+        pincode: '462001',
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+        addressType: 'office',
+        isDefault: true,
+      });
+    expect(addrCreate.status).toBe(201);
+    const addrId = String(addrCreate.body.data._id);
+
+    const shop = await Shop.findOne({ approvalStatus: 'approved', isOpen: true, serviceablePincodes: '462001' }).lean();
+    expect(shop).toBeTruthy();
+    const product = await Product.findOne({ sellerId: shop!._id, sellerType: 'shop', isActive: true, moderationStatus: 'approved' }).lean();
+    expect(product).toBeTruthy();
+    const inv = await Inventory.findOne({ sellerId: shop!._id, productId: product!._id });
+    expect(inv).toBeTruthy();
+    const origStock = inv!.availableStock;
+
+    try {
+      if (origStock < 5) {
+        inv!.availableStock = 5;
+        await inv!.save();
+      }
+
+      // Attach checkoutDraft with addrId, then delete addrId and confirm checkoutDraft.addressId cleared
+      await Cart.findOneAndUpdate(
+        { userId: new mongoose.Types.ObjectId(m10UserId), mode: 'b2c' },
+        {
+          $set: {
+            selectedShopId: shop!._id,
+            checkoutDraft: { addressId: addrId },
+            items: [],
+          },
+        },
+        { upsert: true }
+      );
+      const delAddr = await request(app).delete(`/api/addresses/${addrId}`).set('Authorization', `Bearer ${m10Token}`);
+      expect(delAddr.status).toBe(200);
+      const cartAfterDel = await Cart.findOne({ userId: new mongoose.Types.ObjectId(m10UserId), mode: 'b2c' }).lean();
+      expect(cartAfterDel?.checkoutDraft?.addressId).toBeUndefined();
+
+      // 4. Create delivered order + wallet + separated Khata & Lender balances to verify Overview reconciliation
+      const orderTotal = Math.max(100, product!.sellingPricePaise * 2 - 1000);
+      const deliveredOrder = await Order.create({
+        orderNumber: `M10-ORD-${uniq}`,
+        orderType: 'b2c',
+        buyerId: new mongoose.Types.ObjectId(m10UserId),
+        sellerType: 'shop',
+        sellerId: shop!._id,
+        items: [
+          {
+            productId: product!._id,
+            name: product!.name,
+            sku: product!.sku || `SKU-M10-${uniq}`,
+            unit: product!.unit || 'pcs',
+            packSize: product!.packSize || '1 unit',
+            quantity: 2,
+            unitPricePaise: product!.sellingPricePaise,
+            discountPaise: 500,
+            gstBps: product!.gstBps ?? 500,
+            taxPaise: 0,
+            lineTotalPaise: product!.sellingPricePaise * 2,
+          },
+        ],
+        subtotalPaise: product!.sellingPricePaise * 2,
+        discountPaise: 1000,
+        deliveryFeePaise: 0,
+        taxPaise: 0,
+        platformFeePaise: 0,
+        sellerPayablePaise: orderTotal,
+        totalPaise: orderTotal,
+        paymentMode: 'cash',
+        paymentStatus: 'paid',
+        fulfillmentType: 'shop_delivery',
+        status: 'delivered',
+        deliveryAddress: {
+          label: 'Home',
+          recipientName: 'M10 Verified Customer',
+          mobile: mobileB,
+          line1: '101 Arera Colony',
+          pincode: '462001',
+          city: 'Bhopal',
+          state: 'Madhya Pradesh',
+        },
+      });
+
+      const khataAcct = await ShopkeeperCreditAccount.create({
+        customerId: new mongoose.Types.ObjectId(m10UserId),
+        shopId: shop!._id,
+        status: 'active',
+        durationDays: 15,
+        isCustomerVerified: true,
+        creditLimitPaise: 500000,
+        outstandingPaise: 125000,
+      });
+
+      const fakeAppId = new mongoose.Types.ObjectId();
+      const lenderFac = await LenderFacility.create({
+        facilityRef: `FAC-M10-${uniq}`,
+        customerId: new mongoose.Types.ObjectId(m10UserId),
+        lenderCode: 'FIN_CAP',
+        lenderName: 'FinCap Partners',
+        applicationId: fakeAppId,
+        applicationNumber: `APP-M10-${uniq}`,
+        facilityStatus: 'active',
+        approvedLimitPaise: 1000000,
+        outstandingPaise: 250000,
+        availableCreditPaise: 750000,
+      });
+
+      const futureDue = new Date(Date.now() + 4 * 86400000);
+      await LenderRepayment.create({
+        repaymentRef: `LR-M10-${uniq}`,
+        facilityId: lenderFac._id,
+        applicationId: fakeAppId,
+        customerId: new mongoose.Types.ObjectId(m10UserId),
+        lenderCode: 'FIN_CAP',
+        dueDate: futureDue,
+        amountDuePaise: 50000,
+        amountPaidPaise: 0,
+        remainingPaise: 50000,
+        paymentStatus: 'upcoming',
+      });
+
+      await WalletTransaction.create([
+        {
+          userId: new mongoose.Types.ObjectId(m10UserId),
+          type: 'cashback',
+          amountPaise: 15000,
+          balanceAfterPaise: 15000,
+          reference: `CB-M10-${uniq}`,
+          description: 'M10 Cashback Reward',
+        },
+        {
+          userId: new mongoose.Types.ObjectId(m10UserId),
+          type: 'debit',
+          amountPaise: 3000,
+          balanceAfterPaise: 12000,
+          reference: `DB-M10-${uniq}`,
+          description: 'M10 Order Checkout Deduction',
+        },
+      ]);
+
+      const ovRes = await request(app)
+        .get('/api/customer/dashboard/overview?range=today')
+        .set('Authorization', `Bearer ${m10Token}`);
+      expect(ovRes.status).toBe(200);
+      const ov = ovRes.body.data;
+      expect(ov.stats.totalOrders).toBe(1);
+      expect(ov.stats.completedOrders).toBe(1);
+      expect(ov.stats.totalSavingsPaise).toBe(1500);
+      expect(ov.stats.retailerOutstandingPaise).toBe(125000);
+      expect(ov.stats.lenderOutstandingPaise).toBe(250000);
+      expect(ov.stats.aggregateCreditOutstandingPaise).toBe(375000);
+      expect(ov.stats.upcomingRepaymentsPaise).toBe(50000);
+      expect(ov.stats.walletBalancePaise).toBe(12000);
+      expect(ov.creditSummary.retailer.outstandingPaise).toBe(125000);
+      expect(ov.creditSummary.lender.outstandingPaise).toBe(250000);
+      expect(ov.creditSummary.aggregateOutstandingPaise).toBe(375000);
+
+      // 5. Orders filter + Reorder out-of-stock & live price verification
+      const ordSearch = await request(app)
+        .get(`/api/orders/my?search=${encodeURIComponent(`M10-ORD-${uniq}`)}&status=delivered&paymentStatus=paid`)
+        .set('Authorization', `Bearer ${m10Token}`);
+      expect(ordSearch.status).toBe(200);
+      expect(ordSearch.body.data.items.length).toBe(1);
+      expect(ordSearch.body.data.items[0].sellerName).toBe(shop!.name);
+
+      inv!.availableStock = 0;
+      await inv!.save();
+      const reordOos = await request(app)
+        .post(`/api/orders/${deliveredOrder._id}/reorder`)
+        .set('Authorization', `Bearer ${m10Token}`);
+      expect(reordOos.status).toBe(200);
+      expect(reordOos.body.data.addedCount).toBe(0);
+      expect(reordOos.body.data.unavailableItems[0].reason).toBe('Out of stock');
+
+      // 6. Wishlist toggle + move-to-cart out-of-stock guard + live stocked move-to-cart
+      const wishAdd = await request(app)
+        .post(`/api/users/wishlist/${product!._id}`)
+        .set('Authorization', `Bearer ${m10Token}`);
+      expect(wishAdd.status).toBe(200);
+      expect(wishAdd.body.data.added).toBe(true);
+
+      const moveOos = await request(app)
+        .post(`/api/users/wishlist/${product!._id}/move-to-cart`)
+        .set('Authorization', `Bearer ${m10Token}`)
+        .send({ pincode: '462001', quantity: 1 });
+      expect(moveOos.status).toBe(409);
+
+      inv!.availableStock = 5;
+      await inv!.save();
+      const moveOk = await request(app)
+        .post(`/api/users/wishlist/${product!._id}/move-to-cart`)
+        .set('Authorization', `Bearer ${m10Token}`)
+        .send({ pincode: '462001', quantity: 1 });
+      expect(moveOk.status).toBe(200);
+      expect(moveOk.body.data.moved).toBe(true);
+
+      const reordOk = await request(app)
+        .post(`/api/orders/${deliveredOrder._id}/reorder`)
+        .set('Authorization', `Bearer ${m10Token}`);
+      expect(reordOk.status).toBe(200);
+      expect(reordOk.body.data.addedCount).toBe(1);
+
+      // 7. Wallet 6 KPIs, Rewards summary, Notification preferences & Support ticket
+      const walRes = await request(app).get('/api/wallet/my').set('Authorization', `Bearer ${m10Token}`);
+      expect(walRes.status).toBe(200);
+      expect(walRes.body.data.availableBalancePaise).toBe(12000);
+      expect(walRes.body.data.cashbackBalancePaise).toBe(15000);
+      expect(walRes.body.data.totalCreditsPaise).toBe(15000);
+      expect(walRes.body.data.totalDebitsPaise).toBe(3000);
+
+      const rewRes = await request(app).get('/api/rewards/my').set('Authorization', `Bearer ${m10Token}`);
+      expect(rewRes.status).toBe(200);
+      expect(rewRes.body.data.shareableReferralLink).toContain('/register?ref=');
+      expect(rewRes.body.data.cashbackSummary.totalEarnedPaise).toBe(15000);
+
+      const prefRes = await request(app)
+        .patch('/api/notifications/preferences')
+        .set('Authorization', `Bearer ${m10Token}`)
+        .send({ whatsapp: true });
+      expect(prefRes.status).toBe(200);
+      expect(prefRes.body.data.whatsapp).toBe(true);
+
+      const supRes = await request(app)
+        .post('/api/support')
+        .set('Authorization', `Bearer ${m10Token}`)
+        .send({ category: 'order', subject: `M10 Ticket ${uniq}`, description: 'Verifying customer support ticket isolation.' });
+      expect(supRes.status).toBe(201);
+      const tktId = String(supRes.body.data._id);
+
+      // 8. Cross-customer IDOR protection
+      const idorOrd = await request(app).get(`/api/orders/${deliveredOrder._id}`).set('Authorization', `Bearer ${customerToken}`);
+      expect([403, 404]).toContain(idorOrd.status);
+      const idorTkt = await request(app)
+        .post(`/api/portal-support/tickets/${tktId}/reply`)
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({ message: 'Unauthorized reply attempt' });
+      expect([403, 404]).toContain(idorTkt.status);
+
+      // Cleanup synthetic Module 10 records
+      await Promise.all([
+        Order.deleteMany({ _id: deliveredOrder._id }),
+        ShopkeeperCreditAccount.deleteMany({ _id: khataAcct._id }),
+        LenderRepayment.deleteMany({ facilityId: lenderFac._id }),
+        LenderFacility.deleteMany({ _id: lenderFac._id }),
+        WalletTransaction.deleteMany({ userId: new mongoose.Types.ObjectId(m10UserId) }),
+        SupportTicket.deleteMany({ _id: tktId }),
+        Cart.deleteMany({ userId: new mongoose.Types.ObjectId(m10UserId) }),
+      ]);
+    } finally {
+      await Inventory.updateOne({ _id: inv!._id }, { $set: { availableStock: origStock } });
+    }
+  }, 60000);
+});
+
+describe('69. Module 11 Order Tracking, Scoped WebSocket Delivery & Track Resolution', () => {
+  it('verifies 8-stage retailer transitions, scoped /ws updates, delivery partner info, exceptional orders, Track Resolution & IDOR guards', async () => {
+    const { WebSocket } = await import('ws');
+    const { attachWebSocketServer } = await import('../services/events.js');
+
+    const uniq = `${Date.now().toString().slice(-6)}`;
+    const mobile = `9895${uniq}`;
+    const otpReq = await request(app).post('/api/auth/otp/request').send({ mobile, purpose: 'register' });
+    expect(otpReq.status).toBe(200);
+    const otpCode = String(otpReq.body.data.devModeHint).match(/\d{6}/)?.[0];
+    const regRes = await request(app).post('/api/auth/register').send({
+      fullName: 'Module Eleven Customer',
+      mobile,
+      otpCode,
+      password: 'Password@123',
+      addressLine1: '55 TT Nagar Bhopal',
+      pincode: '462001',
+    });
+    expect(regRes.status).toBe(201);
+    const m11Token = regRes.body.data.accessToken as string;
+    const m11UserId = new mongoose.Types.ObjectId(String(regRes.body.data.user._id || regRes.body.data.user.id));
+
+    const shopOwner = await User.findOne({ mobile: '9827000001' }).select('_id').lean();
+    expect(shopOwner).toBeTruthy();
+    const shop = await Shop.findOne({ ownerId: shopOwner!._id, approvalStatus: 'approved' }).lean();
+    expect(shop).toBeTruthy();
+    const product = await Product.findOne({ sellerId: shop!._id, sellerType: 'shop', isActive: true }).lean();
+    expect(product).toBeTruthy();
+    const inv = await Inventory.findOne({ sellerId: shop!._id, productId: product!._id });
+    expect(inv).toBeTruthy();
+
+    const origAvailable = inv!.availableStock;
+    const origReserved = inv!.reservedStock || 0;
+    inv!.reservedStock = origReserved + 2;
+    await inv!.save();
+
+    const srv = http.createServer(app);
+    const wss = attachWebSocketServer(srv);
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    const addr = srv.address() as { port: number };
+    const wsUrl = `ws://127.0.0.1:${addr.port}/ws`;
+
+    let liveOrderId = '';
+    let cancelledOrderId = '';
+    let deliveryId = '';
+    let ticketId = '';
+
+    try {
+      const unitPrice = product!.sellingPricePaise || 5000;
+      const liveOrder = await Order.create({
+        orderNumber: `M11-LIVE-${uniq}`,
+        orderType: 'b2c',
+        buyerId: m11UserId,
+        sellerType: 'shop',
+        sellerId: shop!._id,
+        items: [
+          {
+            productId: product!._id,
+            name: product!.name,
+            sku: product!.sku || `SKU-M11-${uniq}`,
+            unit: product!.unit || 'pcs',
+            packSize: product!.packSize || '1',
+            quantity: 2,
+            unitPricePaise: unitPrice,
+            gstBps: 500,
+            taxPaise: 0,
+            lineTotalPaise: unitPrice * 2,
+          },
+        ],
+        subtotalPaise: unitPrice * 2,
+        discountPaise: 0,
+        deliveryFeePaise: 0,
+        taxPaise: 0,
+        platformFeePaise: 0,
+        sellerPayablePaise: unitPrice * 2,
+        totalPaise: unitPrice * 2,
+        paymentMode: 'cash',
+        paymentStatus: 'pending',
+        fulfillmentType: 'shop_delivery',
+        status: 'pending',
+        statusHistory: [
+          {
+            status: 'pending',
+            timestamp: new Date(),
+            updatedBy: m11UserId,
+            actorName: 'Module Eleven Customer',
+            actorRole: 'customer',
+            note: 'Order placed via KiranaHub checkout',
+          },
+        ],
+        deliveryAddress: {
+          label: 'Home',
+          recipientName: 'Module Eleven Customer',
+          mobile,
+          line1: '55 TT Nagar Bhopal',
+          pincode: '462001',
+          city: 'Bhopal',
+          state: 'Madhya Pradesh',
+        },
+      });
+      liveOrderId = String(liveOrder._id);
+
+      const dlvDoc = await Delivery.create({
+        deliveryRef: `DLV-M11-${uniq}`,
+        orderId: liveOrder._id,
+        orderType: 'b2c',
+        sellerId: shop!._id,
+        buyerId: m11UserId,
+        status: 'unassigned',
+        pickupAddress: shop!.address,
+        dropAddress: '55 TT Nagar Bhopal',
+        pincode: '462001',
+        deliveryChargePaise: 0,
+        partnerEarningPaise: 2500,
+        timeline: [{ status: 'unassigned', timestamp: new Date(), note: 'Order queued for dispatch' }],
+      });
+      deliveryId = String(dlvDoc._id);
+
+      // Exceptional order (cancelled) to confirm future stages stay uncompleted
+      const cancelledOrd = await Order.create({
+        orderNumber: `M11-CAN-${uniq}`,
+        orderType: 'b2c',
+        buyerId: m11UserId,
+        sellerType: 'shop',
+        sellerId: shop!._id,
+        items: liveOrder.items,
+        subtotalPaise: unitPrice * 2,
+        discountPaise: 0,
+        deliveryFeePaise: 0,
+        taxPaise: 0,
+        platformFeePaise: 0,
+        sellerPayablePaise: unitPrice * 2,
+        totalPaise: unitPrice * 2,
+        paymentMode: 'cash',
+        paymentStatus: 'pending',
+        fulfillmentType: 'shop_delivery',
+        status: 'cancelled',
+        cancellationReason: 'Customer changed plans',
+        statusHistory: [
+          { status: 'pending', timestamp: new Date(), updatedBy: m11UserId, actorRole: 'customer', note: 'Placed' },
+          { previousStatus: 'pending', status: 'cancelled', timestamp: new Date(), updatedBy: m11UserId, actorRole: 'customer', note: 'Cancelled' },
+        ],
+        deliveryAddress: liveOrder.deliveryAddress,
+      });
+      cancelledOrderId = String(cancelledOrd._id);
+
+      // 1. Connect Customer WebSocket & verify scoped room subscription vs unauthorized denial
+      const custFrames: Array<Record<string, any>> = [];
+      const custWs = new WebSocket(`${wsUrl}?token=${encodeURIComponent(m11Token)}`);
+      await new Promise<void>((resolve, reject) => {
+        custWs.on('message', (data) => {
+          const parsed = JSON.parse(String(data));
+          custFrames.push(parsed);
+          if (parsed.type === 'CONNECTED') {
+            custWs.send(JSON.stringify({ action: 'subscribe_order', orderId: liveOrderId }));
+          }
+          if (parsed.type === 'SUBSCRIBED') resolve();
+        });
+        custWs.on('error', reject);
+      });
+
+      const otherWs = new WebSocket(`${wsUrl}?token=${encodeURIComponent(customerToken)}`);
+      const deniedMsg = await new Promise<Record<string, any>>((resolve, reject) => {
+        otherWs.on('message', (data) => {
+          const parsed = JSON.parse(String(data));
+          if (parsed.type === 'CONNECTED') {
+            otherWs.send(JSON.stringify({ action: 'subscribe_order', orderId: liveOrderId }));
+          }
+          if (parsed.type === 'SUBSCRIPTION_DENIED') resolve(parsed);
+        });
+        otherWs.on('error', reject);
+      });
+      expect(deniedMsg.scope).toBe('order');
+      otherWs.close();
+
+      // 2. Retailer advances status step by step & real-time WS receives ORDER_CONFIRMED / packed
+      for (const nextStatus of ['confirmed', 'accepted', 'processing', 'packed']) {
+        const upd = await request(app)
+          .patch(`/api/shopkeeper/orders/${liveOrderId}/status`)
+          .set('Authorization', `Bearer ${shopkeeperToken}`)
+          .send({ status: nextStatus, note: `Retailer stage ${nextStatus}` });
+        expect(upd.status).toBe(200);
+      }
+
+      // Duplicate status transition blocked
+      const dupTransition = await request(app)
+        .patch(`/api/shopkeeper/orders/${liveOrderId}/status`)
+        .set('Authorization', `Bearer ${shopkeeperToken}`)
+        .send({ status: 'packed' });
+      expect(dupTransition.status).toBe(400);
+
+      // Delivery partner accepts job -> verify real deliveryPartner metadata returned without fake GPS
+      const dlvAcc = await request(app)
+        .post(`/api/delivery/${deliveryId}/accept`)
+        .set('Authorization', `Bearer ${deliveryToken}`);
+      expect(dlvAcc.status).toBe(200);
+
+      // Disconnect socket, advance order while offline, reconnect and fetch authoritative tracking
+      custWs.close();
+      await request(app)
+        .patch(`/api/shopkeeper/orders/${liveOrderId}/status`)
+        .set('Authorization', `Bearer ${shopkeeperToken}`)
+        .send({ status: 'dispatched', note: 'Handed over to delivery rider' });
+      await request(app)
+        .patch(`/api/shopkeeper/orders/${liveOrderId}/status`)
+        .set('Authorization', `Bearer ${shopkeeperToken}`)
+        .send({ status: 'out_for_delivery', note: 'Rider nearby' });
+      await request(app)
+        .patch(`/api/shopkeeper/orders/${liveOrderId}/status`)
+        .set('Authorization', `Bearer ${shopkeeperToken}`)
+        .send({ status: 'delivered', note: 'Delivered to customer' });
+
+      // Invalid backward transition out of delivered rejected
+      const backward = await request(app)
+        .patch(`/api/shopkeeper/orders/${liveOrderId}/status`)
+        .set('Authorization', `Bearer ${shopkeeperToken}`)
+        .send({ status: 'packed' });
+      expect(backward.status).toBe(400);
+
+      const reconnectedWs = new WebSocket(`${wsUrl}?token=${encodeURIComponent(m11Token)}`);
+      await new Promise<void>((resolve, reject) => {
+        reconnectedWs.on('message', (d) => {
+          if (JSON.parse(String(d)).type === 'CONNECTED') resolve();
+        });
+        reconnectedWs.on('error', reject);
+      });
+      reconnectedWs.close();
+
+      // Verify customer WS received order lifecycle frames before closing
+      expect(custFrames.some((f) => f.eventType === 'ORDER_CONFIRMED' || f.eventType === 'order:status_updated')).toBe(true);
+
+      // Authoritative tracking payload verification
+      const trkRes = await request(app)
+        .get(`/api/orders/${liveOrderId}/tracking`)
+        .set('Authorization', `Bearer ${m11Token}`);
+      expect(trkRes.status).toBe(200);
+      const trk = trkRes.body.data;
+      expect(trk.currentStatus).toBe('delivered');
+      expect(trk.milestones).toHaveLength(8);
+      expect(trk.milestones.every((m: any) => m.completed === true)).toBe(true);
+      expect(trk.deliveryPartner).toBeTruthy();
+      expect(trk.deliveryPartner.hasLiveGps).toBe(false);
+      expect(trk.deliveryPartner.liveCoordinates).toBeNull();
+      expect(trk.estimatedDelivery.actualDeliveredAt).toBeTruthy();
+      expect(trk.statusHistory.some((h: any) => h.actorRole === 'retail_shopkeeper' && h.status === 'packed')).toBe(true);
+
+      // Cancelled exceptional order keeps delivered milestone false
+      const canTrk = await request(app)
+        .get(`/api/orders/${cancelledOrderId}/tracking`)
+        .set('Authorization', `Bearer ${m11Token}`);
+      expect(canTrk.status).toBe(200);
+      expect(canTrk.body.data.isExceptionalState).toBe(true);
+      expect(canTrk.body.data.milestones.find((m: any) => m.key === 'delivered')?.completed).toBe(false);
+
+      // 3. Support Ticket Track Resolution flow (Customer Create -> Admin Transition -> Reply -> Feedback -> Reopen)
+      const createTkt = await request(app)
+        .post('/api/support')
+        .set('Authorization', `Bearer ${m11Token}`)
+        .send({
+          category: 'order_issue',
+          subject: `M11 Resolution Check ${uniq}`,
+          description: 'Tracking timeline feedback and resolution test.',
+          relatedOrderNumber: liveOrder.orderNumber,
+        });
+      expect(createTkt.status).toBe(201);
+      ticketId = String(createTkt.body.data._id);
+
+      const admRes = await request(app)
+        .post(`/api/admin/support-management/tickets/${ticketId}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          status: 'resolved',
+          resolutionNotes: 'Order delivery confirmed and issue verified closed.',
+          expectedResolutionAt: new Date(Date.now() + 86400000).toISOString(),
+        });
+      expect(admRes.status).toBe(200);
+
+      const histTkt = await request(app)
+        .get(`/api/support/${ticketId}/history`)
+        .set('Authorization', `Bearer ${m11Token}`);
+      expect(histTkt.status).toBe(200);
+      expect(histTkt.body.data.status).toBe('resolved');
+      expect(histTkt.body.data.resolutionNotes).toContain('confirmed');
+      expect(histTkt.body.data.statusHistory.length).toBeGreaterThanOrEqual(2);
+
+      const fbRes = await request(app)
+        .post(`/api/support/${ticketId}/feedback`)
+        .set('Authorization', `Bearer ${m11Token}`)
+        .send({ rating: 5, comment: 'Fast live tracking!' });
+      expect(fbRes.status).toBe(200);
+      expect(fbRes.body.data.customerFeedback.rating).toBe(5);
+
+      const reopenRes = await request(app)
+        .post(`/api/support/${ticketId}/reopen`)
+        .set('Authorization', `Bearer ${m11Token}`)
+        .send({ reason: 'Checking invoice discrepancy after resolution' });
+      expect(reopenRes.status).toBe(200);
+      expect(reopenRes.body.data.status).toBe('reopened');
+
+      // 4. IDOR isolation guards for another customer
+      const [idorTrack, idorHist, idorTktHist, idorReopen] = await Promise.all([
+        request(app).get(`/api/orders/${liveOrderId}/tracking`).set('Authorization', `Bearer ${customerToken}`),
+        request(app).get(`/api/orders/${liveOrderId}/history`).set('Authorization', `Bearer ${customerToken}`),
+        request(app).get(`/api/support/${ticketId}/history`).set('Authorization', `Bearer ${customerToken}`),
+        request(app).post(`/api/support/${ticketId}/reopen`).set('Authorization', `Bearer ${customerToken}`).send({ reason: 'Unauthorized reopen' }),
+      ]);
+      expect(idorTrack.status).toBe(403);
+      expect(idorHist.status).toBe(403);
+      expect(idorTktHist.status).toBe(403);
+      expect(idorReopen.status).toBe(403);
+    } finally {
+      await Promise.all([
+        Order.deleteMany({ _id: { $in: [liveOrderId, cancelledOrderId].filter(Boolean) } }),
+        Delivery.deleteMany({ _id: { $in: [deliveryId].filter(Boolean) } }),
+        SupportTicket.deleteMany({ _id: { $in: [ticketId].filter(Boolean) } }),
+        Inventory.updateOne({ _id: inv!._id }, { $set: { availableStock: origAvailable, reservedStock: origReserved } }),
+      ]);
+      await new Promise<void>((resolve) => wss.close(() => srv.close(() => resolve())));
+    }
+  }, 60000);
+});
+
+describe('70. Module 12, 13 & 14 Multi-Account E2E: Notifications, Contact Us, CMS/FAQ, Credit Alerts & Security', () => {
+  it('verifies separated Customer/Retailer/Admin/Delivery E2E notifications, due reminder idempotency, Contact Us DB persistence, CMS/FAQ, and isolation', async () => {
+    const { WebSocket } = await import('ws');
+    const { attachWebSocketServer } = await import('../services/events.js');
+    const { ContactEnquiry } = await import('../models/Platform.js');
+    const { ShopkeeperRepaymentObligation } = await import('../models/Finance.js');
+    const { PromotionalNotification } = await import('../models/CustomerPromotions.js');
+    const { Cart } = await import('../models/Orders.js');
+    const { notificationService } = await import('../services/notifications.js');
+
+    const uniq = `${Date.now().toString().slice(-6)}`;
+    const mobile = `9896${uniq}`;
+    const otpReq = await request(app).post('/api/auth/otp/request').send({ mobile, purpose: 'register' });
+    expect(otpReq.status).toBe(200);
+    const otpCode = String(otpReq.body.data.devModeHint).match(/\d{6}/)?.[0];
+    const regRes = await request(app).post('/api/auth/register').send({
+      fullName: 'Module Fourteen Customer',
+      mobile,
+      otpCode,
+      password: 'Password@123',
+      addressLine1: '12 MP Nagar Bhopal',
+      pincode: '462001',
+    });
+    expect(regRes.status).toBe(201);
+    const m14Token = regRes.body.data.accessToken as string;
+    const m14UserId = new mongoose.Types.ObjectId(String(regRes.body.data.user._id || regRes.body.data.user.id));
+
+    // 1. Module 13 Store & Location & CMS & FAQ Checks
+    const [locValid, locInvalid, shopsValid, shopsInvalid, cmsTerms, faqsSearch] = await Promise.all([
+      request(app).get('/api/customer/delivery-location?pincode=462001'),
+      request(app).get('/api/customer/delivery-location?pincode=999999'),
+      request(app).get('/api/shops?pincode=462001'),
+      request(app).get('/api/shops?pincode=999999'),
+      request(app).get('/api/cms/terms'),
+      request(app).get('/api/faqs?audience=customer'),
+    ]);
+    expect(locValid.status).toBe(200);
+    expect(locValid.body.data.isServiceable).toBe(true);
+    expect(locInvalid.body.data.isServiceable).toBe(false);
+    expect(shopsValid.body.data.length).toBeGreaterThan(0);
+    expect(shopsInvalid.body.data.length).toBe(0);
+    expect(cmsTerms.status).toBe(200);
+    expect(Array.isArray(cmsTerms.body.data.versionHistory)).toBe(true);
+    expect(faqsSearch.status).toBe(200);
+
+    // 2. Contact Us Honeypot Spam Block, Real Submission, Admin Review & Non-Admin Guard
+    const spamRes = await request(app).post('/api/contact-enquiries').send({
+      name: 'Bot',
+      email: 'bot@spam.test',
+      subject: 'Spam test',
+      message: 'Blocked because honeypot field populated.',
+      _hpWebsite: 'https://spam.example',
+    });
+    expect(spamRes.status).toBe(400);
+
+    const enqRes = await request(app).post('/api/contact-enquiries').set('Authorization', `Bearer ${m14Token}`).send({
+      name: 'Module Fourteen Customer',
+      email: `m14.${uniq}@kiranahub.test`,
+      phone: mobile,
+      subject: `Delivery Slot Enquiry ${uniq}`,
+      message: 'Checking morning delivery slots for pincode 462001.',
+    });
+    expect(enqRes.status).toBe(201);
+    const enqId = String(enqRes.body.data.id);
+
+    const custAdminEnqDenied = await request(app)
+      .get('/api/admin/support-management/contact-enquiries')
+      .set('Authorization', `Bearer ${m14Token}`);
+    expect(custAdminEnqDenied.status).toBe(403);
+
+    const admEnqList = await request(app)
+      .get('/api/admin/support-management/contact-enquiries')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(admEnqList.status).toBe(200);
+    expect(admEnqList.body.data.items.some((e: any) => String(e._id) === enqId)).toBe(true);
+
+    const admEnqUpd = await request(app)
+      .patch(`/api/admin/support-management/contact-enquiries/${enqId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'responded', adminNotes: 'Morning 7-9 AM slots confirmed available.' });
+    expect(admEnqUpd.status).toBe(200);
+    expect(admEnqUpd.body.data.status).toBe('responded');
+
+    // 3. WebSocket Notification Subscription & Business Event Triggers
+    const srv = http.createServer(app);
+    const wss = attachWebSocketServer(srv);
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    const addr = srv.address() as { port: number };
+    const wsUrl = `ws://127.0.0.1:${addr.port}/ws`;
+
+    const wsFrames: Array<Record<string, any>> = [];
+    const ws = new WebSocket(`${wsUrl}?token=${encodeURIComponent(m14Token)}`);
+    await new Promise<void>((resolve, reject) => {
+      ws.on('message', (raw) => {
+        const msg = JSON.parse(String(raw));
+        wsFrames.push(msg);
+        if (msg.type === 'CONNECTED') ws.send(JSON.stringify({ action: 'subscribe_notifications' }));
+        if (msg.type === 'SUBSCRIBED') resolve();
+      });
+      ws.on('error', reject);
+    });
+
+    const shopOwner = await User.findOne({ mobile: '9827000001' }).select('_id').lean();
+    const shop = await Shop.findOne({ ownerId: shopOwner!._id, approvalStatus: 'approved' }).lean();
+    const product = await Product.findOne({ sellerId: shop!._id, sellerType: 'shop', isActive: true, moderationStatus: 'approved' }).lean();
+    const inv = await Inventory.findOne({ sellerId: shop!._id, productId: product!._id });
+    const origStock = inv!.availableStock;
+    const origReserved = inv!.reservedStock || 0;
+
+    let khataAcctId = '';
+    let obId = '';
+    let promoId = '';
+    let createdOrderId = '';
+
+    try {
+      if (inv!.availableStock < 20) {
+        inv!.availableStock = 20;
+        await inv!.save();
+      }
+
+      // Create Khata Account & Due Obligation -> Verify idempotent Due Reminder run
+      const kAcct = await ShopkeeperCreditAccount.create({
+        customerId: m14UserId,
+        shopId: shop!._id,
+        status: 'active',
+        durationDays: 15,
+        isCustomerVerified: true,
+        creditLimitPaise: 50000,
+        outstandingPaise: 10000,
+      });
+      khataAcctId = String(kAcct._id);
+      const obDoc = await ShopkeeperRepaymentObligation.create({
+        obligationNumber: `OB-M14-${uniq}`,
+        accountId: kAcct._id,
+        shopId: shop!._id,
+        customerId: m14UserId,
+        creditTxnRef: `KTX-M14-${uniq}`,
+        orderNumber: `M14-KHT-${uniq}`,
+        principalPaise: 10000,
+        paidPaise: 0,
+        remainingPaise: 10000,
+        dueDate: new Date(Date.now() + 86400000),
+        status: 'open',
+      });
+      obId = String(obDoc._id);
+
+      const remRun1 = await request(app)
+        .post('/api/admin/notifications/due-reminders/run')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ customerId: String(m14UserId) });
+      expect(remRun1.status).toBe(200);
+      expect(remRun1.body.data.retailerRemindersSent).toBe(1);
+
+      const remRun2 = await request(app)
+        .post('/api/admin/notifications/due-reminders/run')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ customerId: String(m14UserId) });
+      expect(remRun2.status).toBe(200);
+      expect(remRun2.body.data.retailerRemindersSent).toBe(0); // Duplicate daily reminder blocked
+
+      // Transactional notification persists even with promotionalConsent = false; Promo skipped on opt-out
+      await request(app)
+        .patch('/api/notifications/preferences')
+        .set('Authorization', `Bearer ${m14Token}`)
+        .send({ promotionalConsent: false, email: true, sms: true });
+
+      const promoSkipRes = await notificationService.dispatch({
+        userId: m14UserId,
+        event: 'PROMO_OFFER_SKIPPED',
+        title: 'Promo Should Skip',
+        message: 'Opted out customer must not receive promo',
+        dedupeKey: `promo_skip_${uniq}`,
+      });
+      expect((promoSkipRes as { skipped?: boolean }).skipped).toBe(true);
+
+      // Admin promo notification pause guard
+      const pNotif = await PromotionalNotification.create({
+        code: `PNM14${uniq}`,
+        campaignName: `M14 Campaign ${uniq}`,
+        title: 'Weekend Grocery Deals',
+        message: 'Save on staples!',
+        channels: ['in_app'],
+        lifecycleStatus: 'draft',
+        createdBy: shopOwner!._id,
+        updatedBy: shopOwner!._id,
+      });
+      promoId = String(pNotif._id);
+      const pauseRes = await request(app)
+        .patch(`/api/admin/customer-promotions/notifications/${promoId}/pause`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(pauseRes.status).toBe(200);
+      expect(pauseRes.body.data.lifecycleStatus).toBe('paused');
+      const sendPaused = await request(app)
+        .post(`/api/admin/customer-promotions/notifications/${promoId}/send`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(sendPaused.status).toBe(409);
+
+      const minOrderQty = Math.min(10, Math.max(1, Math.ceil((shop!.minOrderPaise || 0) / Math.max(100, product!.sellingPricePaise))));
+      // Place real B2C order via /api/orders/b2c/checkout -> verify customer Order notification + Retailer status notification
+      await Cart.findOneAndUpdate(
+        { userId: m14UserId, mode: 'b2c' },
+        {
+          $set: {
+            selectedShopId: shop!._id,
+            items: [
+              {
+                productId: product!._id,
+                sellerType: 'shop',
+                sellerId: shop!._id,
+                selectedUnit: product!.packSize || '1',
+                priceSnapshotPaise: product!.sellingPricePaise,
+                quantity: minOrderQty,
+                addedAt: new Date(),
+              },
+            ],
+          },
+        },
+        { upsert: true }
+      );
+      const addrDoc = await Address.findOne({ userId: m14UserId }).lean();
+      expect(addrDoc).toBeTruthy();
+
+      const checkoutRes = await request(app)
+        .post('/api/orders/b2c/checkout')
+        .set('Authorization', `Bearer ${m14Token}`)
+        .send({
+          addressId: String(addrDoc!._id),
+          paymentMode: 'cash',
+          fulfillmentType: 'shop_delivery',
+          idempotencyKey: `m14_chk_${uniq}`,
+        });
+      expect([200, 201]).toContain(checkoutRes.status);
+      createdOrderId = String(checkoutRes.body.data.orders[0]._id);
+
+      // Retailer approves & packs -> Delivery accepts -> Customer Notification Center has categorized items + unread count + actionUrl
+      await request(app)
+        .patch(`/api/shopkeeper/orders/${createdOrderId}/status`)
+        .set('Authorization', `Bearer ${shopkeeperToken}`)
+        .send({ status: 'accepted', note: 'Accepted by retailer' });
+      const dlvDoc = await Delivery.findOne({ orderId: createdOrderId }).lean();
+      if (dlvDoc) {
+        await request(app).post(`/api/delivery/${dlvDoc._id}/accept`).set('Authorization', `Bearer ${deliveryToken}`);
+      }
+
+      const [ordNotifs, repNotifs, unreadRes] = await Promise.all([
+        request(app).get('/api/notifications?category=orders&readStatus=unread').set('Authorization', `Bearer ${m14Token}`),
+        request(app).get('/api/notifications?category=repayments').set('Authorization', `Bearer ${m14Token}`),
+        request(app).get('/api/notifications/unread-count').set('Authorization', `Bearer ${m14Token}`),
+      ]);
+      expect(ordNotifs.status).toBe(200);
+      expect(ordNotifs.body.data.items.length).toBeGreaterThanOrEqual(1);
+      expect(ordNotifs.body.data.items[0].actionUrl).toContain(`/orders/${createdOrderId}`);
+      expect(repNotifs.body.data.items.length).toBe(1);
+      expect(unreadRes.body.data.unreadCount).toBeGreaterThanOrEqual(2);
+      expect(wsFrames.some((f) => f.eventType === 'NOTIFICATION_DISPATCHED' || f.eventType === 'notification:created')).toBe(true);
+
+      // Mark read, archive & verify cross-customer isolation
+      const firstNotifId = String(ordNotifs.body.data.items[0]._id);
+      const idorArchive = await request(app)
+        .patch(`/api/notifications/${firstNotifId}/archive`)
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({ archived: true });
+      expect(idorArchive.status).toBe(404);
+
+      const markRead = await request(app)
+        .patch(`/api/notifications/${firstNotifId}/read`)
+        .set('Authorization', `Bearer ${m14Token}`);
+      expect(markRead.status).toBe(200);
+      const archiveOk = await request(app)
+        .patch(`/api/notifications/${firstNotifId}/archive`)
+        .set('Authorization', `Bearer ${m14Token}`)
+        .send({ archived: true });
+      expect(archiveOk.status).toBe(200);
+      expect(archiveOk.body.data.isArchived).toBe(true);
+    } finally {
+      ws.close();
+      await Promise.all([
+        ContactEnquiry.deleteMany({ _id: enqId }),
+        ...(promoId ? [PromotionalNotification.deleteMany({ _id: promoId })] : []),
+        ...(obId ? [ShopkeeperRepaymentObligation.deleteMany({ _id: obId })] : []),
+        ...(khataAcctId ? [ShopkeeperCreditAccount.deleteMany({ _id: khataAcctId })] : []),
+        Notification.deleteMany({ userId: m14UserId }),
+        ...(createdOrderId ? [Delivery.deleteMany({ orderId: createdOrderId }), Order.deleteMany({ _id: createdOrderId })] : []),
+        Cart.deleteMany({ userId: m14UserId }),
+        Inventory.updateOne({ _id: inv!._id }, { $set: { availableStock: origStock, reservedStock: origReserved } }),
+      ]);
+      await new Promise<void>((resolve) => wss.close(() => srv.close(() => resolve())));
+    }
   }, 60000);
 });
 

@@ -1532,6 +1532,14 @@ router.put(
       messageHi: `आपकी दुकान "${shop.name}" के आवेदन की स्थिति अब ${decision} है। ${reason ? `कारण: ${reason}` : ''}`,
     });
 
+    await publishDomainEvent({
+      eventType: decision === 'approved' ? 'SELLER_APPROVED' : 'RETAILER_STORE_UPDATED',
+      aggregateType: 'Shop',
+      aggregateId: String(shop._id),
+      payload: { shopId: String(shop._id), approvalStatus: shop.approvalStatus, accountStatus: shop.accountStatus },
+      targetRoles: ['customer', 'admin', 'super_admin', 'retail_shopkeeper'],
+    });
+
     return ok(res, shop, `Retailer application ${decision}`);
   })
 );
@@ -1614,7 +1622,16 @@ router.put(
       aggregateType: 'Shop',
       aggregateId: String(shop._id),
       payload: { accountStatus, reason },
+      targetRoles: ['customer', 'admin', 'super_admin', 'retail_shopkeeper'],
       targetUserIds: [String(shop.ownerId)],
+    });
+
+    await publishDomainEvent({
+      eventType: 'RETAILER_STORE_UPDATED',
+      aggregateType: 'Shop',
+      aggregateId: String(shop._id),
+      payload: { shopId: String(shop._id), accountStatus, isOpen: shop.isOpen, approvalStatus: shop.approvalStatus },
+      targetRoles: ['customer', 'admin', 'super_admin', 'retail_shopkeeper'],
     });
 
     await notificationService.dispatch({
@@ -1745,7 +1762,67 @@ router.put(
       req,
     });
 
+    await publishDomainEvent({
+      eventType: 'RETAILER_STORE_UPDATED',
+      aggregateType: 'Shop',
+      aggregateId: String(shop._id),
+      payload: { shopId: String(shop._id), serviceablePincodes: uniquePins },
+      targetRoles: ['customer', 'admin', 'super_admin', 'retail_shopkeeper'],
+    });
+
     return ok(res, shop, 'Retailer serviceable PIN codes updated');
+  })
+);
+
+// Admin Store Discovery Visibility, Order Acceptance & Delivery Config
+router.patch(
+  '/retailers/:id/discovery',
+  requirePermission('retailers.manage_service_areas'),
+  validate(
+    z.object({
+      discoveryVisible: z.boolean().optional(),
+      acceptingOrders: z.boolean().optional(),
+      temporarilyClosed: z.boolean().optional(),
+      isFeatured: z.boolean().optional(),
+      showPublicContact: z.boolean().optional(),
+      deliveryAvailable: z.boolean().optional(),
+      pickupAvailable: z.boolean().optional(),
+      deliveryFeePaise: z.number().int().min(0).optional(),
+      minOrderPaise: z.number().int().min(0).optional(),
+      freeDeliveryAbovePaise: z.number().int().min(0).optional(),
+      estimatedDeliveryMins: z.number().int().min(5).max(240).optional(),
+      closureReason: z.string().max(300).optional(),
+      operatingHours: z.object({ open: z.string(), close: z.string() }).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await Shop.findById(String(req.params.id));
+    if (!shop) throw new AppError(404, 'Retailer shop not found', 'NOT_FOUND');
+
+    Object.assign(shop, req.body);
+    if (req.body.temporarilyClosed === true && req.body.isOpen === undefined) shop.isOpen = false;
+    else if (req.body.temporarilyClosed === false && req.body.isOpen === undefined) shop.isOpen = true;
+    await shop.save();
+
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: 'RETAILER_DISCOVERY_CONFIG_UPDATED',
+      resourceType: 'Shop',
+      resourceId: String(shop._id),
+      details: req.body,
+      req,
+    });
+
+    await publishDomainEvent({
+      eventType: 'RETAILER_STORE_UPDATED',
+      aggregateType: 'Shop',
+      aggregateId: String(shop._id),
+      payload: { shopId: String(shop._id), ...req.body },
+      targetRoles: ['customer', 'admin', 'super_admin', 'retail_shopkeeper'],
+    });
+
+    return ok(res, shop, 'Retailer discovery & delivery configuration updated');
   })
 );
 

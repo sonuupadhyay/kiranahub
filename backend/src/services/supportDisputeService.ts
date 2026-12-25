@@ -142,19 +142,20 @@ export async function ensureDefaultTicketCategories() {
 }
 
 const VALID_TICKET_TRANSITIONS: Record<string, Set<string>> = {
-  new: new Set(['open', 'assigned', 'in_progress', 'escalated', 'rejected']),
-  open: new Set(['assigned', 'in_progress', 'waiting_for_customer', 'waiting_for_internal', 'escalated', 'resolved', 'rejected']),
-  pending: new Set(['open', 'assigned', 'in_progress', 'waiting_for_customer', 'waiting_for_internal', 'escalated', 'resolved', 'rejected']),
-  under_review: new Set(['assigned', 'in_progress', 'waiting_for_customer', 'waiting_for_internal', 'escalated', 'resolved', 'rejected']),
-  assigned: new Set(['in_progress', 'waiting_for_customer', 'waiting_for_internal', 'escalated', 'resolved', 'open']),
-  in_progress: new Set(['waiting_for_customer', 'waiting_for_internal', 'escalated', 'resolved', 'assigned']),
-  waiting_for_customer: new Set(['in_progress', 'waiting_for_internal', 'escalated', 'resolved', 'closed']),
-  waiting_for_internal: new Set(['in_progress', 'waiting_for_customer', 'escalated', 'resolved']),
-  escalated: new Set(['assigned', 'in_progress', 'waiting_for_customer', 'waiting_for_internal', 'resolved', 'rejected']),
+  new: new Set(['open', 'under_review', 'assigned', 'in_progress', 'escalated', 'rejected']),
+  open: new Set(['under_review', 'assigned', 'in_progress', 'waiting_for_customer', 'waiting_for_retailer', 'waiting_for_internal', 'escalated', 'resolved', 'rejected']),
+  pending: new Set(['open', 'under_review', 'assigned', 'in_progress', 'waiting_for_customer', 'waiting_for_retailer', 'waiting_for_internal', 'escalated', 'resolved', 'rejected']),
+  under_review: new Set(['assigned', 'in_progress', 'waiting_for_customer', 'waiting_for_retailer', 'waiting_for_internal', 'escalated', 'resolved', 'rejected']),
+  assigned: new Set(['under_review', 'in_progress', 'waiting_for_customer', 'waiting_for_retailer', 'waiting_for_internal', 'escalated', 'resolved', 'open']),
+  in_progress: new Set(['waiting_for_customer', 'waiting_for_retailer', 'waiting_for_internal', 'escalated', 'resolved', 'assigned']),
+  waiting_for_customer: new Set(['in_progress', 'waiting_for_retailer', 'waiting_for_internal', 'escalated', 'resolved', 'closed']),
+  waiting_for_retailer: new Set(['in_progress', 'waiting_for_customer', 'waiting_for_internal', 'escalated', 'resolved', 'closed']),
+  waiting_for_internal: new Set(['in_progress', 'waiting_for_customer', 'waiting_for_retailer', 'escalated', 'resolved']),
+  escalated: new Set(['assigned', 'in_progress', 'waiting_for_customer', 'waiting_for_retailer', 'waiting_for_internal', 'resolved', 'rejected']),
   resolved: new Set(['closed', 'reopened']),
   rejected: new Set(['closed', 'reopened']),
   closed: new Set(['reopened']),
-  reopened: new Set(['open', 'assigned', 'in_progress', 'escalated', 'resolved']),
+  reopened: new Set(['open', 'under_review', 'assigned', 'in_progress', 'escalated', 'resolved']),
 };
 
 export function assertValidTicketTransition(currentStatus: string, nextStatus: string) {

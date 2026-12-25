@@ -13,7 +13,6 @@ import {
   Receipt,
   Settings,
   Tag,
-  Users,
 } from 'lucide-react';
 import { api, getApiError } from '../../services/api';
 import { DashboardShell, NavTab } from '../../layouts/DashboardShell';
@@ -21,6 +20,7 @@ import { Badge, Button, Card, StatCard, StatusPill } from '../../components/ui/P
 import { ImageUploadInput } from '../../components/ui/ImageUploadInput';
 import { formatDateIST, formatINR, toPaiseInput } from '../../utils/format';
 import { RoleAnalyticsPanel } from '../../components/RoleAnalyticsPanel';
+import { ShopkeeperCreditManagementPanel } from '../../components/ShopkeeperCreditManagementPanel';
 import { useLanguage } from '../../hooks/useLanguage';
 import { localizeField } from '../../i18n/helpers';
 import { AssignedAgreementsPanel } from '../../components/AssignedAgreementsPanel';
@@ -31,6 +31,7 @@ export function ShopkeeperDashboard() {
   const qc = useQueryClient();
   const [activeTab, setActiveTab] = useState('overview');
   const [msg, setMsg] = useState('');
+  const [orderNotes, setOrderNotes] = useState<Record<string, string>>({});
 
   // POS State
   const [posSearch, setPosSearch] = useState('');
@@ -52,11 +53,6 @@ export function ShopkeeperDashboard() {
     initialStock: '50',
     imageUrl: '',
   });
-
-  // Khata Form
-  const [khataForm, setKhataForm] = useState({ customerMobile: '', creditLimitRupees: '5000', durationDays: '15' });
-  const [selectedKhataId, setSelectedKhataId] = useState('');
-  const [khataAmountRupees, setKhataAmountRupees] = useState('');
 
   // Master Catalogue Adopt & Request State
   const [masterSearch, setMasterSearch] = useState('');
@@ -97,15 +93,6 @@ export function ShopkeeperDashboard() {
   const { data: posBills = [] } = useQuery({
     queryKey: ['shopkeeper-pos'],
     queryFn: async () => (await api.get('/shopkeeper/pos/bills')).data.data,
-  });
-  const { data: khataData } = useQuery({
-    queryKey: ['shopkeeper-khata'],
-    queryFn: async () => (await api.get('/shopkeeper/khata/accounts')).data.data,
-  });
-  const { data: selectedLedger } = useQuery({
-    queryKey: ['shopkeeper-ledger', selectedKhataId],
-    queryFn: async () => (await api.get(`/shopkeeper/khata/accounts/${selectedKhataId}/ledger`)).data.data,
-    enabled: Boolean(selectedKhataId),
   });
   const { data: reports } = useQuery({
     queryKey: ['shopkeeper-reports'],
@@ -177,8 +164,6 @@ export function ShopkeeperDashboard() {
       setMsg(getApiError(err));
     }
   };
-
-  const khataAccounts = khataData?.accounts || [];
 
   return (
     <DashboardShell
@@ -336,182 +321,112 @@ export function ShopkeeperDashboard() {
       )}
 
       {activeTab === 'khata' && (
-        <div className="space-y-5">
-          <Card className="p-5">
-            <h2 className="text-base font-extrabold text-slate-900 mb-3 flex items-center gap-2">
-              <Users className="w-4 h-4 text-blue-600" /> {t('shopkeeper:khata.title')}
-            </h2>
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                try {
-                  await api.post('/shopkeeper/khata/accounts', {
-                    customerMobile: khataForm.customerMobile,
-                    creditLimitPaise: toPaiseInput(Number(khataForm.creditLimitRupees)),
-                    durationDays: Number(khataForm.durationDays),
-                  });
-                  setMsg('Khata credit account configured for customer!');
-                  await qc.invalidateQueries({ queryKey: ['shopkeeper-khata'] });
-                } catch (err) {
-                  setMsg(getApiError(err));
-                }
-              }}
-              className="grid grid-cols-1 sm:grid-cols-4 gap-3"
-            >
-              <input
-                required
-                maxLength={10}
-                placeholder={isHindi ? 'ग्राहक मोबाइल (जैसे 9826000001)' : 'Customer Mobile (e.g. 9826000001)'}
-                value={khataForm.customerMobile}
-                onChange={(e) => setKhataForm({ ...khataForm, customerMobile: e.target.value })}
-                className="px-3 py-2 border rounded-xl text-sm"
-              />
-              <input
-                required
-                type="number"
-                placeholder={isHindi ? 'सीमा (₹)' : 'Limit (₹)'}
-                value={khataForm.creditLimitRupees}
-                onChange={(e) => setKhataForm({ ...khataForm, creditLimitRupees: e.target.value })}
-                className="px-3 py-2 border rounded-xl text-sm"
-              />
-              <select
-                value={khataForm.durationDays}
-                onChange={(e) => setKhataForm({ ...khataForm, durationDays: e.target.value })}
-                className="px-3 py-2 border rounded-xl text-sm bg-white"
-              >
-                <option value="7">{isHindi ? '7 दिन' : '7 Days'}</option>
-                <option value="15">{isHindi ? '15 दिन' : '15 Days'}</option>
-                <option value="30">{isHindi ? '30 दिन' : '30 Days'}</option>
-              </select>
-              <Button type="submit">{t('shopkeeper:khata.approveCredit')}</Button>
-            </form>
-          </Card>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {khataAccounts.map((a: { _id: string; customerId?: { fullName: string; mobile: string }; creditLimitPaise: number; outstandingPaise: number; status: string; durationDays: number }) => (
-              <Card key={a._id} className="p-4 space-y-3">
-                <div className="flex justify-between items-start">
-                  <div>
-                    <h4 className="font-extrabold text-slate-900">{a.customerId?.fullName}</h4>
-                    <p className="text-xs text-slate-500">+91 {a.customerId?.mobile} • {a.durationDays} {isHindi ? 'दिन' : 'days'}</p>
-                  </div>
-                  <StatusPill status={a.status} />
-                </div>
-                <div className="grid grid-cols-3 gap-2 text-xs bg-surface p-2.5 rounded-xl">
-                  <div>{t('shopkeeper:khata.limit')}: <strong>{formatINR(a.creditLimitPaise)}</strong></div>
-                  <div>{t('shopkeeper:khata.outstanding')}: <strong className="text-rose-600">{formatINR(a.outstandingPaise)}</strong></div>
-                  <div>{t('shopkeeper:khata.available')}: <strong className="text-blue-700">{formatINR(a.creditLimitPaise - a.outstandingPaise)}</strong></div>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <input
-                    type="number"
-                    placeholder={isHindi ? '₹ राशि' : '₹ Amount'}
-                    value={khataAmountRupees}
-                    onChange={(e) => setKhataAmountRupees(e.target.value)}
-                    className="w-28 px-2.5 py-1.5 border rounded-lg text-xs"
-                  />
-                  <Button
-                    size="sm"
-                    onClick={async () => {
-                      try {
-                        await api.post(`/shopkeeper/khata/accounts/${a._id}/credit-sale`, { amountPaise: toPaiseInput(Number(khataAmountRupees)) });
-                        await qc.invalidateQueries({ queryKey: ['shopkeeper-khata'] });
-                      } catch (err) { setMsg(getApiError(err)); }
-                    }}
-                  >
-                    + {t('shopkeeper:khata.creditSale')}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={async () => {
-                      try {
-                        await api.post(`/shopkeeper/khata/accounts/${a._id}/repay`, { amountPaise: toPaiseInput(Number(khataAmountRupees)), paymentMethod: 'cash' });
-                        await qc.invalidateQueries({ queryKey: ['shopkeeper-khata'] });
-                      } catch (err) { setMsg(getApiError(err)); }
-                    }}
-                  >
-                    {t('shopkeeper:khata.repayment')}
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setSelectedKhataId(a._id)}>{t('shopkeeper:khata.ledger')}</Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={async () => {
-                      await api.patch(`/shopkeeper/khata/accounts/${a._id}/status`, { status: a.status === 'active' ? 'blocked' : 'active' });
-                      await qc.invalidateQueries({ queryKey: ['shopkeeper-khata'] });
-                    }}
-                  >
-                    {a.status === 'active' ? t('shopkeeper:khata.block') : t('shopkeeper:khata.unblock')}
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={async () => { await api.post(`/shopkeeper/khata/accounts/${a._id}/remind`); setMsg(isHindi ? 'भुगतान रिमाइंडर भेजा गया!' : 'Payment reminder sent!'); }}>
-                    {t('shopkeeper:khata.remind')}
-                  </Button>
-                </div>
-              </Card>
-            ))}
-          </div>
-
-          {selectedLedger && (
-            <Card className="p-5 space-y-2">
-              <h3 className="font-extrabold text-sm">{t('shopkeeper:khata.ledger')} — {selectedLedger.account?.customerId?.fullName}</h3>
-              {selectedLedger.entries.map((e: { _id: string; transactionRef: string; type: string; amountPaise: number; balanceAfterPaise: number; notes?: string; createdAt: string }) => (
-                <div key={e._id} className="flex items-center justify-between text-xs py-2 border-b">
-                  <div>
-                    <strong>{e.transactionRef}</strong> ({e.type}) — {e.notes}
-                    <div className="text-slate-400">{formatDateIST(e.createdAt)}</div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <span className="font-bold">{formatINR(e.amountPaise)} → {isHindi ? 'शेष' : 'Bal'} {formatINR(e.balanceAfterPaise)}</span>
-                    {e.type !== 'reversal' && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={async () => {
-                          try {
-                            await api.post(`/shopkeeper/khata/transactions/${e.transactionRef}/reverse`, { reason: 'Shopkeeper correction entry' });
-                            await qc.invalidateQueries({ queryKey: ['shopkeeper-ledger', selectedKhataId] });
-                            await qc.invalidateQueries({ queryKey: ['shopkeeper-khata'] });
-                          } catch (err) { setMsg(getApiError(err)); }
-                        }}
-                      >
-                        {isHindi ? 'वापस करें' : 'Reverse'}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </Card>
-          )}
-        </div>
+        <ShopkeeperCreditManagementPanel shop={shop} onNotify={setMsg} />
       )}
 
       {activeTab === 'orders' && (
         <div className="space-y-3">
           <h2 className="text-lg font-extrabold text-slate-900">{t('shopkeeper:tabs.orders')}</h2>
-          {orders.map((o: { _id: string; orderNumber: string; totalPaise: number; status: string; paymentMode: string; buyerId?: { fullName: string; mobile: string } }) => (
-            <Card key={o._id} className="p-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="font-extrabold text-slate-900">{o.orderNumber} • {formatINR(o.totalPaise)}</div>
-                <div className="text-xs text-slate-500">{o.buyerId?.fullName} (+91 {o.buyerId?.mobile}) • {o.paymentMode}</div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <StatusPill status={o.status} />
-                {o.status === 'pending' && (
-                  <>
-                    <Button size="sm" onClick={async () => { await api.patch(`/shopkeeper/orders/${o._id}/status`, { status: 'accepted' }); qc.invalidateQueries({ queryKey: ['shopkeeper-orders'] }); }}>{t('common:actions.approve')}</Button>
-                    <Button size="sm" variant="danger" onClick={async () => { await api.patch(`/shopkeeper/orders/${o._id}/status`, { status: 'rejected' }); qc.invalidateQueries({ queryKey: ['shopkeeper-orders'] }); }}>{t('common:actions.reject')}</Button>
-                  </>
+          {orders.map((o: {
+            _id: string;
+            orderNumber: string;
+            totalPaise: number;
+            status: string;
+            paymentMode: string;
+            statusHistory?: Array<{ status: string; timestamp: string; note?: string }>;
+            buyerId?: { fullName: string; mobile: string };
+          }) => {
+            const transitionMap: Record<string, Array<{ status: string; label: string; variant?: 'primary' | 'outline' | 'danger' }>> = {
+              pending: [
+                { status: 'confirmed', label: isHindi ? 'पुष्टि करें' : 'Confirm', variant: 'outline' },
+                { status: 'accepted', label: t('common:actions.approve') },
+                { status: 'rejected', label: t('common:actions.reject'), variant: 'danger' },
+              ],
+              confirmed: [
+                { status: 'accepted', label: isHindi ? 'स्वीकार करें' : 'Accept' },
+                { status: 'processing', label: isHindi ? 'प्रोसेसिंग' : 'Processing', variant: 'outline' },
+                { status: 'packed', label: t('common:status.packed'), variant: 'outline' },
+              ],
+              accepted: [
+                { status: 'processing', label: isHindi ? 'प्रोसेसिंग' : 'Start Processing', variant: 'outline' },
+                { status: 'packed', label: t('common:status.packed') },
+              ],
+              processing: [
+                { status: 'packed', label: t('common:status.packed') },
+                { status: 'dispatched', label: isHindi ? 'डिस्पैच' : 'Mark Dispatched', variant: 'outline' },
+              ],
+              packed: [
+                { status: 'dispatched', label: isHindi ? 'डिस्पैच' : 'Mark Dispatched', variant: 'outline' },
+                { status: 'out_for_delivery', label: isHindi ? 'डिलीवरी हेतु निकला' : 'Out for Delivery', variant: 'outline' },
+                { status: 'delivered', label: t('common:status.delivered') },
+              ],
+              ready_for_pickup: [
+                { status: 'dispatched', label: isHindi ? 'डिस्पैच' : 'Mark Dispatched', variant: 'outline' },
+                { status: 'out_for_delivery', label: isHindi ? 'डिलीवरी हेतु निकला' : 'Out for Delivery', variant: 'outline' },
+                { status: 'delivered', label: t('common:status.delivered') },
+              ],
+              dispatched: [
+                { status: 'out_for_delivery', label: isHindi ? 'डिलीवरी हेतु निकला' : 'Out for Delivery', variant: 'outline' },
+                { status: 'delivered', label: t('common:status.delivered') },
+              ],
+              out_for_delivery: [
+                { status: 'delivered', label: t('common:status.delivered') },
+              ],
+            };
+            const validNext = transitionMap[o.status] || [];
+            return (
+              <Card key={o._id} className="p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="font-extrabold text-slate-900">{o.orderNumber} • {formatINR(o.totalPaise)}</div>
+                    <div className="text-xs text-slate-500">{o.buyerId?.fullName} (+91 {o.buyerId?.mobile}) • {o.paymentMode}</div>
+                  </div>
+                  <StatusPill status={o.status} />
+                </div>
+                {o.statusHistory && o.statusHistory.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 text-[11px] text-slate-500">
+                    {o.statusHistory.map((h, idx) => (
+                      <span key={idx} className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200">
+                        {h.status} ({formatDateIST(h.timestamp)})
+                      </span>
+                    ))}
+                  </div>
                 )}
-                {['accepted', 'confirmed', 'processing'].includes(o.status) && (
-                  <Button size="sm" variant="outline" onClick={async () => { await api.patch(`/shopkeeper/orders/${o._id}/status`, { status: 'packed' }); qc.invalidateQueries({ queryKey: ['shopkeeper-orders'] }); }}>{t('common:status.packed')}</Button>
+                {validNext.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <input
+                      value={orderNotes[o._id] || ''}
+                      onChange={(e) => setOrderNotes({ ...orderNotes, [o._id]: e.target.value })}
+                      placeholder={isHindi ? 'स्थिति नोट (वैकल्पिक)...' : 'Optional status note...'}
+                      className="px-2.5 py-1.5 border rounded-xl text-xs min-w-[180px]"
+                    />
+                    {validNext.map((tr) => (
+                      <Button
+                        key={tr.status}
+                        size="sm"
+                        variant={tr.variant || 'primary'}
+                        onClick={async () => {
+                          try {
+                            await api.patch(`/shopkeeper/orders/${o._id}/status`, {
+                              status: tr.status,
+                              ...(orderNotes[o._id]?.trim() ? { note: orderNotes[o._id].trim() } : {}),
+                            });
+                            setOrderNotes({ ...orderNotes, [o._id]: '' });
+                            setMsg(`Order ${o.orderNumber} updated to ${tr.status.replace(/_/g, ' ')}`);
+                            await qc.invalidateQueries({ queryKey: ['shopkeeper-orders'] });
+                          } catch (err) {
+                            setMsg(getApiError(err));
+                          }
+                        }}
+                      >
+                        {tr.label}
+                      </Button>
+                    ))}
+                  </div>
                 )}
-                {o.status === 'packed' && (
-                  <Button size="sm" onClick={async () => { await api.patch(`/shopkeeper/orders/${o._id}/status`, { status: 'delivered' }); qc.invalidateQueries({ queryKey: ['shopkeeper-orders'] }); }}>{t('common:status.delivered')}</Button>
-                )}
-              </div>
-            </Card>
-          ))}
+              </Card>
+            );
+          })}
         </div>
       )}
 
@@ -775,25 +690,293 @@ export function ShopkeeperDashboard() {
 
       {activeTab === 'settings' && shop && (
         <div className="space-y-5">
-          <Card className="p-6 space-y-4">
-            <h2 className="text-lg font-extrabold">{t('shopkeeper:tabs.profile')} — {shop.name}</h2>
-            <p className="text-xs text-slate-600">{t('common:pincode.serviceableTitle')}: {shop.serviceablePincodes?.join(', ')}</p>
-            <div className="flex gap-3">
-              <Button
-                onClick={async () => {
-                  await api.patch('/shopkeeper/shop', { isOpen: !shop.isOpen });
-                  qc.invalidateQueries({ queryKey: ['shopkeeper-shop'] });
-                }}
-              >
-                {isHindi
-                  ? `स्टोर स्थिति बदलें (वर्तमान: ${shop.isOpen ? 'खुला' : 'बंद'})`
-                  : `Toggle Store Status (Currently ${shop.isOpen ? 'OPEN' : 'CLOSED'})`}
-              </Button>
-            </div>
-          </Card>
+          <ShopStorefrontSettingsPanel
+            shop={shop}
+            isHindi={isHindi}
+            onSaved={() => {
+              qc.invalidateQueries({ queryKey: ['shopkeeper-shop'] });
+              qc.invalidateQueries({ queryKey: ['stores-directory'] });
+              qc.invalidateQueries({ queryKey: ['shops'] });
+              setMsg(isHindi ? 'दुकान की जानकारी और डिस्कवरी सेटिंग्स सहेजी गईं!' : 'Store profile & discovery settings saved!');
+            }}
+            onError={(err) => setMsg(err)}
+          />
           <AssignedAgreementsPanel onNotify={setMsg} />
         </div>
       )}
     </DashboardShell>
+  );
+}
+
+interface ShopProfileSettingsProps {
+  shop: {
+    _id: string;
+    name: string;
+    description?: string;
+    shopPhotoUrl?: string;
+    bannerImage?: string;
+    address: string;
+    areaName?: string;
+    city?: string;
+    pincode: string;
+    serviceablePincodes?: string[];
+    estimatedDeliveryMins?: number;
+    minOrderPaise?: number;
+    deliveryFeePaise?: number;
+    freeDeliveryAbovePaise?: number;
+    operatingHours?: { open: string; close: string };
+    isOpen?: boolean;
+    temporarilyClosed?: boolean;
+    closureReason?: string;
+    acceptingOrders?: boolean;
+    deliveryAvailable?: boolean;
+    pickupAvailable?: boolean;
+    discoveryVisible?: boolean;
+    showPublicContact?: boolean;
+  };
+  isHindi: boolean;
+  onSaved: () => void;
+  onError: (msg: string) => void;
+}
+
+function ShopStorefrontSettingsPanel({ shop, isHindi, onSaved, onError }: ShopProfileSettingsProps) {
+  const [saving, setSaving] = useState(false);
+  const [uploadingField, setUploadingField] = useState<'shopPhotoUrl' | 'bannerImage' | null>(null);
+  const [form, setForm] = useState({
+    name: shop.name || '',
+    description: shop.description || '',
+    shopPhotoUrl: shop.shopPhotoUrl || '',
+    bannerImage: shop.bannerImage || '',
+    address: shop.address || '',
+    areaName: shop.areaName || '',
+    city: shop.city || 'Bhopal',
+    pincode: shop.pincode || '462001',
+    pincodesCsv: (shop.serviceablePincodes || [shop.pincode]).join(', '),
+    estimatedDeliveryMins: String(shop.estimatedDeliveryMins ?? 25),
+    minOrderRupees: String(Math.round((shop.minOrderPaise ?? 0) / 100)),
+    deliveryFeeRupees: String(Math.round((shop.deliveryFeePaise ?? 0) / 100)),
+    freeDeliveryAboveRupees: String(Math.round((shop.freeDeliveryAbovePaise ?? 49900) / 100)),
+    openTime: shop.operatingHours?.open || '07:00',
+    closeTime: shop.operatingHours?.close || '22:00',
+    isOpen: shop.isOpen !== false,
+    temporarilyClosed: Boolean(shop.temporarilyClosed),
+    closureReason: shop.closureReason || '',
+    acceptingOrders: shop.acceptingOrders !== false,
+    deliveryAvailable: shop.deliveryAvailable !== false,
+    pickupAvailable: shop.pickupAvailable !== false,
+    discoveryVisible: shop.discoveryVisible !== false,
+    showPublicContact: Boolean(shop.showPublicContact),
+  });
+
+  const handleUploadImage = async (field: 'shopPhotoUrl' | 'bannerImage', file?: File) => {
+    if (!file) return;
+    setUploadingField(field);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await api.post('/shopkeeper/shop/media', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      const url = res.data?.data?.url as string;
+      if (url) setForm((p) => ({ ...p, [field]: url }));
+    } catch (e) {
+      onError(getApiError(e));
+    } finally {
+      setUploadingField(null);
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const pins = form.pincodesCsv
+      .split(/[\s,]+/)
+      .map((x) => x.trim())
+      .filter((x) => /^\d{6}$/.test(x));
+    if (pins.length === 0) {
+      onError(isHindi ? 'कम से कम एक वैध 6-अंकीय पिनकोड आवश्यक है' : 'At least one valid 6-digit serviceable PIN code is required');
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.patch('/shopkeeper/shop', {
+        name: form.name.trim(),
+        description: form.description.trim(),
+        shopPhotoUrl: form.shopPhotoUrl.trim(),
+        bannerImage: form.bannerImage.trim(),
+        address: form.address.trim(),
+        areaName: form.areaName.trim(),
+        city: form.city.trim(),
+        pincode: form.pincode.trim(),
+        serviceablePincodes: Array.from(new Set(pins)),
+        estimatedDeliveryMins: Math.max(5, Math.min(240, Number(form.estimatedDeliveryMins) || 25)),
+        minOrderPaise: Math.max(0, Math.round((Number(form.minOrderRupees) || 0) * 100)),
+        deliveryFeePaise: Math.max(0, Math.round((Number(form.deliveryFeeRupees) || 0) * 100)),
+        freeDeliveryAbovePaise: Math.max(0, Math.round((Number(form.freeDeliveryAboveRupees) || 0) * 100)),
+        operatingHours: { open: form.openTime, close: form.closeTime },
+        isOpen: form.temporarilyClosed ? false : form.isOpen,
+        temporarilyClosed: form.temporarilyClosed,
+        closureReason: form.closureReason.trim(),
+        acceptingOrders: form.acceptingOrders,
+        deliveryAvailable: form.deliveryAvailable,
+        pickupAvailable: form.pickupAvailable,
+        discoveryVisible: form.discoveryVisible,
+        showPublicContact: form.showPublicContact,
+      });
+      onSaved();
+    } catch (err) {
+      onError(getApiError(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card className="p-6">
+      <form onSubmit={handleSave} className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div>
+            <h2 className="text-lg font-extrabold text-slate-900">
+              {isHindi ? 'दुकान प्रोफ़ाइल और ग्राहक डिस्कवरी सेटिंग्स' : 'Store Profile, Serviceability & Customer Discovery'}
+            </h2>
+            <p className="text-xs text-slate-500">
+              {isHindi ? 'यहाँ किए गए बदलाव ग्राहक पैनल पर तुरंत लाइव दिखते हैं।' : 'Changes sync in real time to customer Store Discovery & Cart.'}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant={form.isOpen && !form.temporarilyClosed ? 'primary' : 'danger'}
+            size="sm"
+            onClick={() =>
+              setForm((p) => ({
+                ...p,
+                isOpen: !p.isOpen,
+                temporarilyClosed: p.isOpen ? true : false,
+              }))
+            }
+          >
+            {form.isOpen && !form.temporarilyClosed
+              ? isHindi ? 'स्थिति: खुला (बंद करने हेतु क्लिक करें)' : 'Store Status: OPEN'
+              : isHindi ? 'स्थिति: अस्थायी बंद' : 'Store Status: CLOSED'}
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">{isHindi ? 'स्टोर का नाम' : 'Store Name'}</label>
+            <input required value={form.name} onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
+          </div>
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">{isHindi ? 'सेवा पिनकोड (कॉमा से अलग)' : 'Serviceable PIN Codes'}</label>
+            <input required value={form.pincodesCsv} onChange={(e) => setForm((p) => ({ ...p, pincodesCsv: e.target.value }))} placeholder="462001, 462003" className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
+          </div>
+          <div className="md:col-span-2">
+            <label className="font-bold text-slate-700 block mb-1">{isHindi ? 'विवरण' : 'Store Description'}</label>
+            <textarea rows={2} value={form.description} onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
+          </div>
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">{isHindi ? 'पूरा पता' : 'Store Address'}</label>
+            <input required value={form.address} onChange={(e) => setForm((p) => ({ ...p, address: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="font-bold text-slate-700 block mb-1">{isHindi ? 'क्षेत्र / लोकैलिटी' : 'Area / Locality'}</label>
+              <input value={form.areaName} onChange={(e) => setForm((p) => ({ ...p, areaName: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
+            </div>
+            <div>
+              <label className="font-bold text-slate-700 block mb-1">{isHindi ? 'शहर' : 'City'}</label>
+              <input value={form.city} onChange={(e) => setForm((p) => ({ ...p, city: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="font-bold text-slate-700 block mb-1">{isHindi ? 'डिलीवरी शुल्क (₹)' : 'Delivery Fee (₹)'}</label>
+              <input type="number" min={0} value={form.deliveryFeeRupees} onChange={(e) => setForm((p) => ({ ...p, deliveryFeeRupees: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
+            </div>
+            <div>
+              <label className="font-bold text-slate-700 block mb-1">{isHindi ? 'न्यूनतम ऑर्डर (₹)' : 'Min Order (₹)'}</label>
+              <input type="number" min={0} value={form.minOrderRupees} onChange={(e) => setForm((p) => ({ ...p, minOrderRupees: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="font-bold text-slate-700 block mb-1">{isHindi ? 'मुफ़्त डिलीवरी न्यूनतम (₹)' : 'Free Delivery Above (₹)'}</label>
+              <input type="number" min={0} value={form.freeDeliveryAboveRupees} onChange={(e) => setForm((p) => ({ ...p, freeDeliveryAboveRupees: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
+            </div>
+            <div>
+              <label className="font-bold text-slate-700 block mb-1">{isHindi ? 'अनुमानित डिलीवरी (मिनट)' : 'Est. Delivery (mins)'}</label>
+              <input type="number" min={5} max={240} value={form.estimatedDeliveryMins} onChange={(e) => setForm((p) => ({ ...p, estimatedDeliveryMins: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="font-bold text-slate-700 block mb-1">{isHindi ? 'खुलने का समय' : 'Opens At'}</label>
+              <input type="time" value={form.openTime} onChange={(e) => setForm((p) => ({ ...p, openTime: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
+            </div>
+            <div>
+              <label className="font-bold text-slate-700 block mb-1">{isHindi ? 'बंद होने का समय' : 'Closes At'}</label>
+              <input type="time" value={form.closeTime} onChange={(e) => setForm((p) => ({ ...p, closeTime: e.target.value }))} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
+            </div>
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">{isHindi ? 'अस्थायी बंद होने का कारण' : 'Temporary Closure Reason (optional)'}</label>
+            <input value={form.closureReason} onChange={(e) => setForm((p) => ({ ...p, closureReason: e.target.value }))} placeholder={isHindi ? 'उदा. स्टॉक मिलान' : 'e.g. Inventory restocking'} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
+          </div>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">{isHindi ? 'दुकान लोगो अपलोड' : 'Store Logo Upload / URL'}</label>
+            <div className="flex gap-2">
+              <input value={form.shopPhotoUrl} onChange={(e) => setForm((p) => ({ ...p, shopPhotoUrl: e.target.value }))} className="flex-1 px-3 py-2 border border-slate-200 rounded-xl" />
+              <label className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 font-bold cursor-pointer hover:bg-slate-100 shrink-0">
+                {uploadingField === 'shopPhotoUrl' ? '...' : isHindi ? 'अपलोड' : 'Upload'}
+                <input type="file" accept="image/*" className="hidden" onChange={(e) => void handleUploadImage('shopPhotoUrl', e.target.files?.[0])} />
+              </label>
+            </div>
+          </div>
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">{isHindi ? 'कवर इमेज अपलोड' : 'Cover Banner Upload / URL'}</label>
+            <div className="flex gap-2">
+              <input value={form.bannerImage} onChange={(e) => setForm((p) => ({ ...p, bannerImage: e.target.value }))} className="flex-1 px-3 py-2 border border-slate-200 rounded-xl" />
+              <label className="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 font-bold cursor-pointer hover:bg-slate-100 shrink-0">
+                {uploadingField === 'bannerImage' ? '...' : isHindi ? 'अपलोड' : 'Upload'}
+                <input type="file" accept="image/*" className="hidden" onChange={(e) => void handleUploadImage('bannerImage', e.target.files?.[0])} />
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-4 pt-2 border-t border-slate-100 text-xs font-semibold text-slate-700">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" checked={form.acceptingOrders} onChange={(e) => setForm((p) => ({ ...p, acceptingOrders: e.target.checked }))} />
+            {isHindi ? 'नए ऑर्डर स्वीकार करें' : 'Accepting New Orders'}
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" checked={form.deliveryAvailable} onChange={(e) => setForm((p) => ({ ...p, deliveryAvailable: e.target.checked }))} />
+            {isHindi ? 'होम डिलीवरी उपलब्ध' : 'Delivery Available'}
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" checked={form.pickupAvailable} onChange={(e) => setForm((p) => ({ ...p, pickupAvailable: e.target.checked }))} />
+            {isHindi ? 'स्टोर पिकअप उपलब्ध' : 'Store Pickup Available'}
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" checked={form.discoveryVisible} onChange={(e) => setForm((p) => ({ ...p, discoveryVisible: e.target.checked }))} />
+            {isHindi ? 'ग्राहक डिस्कवरी में दिखाएँ' : 'Visible in Customer Discovery'}
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" checked={form.showPublicContact} onChange={(e) => setForm((p) => ({ ...p, showPublicContact: e.target.checked }))} />
+            {isHindi ? 'सार्वजनिक संपर्क नंबर दिखाएँ' : 'Display Public Contact Info'}
+          </label>
+        </div>
+
+        <div className="flex justify-end">
+          <Button type="submit" disabled={saving}>
+            {saving ? (isHindi ? 'सहेजा जा रहा है...' : 'Saving...') : isHindi ? 'स्टोर सेटिंग्स सहेजें' : 'Save Storefront Settings'}
+          </Button>
+        </div>
+      </form>
+    </Card>
   );
 }

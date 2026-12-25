@@ -1395,8 +1395,8 @@ router.post(
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const notif = await PromotionalNotification.findById(req.params.id);
     if (!notif) throw new AppError(404, 'Notification campaign not found', 'NOT_FOUND');
-    if (notif.lifecycleStatus === 'sent' || notif.lifecycleStatus === 'sending') {
-      throw new AppError(409, 'This notification campaign has already been sent (duplicate broadcast prevented)', 'ALREADY_SENT');
+    if (['sent', 'sending', 'paused', 'cancelled'].includes(notif.lifecycleStatus)) {
+      throw new AppError(409, `Cannot send notification campaign in "${notif.lifecycleStatus}" status`, 'INVALID_CAMPAIGN_STATE');
     }
     if (notif.expiresAt && notif.expiresAt <= new Date()) {
       throw new AppError(400, 'Notification campaign has expired', 'NOTIFICATION_EXPIRED');
@@ -1501,6 +1501,58 @@ router.post(
     await mapCampaignTypeEvent('PROMO_NOTIFICATION_SENT', 'PromotionalNotification', String(notif._id));
 
     return ok(res, notif, `Dispatched to ${targetUsers.length} customer(s) (${deliveredCount} provider-confirmed, ${failedCount} failed)`);
+  })
+);
+
+router.patch(
+  '/notifications/:id/pause',
+  requirePermission('promotions.notifications'),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const notif = await PromotionalNotification.findById(req.params.id);
+    if (!notif) throw new AppError(404, 'Notification campaign not found', 'NOT_FOUND');
+    if (['sent', 'cancelled'].includes(notif.lifecycleStatus)) {
+      throw new AppError(400, `Cannot pause campaign in "${notif.lifecycleStatus}" status`, 'INVALID_STATE');
+    }
+    notif.lifecycleStatus = 'paused';
+    notif.updatedBy = req.user!._id;
+    await notif.save();
+    await recordPromotionAudit({
+      entityType: 'promotional_notification',
+      entityId: notif._id,
+      entityCode: notif.code,
+      action: 'PROMO_NOTIFICATION_PAUSED',
+      newState: { lifecycleStatus: 'paused' },
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+      actorRole: req.adminStaffRoleCode,
+    });
+    return ok(res, notif, 'Promotional notification campaign paused');
+  })
+);
+
+router.post(
+  '/notifications/:id/cancel',
+  requirePermission('promotions.notifications'),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const notif = await PromotionalNotification.findById(req.params.id);
+    if (!notif) throw new AppError(404, 'Notification campaign not found', 'NOT_FOUND');
+    if (notif.lifecycleStatus === 'sent') {
+      throw new AppError(400, 'Sent campaigns cannot be cancelled', 'ALREADY_SENT');
+    }
+    notif.lifecycleStatus = 'cancelled';
+    notif.updatedBy = req.user!._id;
+    await notif.save();
+    await recordPromotionAudit({
+      entityType: 'promotional_notification',
+      entityId: notif._id,
+      entityCode: notif.code,
+      action: 'PROMO_NOTIFICATION_CANCELLED',
+      newState: { lifecycleStatus: 'cancelled' },
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+      actorRole: req.adminStaffRoleCode,
+    });
+    return ok(res, notif, 'Promotional notification campaign cancelled');
   })
 );
 

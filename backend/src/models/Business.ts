@@ -128,6 +128,20 @@ export interface IShop extends Document {
   deliveryFeePaise: number;
   freeDeliveryAbovePaise: number;
   creditEnabled: boolean;
+  creditPolicyText?: string;
+  creditMaxLimitPaise?: number;
+  creditMinOrderPaise?: number;
+  creditMaxOrderPaise?: number;
+  creditDefaultTenureDays?: 7 | 15 | 30;
+  creditDueDateRule?: 'fixed_tenure' | 'days_after_purchase' | 'fixed_calendar_day';
+  creditAllowPartialRepayment?: boolean;
+  creditAllowCashRepayment?: boolean;
+  creditRequireDocs?: boolean;
+  creditBlockWhenOverdue?: boolean;
+  codEnabled?: boolean;
+  codMaxOrderPaise?: number;
+  codFeePaise?: number;
+  slotCapacityPerWindow?: number;
   acceptedPaymentModes: string[];
   ratingAvg: number;
   ratingCount: number;
@@ -188,6 +202,11 @@ export interface IShop extends Document {
     timestamp: Date;
   }>;
   isFeatured: boolean;
+  discoveryVisible?: boolean;
+  acceptingOrders?: boolean;
+  temporarilyClosed?: boolean;
+  closureReason?: string;
+  showPublicContact?: boolean;
   bannerImage?: string;
   staffIds: Types.ObjectId[];
   createdAt?: Date;
@@ -268,6 +287,27 @@ const shopSchema = new Schema<IShop>(
     deliveryFeePaise: { type: Number, default: 2000 },
     freeDeliveryAbovePaise: { type: Number, default: 49900 },
     creditEnabled: { type: Boolean, default: true },
+    creditPolicyText: {
+      type: String,
+      default: 'Interest-free monthly household Khata credit for verified neighborhood shoppers.',
+    },
+    creditMaxLimitPaise: { type: Number, default: 5000000 },
+    creditMinOrderPaise: { type: Number, default: 0 },
+    creditMaxOrderPaise: { type: Number, default: 2500000 },
+    creditDefaultTenureDays: { type: Number, enum: [7, 15, 30], default: 15 },
+    creditDueDateRule: {
+      type: String,
+      enum: ['fixed_tenure', 'days_after_purchase', 'fixed_calendar_day'],
+      default: 'days_after_purchase',
+    },
+    creditAllowPartialRepayment: { type: Boolean, default: true },
+    creditAllowCashRepayment: { type: Boolean, default: true },
+    creditRequireDocs: { type: Boolean, default: false },
+    creditBlockWhenOverdue: { type: Boolean, default: true },
+    codEnabled: { type: Boolean, default: true },
+    codMaxOrderPaise: { type: Number, default: 1000000 },
+    codFeePaise: { type: Number, default: 0 },
+    slotCapacityPerWindow: { type: Number, default: 15 },
     acceptedPaymentModes: {
       type: [String],
       default: ['upi', 'card', 'netbanking', 'cash', 'shopkeeper_credit', 'lender_financing'],
@@ -356,6 +396,11 @@ const shopSchema = new Schema<IShop>(
       },
     ],
     isFeatured: { type: Boolean, default: false },
+    discoveryVisible: { type: Boolean, default: true, index: true },
+    acceptingOrders: { type: Boolean, default: true },
+    temporarilyClosed: { type: Boolean, default: false },
+    closureReason: { type: String, trim: true, maxlength: 300 },
+    showPublicContact: { type: Boolean, default: false },
     bannerImage: String,
     staffIds: [{ type: Schema.Types.ObjectId, ref: 'User' }],
   },
@@ -363,6 +408,7 @@ const shopSchema = new Schema<IShop>(
 );
 shopSchema.index({ location: '2dsphere' });
 shopSchema.index({ name: 'text', address: 'text' });
+shopSchema.index({ approvalStatus: 1, accountStatus: 1, discoveryVisible: 1, serviceablePincodes: 1 });
 
 export const Shop = mongoose.model<IShop>('Shop', shopSchema);
 
@@ -706,6 +752,11 @@ export interface IWholesaler extends Document {
   verifiedBy?: Types.ObjectId;
   verifiedAt?: Date;
   isFeatured: boolean;
+  discoveryVisible?: boolean;
+  acceptingOrders?: boolean;
+  temporarilyClosed?: boolean;
+  closureReason?: string;
+  showPublicContact?: boolean;
   bannerImage?: string;
   staffIds: Types.ObjectId[];
   createdAt?: Date;
@@ -917,6 +968,11 @@ const wholesalerSchema = new Schema<IWholesaler>(
     verifiedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     verifiedAt: Date,
     isFeatured: { type: Boolean, default: false },
+    discoveryVisible: { type: Boolean, default: true, index: true },
+    acceptingOrders: { type: Boolean, default: true },
+    temporarilyClosed: { type: Boolean, default: false },
+    closureReason: { type: String, trim: true, maxlength: 300 },
+    showPublicContact: { type: Boolean, default: false },
     bannerImage: String,
     staffIds: [{ type: Schema.Types.ObjectId, ref: 'User' }],
   },

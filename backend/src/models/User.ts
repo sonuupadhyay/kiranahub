@@ -21,6 +21,8 @@ export interface IUser extends Document {
   status: 'active' | 'inactive' | 'blocked' | 'suspended' | 'pending_verification' | 'rejected' | 'deletion_requested' | 'deleted';
   verificationStatus?: ApprovalStatus;
   profilePhotoUrl?: string;
+  dateOfBirth?: string;
+  gender?: 'male' | 'female' | 'other' | 'prefer_not_to_say';
   blockedReason?: string;
   rejectionReason?: string;
   verificationNotes?: string;
@@ -49,6 +51,8 @@ export interface IUser extends Document {
   lastActiveAt?: Date;
   twoFactorEnabled?: boolean;
   wishlistProductIds: Types.ObjectId[];
+  selectedShopId?: Types.ObjectId | null;
+  recentlyVisitedShopIds?: Types.ObjectId[];
   deliveryLocation?: {
     pincode: string;
     areaName?: string;
@@ -61,6 +65,16 @@ export interface IUser extends Document {
     email: boolean;
     sms: boolean;
     whatsapp: boolean;
+    promotionalConsent?: boolean;
+    categories?: {
+      orders?: boolean;
+      delivery?: boolean;
+      payments?: boolean;
+      credit?: boolean;
+      repayments?: boolean;
+      refunds?: boolean;
+      promotions?: boolean;
+    };
   };
   preferredLanguage?: 'en' | 'hi';
   termsAcceptedAt?: Date;
@@ -103,6 +117,8 @@ const userSchema = new Schema<IUser>(
       default: 'approved',
     },
     profilePhotoUrl: String,
+    dateOfBirth: String,
+    gender: { type: String, enum: ['male', 'female', 'other', 'prefer_not_to_say'] },
     blockedReason: String,
     rejectionReason: String,
     verificationNotes: String,
@@ -142,6 +158,8 @@ const userSchema = new Schema<IUser>(
     lastActiveAt: Date,
     twoFactorEnabled: { type: Boolean, default: false },
     wishlistProductIds: [{ type: Schema.Types.ObjectId, ref: 'Product' }],
+    selectedShopId: { type: Schema.Types.ObjectId, ref: 'Shop', default: null },
+    recentlyVisitedShopIds: [{ type: Schema.Types.ObjectId, ref: 'Shop' }],
     deliveryLocation: {
       pincode: { type: String, trim: true },
       areaName: { type: String, trim: true },
@@ -154,6 +172,16 @@ const userSchema = new Schema<IUser>(
       email: { type: Boolean, default: true },
       sms: { type: Boolean, default: true },
       whatsapp: { type: Boolean, default: false },
+      promotionalConsent: { type: Boolean, default: true },
+      categories: {
+        orders: { type: Boolean, default: true },
+        delivery: { type: Boolean, default: true },
+        payments: { type: Boolean, default: true },
+        credit: { type: Boolean, default: true },
+        repayments: { type: Boolean, default: true },
+        refunds: { type: Boolean, default: true },
+        promotions: { type: Boolean, default: true },
+      },
     },
     preferredLanguage: { type: String, enum: ['en', 'hi'], default: 'en' },
     termsAcceptedAt: Date,
@@ -233,7 +261,7 @@ export const Session = mongoose.model<ISession>('Session', sessionSchema);
 
 export interface IOTPRequest extends Document {
   mobile: string;
-  purpose: 'register' | 'login' | 'forgot_password' | 'verify_action';
+  purpose: 'register' | 'login' | 'forgot_password' | 'verify_action' | 'contact_update';
   otpHash: string;
   attempts: number;
   verifiedAt?: Date;
@@ -246,7 +274,7 @@ const otpRequestSchema = new Schema<IOTPRequest>(
     mobile: { type: String, required: true, index: true },
     purpose: {
       type: String,
-      enum: ['register', 'login', 'forgot_password', 'verify_action'],
+      enum: ['register', 'login', 'forgot_password', 'verify_action', 'contact_update'],
       default: 'login',
     },
     otpHash: { type: String, required: true },

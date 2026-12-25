@@ -3,34 +3,64 @@ import mongoose, { Document, Schema, Types } from 'mongoose';
 export interface ICart extends Document {
   userId: Types.ObjectId;
   mode: 'b2c' | 'b2b';
+  selectedShopId?: Types.ObjectId | null;
   items: {
     productId: Types.ObjectId;
     sellerType: 'shop' | 'wholesaler';
     sellerId: Types.ObjectId;
     variantId?: string;
+    selectedUnit?: string;
+    priceSnapshotPaise?: number;
     quantity: number;
     addedAt: Date;
   }[];
   couponCode?: string;
   loyaltyPointsToRedeem?: number;
+  checkoutDraft?: {
+    addressId?: Types.ObjectId | null;
+    selectedShopId?: Types.ObjectId | null;
+    fulfillmentType?: string;
+    deliverySlotKey?: string;
+    deliverySlotDate?: string;
+    slotReservationId?: Types.ObjectId | null;
+    deliveryInstructions?: string;
+    substitutionPreference?: string;
+    paymentMode?: string;
+    updatedAt?: Date;
+  };
 }
 
 const cartSchema = new Schema<ICart>(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     mode: { type: String, enum: ['b2c', 'b2b'], default: 'b2c' },
+    selectedShopId: { type: Schema.Types.ObjectId, ref: 'Shop', default: null },
     items: [
       {
         productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
         sellerType: { type: String, enum: ['shop', 'wholesaler'], required: true },
         sellerId: { type: Schema.Types.ObjectId, required: true },
         variantId: { type: String, trim: true },
+        selectedUnit: { type: String, trim: true },
+        priceSnapshotPaise: { type: Number, min: 0 },
         quantity: { type: Number, required: true, min: 1 },
         addedAt: { type: Date, default: Date.now },
       },
     ],
     couponCode: String,
     loyaltyPointsToRedeem: { type: Number, default: 0 },
+    checkoutDraft: {
+      addressId: { type: Schema.Types.ObjectId, ref: 'Address', default: null },
+      selectedShopId: { type: Schema.Types.ObjectId, ref: 'Shop', default: null },
+      fulfillmentType: String,
+      deliverySlotKey: String,
+      deliverySlotDate: String,
+      slotReservationId: { type: Schema.Types.ObjectId, default: null },
+      deliveryInstructions: String,
+      substitutionPreference: String,
+      paymentMode: String,
+      updatedAt: Date,
+    },
   },
   { timestamps: true }
 );
@@ -126,9 +156,12 @@ export interface IOrder extends Document {
   paymentStatus: 'pending' | 'authorized' | 'paid' | 'failed' | 'refund_pending' | 'refunded';
   fulfillmentType: 'shop_delivery' | 'platform_delivery' | 'store_pickup' | 'wholesaler_delivery' | 'third_party_transport' | 'buyer_pickup';
   deliveryAddress: {
+    label?: string;
+    addressType?: string;
     recipientName: string;
     mobile: string;
     line1: string;
+    landmark?: string;
     pincode: string;
     city: string;
     state: string;
@@ -141,7 +174,15 @@ export interface IOrder extends Document {
   };
   substitutionPreference: 'accept_similar' | 'contact_before_replace' | 'cancel_item';
   deliverySlot?: string;
+  deliverySlotDate?: string;
+  deliverySlotWindow?: string;
+  slotReservationId?: Types.ObjectId;
   deliveryInstructions?: string;
+  codFeePaise?: number;
+  creditTransactionRef?: string;
+  lenderApplicationId?: Types.ObjectId;
+  lenderFacilityId?: Types.ObjectId;
+  lenderUtilizationRef?: string;
   couponCode?: string;
   appliedDiscountRules?: {
     ruleId: Types.ObjectId;
@@ -401,9 +442,12 @@ const orderSchema = new Schema<IOrder>(
       default: 'shop_delivery',
     },
     deliveryAddress: {
+      label: String,
+      addressType: String,
       recipientName: String,
       mobile: String,
       line1: String,
+      landmark: String,
       pincode: String,
       city: String,
       state: String,
@@ -420,7 +464,15 @@ const orderSchema = new Schema<IOrder>(
       default: 'contact_before_replace',
     },
     deliverySlot: String,
+    deliverySlotDate: String,
+    deliverySlotWindow: String,
+    slotReservationId: { type: Schema.Types.ObjectId, ref: 'DeliverySlotReservation' },
     deliveryInstructions: String,
+    codFeePaise: { type: Number, default: 0 },
+    creditTransactionRef: String,
+    lenderApplicationId: { type: Schema.Types.ObjectId, ref: 'LenderApplication' },
+    lenderFacilityId: { type: Schema.Types.ObjectId, ref: 'LenderFacility' },
+    lenderUtilizationRef: String,
     couponCode: String,
     appliedDiscountRules: [
       {
@@ -1334,3 +1386,52 @@ const b2bDisputeSchema = new Schema<IB2BDispute>(
 b2bDisputeSchema.index({ createdAt: -1 });
 
 export const B2BDispute = mongoose.model<IB2BDispute>('B2BDispute', b2bDisputeSchema);
+
+export interface IDeliverySlotReservation extends Document {
+  userId: Types.ObjectId;
+  shopId: Types.ObjectId;
+  pincode: string;
+  date: string; // YYYY-MM-DD
+  slotKey: string; // e.g., express_18m or 2026-12-25|14:00-16:00
+  windowLabel: string;
+  startTime?: string;
+  endTime?: string;
+  fulfillmentType: 'shop_delivery' | 'platform_delivery' | 'store_pickup';
+  status: 'reserved' | 'confirmed' | 'released' | 'expired';
+  orderId?: Types.ObjectId;
+  expiresAt: Date;
+}
+
+const deliverySlotReservationSchema = new Schema<IDeliverySlotReservation>(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    shopId: { type: Schema.Types.ObjectId, ref: 'Shop', required: true, index: true },
+    pincode: { type: String, required: true, trim: true },
+    date: { type: String, required: true, trim: true },
+    slotKey: { type: String, required: true, trim: true },
+    windowLabel: { type: String, required: true },
+    startTime: String,
+    endTime: String,
+    fulfillmentType: {
+      type: String,
+      enum: ['shop_delivery', 'platform_delivery', 'store_pickup'],
+      default: 'shop_delivery',
+    },
+    status: {
+      type: String,
+      enum: ['reserved', 'confirmed', 'released', 'expired'],
+      default: 'reserved',
+      index: true,
+    },
+    orderId: { type: Schema.Types.ObjectId, ref: 'Order' },
+    expiresAt: { type: Date, required: true, index: true },
+  },
+  { timestamps: true }
+);
+deliverySlotReservationSchema.index({ shopId: 1, date: 1, slotKey: 1, status: 1 });
+deliverySlotReservationSchema.index({ userId: 1, status: 1, expiresAt: 1 });
+
+export const DeliverySlotReservation = mongoose.model<IDeliverySlotReservation>(
+  'DeliverySlotReservation',
+  deliverySlotReservationSchema
+);

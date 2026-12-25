@@ -15,6 +15,18 @@ export interface AuthUser {
   fullName: string;
   mobile: string;
   email?: string;
+  profilePhotoUrl?: string;
+  dateOfBirth?: string;
+  gender?: 'male' | 'female' | 'other' | 'prefer_not_to_say';
+  status?: string;
+  twoFactorEnabled?: boolean;
+  createdAt?: string;
+  notificationPrefs?: {
+    inApp?: boolean;
+    email?: boolean;
+    sms?: boolean;
+    whatsapp?: boolean;
+  };
   roles: RoleName[];
   activeRole: RoleName;
   wishlistProductIds?: string[];
@@ -92,12 +104,16 @@ interface AppState {
   shoppingMode: 'b2c' | 'b2b';
   pincode: string;
   areaName: string;
+  customerCoords: { lat: number; lng: number } | null;
   selectedShopId: string | null;
   selectedShopName: string;
+  selectedShopSlug: string;
+  recentlyVisitedShopIds: string[];
   recentSearches: string[];
   guestCart: GuestCartItem[];
   isCartDrawerOpen: boolean;
   isSearchDrawerOpen: boolean;
+  isLocationModalOpen: boolean;
   searchFilters: SearchFilterState;
   language: 'en' | 'hi';
   setAuth: (payload: { accessToken: string; refreshToken?: string; user: AuthUser }) => void;
@@ -105,7 +121,9 @@ interface AppState {
   logout: () => void;
   setShoppingMode: (mode: 'b2c' | 'b2b') => void;
   setLocation: (pincode: string, areaName: string) => void;
-  setSelectedShop: (shopId: string | null, shopName?: string) => void;
+  setCustomerCoords: (coords: { lat: number; lng: number } | null) => void;
+  setSelectedShop: (shopId: string | null, shopName?: string, shopSlug?: string) => void;
+  addVisitedShop: (shopId: string) => void;
   addRecentSearch: (q: string) => void;
   addToGuestCart: (item: GuestCartItem) => void;
   updateGuestCartQty: (productId: string, quantity: number, variantId?: string) => void;
@@ -113,6 +131,7 @@ interface AppState {
   clearGuestCart: () => void;
   setCartDrawerOpen: (open: boolean) => void;
   setSearchDrawerOpen: (open: boolean) => void;
+  setLocationModalOpen: (open: boolean) => void;
   setSearchFilters: (patch: Partial<SearchFilterState>) => void;
   resetSearchFilters: () => void;
   setLanguage: (lang: 'en' | 'hi') => void;
@@ -127,12 +146,16 @@ export const useAppStore = create<AppState>()(
       shoppingMode: 'b2c',
       pincode: '462001',
       areaName: 'MP Nagar & New Market, Bhopal',
+      customerCoords: null,
       selectedShopId: null,
       selectedShopName: '',
+      selectedShopSlug: '',
+      recentlyVisitedShopIds: [],
       recentSearches: [],
       guestCart: [],
       isCartDrawerOpen: false,
       isSearchDrawerOpen: false,
+      isLocationModalOpen: false,
       searchFilters: DEFAULT_SEARCH_FILTERS,
       language: (() => {
         if (typeof window !== 'undefined') {
@@ -158,8 +181,15 @@ export const useAppStore = create<AppState>()(
         })),
       logout: () => set({ accessToken: null, refreshToken: null, user: null }),
       setShoppingMode: (shoppingMode) => set({ shoppingMode }),
-      setLocation: (pincode, areaName) => set({ pincode, areaName, selectedShopId: null, selectedShopName: '' }),
-      setSelectedShop: (selectedShopId, selectedShopName = '') => set({ selectedShopId, selectedShopName }),
+      setLocation: (pincode, areaName) =>
+        set({ pincode, areaName, selectedShopId: null, selectedShopName: '', selectedShopSlug: '' }),
+      setCustomerCoords: (customerCoords) => set({ customerCoords }),
+      setSelectedShop: (selectedShopId, selectedShopName = '', selectedShopSlug = '') =>
+        set({ selectedShopId, selectedShopName, selectedShopSlug }),
+      addVisitedShop: (shopId) =>
+        set((s) => ({
+          recentlyVisitedShopIds: [shopId, ...s.recentlyVisitedShopIds.filter((id) => id !== shopId)].slice(0, 8),
+        })),
       addRecentSearch: (q) =>
         set((s) => {
           const clean = q.trim();
@@ -203,6 +233,7 @@ export const useAppStore = create<AppState>()(
       clearGuestCart: () => set({ guestCart: [] }),
       setCartDrawerOpen: (isCartDrawerOpen) => set({ isCartDrawerOpen }),
       setSearchDrawerOpen: (isSearchDrawerOpen) => set({ isSearchDrawerOpen }),
+      setLocationModalOpen: (isLocationModalOpen) => set({ isLocationModalOpen }),
       setSearchFilters: (patch) =>
         set((s) => ({
           searchFilters: { ...s.searchFilters, ...patch },
@@ -228,8 +259,11 @@ export const useAppStore = create<AppState>()(
         shoppingMode: s.shoppingMode,
         pincode: s.pincode,
         areaName: s.areaName,
+        customerCoords: s.customerCoords,
         selectedShopId: s.selectedShopId,
         selectedShopName: s.selectedShopName,
+        selectedShopSlug: s.selectedShopSlug,
+        recentlyVisitedShopIds: s.recentlyVisitedShopIds,
         recentSearches: s.recentSearches,
         guestCart: s.guestCart,
         language: s.language,

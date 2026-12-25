@@ -1,0 +1,80 @@
+%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [5 0 R 7 0 R] /Count 2 >> endobj
+3 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Courier >> endobj
+4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >> endobj
+5 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >> endobj
+6 0 obj << /Length 5249 >> stream
+BT /F2 13 Tf 36 800 Td (RasahanHub Enterprise Admin - Customer Orders Report) Tj ET
+BT /F1 8 Tf 36 782 Td (Category: CUSTOMER | Date Range: All to Now) Tj ET
+BT /F1 8 Tf 36 769 Td (Filters: None | Generated: 2026-12-25T10:59:29.536Z) Tj ET
+BT /F2 9 Tf 36 752 Td (Summary Metrics:) Tj ET
+BT /F1 8 Tf 36 738 Td (  - Total Orders: 37) Tj ET
+BT /F1 8 Tf 36 725 Td (  - Delivered / Completed: 12) Tj ET
+BT /F1 8 Tf 36 712 Td (  - Cancelled: 7) Tj ET
+BT /F1 8 Tf 36 699 Td (  - Total Order Value \(INR\): 286894.62) Tj ET
+BT /F2 7 Tf 36 680 Td (????? I  ????     ??????   ???????  ???      ???      ??????   ????? ?  ??????   ??????   ??????   ????    ) Tj ET
+BT /F1 7 Tf 36 668 Td (------------------------------------------------------------------------------------------------------------) Tj ET
+BT /F1 7 Tf 36 656 Td (ORD-MY2  B2C      Aarav V  Gupta K  Bhopal   462001   1        50       cash     paid     cancell  2026-12 ) Tj ET
+BT /F1 7 Tf 36 644 Td (ORD-MY2  B2C      Aarav V  Gupta K  Bhopal   462001   2        100      cash     paid     deliver  2026-12 ) Tj ET
+BT /F1 7 Tf 36 632 Td (B2B-MY2  B2B      Ankit J  Bansal   Bhopal   462001   2        3630.75  upi      pending  cancell  2026-12 ) Tj ET
+BT /F1 7 Tf 36 620 Td (ORD-MY2  B2C      Referre  Gupta K  Bhopal   462001   1        227.75   cash     pending  cancell  2026-12 ) Tj ET
+BT /F1 7 Tf 36 608 Td (ORD-MY2  B2C      Referre  Gupta K  Bhopal   462001   2        440.5    cash     paid     deliver  2026-12 ) Tj ET
+BT /F1 7 Tf 36 596 Td (B2B-MY2  B2B      Ankit J  Bansal   Bhopal   462001   5        10650    upi      pending  cancell  2026-12 ) Tj ET
+BT /F1 7 Tf 36 584 Td (B2B-MY2  B2B      Ankit J  Bansal   Bhopal   462001   10       21000    upi      pending  deliver  2026-12 ) Tj ET
+BT /F1 7 Tf 36 572 Td (ORD-MY2  B2C      Aarav V  Gupta K  Bhopal   462001   3        398      cash     pending  cancell  2026-12 ) Tj ET
+BT /F1 7 Tf 36 560 Td (ORD-MY2  B2C      Aarav V  Gupta K  Bhopal   462001   2        272      upi      refunde  refunde  2026-12 ) Tj ET
+BT /F1 7 Tf 36 548 Td (ORD-MY2  B2C      Aarav V  Gupta K  Bhopal   462001   3        404.3    cash     pending  pending  2026-12 ) Tj ET
+BT /F1 7 Tf 36 536 Td (ORD-LOC  B2C      Aarav V  Gupta K  Lucknow  226001   2        100      upi      paid     pending  2026-12 ) Tj ET
+BT /F1 7 Tf 36 524 Td (ORD-MY2  B2C      Custome  Arera F  Bhopal   462001   2        520.32   netbank  paid     confirm  2026-12 ) Tj ET
+BT /F1 7 Tf 36 512 Td (B2B-MY2  B2B      Ankit J  Bansal   Bhopal   462001   3        8340     supplie  authori  dispatc  2026-12 ) Tj ET
+BT /F1 7 Tf 36 500 Td (B2B-MY2  B2B      Ankit J  Narmada  Bhopal   462001   2        5650     upi      pending  cancell  2026-12 ) Tj ET
+BT /F1 7 Tf 36 488 Td (B2B-MY2  B2B      Ankit J  Bansal   Bhopal   462001   2        8310     upi      pending  pending  2026-12 ) Tj ET
+BT /F1 7 Tf 36 476 Td (ORD-MY2  B2C      Aarav V  Gupta K  Bhopal   462001   3        380      upi      paid     pending  2026-12 ) Tj ET
+BT /F1 7 Tf 36 464 Td (ORD-MY2  B2C      Sneha D  Gupta K  Bhopal   462001   2        125      cash     pending  cancell  2026-12 ) Tj ET
+BT /F1 7 Tf 36 452 Td (B2B-SEE  B2B      Pooja R  Narmada  Bhopal   462001   9        19620    upi      authori  pending  2026-12 ) Tj ET
+BT /F1 7 Tf 36 440 Td (B2B-SEE  B2B      Rakesh   MP Dry   Bhopal   462001   7        61950    supplie  authori  pending  2026-12 ) Tj ET
+BT /F1 7 Tf 36 428 Td (B2B-SEE  B2B      Sunita   Malwa E  Bhopal   462001   8        19040    upi      authori  accepte  2026-12 ) Tj ET
+BT /F1 7 Tf 36 416 Td (B2B-SEE  B2B      Farhan   Khandel  Bhopal   462001   8        16960    supplie  authori  accepte  2026-12 ) Tj ET
+BT /F1 7 Tf 36 404 Td (B2B-SEE  B2B      Ankit J  Bansal   Bhopal   462001   7        27860    upi      authori  accepte  2026-12 ) Tj ET
+BT /F1 7 Tf 36 392 Td (B2B-SEE  B2B      Pooja R  Narmada  Bhopal   462001   7        19250    supplie  paid     deliver  2026-12 ) Tj ET
+BT /F1 7 Tf 36 380 Td (B2B-SEE  B2B      Rakesh   MP Dry   Bhopal   462001   8        20400    upi      paid     deliver  2026-12 ) Tj ET
+BT /F1 7 Tf 36 368 Td (B2B-SEE  B2B      Sunita   Malwa E  Bhopal   462001   10       17400    supplie  paid     deliver  2026-12 ) Tj ET
+BT /F1 7 Tf 36 356 Td (B2B-SEE  B2B      Farhan   Khandel  Bhopal   462001   7        12950    upi      paid     deliver  2026-12 ) Tj ET
+BT /F1 7 Tf 36 344 Td (B2B-SEE  B2B      Ankit J  Bansal   Bhopal   462001   10       4000     supplie  paid     deliver  2026-12 ) Tj ET
+BT /F1 7 Tf 36 332 Td (ORD-SEE  B2C      Neha Ch  Sindhi   Bhopal   462030   2        1278     shopkee  pending  pending  2026-12 ) Tj ET
+BT /F1 7 Tf 36 320 Td (ORD-SEE  B2C      Deepak   BHEL Ba  Bhopal   462023   2        650      upi      pending  pending  2026-12 ) Tj ET
+BT /F1 7 Tf 36 308 Td (ORD-SEE  B2C      Meera S  Patidar  Bhopal   462016   2        356      cash     pending  pending  2026-12 ) Tj ET
+BT /F1 7 Tf 36 296 Td (ORD-SEE  B2C      Siddhar  Arera F  Bhopal   462011   2        304      shopkee  pending  dispatc  2026-12 ) Tj ET
+BT /F1 7 Tf 36 284 Td (ORD-SEE  B2C      Ananya   Gupta K  Bhopal   462001   2        324      cash     pending  dispatc  2026-12 ) Tj ET
+BT /F1 8 Tf 36 28 Td (Page 1 of 2) Tj ET
+endstream endobj
+7 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 8 0 R >> endobj
+8 0 obj << /Length 1247 >> stream
+BT /F2 13 Tf 36 800 Td (RasahanHub Enterprise Admin - Customer Orders Report) Tj ET
+BT /F1 8 Tf 36 782 Td (Category: CUSTOMER | Date Range: All to Now) Tj ET
+BT /F1 8 Tf 36 769 Td (Filters: None | Generated: 2026-12-25T10:59:29.536Z) Tj ET
+BT /F2 7 Tf 36 750 Td (????? I  ????     ??????   ???????  ???      ???      ??????   ????? ?  ??????   ??????   ??????   ????    ) Tj ET
+BT /F1 7 Tf 36 738 Td (------------------------------------------------------------------------------------------------------------) Tj ET
+BT /F1 7 Tf 36 726 Td (ORD-SEE  B2C      Karan P  Sindhi   Bhopal   462030   2        378      upi      pending  dispatc  2026-12 ) Tj ET
+BT /F1 7 Tf 36 714 Td (ORD-SEE  B2C      Sneha D  BHEL Ba  Bhopal   462023   2        918      shopkee  paid     deliver  2026-12 ) Tj ET
+BT /F1 7 Tf 36 702 Td (ORD-SEE  B2C      Rohan J  Patidar  Bhopal   462016   2        1258     upi      paid     deliver  2026-12 ) Tj ET
+BT /F1 7 Tf 36 690 Td (ORD-SEE  B2C      Priya T  Arera F  Bhopal   462011   2        870      cash     paid     deliver  2026-12 ) Tj ET
+BT /F1 7 Tf 36 678 Td (ORD-SEE  B2C      Aarav V  Gupta K  Bhopal   462001   2        530      shopkee  paid     deliver  2026-12 ) Tj ET
+BT /F1 8 Tf 36 28 Td (Page 2 of 2) Tj ET
+endstream endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000189 00000 n 
+0000000262 00000 n 
+0000000398 00000 n 
+0000005699 00000 n 
+0000005835 00000 n 
+trailer << /Size 9 /Root 1 0 R >>
+startxref
+7134
+%%EOF

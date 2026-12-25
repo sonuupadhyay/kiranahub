@@ -271,6 +271,7 @@ router.post(
         newStatus: 'reopened',
         actorId: req.user!._id,
         actorName: req.user!.fullName,
+        actorRole: req.user!.activeRole,
         notes: 'Reopened via user follow-up reply',
         timestamp: new Date(),
       });
@@ -307,9 +308,160 @@ router.post(
       aggregateId: String(ticket._id),
       payload: { ticketNumber: ticket.ticketNumber },
       targetRoles: ['super_admin', 'admin', 'customer_support'],
+      targetUserIds: [String(req.user!._id)],
+    });
+    await publishDomainEvent({
+      eventType: 'support:ticket_updated',
+      aggregateType: 'SupportTicket',
+      aggregateId: String(ticket._id),
+      payload: { ticketNumber: ticket.ticketNumber, status: ticket.status },
+      targetRoles: ['super_admin', 'admin', 'customer_support'],
+      targetUserIds: [String(req.user!._id)],
     });
 
     return ok(res, serializeTicketForPortal(ticket.toObject()), 'Follow-up added to ticket');
+  })
+);
+
+// 4B. SUPPORT TICKET RESOLUTION HISTORY, ELIGIBLE REOPEN & POST-RESOLUTION FEEDBACK
+router.get(
+  '/:id/history',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const id = String(req.params.id || '');
+    if (!Types.ObjectId.isValid(id)) throw new AppError(400, 'Invalid ticket id', 'INVALID_ID');
+    const ticket = await SupportTicket.findById(id).lean();
+    if (!ticket) throw new AppError(404, 'Support ticket not found', 'NOT_FOUND');
+    if (String(ticket.userId) !== String(req.user!._id)) {
+      throw new AppError(403, 'Unauthorized ticket history access', 'TICKET_ACCESS_DENIED');
+    }
+    return ok(res, {
+      ticketId: String(ticket._id),
+      ticketNumber: ticket.ticketNumber,
+      status: ticket.status,
+      assignedToName: ticket.assignedToName,
+      assignedTeam: ticket.assignedTeam || ticket.department,
+      expectedResolutionAt: ticket.expectedResolutionAt || null,
+      resolutionNotes: ticket.resolutionNotes || null,
+      customerFeedback: ticket.customerFeedback || null,
+      statusHistory: ticket.statusHistory || [],
+    });
+  })
+);
+
+router.post(
+  '/:id/reopen',
+  validate(z.object({ reason: z.string().trim().min(5).max(500) })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const id = String(req.params.id || '');
+    if (!Types.ObjectId.isValid(id)) throw new AppError(400, 'Invalid ticket id', 'INVALID_ID');
+    const ticket = await SupportTicket.findById(id);
+    if (!ticket) throw new AppError(404, 'Support ticket not found', 'NOT_FOUND');
+    if (String(ticket.userId) !== String(req.user!._id)) {
+      throw new AppError(403, 'Unauthorized ticket reopen attempt', 'TICKET_ACCESS_DENIED');
+    }
+    if (!['resolved', 'closed', 'rejected'].includes(ticket.status)) {
+      throw new AppError(400, 'Only resolved, closed, or rejected tickets can be reopened', 'REOPEN_NOT_ELIGIBLE');
+    }
+
+    const settings = await getOrCreateSupportSettings();
+    const closedTime = (ticket.closedAt || ticket.resolvedAt || ticket.updatedAt || new Date()).getTime();
+    const reopenWindowMs = (settings.reopenWindowDays || 7) * 86400000;
+    if (Date.now() - closedTime > reopenWindowMs) {
+      throw new AppError(400, 'Ticket reopen window has expired. Please create a new ticket.', 'REOPEN_WINDOW_EXPIRED');
+    }
+
+    const prevStatus = ticket.status;
+    ticket.status = 'reopened';
+    ticket.statusHistory = ticket.statusHistory || [];
+    ticket.statusHistory.push({
+      previousStatus: prevStatus,
+      newStatus: 'reopened',
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+      actorRole: req.user!.activeRole,
+      notes: req.body.reason,
+      timestamp: new Date(),
+    });
+    ticket.conversationHistory = ticket.conversationHistory || [];
+    ticket.conversationHistory.push({
+      senderId: req.user!._id,
+      senderName: req.user!.fullName,
+      senderRole: req.user!.activeRole,
+      message: `[Reopen Request]: ${req.body.reason}`,
+      isInternal: false,
+      createdAt: new Date(),
+    });
+    await ticket.save();
+
+    await TicketMessage.create({
+      messageRef: generateRef('MSG'),
+      ticketId: ticket._id,
+      senderId: req.user!._id,
+      senderName: req.user!.fullName,
+      senderRole: req.user!.activeRole,
+      isInternal: false,
+      body: `[Reopen Request]: ${req.body.reason}`,
+      deliveryStatus: 'recorded',
+    });
+
+    await recordSupportAudit({
+      ticketId: ticket._id,
+      ticketNumber: ticket.ticketNumber,
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+      action: 'PORTAL_TICKET_REOPENED',
+      previousState: prevStatus,
+      newState: 'reopened',
+      reason: req.body.reason,
+      ipAddress: req.ip,
+    });
+
+    await publishDomainEvent({
+      eventType: 'support:ticket_updated',
+      aggregateType: 'SupportTicket',
+      aggregateId: String(ticket._id),
+      payload: { ticketNumber: ticket.ticketNumber, status: 'reopened' },
+      targetRoles: ['super_admin', 'admin', 'customer_support'],
+      targetUserIds: [String(req.user!._id)],
+    });
+
+    return ok(res, serializeTicketForPortal(ticket.toObject()), 'Ticket reopened successfully');
+  })
+);
+
+router.post(
+  '/:id/feedback',
+  validate(z.object({ rating: z.number().int().min(1).max(5), comment: z.string().trim().max(500).optional() })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const id = String(req.params.id || '');
+    if (!Types.ObjectId.isValid(id)) throw new AppError(400, 'Invalid ticket id', 'INVALID_ID');
+    const ticket = await SupportTicket.findById(id);
+    if (!ticket) throw new AppError(404, 'Support ticket not found', 'NOT_FOUND');
+    if (String(ticket.userId) !== String(req.user!._id)) {
+      throw new AppError(403, 'Unauthorized feedback submission', 'TICKET_ACCESS_DENIED');
+    }
+    if (!['resolved', 'closed'].includes(ticket.status)) {
+      throw new AppError(400, 'Feedback can only be submitted after resolution', 'NOT_RESOLVED');
+    }
+    ticket.customerFeedback = {
+      rating: req.body.rating,
+      comment: req.body.comment,
+      submittedAt: new Date(),
+    };
+    await ticket.save();
+
+    await recordSupportAudit({
+      ticketId: ticket._id,
+      ticketNumber: ticket.ticketNumber,
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+      action: 'CUSTOMER_FEEDBACK_SUBMITTED',
+      newState: `${req.body.rating}/5`,
+      reason: req.body.comment,
+      ipAddress: req.ip,
+    });
+
+    return ok(res, serializeTicketForPortal(ticket.toObject()), 'Resolution feedback submitted');
   })
 );
 

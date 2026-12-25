@@ -77,7 +77,7 @@ import {
   recordPayoutSettlementJournal,
   recordRefundJournalAndTax,
 } from '../../services/financeAccounting.js';
-import { notificationService } from '../../services/notifications.js';
+import { dispatchDueCreditReminders, notificationService } from '../../services/notifications.js';
 import { getBusinessOverviewKPIs } from '../../services/businessOverview.js';
 import {
   evaluateAndRecognizeOrderCommission,
@@ -1839,6 +1839,15 @@ router.post(
       });
     }
     return ok(res, { sentCount: recipients.length }, 'Broadcast dispatched');
+  })
+);
+router.post(
+  '/notifications/due-reminders/run',
+  requirePermission('notifications.manage'),
+  validate(z.object({ customerId: z.string().optional() }).optional()),
+  asyncHandler(async (req, res) => {
+    const summary = await dispatchDueCreditReminders({ customerId: req.body?.customerId });
+    return ok(res, summary, 'Due credit reminders processed idempotently');
   })
 );
 

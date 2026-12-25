@@ -16,6 +16,8 @@ export function DashboardShell({
   tabs,
   activeTab,
   onTabChange,
+  sidebarProfile,
+  sidebarFooter,
   children,
 }: {
   title: string;
@@ -24,6 +26,8 @@ export function DashboardShell({
   tabs: NavTab[];
   activeTab: string;
   onTabChange: (id: string) => void;
+  sidebarProfile?: React.ReactNode;
+  sidebarFooter?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -50,21 +54,25 @@ export function DashboardShell({
             data-rh-glow="panel"
             className="rh-card-interactive bg-gradient-to-b from-white via-sky-50/35 to-amber-50/25 rounded-2xl lg:rounded-t-none lg:border-t-0 border border-blue-100/90 shadow-card p-3 overflow-hidden"
           >
-            <div className="hidden lg:block relative overflow-hidden rounded-xl bg-gradient-to-br from-blue-50/95 via-sky-50/80 to-amber-50/65 border border-blue-100/80 p-3.5 mb-3">
-              <div className="absolute top-0 inset-x-0 h-[2px] rh-fade-bar-blue" />
-              <div className="flex items-center justify-between gap-2">
-                <Badge tone="green">{roleBadge}</Badge>
-                <span className="w-6 h-6 rounded-lg bg-gradient-to-br from-amber-300/80 to-yellow-400/80 text-amber-950 flex items-center justify-center shadow-xs">
-                  <Sparkles className="w-3.5 h-3.5" />
-                </span>
+            {sidebarProfile ? (
+              <div className="mb-3">{sidebarProfile}</div>
+            ) : (
+              <div className="hidden lg:block relative overflow-hidden rounded-xl bg-gradient-to-br from-blue-50/95 via-sky-50/80 to-amber-50/65 border border-blue-100/80 p-3.5 mb-3">
+                <div className="absolute top-0 inset-x-0 h-[2px] rh-fade-bar-blue" />
+                <div className="flex items-center justify-between gap-2">
+                  <Badge tone="green">{roleBadge}</Badge>
+                  <span className="w-6 h-6 rounded-lg bg-gradient-to-br from-amber-300/80 to-yellow-400/80 text-amber-950 flex items-center justify-center shadow-xs">
+                    <Sparkles className="w-3.5 h-3.5" />
+                  </span>
+                </div>
+                <h1 className="text-base font-extrabold text-slate-900 mt-2.5 leading-snug break-words">{title}</h1>
+                {subtitle && (
+                  <p className="text-[11px] font-medium text-slate-600 mt-1.5 leading-relaxed line-clamp-2 bg-white/70 border border-blue-100/70 rounded-lg px-2 py-1">
+                    {subtitle}
+                  </p>
+                )}
               </div>
-              <h1 className="text-base font-extrabold text-slate-900 mt-2.5 leading-snug break-words">{title}</h1>
-              {subtitle && (
-                <p className="text-[11px] font-medium text-slate-600 mt-1.5 leading-relaxed line-clamp-2 bg-white/70 border border-blue-100/70 rounded-lg px-2 py-1">
-                  {subtitle}
-                </p>
-              )}
-            </div>
+            )}
             <nav className="rh-light-sidebar-scroll space-y-1 max-h-[calc(100vh-13.5rem)] overflow-y-auto pr-1">
               {tabs.map((t) => {
                 const isActive = t.id === activeTab;
@@ -107,6 +115,7 @@ export function DashboardShell({
                 );
               })}
             </nav>
+            {sidebarFooter && <div className="mt-3 pt-3 border-t border-blue-100/80">{sidebarFooter}</div>}
           </div>
         </aside>
 

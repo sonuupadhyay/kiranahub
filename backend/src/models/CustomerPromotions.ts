@@ -600,7 +600,7 @@ export interface IPromotionalNotification extends Document {
   targetCities: string[];
   scheduledAt?: Date;
   expiresAt?: Date;
-  lifecycleStatus: 'draft' | 'scheduled' | 'sending' | 'sent' | 'partially_failed' | 'failed' | 'cancelled';
+  lifecycleStatus: 'draft' | 'scheduled' | 'sending' | 'sent' | 'partially_failed' | 'failed' | 'paused' | 'cancelled';
   sentAt?: Date;
   stats: {
     targetedCount: number;
@@ -643,7 +643,7 @@ const promotionalNotificationSchema = new Schema<IPromotionalNotification>(
     expiresAt: Date,
     lifecycleStatus: {
       type: String,
-      enum: ['draft', 'scheduled', 'sending', 'sent', 'partially_failed', 'failed', 'cancelled'],
+      enum: ['draft', 'scheduled', 'sending', 'sent', 'partially_failed', 'failed', 'paused', 'cancelled'],
       default: 'draft',
       index: true,
     },

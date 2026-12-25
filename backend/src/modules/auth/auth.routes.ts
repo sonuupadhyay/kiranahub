@@ -8,6 +8,9 @@ import { Address, OTPRequest, RoleName, Session, User, UserRole } from '../../mo
 import { BusinessProfile, DeliveryPartner, Shop, Wholesaler } from '../../models/Business.js';
 import { AdminStaffAssignment } from '../../models/Enterprise.js';
 import { LoginHistory, RbacSecuritySettings } from '../../models/RbacManagement.js';
+import { AuditLog } from '../../models/Platform.js';
+import { publishDomainEvent } from '../../services/events.js';
+import { notificationService } from '../../services/notifications.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { generateOtpCode, sha256 } from '../../utils/crypto.js';
 import { otpAdapter } from '../../integrations/adapters.js';
@@ -882,6 +885,13 @@ router.get(
         fullName: user.fullName,
         mobile: user.mobile,
         email: user.email,
+        profilePhotoUrl: user.profilePhotoUrl,
+        dateOfBirth: user.dateOfBirth,
+        gender: user.gender,
+        status: user.status,
+        twoFactorEnabled: Boolean(user.twoFactorEnabled),
+        createdAt: user.createdAt,
+        deliveryLocation: user.deliveryLocation,
         roles: user.roles,
         activeRole: user.activeRole,
         adminStaffRole: adminAccess.staffRoleCode,
@@ -942,6 +952,10 @@ router.patch(
     z.object({
       fullName: fullNameSchema.optional(),
       email: z.string().email().optional(),
+      profilePhotoUrl: z.string().max(500).optional(),
+      dateOfBirth: z.string().max(20).optional(),
+      gender: z.enum(['male', 'female', 'other', 'prefer_not_to_say']).optional(),
+      preferredLanguage: z.enum(['en', 'hi']).optional(),
       notificationPrefs: z
         .object({
           inApp: z.boolean(),
@@ -956,12 +970,191 @@ router.patch(
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const user = req.user!;
     if (req.body.fullName) user.fullName = req.body.fullName;
-    if (req.body.email) user.email = req.body.email;
+    if (req.body.email !== undefined) {
+      const normalized = req.body.email.trim().toLowerCase();
+      if (normalized && normalized !== (user.email || '').toLowerCase()) {
+        const dup = await User.findOne({ email: normalized, _id: { $ne: user._id } }).select('_id').lean();
+        if (dup) throw new AppError(409, 'Email address is already linked to another account', 'EMAIL_IN_USE');
+        user.email = normalized;
+      }
+    }
+    if (req.body.profilePhotoUrl !== undefined) user.profilePhotoUrl = req.body.profilePhotoUrl;
+    if (req.body.dateOfBirth !== undefined) user.dateOfBirth = req.body.dateOfBirth;
+    if (req.body.gender !== undefined) user.gender = req.body.gender;
+    if (req.body.preferredLanguage !== undefined) user.preferredLanguage = req.body.preferredLanguage;
     if (req.body.notificationPrefs) {
       user.notificationPrefs = { ...user.notificationPrefs, ...req.body.notificationPrefs };
     }
     await user.save();
+    await recordAudit({
+      actorId: user._id,
+      actorRole: user.activeRole,
+      action: 'PROFILE_UPDATED',
+      resourceType: 'User',
+      resourceId: String(user._id),
+      req,
+    });
+    await publishDomainEvent({
+      eventType: 'customer:profile_updated',
+      aggregateType: 'User',
+      aggregateId: String(user._id),
+      targetUserIds: [String(user._id)],
+      payload: { fullName: user.fullName, email: user.email, preferredLanguage: user.preferredLanguage },
+    });
     return ok(res, user, 'Profile updated');
+  })
+);
+
+router.post(
+  '/contact/request-otp',
+  authenticate,
+  otpLimiter,
+  validate(z.object({ newMobile: z.string().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit Indian mobile number') })),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const newMobile = String(req.body.newMobile).trim();
+    if (newMobile === req.user!.mobile) {
+      throw new AppError(400, 'New mobile number must be different from your current mobile', 'SAME_MOBILE');
+    }
+    const existing = await User.findOne({ mobile: newMobile }).select('_id').lean();
+    if (existing) {
+      throw new AppError(409, 'This mobile number is already registered with another account', 'MOBILE_IN_USE');
+    }
+    await OTPRequest.updateMany(
+      { mobile: newMobile, purpose: 'contact_update', verifiedAt: { $exists: false }, invalidatedAt: { $exists: false } },
+      { invalidatedAt: new Date() }
+    );
+    const otpCode = generateOtpCode();
+    await OTPRequest.create({
+      mobile: newMobile,
+      purpose: 'contact_update',
+      otpHash: sha256(otpCode),
+      expiresAt: new Date(Date.now() + 300 * 1000),
+    });
+    const delivery = await otpAdapter.sendOtp(newMobile, otpCode, 'contact_update');
+    return ok(
+      res,
+      {
+        expiresInSeconds: 300,
+        ...(delivery.devModeHint ? { devModeHint: delivery.devModeHint } : {}),
+      },
+      'Verification OTP sent to your new mobile number'
+    );
+  })
+);
+
+router.post(
+  '/contact/verify-update',
+  authenticate,
+  validate(
+    z.object({
+      newMobile: z.string().regex(/^[6-9]\d{9}$/),
+      otpCode: z.string().regex(/^\d{6}$/),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const newMobile = String(req.body.newMobile).trim();
+    const existing = await User.findOne({ mobile: newMobile, _id: { $ne: req.user!._id } }).select('_id').lean();
+    if (existing) {
+      throw new AppError(409, 'Mobile number already registered with another account', 'MOBILE_IN_USE');
+    }
+    const otpRecord = await OTPRequest.findOne({
+      mobile: newMobile,
+      purpose: 'contact_update',
+      verifiedAt: { $exists: false },
+      invalidatedAt: { $exists: false },
+      expiresAt: { $gt: new Date() },
+    }).sort({ createdAt: -1 });
+    if (!otpRecord) throw new AppError(400, 'OTP expired or not found. Please request a new OTP.', 'OTP_EXPIRED');
+    if (otpRecord.otpHash !== sha256(req.body.otpCode)) {
+      otpRecord.attempts += 1;
+      await otpRecord.save();
+      throw new AppError(400, 'Invalid verification OTP', 'INVALID_OTP');
+    }
+    otpRecord.verifiedAt = new Date();
+    await otpRecord.save();
+
+    const prevMobile = req.user!.mobile;
+    req.user!.mobile = newMobile;
+    await req.user!.save();
+
+    await Promise.all([
+      recordAudit({
+        actorId: req.user!._id,
+        actorRole: req.user!.activeRole,
+        action: 'CONTACT_UPDATED',
+        resourceType: 'User',
+        resourceId: String(req.user!._id),
+        details: { previousLast4: prevMobile.slice(-4), newLast4: newMobile.slice(-4) },
+        req,
+      }),
+      notificationService.dispatch({
+        userId: req.user!._id,
+        event: 'SECURITY_CONTACT_UPDATED',
+        title: 'Registered Mobile Number Updated',
+        message: `Your verified mobile number was updated to ******${newMobile.slice(-4)}.`,
+        dedupeKey: `sec_mob_${req.user!._id}_${newMobile}_${Date.now()}`,
+      }),
+      publishDomainEvent({
+        eventType: 'customer:profile_updated',
+        aggregateType: 'User',
+        aggregateId: String(req.user!._id),
+        targetUserIds: [String(req.user!._id)],
+        payload: { mobileLast4: newMobile.slice(-4) },
+      }),
+    ]);
+
+    return ok(res, { mobile: newMobile }, 'Mobile number verified and updated');
+  })
+);
+
+router.get(
+  '/login-history',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const [history, securityLogs] = await Promise.all([
+      LoginHistory.find({ userId: req.user!._id })
+        .select('portal loginStatus failureReason ipAddress device browser os createdAt')
+        .sort({ createdAt: -1 })
+        .limit(20)
+        .lean(),
+      AuditLog.find({
+        actorId: req.user!._id,
+        action: { $in: ['PASSWORD_CHANGED', 'CONTACT_UPDATED', 'PROFILE_UPDATED', 'SECURITY_SETTINGS_UPDATED', 'ACCOUNT_DELETION_REQUESTED'] },
+      })
+        .select('action resourceType details ipAddress createdAt')
+        .sort({ createdAt: -1 })
+        .limit(20)
+        .lean(),
+    ]);
+    return ok(res, { logins: history, securityEvents: securityLogs });
+  })
+);
+
+router.patch(
+  '/security',
+  authenticate,
+  validate(z.object({ twoFactorEnabled: z.boolean() })),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    req.user!.twoFactorEnabled = req.body.twoFactorEnabled;
+    await req.user!.save();
+    await Promise.all([
+      recordAudit({
+        actorId: req.user!._id,
+        actorRole: req.user!.activeRole,
+        action: 'SECURITY_SETTINGS_UPDATED',
+        resourceType: 'User',
+        resourceId: String(req.user!._id),
+        details: { twoFactorEnabled: req.body.twoFactorEnabled },
+        req,
+      }),
+      notificationService.dispatch({
+        userId: req.user!._id,
+        event: 'SECURITY_2FA_UPDATED',
+        title: `Two-Factor Verification ${req.body.twoFactorEnabled ? 'Enabled' : 'Disabled'}`,
+        message: `Account two-factor setting was updated to ${req.body.twoFactorEnabled ? 'Enabled' : 'Disabled'}.`,
+      }),
+    ]);
+    return ok(res, { twoFactorEnabled: Boolean(req.user!.twoFactorEnabled) }, 'Security settings updated');
   })
 );
 
