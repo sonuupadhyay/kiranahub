@@ -274,6 +274,21 @@ export const WHOLESALER_STAFF_WAREHOUSE_SUBMENUS: WholesalerNavSubItem[] = [
   { id: 'staff_access_control' },
 ];
 
+export const WHOLESALER_SETTINGS_SUBMENUS: WholesalerNavSubItem[] = [
+  { id: 'settings_dashboard' },
+  { id: 'settings_company' },
+  { id: 'settings_documents' },
+  { id: 'settings_bank' },
+  { id: 'settings_warehouses' },
+  { id: 'settings_pincodes' },
+  { id: 'settings_delivery' },
+  { id: 'settings_notifications' },
+  { id: 'settings_legal' },
+  { id: 'settings_support' },
+  { id: 'settings_security' },
+  { id: 'settings_preferences' },
+];
+
 export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
   { id: 'overview', sectionKey: 'core', icon: <LayoutDashboard className="w-4 h-4" /> },
   {
@@ -348,6 +363,12 @@ export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
     icon: <Warehouse className="w-4 h-4" />,
     children: WHOLESALER_STAFF_WAREHOUSE_SUBMENUS,
   },
+  {
+    id: 'settings',
+    sectionKey: 'core',
+    icon: <Settings className="w-4 h-4" />,
+    children: WHOLESALER_SETTINGS_SUBMENUS,
+  },
   { id: 'onboarding', sectionKey: 'core', icon: <ShieldCheck className="w-4 h-4" /> },
   { id: 'profile', sectionKey: 'core', icon: <Building2 className="w-4 h-4" /> },
   { id: 'bulk_import', sectionKey: 'catalog', icon: <FileSpreadsheet className="w-4 h-4" /> },
@@ -359,7 +380,6 @@ export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
   { id: 'support', sectionKey: 'ops', icon: <HelpCircle className="w-4 h-4" /> },
   { id: 'agreements', sectionKey: 'ops', icon: <ScrollText className="w-4 h-4" /> },
   { id: 'security', sectionKey: 'ops', icon: <Lock className="w-4 h-4" /> },
-  { id: 'settings', sectionKey: 'ops', icon: <Settings className="w-4 h-4" /> },
 ];
 
 export interface WholesalerGlobalSearchResult {
@@ -410,6 +430,7 @@ export function WholesalerErpLayout({
     promotions: activeTab.startsWith('promos'),
     reports: activeTab.startsWith('reports'),
     staff_warehouse: activeTab.startsWith('staff_'),
+    settings: activeTab.startsWith('settings_'),
   }));
   const prevTabRef = useRef(activeTab);
   useEffect(() => {
@@ -448,6 +469,9 @@ export function WholesalerErpLayout({
     }
     if (!prevTabRef.current.startsWith('staff_') && activeTab.startsWith('staff_')) {
       setOpenAccordions((prev) => ({ ...prev, staff_warehouse: true }));
+    }
+    if (!prevTabRef.current.startsWith('settings_') && activeTab.startsWith('settings_')) {
+      setOpenAccordions((prev) => ({ ...prev, settings: true }));
     }
     prevTabRef.current = activeTab;
   }, [activeTab]);

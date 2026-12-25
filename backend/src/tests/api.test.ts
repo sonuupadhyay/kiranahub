@@ -12895,3 +12895,250 @@ describe('59. Module 15: Staff & Warehouse Management (Roles, Granular Permissio
   }, 60000);
 });
 
+describe('60. Module 16: Wholesaler Settings & Complete Ecosystem End-to-End Integration', () => {
+  it('verifies company profile re-verification, KYC vault, encrypted bank re-verification, warehouses, PIN/delivery sync, legal acceptance, support tickets, preferences, and RBAC', async () => {
+    const uniq = `${Date.now().toString().slice(-6)}`;
+    const wsProfileRes = await request(app).get('/api/wholesalers/profile').set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(wsProfileRes.status).toBe(200);
+    const wsId = wsProfileRes.body.data._id as string;
+    await Wholesaler.updateOne({ _id: wsId }, { $set: { verificationStatus: 'verified' } });
+
+    // 1. Settings Dashboard Overview
+    const dashRes = await request(app).get('/api/wholesalers/settings').set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(dashRes.status).toBe(200);
+    expect(typeof dashRes.body.data.completenessPct).toBe('number');
+
+    // 2. Company Profile: non-sensitive update preserves verified, sensitive edit triggers re-verification + audit
+    const safeProf = await request(app)
+      .patch('/api/wholesalers/settings/company-profile')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ website: `https://wholesale-${uniq}.in`, alternateMobile: '9826112233' });
+    expect(safeProf.status).toBe(200);
+    expect(safeProf.body.data.sensitiveReverificationTriggered).toBe(false);
+
+    const sensProf = await request(app)
+      .patch('/api/wholesalers/settings/company-profile')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ companyName: `${wsProfileRes.body.data.companyName} Holdings` });
+    expect(sensProf.status).toBe(200);
+    expect(sensProf.body.data.sensitiveReverificationTriggered).toBe(true);
+    expect(sensProf.body.data.verificationStatus).toBe('additional_docs_required');
+
+    // 3. Business Documents Vault upload, delete unverified, and block deleting verified doc
+    const upRes = await request(app)
+      .post('/api/wholesalers/settings/documents/upload')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .attach('file', Buffer.from('%PDF-1.4\n%test-kyc-doc\n%%EOF'), { filename: 'gst-cert.pdf', contentType: 'application/pdf' });
+    expect(upRes.status).toBe(201);
+    expect(upRes.body.data.previewUrl).toContain('/api/wholesalers/documents/file/');
+
+    const addDocRes = await request(app)
+      .post('/api/wholesalers/settings/documents')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        docType: 'gst',
+        name: `GST Renewal ${uniq}`,
+        fileKey: upRes.body.data.fileKey,
+        url: upRes.body.data.url,
+        mimeType: 'application/pdf',
+        sizeBytes: upRes.body.data.sizeBytes,
+        documentNumber: `23AAACH${uniq.slice(0, 4)}A1Z5`,
+        submitNow: true,
+      });
+    expect(addDocRes.status).toBe(201);
+    const addedDoc = addDocRes.body.data.documents.find((d: { name: string }) => d.name === `GST Renewal ${uniq}`);
+    expect(addedDoc).toBeTruthy();
+
+    // Mark added doc verified directly in DB to assert verified deletion guard, then create unverified trade license & delete it
+    await Wholesaler.updateOne({ _id: wsId, 'documents.docId': addedDoc.docId }, { $set: { 'documents.$.status': 'verified' } });
+    const delVerified = await request(app)
+      .delete(`/api/wholesalers/settings/documents/${addedDoc.docId}`)
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(delVerified.status).toBe(400);
+    expect(delVerified.body.code).toBe('CANNOT_DELETE_VERIFIED_DOC');
+
+    const unvDoc = await request(app)
+      .post('/api/wholesalers/settings/documents')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        docType: 'trade_license',
+        name: `Temp Trade ${uniq}`,
+        fileKey: upRes.body.data.fileKey,
+        submitNow: false,
+      });
+    const tempDoc = unvDoc.body.data.documents.find((d: { name: string }) => d.name === `Temp Trade ${uniq}`);
+    const delUnv = await request(app)
+      .delete(`/api/wholesalers/settings/documents/${tempDoc.docId}`)
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(delUnv.status).toBe(200);
+
+    // 4. Encrypted Bank Account: never leaks full/encrypted number + edit resets verification status
+    const rawAcct = `4400112233${uniq}`.slice(0, 14);
+    const bankAdd = await request(app)
+      .post('/api/wholesalers/settings/bank-accounts')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        holderName: 'M16 Wholesalers Pvt Ltd',
+        bankName: 'ICICI Bank',
+        accountNumber: rawAcct,
+        ifscCode: 'ICIC0000123',
+        branchName: 'MP Nagar',
+        accountType: 'current',
+        isPrimary: true,
+      });
+    expect(bankAdd.status).toBe(201);
+    expect(JSON.stringify(bankAdd.body)).not.toContain(rawAcct);
+    expect(bankAdd.body.data.accountNumberEncrypted).toBeUndefined();
+    const bankId = bankAdd.body.data._id as string;
+
+    await request(app)
+      .post(`/api/wholesalers/finance/bank-accounts/${bankId}/verify`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'verified', verificationMethod: 'penny_drop' });
+
+    const bankEdit = await request(app)
+      .patch(`/api/wholesalers/settings/bank-accounts/${bankId}`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ branchName: 'Arera Colony Branch' });
+    expect(bankEdit.status).toBe(200);
+    expect(bankEdit.body.data.verificationStatus).toBe('reverification_required');
+
+    // 5. Warehouse Settings & RBAC Enforcement
+    const whList = await request(app).get('/api/wholesalers/settings/warehouses').set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(whList.status).toBe(200);
+    const firstWhId = whList.body.data[0]._id as string;
+    const whPatch = await request(app)
+      .patch(`/api/wholesalers/settings/warehouses/${firstWhId}`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ operatingHours: { open: '07:30', close: '21:00' }, dispatchCutoffTime: '18:00' });
+    expect(whPatch.status).toBe(200);
+    expect(whPatch.body.data.dispatchCutoffTime).toBe('18:00');
+
+    // Viewer staff cannot mutate Settings (403 RBAC check)
+    const rolesRes = await request(app).get('/api/wholesalers/staff-warehouse/roles').set('Authorization', `Bearer ${wholesalerToken}`);
+    const viewerRole = rolesRes.body.data.roles.find((r: { roleCode: string }) => r.roleCode === 'VIEW_ANALYST');
+    const vMobile = `93${uniq}11`.slice(0, 10);
+    await request(app)
+      .post('/api/wholesalers/staff-warehouse/staff')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ fullName: `Viewer ${uniq}`, mobile: vMobile, password: 'Password@123', roleId: viewerRole._id, roleName: viewerRole.name });
+    const vLogin = await request(app).post('/api/auth/login').send({ mobile: vMobile, password: 'Password@123' });
+    const viewerTok = vLogin.body.data.accessToken as string;
+    const viewerBlocked = await request(app)
+      .patch('/api/wholesalers/settings/delivery')
+      .set('Authorization', `Bearer ${viewerTok}`)
+      .send({ deliveryRadiusKm: 99 });
+    expect(viewerBlocked.status).toBe(403);
+
+    // 6. Service PIN Codes & Delivery Config Sync
+    const addPin = await request(app)
+      .post('/api/wholesalers/settings/service-areas')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ pincode: '462099', city: 'Bhopal', state: 'Madhya Pradesh', estimatedDeliveryHours: 12, minOrderPaise: 150000, deliveryChargePaise: 0 });
+    expect(addPin.status).toBe(201);
+    expect(addPin.body.data.activePincodes).toContain('462099');
+
+    const impPin = await request(app)
+      .post('/api/wholesalers/settings/service-areas/import')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ csvText: 'pincode,city,state,hours,minOrderInr,deliveryChargeInr\n462088,Bhopal,Madhya Pradesh,18,2000,50' });
+    expect(impPin.status).toBe(200);
+    expect(impPin.body.data.activePincodes).toContain('462088');
+
+    const expCsv = await request(app)
+      .get('/api/wholesalers/settings/service-areas/export')
+      .set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(expCsv.status).toBe(200);
+    expect(expCsv.text).toContain('462088');
+
+    const disPin = await request(app)
+      .patch('/api/wholesalers/settings/service-areas/462099')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ isActive: false, deliveryAvailable: false });
+    expect(disPin.status).toBe(200);
+    expect(disPin.body.data.activePincodes).not.toContain('462099');
+
+    const delivPatch = await request(app)
+      .patch('/api/wholesalers/settings/delivery')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        enabledMethods: ['wholesaler_delivery', 'buyer_pickup'],
+        deliveryRadiusKm: 45,
+        minOrderPaise: 300000,
+        defaultDeliveryChargePaise: 5000,
+        freeDeliveryAbovePaise: 2000000,
+        requireOtpConfirmation: true,
+      });
+    expect(delivPatch.status).toBe(200);
+    expect(delivPatch.body.data.deliveryRadiusKm).toBe(45);
+
+    // 7. Notifications, Legal Agreement Acceptance, Support Tickets, Security & Preferences
+    const notifPatch = await request(app)
+      .patch('/api/wholesalers/settings/notifications')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ channels: { whatsapp: true, email: true }, events: { orders: { created: false } } });
+    expect(notifPatch.status).toBe(200);
+    expect(notifPatch.body.data.channels.whatsapp).toBe(true);
+    expect(notifPatch.body.data.events.orders.created).toBe(false);
+
+    let tpl = await AgreementTemplate.findOne({ agreementType: 'wholesaler', isActive: true });
+    if (!tpl) {
+      tpl = await AgreementTemplate.create({
+        code: `WS_TPL_${uniq}`,
+        agreementType: 'wholesaler',
+        title: `Wholesaler Terms ${uniq}`,
+        version: 1,
+        body: 'Platform B2B supply terms and SLA.',
+        isActive: true,
+      });
+    }
+    const legBad = await request(app)
+      .post(`/api/wholesalers/settings/legal-agreements/${tpl._id}/accept`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ declarationChecked: false });
+    expect(legBad.status).toBe(400);
+
+    const legOk = await request(app)
+      .post(`/api/wholesalers/settings/legal-agreements/${tpl._id}/accept`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ declarationChecked: true });
+    expect(legOk.status).toBe(201);
+    expect(legOk.body.data.templateVersion).toBe(tpl.version);
+
+    const tktCreate = await request(app)
+      .post('/api/wholesalers/settings/support-tickets')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ category: 'seller', priority: 'high', subject: `Settlement Sync ${uniq}`, description: 'Checking invoice alignment for GST filing.' });
+    expect(tktCreate.status).toBe(201);
+    const tktId = tktCreate.body.data._id as string;
+
+    const tktReply = await request(app)
+      .post(`/api/wholesalers/settings/support-tickets/${tktId}/replies`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ message: 'Uploaded supporting GST annexure.' });
+    expect(tktReply.status).toBe(201);
+
+    const secPatch = await request(app)
+      .patch('/api/wholesalers/settings/security')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ loginAlertsEnabled: true, idleTimeoutMinutes: 240 });
+    expect(secPatch.status).toBe(200);
+    expect(secPatch.body.data.protectionPolicy.idleTimeoutMinutes).toBe(240);
+
+    const prefHi = await request(app)
+      .patch('/api/wholesalers/settings/preferences')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ language: 'hi', currencyDisplay: 'INR_LAKHS', compactTables: true });
+    expect(prefHi.status).toBe(200);
+    expect(prefHi.body.data.language).toBe('hi');
+
+    const meHi = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${wholesalerToken}`);
+    expect(meHi.body.data.user.preferredLanguage).toBe('hi');
+
+    await request(app)
+      .patch('/api/wholesalers/settings/preferences')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ language: 'en' });
+  }, 60000);
+});
+

@@ -257,6 +257,21 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   SECURITY_ALERT: ['ws-security', 'ws-notifications', 'ws-', 'admin-'],
   TICKET_CREATED: ['admin-support', 'support-tickets'],
   TICKET_UPDATED: ['admin-support', 'support-tickets'],
+  'settings.company_profile.updated': ['ws-settings-', 'ws-profile', 'ws-live-dashboard', 'admin-', 'ws-'],
+  'settings.document.uploaded': ['ws-settings-', 'ws-profile', 'admin-', 'ws-'],
+  'settings.document.verified': ['ws-settings-', 'ws-profile', 'ws-notifications', 'admin-', 'ws-'],
+  'settings.bank_account.updated': ['ws-settings-', 'ws-finance', 'ws-profile', 'admin-fin', 'ws-'],
+  'settings.bank_account.verified': ['ws-settings-', 'ws-finance', 'ws-profile', 'ws-notifications', 'admin-fin', 'ws-'],
+  'settings.warehouse.updated': ['ws-settings-', 'ws-staff-warehouse', 'ws-inventory', 'ws-logistics', 'ws-'],
+  'settings.serviceability.updated': ['ws-settings-', 'ws-logistics', 'b2b-', 'ws-'],
+  'settings.delivery.updated': ['ws-settings-', 'ws-logistics', 'b2b-', 'ws-'],
+  'settings.notification.updated': ['ws-settings-', 'ws-notifications', 'ws-'],
+  'settings.legal_agreement.updated': ['ws-settings-', 'my-assigned-agreements', 'admin-legal', 'ws-'],
+  'settings.legal_agreement.accepted': ['ws-settings-', 'my-assigned-agreements', 'admin-legal', 'ws-'],
+  'settings.support_ticket.created': ['ws-settings-', 'support-tickets', 'portal-my-tickets', 'admin-support-mgmt', 'ws-'],
+  'settings.support_ticket.updated': ['ws-settings-', 'support-tickets', 'portal-my-tickets', 'admin-support-mgmt', 'ws-'],
+  'settings.security.updated': ['ws-settings-', 'ws-security', 'ws-'],
+  'settings.session.revoked': ['ws-settings-', 'ws-security', 'ws-'],
 };
 
 export function useRealtimeEvents() {

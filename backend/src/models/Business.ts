@@ -94,6 +94,19 @@ export interface IShop extends Document {
   country?: string;
   primaryZoneCode?: string;
   serviceablePincodes: string[];
+  serviceAreaConfigs?: Array<{
+    pincode: string;
+    city?: string;
+    state?: string;
+    deliveryAvailable: boolean;
+    warehouseId?: Types.ObjectId;
+    estimatedDeliveryHours?: number;
+    minOrderPaise?: number;
+    deliveryChargePaise?: number;
+    isActive: boolean;
+    updatedAt?: Date;
+    updatedBy?: Types.ObjectId;
+  }>;
   locationHistory?: {
     address: string;
     pincode: string;
@@ -208,6 +221,24 @@ const shopSchema = new Schema<IShop>(
     country: { type: String, default: 'India' },
     primaryZoneCode: { type: String, uppercase: true, trim: true },
     serviceablePincodes: { type: [String], default: [], index: true },
+    serviceAreaConfigs: {
+      type: [
+        {
+          pincode: { type: String, required: true, trim: true },
+          city: { type: String, default: '' },
+          state: { type: String, default: '' },
+          deliveryAvailable: { type: Boolean, default: true },
+          warehouseId: { type: Schema.Types.ObjectId, ref: 'WholesalerWarehouse' },
+          estimatedDeliveryHours: { type: Number, default: 24 },
+          minOrderPaise: { type: Number, default: 0 },
+          deliveryChargePaise: { type: Number, default: 0 },
+          isActive: { type: Boolean, default: true },
+          updatedAt: { type: Date, default: Date.now },
+          updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+        },
+      ],
+      default: [],
+    },
     locationHistory: [
       {
         address: String,
@@ -505,7 +536,13 @@ export const BusinessProfile = mongoose.model<IBusinessProfile>('BusinessProfile
 export interface IWholesalerOwnerDetails {
   fullName: string;
   mobile: string;
+  alternateMobile?: string;
   email?: string;
+  alternateEmail?: string;
+  website?: string;
+  cinNumber?: string;
+  establishmentDate?: Date;
+  profileImageUrl?: string;
   panNumber?: string;
   designation?: string;
   address?: string;
@@ -533,7 +570,13 @@ export interface IWholesaler extends Document {
   brandsDistributed: string[];
   description: string;
   mobile: string;
+  alternateMobile?: string;
   email?: string;
+  alternateEmail?: string;
+  website?: string;
+  cinNumber?: string;
+  establishmentDate?: Date;
+  profileImageUrl?: string;
   panNumber?: string;
   panStatus?: 'pending' | 'verified' | 'rejected';
   gstin?: string;
@@ -550,6 +593,19 @@ export interface IWholesaler extends Document {
   country?: string;
   primaryZoneCode?: string;
   serviceablePincodes: string[];
+  serviceAreaConfigs?: Array<{
+    pincode: string;
+    city?: string;
+    state?: string;
+    deliveryAvailable: boolean;
+    warehouseId?: Types.ObjectId;
+    estimatedDeliveryHours?: number;
+    minOrderPaise?: number;
+    deliveryChargePaise?: number;
+    isActive: boolean;
+    updatedAt?: Date;
+    updatedBy?: Types.ObjectId;
+  }>;
   locationHistory?: {
     address: string;
     pincode: string;
@@ -675,7 +731,13 @@ const wholesalerSchema = new Schema<IWholesaler>(
     brandsDistributed: { type: [String], default: [] },
     description: { type: String, default: '' },
     mobile: { type: String, required: true, index: true },
+    alternateMobile: { type: String, trim: true },
     email: { type: String, trim: true, lowercase: true },
+    alternateEmail: { type: String, trim: true, lowercase: true },
+    website: { type: String, trim: true },
+    cinNumber: { type: String, uppercase: true, trim: true },
+    establishmentDate: Date,
+    profileImageUrl: String,
     panNumber: { type: String, uppercase: true, trim: true },
     panStatus: { type: String, enum: ['pending', 'verified', 'rejected'], default: 'pending' },
     gstin: { type: String, uppercase: true, trim: true },
@@ -692,6 +754,24 @@ const wholesalerSchema = new Schema<IWholesaler>(
     country: { type: String, default: 'India' },
     primaryZoneCode: { type: String, uppercase: true, trim: true },
     serviceablePincodes: { type: [String], default: [], index: true },
+    serviceAreaConfigs: {
+      type: [
+        {
+          pincode: { type: String, required: true, trim: true },
+          city: { type: String, default: '' },
+          state: { type: String, default: '' },
+          deliveryAvailable: { type: Boolean, default: true },
+          warehouseId: { type: Schema.Types.ObjectId, ref: 'WholesalerWarehouse' },
+          estimatedDeliveryHours: { type: Number, default: 24 },
+          minOrderPaise: { type: Number, default: 0 },
+          deliveryChargePaise: { type: Number, default: 0 },
+          isActive: { type: Boolean, default: true },
+          updatedAt: { type: Date, default: Date.now },
+          updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+        },
+      ],
+      default: [],
+    },
     locationHistory: [
       {
         address: String,
@@ -899,6 +979,9 @@ export interface IWholesalerWarehouse extends Document {
   serviceablePincodes?: string[];
   managerName?: string;
   managerMobile?: string;
+  contactEmail?: string;
+  operatingHours?: { open: string; close: string };
+  dispatchCutoffTime?: string;
   capacityUnits: number;
   isPrimary: boolean;
   isActive: boolean;
@@ -919,6 +1002,12 @@ const wholesalerWarehouseSchema = new Schema<IWholesalerWarehouse>(
     serviceablePincodes: { type: [String], default: [] },
     managerName: String,
     managerMobile: String,
+    contactEmail: String,
+    operatingHours: {
+      open: { type: String, default: '08:00' },
+      close: { type: String, default: '20:00' },
+    },
+    dispatchCutoffTime: { type: String, default: '17:00' },
     capacityUnits: { type: Number, default: 10000, min: 0 },
     isPrimary: { type: Boolean, default: false },
     isActive: { type: Boolean, default: true },

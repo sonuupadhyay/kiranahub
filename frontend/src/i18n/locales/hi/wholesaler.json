@@ -301,7 +301,19 @@
       "support": "सहायता टिकट",
       "agreements": "अनुबंध और अनुपालन",
       "security": "सुरक्षा सेटिंग्स",
-      "settings": "सेटिंग्स"
+      "settings": "सेटिंग्स",
+      "settings_dashboard": "सेटिंग्स डैशबोर्ड",
+      "settings_company": "कंपनी प्रोफ़ाइल",
+      "settings_documents": "व्यावसायिक दस्तावेज़",
+      "settings_bank": "बैंक विवरण",
+      "settings_warehouses": "गोदाम सेटिंग्स",
+      "settings_pincodes": "सेवा पिन कोड",
+      "settings_delivery": "डिलीवरी कॉन्फ़िगरेशन",
+      "settings_notifications": "सूचना सेटिंग्स",
+      "settings_legal": "कानूनी समझौते",
+      "settings_support": "सहायता टिकट",
+      "settings_security": "सुरक्षा सेटिंग्स",
+      "settings_preferences": "खाता प्राथमिकताएँ"
     },
     "security": {
       "title": "सुरक्षा और एक्सेस नियंत्रण केंद्र",

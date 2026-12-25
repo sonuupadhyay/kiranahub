@@ -259,7 +259,22 @@ export type DomainEventType =
   | 'reports.settlement.updated'
   | 'reports.gst.updated'
   | 'reports.export.completed'
-  | 'reports.export.failed';
+  | 'reports.export.failed'
+  | 'settings.company_profile.updated'
+  | 'settings.document.uploaded'
+  | 'settings.document.verified'
+  | 'settings.bank_account.updated'
+  | 'settings.bank_account.verified'
+  | 'settings.warehouse.updated'
+  | 'settings.serviceability.updated'
+  | 'settings.delivery.updated'
+  | 'settings.notification.updated'
+  | 'settings.legal_agreement.updated'
+  | 'settings.legal_agreement.accepted'
+  | 'settings.support_ticket.created'
+  | 'settings.support_ticket.updated'
+  | 'settings.security.updated'
+  | 'settings.session.revoked';
 
 interface AuthedSocket {
   ws: WebSocket;

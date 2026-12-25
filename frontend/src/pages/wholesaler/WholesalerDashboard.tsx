@@ -57,6 +57,10 @@ import {
   StaffWarehouseSubmenuMode,
   WholesalerStaffWarehouseModule,
 } from './modules/WholesalerStaffWarehouseModule';
+import {
+  SettingsSubmenuMode,
+  WholesalerSettingsModule,
+} from './modules/WholesalerSettingsModule';
 import { WholesalerOrdersRfqsModule } from './modules/WholesalerOrdersRfqsModule';
 import { WholesalerCreditFinanceInvoicesModule } from './modules/WholesalerCreditFinanceInvoicesModule';
 import { WholesalerLogisticsPromosReportsModule } from './modules/WholesalerLogisticsPromosReportsModule';
@@ -77,6 +81,7 @@ const TAB_ALIASES: Record<string, string> = {
   staff: 'staff_add',
   warehouses: 'staff_warehouses',
   staff_warehouse: 'staff_add',
+  settings: 'settings_dashboard',
   service_areas: 'profile',
   payments: 'finance_transactions',
   documents: 'onboarding',
@@ -308,6 +313,13 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
           notify={notify}
         />
       )}
+      {activeTab.startsWith('settings_') && (
+        <WholesalerSettingsModule
+          mode={activeTab as SettingsSubmenuMode}
+          onNavigateTab={(next) => setActiveTab(resolveTab(next))}
+          notify={notify}
+        />
+      )}
       {activeTab === 'commissions' && (
         <WholesalerCreditFinanceInvoicesModule
           mode="commissions"
@@ -319,8 +331,7 @@ export function WholesalerDashboard({ defaultTab = 'overview' }: { defaultTab?: 
       {(activeTab === 'growth' ||
         activeTab === 'notifications' ||
         activeTab === 'support' ||
-        activeTab === 'agreements' ||
-        activeTab === 'settings') && (
+        activeTab === 'agreements') && (
         <WholesalerLogisticsPromosReportsModule mode={activeTab} notify={notify} />
       )}
     </WholesalerErpLayout>

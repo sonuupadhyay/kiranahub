@@ -4,7 +4,13 @@ export interface IWholesalerLogisticsSettings extends Document {
   wholesalerId: Types.ObjectId;
   defaultWarehouseId?: Types.ObjectId;
   enabledMethods: Array<'wholesaler_delivery' | 'third_party_transport' | 'buyer_pickup'>;
+  deliveryPartners?: string[];
   serviceablePincodes: string[];
+  deliveryRadiusKm?: number;
+  deliveryWorkingDays?: string[];
+  minOrderPaise?: number;
+  defaultDeliveryChargePaise?: number;
+  freeDeliveryAbovePaise?: number;
   dispatchCutoffHour: number;
   estimatedDaysDefault: number;
   requireProofOfDelivery: boolean;
@@ -24,7 +30,13 @@ const wholesalerLogisticsSettingsSchema = new Schema<IWholesalerLogisticsSetting
       enum: ['wholesaler_delivery', 'third_party_transport', 'buyer_pickup'],
       default: ['wholesaler_delivery', 'third_party_transport', 'buyer_pickup'],
     },
+    deliveryPartners: { type: [String], default: ['Own Fleet'] },
     serviceablePincodes: { type: [String], default: [] },
+    deliveryRadiusKm: { type: Number, default: 25, min: 1, max: 2000 },
+    deliveryWorkingDays: { type: [String], default: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] },
+    minOrderPaise: { type: Number, default: 250000, min: 0 },
+    defaultDeliveryChargePaise: { type: Number, default: 0, min: 0 },
+    freeDeliveryAbovePaise: { type: Number, default: 1500000, min: 0 },
     dispatchCutoffHour: { type: Number, default: 17, min: 0, max: 23 },
     estimatedDaysDefault: { type: Number, default: 2, min: 1, max: 30 },
     requireProofOfDelivery: { type: Boolean, default: true },

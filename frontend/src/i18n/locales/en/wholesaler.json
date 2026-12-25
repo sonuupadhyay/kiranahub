@@ -301,7 +301,19 @@
       "support": "Support Tickets",
       "agreements": "Agreements & Compliance",
       "security": "Security Settings",
-      "settings": "Settings"
+      "settings": "Settings",
+      "settings_dashboard": "Settings Dashboard",
+      "settings_company": "Company Profile",
+      "settings_documents": "Business Documents",
+      "settings_bank": "Bank Details",
+      "settings_warehouses": "Warehouse Settings",
+      "settings_pincodes": "Service PIN Codes",
+      "settings_delivery": "Delivery Configuration",
+      "settings_notifications": "Notification Settings",
+      "settings_legal": "Legal Agreements",
+      "settings_support": "Support Tickets",
+      "settings_security": "Security Settings",
+      "settings_preferences": "Account Preferences"
     },
     "security": {
       "title": "Security & Access Control Center",

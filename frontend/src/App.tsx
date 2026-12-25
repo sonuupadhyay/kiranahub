@@ -901,7 +901,55 @@ function AppPortalRouter() {
               />
               <Route
                 path="/settings"
-                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="settings" /></ProtectedRoute>}
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="settings_dashboard" /></ProtectedRoute>}
+              />
+              <Route
+                path="/settings/dashboard"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="settings_dashboard" /></ProtectedRoute>}
+              />
+              <Route
+                path="/settings/company"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="settings_company" /></ProtectedRoute>}
+              />
+              <Route
+                path="/settings/documents"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="settings_documents" /></ProtectedRoute>}
+              />
+              <Route
+                path="/settings/bank"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="settings_bank" /></ProtectedRoute>}
+              />
+              <Route
+                path="/settings/warehouses"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="settings_warehouses" /></ProtectedRoute>}
+              />
+              <Route
+                path="/settings/pincodes"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="settings_pincodes" /></ProtectedRoute>}
+              />
+              <Route
+                path="/settings/delivery"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="settings_delivery" /></ProtectedRoute>}
+              />
+              <Route
+                path="/settings/notifications"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="settings_notifications" /></ProtectedRoute>}
+              />
+              <Route
+                path="/settings/legal"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="settings_legal" /></ProtectedRoute>}
+              />
+              <Route
+                path="/settings/support"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="settings_support" /></ProtectedRoute>}
+              />
+              <Route
+                path="/settings/security"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="settings_security" /></ProtectedRoute>}
+              />
+              <Route
+                path="/settings/preferences"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="settings_preferences" /></ProtectedRoute>}
               />
               <Route
                 path="/security"

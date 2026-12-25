@@ -799,3 +799,148 @@ export const WholesalerPricingSettings = mongoose.model<IWholesalerPricingSettin
   'WholesalerPricingSettings',
   wholesalerPricingSettingsSchema
 );
+
+export interface IWholesalerNotificationPreference extends Document {
+  wholesalerId: Types.ObjectId;
+  userId: Types.ObjectId;
+  channels: { inApp: boolean; email: boolean; sms: boolean; whatsapp: boolean };
+  frequencyLimitPerHour: number;
+  events: {
+    orders: { created: boolean; accepted: boolean; rejected: boolean; cancelled: boolean; processing: boolean; dispatched: boolean; delivered: boolean };
+    retailers: { requestReceived: boolean; approved: boolean; rejected: boolean; statusChanged: boolean };
+    credit: { requested: boolean; approved: boolean; rejected: boolean; repaymentReceived: boolean; upcomingReminder: boolean; overdue: boolean };
+    finance: { paymentReceived: boolean; settlementUpdated: boolean; payoutUpdated: boolean; refundUpdated: boolean };
+    inventory: { lowStock: boolean; outOfStock: boolean; expiring: boolean; transferUpdated: boolean };
+    system: { staffActivity: boolean; documentVerification: boolean; securityAlerts: boolean; supportUpdates: boolean; systemNotices: boolean };
+  };
+  updatedBy?: Types.ObjectId;
+}
+
+const wholesalerNotificationPrefSchema = new Schema<IWholesalerNotificationPreference>(
+  {
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    channels: {
+      inApp: { type: Boolean, default: true },
+      email: { type: Boolean, default: true },
+      sms: { type: Boolean, default: true },
+      whatsapp: { type: Boolean, default: false },
+    },
+    frequencyLimitPerHour: { type: Number, default: 60, min: 1, max: 1000 },
+    events: {
+      orders: {
+        created: { type: Boolean, default: true },
+        accepted: { type: Boolean, default: true },
+        rejected: { type: Boolean, default: true },
+        cancelled: { type: Boolean, default: true },
+        processing: { type: Boolean, default: true },
+        dispatched: { type: Boolean, default: true },
+        delivered: { type: Boolean, default: true },
+      },
+      retailers: {
+        requestReceived: { type: Boolean, default: true },
+        approved: { type: Boolean, default: true },
+        rejected: { type: Boolean, default: true },
+        statusChanged: { type: Boolean, default: true },
+      },
+      credit: {
+        requested: { type: Boolean, default: true },
+        approved: { type: Boolean, default: true },
+        rejected: { type: Boolean, default: true },
+        repaymentReceived: { type: Boolean, default: true },
+        upcomingReminder: { type: Boolean, default: true },
+        overdue: { type: Boolean, default: true },
+      },
+      finance: {
+        paymentReceived: { type: Boolean, default: true },
+        settlementUpdated: { type: Boolean, default: true },
+        payoutUpdated: { type: Boolean, default: true },
+        refundUpdated: { type: Boolean, default: true },
+      },
+      inventory: {
+        lowStock: { type: Boolean, default: true },
+        outOfStock: { type: Boolean, default: true },
+        expiring: { type: Boolean, default: true },
+        transferUpdated: { type: Boolean, default: true },
+      },
+      system: {
+        staffActivity: { type: Boolean, default: true },
+        documentVerification: { type: Boolean, default: true },
+        securityAlerts: { type: Boolean, default: true },
+        supportUpdates: { type: Boolean, default: true },
+        systemNotices: { type: Boolean, default: true },
+      },
+    },
+    updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+wholesalerNotificationPrefSchema.index({ wholesalerId: 1, userId: 1 }, { unique: true });
+
+export const WholesalerNotificationPreference = mongoose.model<IWholesalerNotificationPreference>(
+  'WholesalerNotificationPreference',
+  wholesalerNotificationPrefSchema
+);
+
+export interface IWholesalerAccountPreference extends Document {
+  userId: Types.ObjectId;
+  wholesalerId: Types.ObjectId;
+  language: 'en' | 'hi';
+  timezone: string;
+  dateFormat: 'DD/MM/YYYY' | 'YYYY-MM-DD' | 'MM/DD/YYYY';
+  currencyDisplay: 'INR' | 'INR_LAKHS';
+  defaultDashboardRange: 'today' | '7d' | '30d' | 'this_month';
+  compactTables: boolean;
+  showDashboardCharts3D: boolean;
+}
+
+const wholesalerAccountPrefSchema = new Schema<IWholesalerAccountPreference>(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true, index: true },
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    language: { type: String, enum: ['en', 'hi'], default: 'en' },
+    timezone: { type: String, default: 'Asia/Kolkata' },
+    dateFormat: { type: String, enum: ['DD/MM/YYYY', 'YYYY-MM-DD', 'MM/DD/YYYY'], default: 'DD/MM/YYYY' },
+    currencyDisplay: { type: String, enum: ['INR', 'INR_LAKHS'], default: 'INR' },
+    defaultDashboardRange: { type: String, enum: ['today', '7d', '30d', 'this_month'], default: 'this_month' },
+    compactTables: { type: Boolean, default: false },
+    showDashboardCharts3D: { type: Boolean, default: true },
+  },
+  { timestamps: true }
+);
+
+export const WholesalerAccountPreference = mongoose.model<IWholesalerAccountPreference>(
+  'WholesalerAccountPreference',
+  wholesalerAccountPrefSchema
+);
+
+export interface IWholesalerSettingsAuditLog extends Document {
+  wholesalerId: Types.ObjectId;
+  section: string;
+  action: string;
+  summary: string;
+  changes?: Record<string, unknown>;
+  actorId: Types.ObjectId;
+  actorName: string;
+  ipAddress?: string;
+}
+
+const wholesalerSettingsAuditSchema = new Schema<IWholesalerSettingsAuditLog>(
+  {
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    section: { type: String, required: true, index: true },
+    action: { type: String, required: true },
+    summary: { type: String, required: true },
+    changes: Schema.Types.Mixed,
+    actorId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    actorName: { type: String, required: true },
+    ipAddress: String,
+  },
+  { timestamps: true }
+);
+wholesalerSettingsAuditSchema.index({ wholesalerId: 1, createdAt: -1 });
+
+export const WholesalerSettingsAuditLog = mongoose.model<IWholesalerSettingsAuditLog>(
+  'WholesalerSettingsAuditLog',
+  wholesalerSettingsAuditSchema
+);
