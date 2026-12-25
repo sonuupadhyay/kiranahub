@@ -13,7 +13,6 @@ import {
   HelpCircle,
   IndianRupee,
   LayoutDashboard,
-  Lock,
   LogOut,
   Menu,
   Package,
@@ -367,7 +366,6 @@ export const WHOLESALER_19_MODULES: WholesalerNavItem[] = [
   { id: 'notifications', sectionKey: 'ops', icon: <Bell className="w-4 h-4" /> },
   { id: 'support', sectionKey: 'ops', icon: <HelpCircle className="w-4 h-4" /> },
   { id: 'agreements', sectionKey: 'ops', icon: <ScrollText className="w-4 h-4" /> },
-  { id: 'security', sectionKey: 'ops', icon: <Lock className="w-4 h-4" /> },
 ];
 
 export interface WholesalerGlobalSearchResult {
