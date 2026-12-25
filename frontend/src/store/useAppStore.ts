@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { CURRENT_PORTAL } from '../utils/portal';
 
 export type RoleName =
   | 'customer'
@@ -179,7 +180,12 @@ export const useAppStore = create<AppState>()(
           accessToken: accessToken ?? s.accessToken,
           user: s.user ? { ...s.user, activeRole: role } : null,
         })),
-      logout: () => set({ accessToken: null, refreshToken: null, user: null }),
+      logout: () => {
+        if (typeof window !== 'undefined') {
+          window.localStorage.removeItem('rashanhub-store');
+        }
+        set({ accessToken: null, refreshToken: null, user: null, shoppingMode: 'b2c' });
+      },
       setShoppingMode: (shoppingMode) => set({ shoppingMode }),
       setLocation: (pincode, areaName) =>
         set({ pincode, areaName, selectedShopId: null, selectedShopName: '', selectedShopSlug: '' }),
@@ -251,7 +257,7 @@ export const useAppStore = create<AppState>()(
         }),
     }),
     {
-      name: 'rashanhub-store',
+      name: `rashanhub-store-${CURRENT_PORTAL}`,
       partialize: (s) => ({
         accessToken: s.accessToken,
         refreshToken: s.refreshToken,

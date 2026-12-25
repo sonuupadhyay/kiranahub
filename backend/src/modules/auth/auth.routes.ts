@@ -122,14 +122,25 @@ export async function createSessionTokens(
   user: { _id: unknown; activeRole: RoleName; roles: RoleName[]; tokenVersion?: number },
   req: Request,
   res?: Response,
-  rememberDevice = true
+  rememberDevice = true,
+  portalRole?: RoleName
 ) {
+  const effectiveUser = {
+    _id: user._id,
+    activeRole: portalRole || user.activeRole,
+    roles: user.roles,
+    tokenVersion: user.tokenVersion,
+  };
   const sec = await getSecuritySettingsCached();
   const maxSessions = sec?.maxActiveSessionsPerStaff || 5;
   const sessionHours = sec?.sessionExpirationHours || (rememberDevice ? 24 * 30 : 24);
-  const accessToken = signAccessToken(user);
+  const accessToken = signAccessToken(effectiveUser);
   const rawRefresh = jwt.sign(
-    { sub: String(user._id), jti: `${Date.now()}-${Math.random()}` },
+    {
+      sub: String(user._id),
+      jti: `${Date.now()}-${Math.random()}`,
+      ...(portalRole ? { portalRole } : {}),
+    },
     env.JWT_REFRESH_SECRET,
     { expiresIn: `${rememberDevice ? 30 : 1}d` }
   );
@@ -465,7 +476,16 @@ const loginSchema = z.object({
   otpCode: z.string().length(6).optional(),
   otpSessionId: z.string().optional(),
   rememberDevice: z.boolean().default(true),
+  portal: z.enum(['customer', 'admin', 'shopkeeper', 'wholesaler', 'business', 'delivery']).optional(),
 });
+
+const PORTAL_TO_ROLE: Record<'customer' | 'shopkeeper' | 'wholesaler' | 'business' | 'delivery', RoleName> = {
+  customer: 'customer',
+  shopkeeper: 'retail_shopkeeper',
+  wholesaler: 'wholesaler',
+  business: 'business_buyer',
+  delivery: 'delivery_partner',
+};
 
 export async function verifyPasswordWithLockout(
   user: InstanceType<typeof User>,
@@ -518,7 +538,7 @@ router.post(
   authLimiter,
   validate(loginSchema),
   asyncHandler(async (req, res) => {
-    const { mobile, password, otpCode, otpSessionId, rememberDevice } = req.body;
+    const { mobile, password, otpCode, otpSessionId, rememberDevice, portal } = req.body;
     const user = await User.findOne({ mobile }).select('+passwordHash');
     if (!user || ['deleted', 'suspended', 'blocked', 'rejected', 'inactive'].includes(user.status)) {
       await logLoginEvent({
@@ -540,23 +560,64 @@ router.post(
       throw new AppError(400, 'Provide password or OTP code', 'AUTH_INPUT_REQUIRED');
     }
 
+    const roleRecords = await UserRole.find({ userId: user._id });
+
+    // Strict portal-role validation when portal context is declared
+    let sessionRole: RoleName = user.activeRole;
+    if (portal) {
+      if (portal === 'admin') {
+        if (!user.roles.includes('admin') && !user.roles.includes('super_admin')) {
+          throw new AppError(403, 'Unauthorized: Admin portal credentials required.', 'PORTAL_ACCESS_DENIED');
+        }
+        sessionRole = user.roles.includes('super_admin') ? 'super_admin' : 'admin';
+      } else {
+        const expectedRole = PORTAL_TO_ROLE[portal as keyof typeof PORTAL_TO_ROLE];
+        if (!user.roles.includes(expectedRole)) {
+          await recordAudit({
+            actorId: user._id,
+            actorRole: user.activeRole,
+            action: 'CROSS_PORTAL_LOGIN_DENIED',
+            resourceType: 'User',
+            resourceId: String(user._id),
+            details: { attemptedPortal: portal, heldRoles: user.roles },
+            req,
+          });
+          throw new AppError(
+            403,
+            `This account does not have ${expectedRole.replace(/_/g, ' ')} access for the ${portal} portal.`,
+            'PORTAL_ACCESS_DENIED'
+          );
+        }
+        if (['retail_shopkeeper', 'wholesaler', 'delivery_partner'].includes(expectedRole)) {
+          const rec = roleRecords.find((r) => r.role === expectedRole);
+          if (!rec || rec.approvalStatus !== 'approved') {
+            throw new AppError(
+              403,
+              `Your ${expectedRole.replace(/_/g, ' ')} role is currently ${rec?.approvalStatus || 'pending'} approval.`,
+              'ROLE_NOT_APPROVED'
+            );
+          }
+        }
+        sessionRole = expectedRole;
+      }
+    }
+
     user.failedLoginAttempts = 0;
     user.lockedUntil = undefined;
     user.lastLoginAt = new Date();
     await user.save();
 
-    const roleRecords = await UserRole.find({ userId: user._id });
-    const tokens = await createSessionTokens(user, req, res, rememberDevice);
+    const tokens = await createSessionTokens(user, req, res, rememberDevice, sessionRole);
     const adminAccess = await resolveAdminPermissions(user);
     await logLoginEvent({ user, mobile: user.mobile, portal: 'public', loginStatus: 'success', sessionId: tokens.sessionId, req });
 
     await recordAudit({
       actorId: user._id,
-      actorRole: user.activeRole,
+      actorRole: sessionRole,
       action: 'USER_LOGIN',
       resourceType: 'User',
       resourceId: String(user._id),
-      details: { method: otpCode ? 'otp' : 'password', rememberDevice },
+      details: { method: otpCode ? 'otp' : 'password', rememberDevice, portal: portal || 'unspecified', sessionRole },
       req,
     });
 
@@ -567,7 +628,7 @@ router.post(
         mobile: user.mobile,
         email: user.email,
         roles: user.roles,
-        activeRole: user.activeRole,
+        activeRole: sessionRole,
         adminStaffRole: adminAccess.staffRoleCode,
         adminPermissions: adminAccess.permissions,
         adminDeniedPermissions: adminAccess.deniedPermissions,
@@ -726,9 +787,9 @@ router.post(
       throw new AppError(401, 'Refresh token missing', 'MISSING_REFRESH_TOKEN');
     }
 
-    let decoded: { sub: string };
+    let decoded: { sub: string; portalRole?: RoleName };
     try {
-      decoded = jwt.verify(refreshToken, env.JWT_REFRESH_SECRET) as { sub: string };
+      decoded = jwt.verify(refreshToken, env.JWT_REFRESH_SECRET) as { sub: string; portalRole?: RoleName };
     } catch {
       throw new AppError(401, 'Invalid refresh token', 'INVALID_REFRESH_TOKEN');
     }
@@ -747,7 +808,8 @@ router.post(
       throw new AppError(401, 'User unavailable', 'USER_UNAVAILABLE');
     }
 
-    const tokens = await createSessionTokens(user, req, res, session.rememberDevice ?? true);
+    const scopedRole = decoded.portalRole && user.roles.includes(decoded.portalRole) ? decoded.portalRole : undefined;
+    const tokens = await createSessionTokens(user, req, res, session.rememberDevice ?? true, scopedRole);
     return ok(res, tokens, 'Token rotated');
   })
 );
@@ -893,7 +955,7 @@ router.get(
         createdAt: user.createdAt,
         deliveryLocation: user.deliveryLocation,
         roles: user.roles,
-        activeRole: user.activeRole,
+        activeRole: req.auth?.activeRole || user.activeRole,
         adminStaffRole: adminAccess.staffRoleCode,
         adminPermissions: adminAccess.permissions,
         adminDeniedPermissions: adminAccess.deniedPermissions,

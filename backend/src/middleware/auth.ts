@@ -501,9 +501,11 @@ export async function authenticate(req: AuthenticatedRequest, _res: Response, ne
     }
 
     req.user = user;
+    const sessionRole =
+      decoded.activeRole && user.roles.includes(decoded.activeRole) ? decoded.activeRole : user.activeRole;
     req.auth = {
       sub: String(user._id),
-      activeRole: user.activeRole,
+      activeRole: sessionRole,
       roles: user.roles,
       tv: decoded.tv,
     };

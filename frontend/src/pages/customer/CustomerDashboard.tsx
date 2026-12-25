@@ -498,7 +498,12 @@ export function CustomerDashboard() {
         size="sm"
         variant="outline"
         className="w-full text-rose-700 border-rose-200 hover:bg-rose-50"
-        onClick={() => {
+        onClick={async () => {
+          try {
+            if (refreshToken) await api.post('/auth/logout', { refreshToken });
+          } catch {
+            // ensure local auth still clears cleanly
+          }
           logout();
           navigate('/login');
         }}

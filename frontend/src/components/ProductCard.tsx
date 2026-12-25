@@ -45,7 +45,7 @@ export interface ProductItem {
   sellerInfo?: { name?: string; companyName?: string; estimatedDeliveryMins?: number; dispatchTimeHours?: number } | null;
 }
 
-export function ProductCard({
+export const ProductCard = React.memo(function ProductCard({
   product,
   cartQty = 0,
   cartQtyByVariant,
@@ -154,11 +154,14 @@ export function ProductCard({
           <img
             src={imgSrc}
             alt={localizeField(product.name, product.nameI18n, language)}
+            width={320}
+            height={240}
             loading="lazy"
+            decoding="async"
             onError={(e) => {
               e.currentTarget.src = getProductFallbackSvg(product.name, categoryName);
             }}
-            className="w-full h-full object-contain p-1.5 group-hover:scale-[1.06] transition-transform duration-300"
+            className="w-full h-full object-contain p-1.5 group-hover:scale-[1.04] transition-transform duration-200"
           />
         </Link>
 
@@ -294,4 +297,4 @@ export function ProductCard({
       </div>
     </div>
   );
-}
+});

@@ -2,9 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { CheckCircle2, Eye, EyeOff, KeyRound, ShieldCheck, Smartphone } from 'lucide-react';
 import { api, getApiError } from '../../services/api';
-import { useAppStore, RoleName } from '../../store/useAppStore';
+import { useAppStore } from '../../store/useAppStore';
 import { Button, Card, Badge } from '../../components/ui/Primitives';
-import { CURRENT_PORTAL, PORTAL_CONFIG, PortalMode } from '../../utils/portal';
+import { CURRENT_PORTAL, isAuthorizedForPortalRole, PORTAL_CONFIG, PortalMode } from '../../utils/portal';
 import { WholesalerRegistrationPage } from '../wholesaler/WholesalerRegistrationPage';
 import { useLanguage } from '../../hooks/useLanguage';
 import { translateRole } from '../../i18n/helpers';
@@ -228,21 +228,12 @@ function PortalCoverWrapper({ children }: { children: React.ReactNode }) {
   );
 }
 
-const ROLE_HOME: Record<RoleName, string> = {
-  customer: '/dashboard/customer',
-  business_buyer: '/dashboard/business',
-  retail_shopkeeper: '/dashboard/shopkeeper',
-  wholesaler: '/dashboard/wholesaler',
-  delivery_partner: '/dashboard/delivery',
-  admin: '/admin',
-  super_admin: '/admin',
-};
-
 export function LoginPage() {
   const { t, isHindi } = useLanguage();
   const navigate = useNavigate();
-  const { setAuth } = useAppStore();
+  const { user: storedUser, accessToken: storedToken, setAuth, logout } = useAppStore();
   const portalMeta = PORTAL_CONFIG[CURRENT_PORTAL];
+  const requiredPortalRole = portalMeta.requiredRole || (CURRENT_PORTAL === 'customer' ? 'customer' : undefined);
   const cover = (isHindi ? PORTAL_COVER_COPY_HI[CURRENT_PORTAL] : PORTAL_COVER_COPY[CURRENT_PORTAL]) || PORTAL_COVER_COPY.customer;
   const [authTab, setAuthTab] = useState<'password' | 'otp'>('password');
   const [mobile, setMobile] = useState('');
@@ -270,8 +261,16 @@ export function LoginPage() {
   };
 
   useEffect(() => {
+    if (
+      storedUser &&
+      storedToken &&
+      (!isAuthorizedForPortalRole(storedUser, requiredPortalRole) ||
+        (CURRENT_PORTAL === 'customer' && storedUser.activeRole !== 'customer'))
+    ) {
+      logout();
+    }
     return () => clearAutoTimers();
-  }, []);
+  }, [storedUser, storedToken, requiredPortalRole, logout]);
 
   const performOtpLogin = async (code: string, targetMobile: string) => {
     const cleanPhone = targetMobile.replace(/\D/g, '').slice(0, 10);
@@ -296,15 +295,22 @@ export function LoginPage() {
         return;
       }
 
-      const res = await api.post('/auth/login', { mobile: cleanPhone, otpCode: code });
+      const res = await api.post('/auth/login', { mobile: cleanPhone, otpCode: code, portal: CURRENT_PORTAL });
       const { user, accessToken, refreshToken } = res.data.data;
+      if (!isAuthorizedForPortalRole(user, requiredPortalRole)) {
+        logout();
+        setOtpStatusMsg('');
+        setError(
+          isHindi
+            ? `यह खाता ${portalMeta.label} पोर्टल के लिए अधिकृत नहीं है। कृपया सही पोर्टल से लॉगिन करें।`
+            : `This account is not authorized for ${portalMeta.label}. Please sign in from the matching portal.`
+        );
+        verifyInFlightRef.current = false;
+        return;
+      }
       setAuth({ user, accessToken, refreshToken });
       await syncGuestCartAfterLogin();
-      if (CURRENT_PORTAL !== 'customer') {
-        navigate(portalMeta.homePath);
-      } else {
-        navigate(ROLE_HOME[user.activeRole as RoleName] || '/dashboard/customer');
-      }
+      navigate(CURRENT_PORTAL === 'customer' ? '/dashboard/customer' : portalMeta.homePath, { replace: true });
     } catch (err: unknown) {
       verifyInFlightRef.current = false;
       setOtpStatusMsg('');
@@ -401,15 +407,20 @@ export function LoginPage() {
         return;
       }
 
-      const res = await api.post('/auth/login', { mobile, password });
+      const res = await api.post('/auth/login', { mobile, password, portal: CURRENT_PORTAL });
       const { user, accessToken, refreshToken } = res.data.data;
+      if (!isAuthorizedForPortalRole(user, requiredPortalRole)) {
+        logout();
+        setError(
+          isHindi
+            ? `यह खाता ${portalMeta.label} पोर्टल के लिए अधिकृत नहीं है। कृपया सही पोर्टल से लॉगिन करें।`
+            : `This account is not authorized for ${portalMeta.label}. Please sign in from the matching portal.`
+        );
+        return;
+      }
       setAuth({ user, accessToken, refreshToken });
       await syncGuestCartAfterLogin();
-      if (CURRENT_PORTAL !== 'customer') {
-        navigate(portalMeta.homePath);
-      } else {
-        navigate(ROLE_HOME[user.activeRole as RoleName] || '/dashboard/customer');
-      }
+      navigate(CURRENT_PORTAL === 'customer' ? '/dashboard/customer' : portalMeta.homePath, { replace: true });
     } catch (err: unknown) {
       const apiErr = err as { response?: { data?: { code?: string; details?: Record<string, unknown> } } };
       if (CURRENT_PORTAL === 'wholesaler' && apiErr?.response?.data?.code === 'WHOLESALER_ACCOUNT_NOT_APPROVED') {

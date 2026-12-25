@@ -46,6 +46,7 @@
   html {
     scroll-behavior: smooth;
   }
+
   body {
     font-family: 'Plus Jakarta Sans', 'Inter', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
     background-color: var(--rh-bg-page);
@@ -53,48 +54,53 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+
   html[lang='hi'] body {
     line-height: 1.58;
     word-break: break-word;
   }
+
   input,
   select,
   textarea {
     transition: border-color var(--rh-duration-fast) ease, box-shadow var(--rh-duration-fast) ease, background-color var(--rh-duration-fast) ease;
   }
+
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible {
     outline: none;
-    border-color: rgba(37, 99, 235, 0.68);
-    box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.14);
+    border-color: rgba(37, 99, 235, 0.72);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+  }
+  a:focus-visible,
+  button:focus-visible {
+    outline: 2px solid rgba(37, 99, 235, 0.85);
+    outline-offset: 2px;
   }
 }
 
-/* ---------- GLOBAL AIRY SKY-TO-WHITE PAGE BACKDROPS ---------- */
+/* ---------- CLEAN HIGH-PERF SKY-TO-WHITE BACKDROPS (ZERO FULL-PAGE REPAINT) ---------- */
 .rh-ambient-page {
   position: relative;
-  background-color: #ffffff;
+  background-color: #f8fafc;
   background-image:
-    radial-gradient(
-      880px circle at var(--rh-page-x, 68%) var(--rh-page-y, 28%),
-      rgba(56, 189, 248, 0.085),
-      rgba(248, 203, 70, 0.045) 36%,
-      transparent 72%
-    ),
-    radial-gradient(720px circle at calc(88% - var(--rh-shift-x, 0px)) calc(12% + var(--rh-shift-y, 0px)), rgba(186, 230, 253, 0.42), transparent 68%),
-    radial-gradient(640px circle at calc(12% + var(--rh-shift-x, 0px)) 78%, rgba(254, 249, 195, 0.28), transparent 68%);
+    radial-gradient(960px 520px at 88% 4%, rgba(186, 230, 253, 0.34), transparent 70%),
+    radial-gradient(760px 440px at 10% 24%, rgba(254, 249, 195, 0.22), transparent 68%);
+}
+
+.rh-cv-section {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 420px;
 }
 
 .rh-admin-canvas-bg {
   background-color: var(--rh-bg-admin);
   background-image:
-    radial-gradient(
-      820px circle at var(--rh-page-x, 65%) var(--rh-page-y, 22%),
+    radial-gradient(820px circle at var(--rh-page-x, 65%) var(--rh-page-y, 22%),
       rgba(56, 189, 248, 0.1),
       rgba(248, 203, 70, 0.045) 36%,
-      transparent 72%
-    ),
+      transparent 72%),
     radial-gradient(680px circle at calc(92% - var(--rh-shift-x, 0px)) 6%, rgba(186, 230, 253, 0.55), transparent 66%),
     radial-gradient(520px circle at 16% 88%, rgba(254, 249, 195, 0.3), transparent 66%);
 }
@@ -109,26 +115,20 @@
     /* Subtle top edge dissolve from navbar */
     linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0) 14%),
     /* Mouse-following soft sky-blue + sunlight gold aura */
-    radial-gradient(
-      680px circle at var(--mouse-x, 74%) var(--mouse-y, 44%),
+    radial-gradient(680px circle at var(--mouse-x, 74%) var(--mouse-y, 44%),
       rgba(56, 189, 248, 0.24),
       rgba(248, 203, 70, 0.12) 38%,
-      transparent 72%
-    ),
+      transparent 72%),
     /* Primary atmospheric diagonal mist bloom (pure white top-left -> soft aqua-sky bottom-right) */
-    radial-gradient(
-      900px 620px at 88% 58%,
+    radial-gradient(900px 620px at 88% 58%,
       rgba(125, 211, 252, 0.52) 0%,
       rgba(186, 230, 253, 0.42) 34%,
       rgba(224, 242, 254, 0.24) 62%,
-      rgba(255, 255, 255, 0) 88%
-    ),
-    radial-gradient(
-      640px 460px at 56% 78%,
+      rgba(255, 255, 255, 0) 88%),
+    radial-gradient(640px 460px at 56% 78%,
       rgba(254, 240, 138, 0.22) 0%,
       rgba(224, 242, 254, 0.18) 45%,
-      transparent 76%
-    ),
+      transparent 76%),
     #ffffff;
 }
 
@@ -143,51 +143,41 @@
   overflow: hidden;
   background:
     linear-gradient(180deg, #ffffff 0%, rgba(255, 255, 255, 0) 18%, rgba(255, 255, 255, 0) 82%, #ffffff 100%),
-    radial-gradient(
-      640px circle at var(--mouse-x, 55%) var(--mouse-y, 42%),
+    radial-gradient(640px circle at var(--mouse-x, 55%) var(--mouse-y, 42%),
       rgba(56, 189, 248, 0.16),
       rgba(248, 203, 70, 0.08) 40%,
-      transparent 72%
-    ),
-    linear-gradient(
-      125deg,
+      transparent 72%),
+    linear-gradient(125deg,
       rgba(240, 249, 255, 0.92) 0%,
       rgba(224, 242, 254, 0.72) 45%,
       rgba(254, 249, 195, 0.48) 82%,
-      rgba(240, 249, 255, 0.85) 100%
-    );
+      rgba(240, 249, 255, 0.85) 100%);
 }
 
 .rh-announcement-fade {
-  background: linear-gradient(
-    90deg,
-    rgba(254, 249, 195, 0.5) 0%,
-    #f8cb46 22%,
-    #fde047 50%,
-    #f8cb46 78%,
-    rgba(254, 249, 195, 0.5) 100%
-  );
+  background: linear-gradient(90deg,
+      rgba(254, 249, 195, 0.5) 0%,
+      #f8cb46 22%,
+      #fde047 50%,
+      #f8cb46 78%,
+      rgba(254, 249, 195, 0.5) 100%);
 }
 
 .rh-topbar-fade {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.99) 0%,
-    rgba(248, 251, 255, 0.97) 72%,
-    rgba(240, 249, 255, 0.95) 100%
-  );
+  background: linear-gradient(180deg,
+      rgba(255, 255, 255, 0.99) 0%,
+      rgba(248, 251, 255, 0.97) 72%,
+      rgba(240, 249, 255, 0.95) 100%);
 }
 
 .rh-hero-blue-fade {
   position: relative;
   overflow: hidden;
   background:
-    radial-gradient(
-      520px circle at var(--mouse-x, 78%) var(--mouse-y, 26%),
+    radial-gradient(520px circle at var(--mouse-x, 78%) var(--mouse-y, 26%),
       rgba(248, 203, 70, 0.25),
       rgba(56, 189, 248, 0.2) 40%,
-      transparent 72%
-    ),
+      transparent 72%),
     linear-gradient(132deg, #1d4ed8 0%, #2563eb 48%, #0ea5e9 88%, rgba(125, 211, 252, 0.95) 100%);
 }
 
@@ -195,12 +185,10 @@
   position: relative;
   overflow: hidden;
   background:
-    radial-gradient(
-      540px circle at var(--mouse-x, 38%) var(--mouse-y, 35%),
+    radial-gradient(540px circle at var(--mouse-x, 38%) var(--mouse-y, 35%),
       rgba(56, 189, 248, 0.14),
       rgba(248, 203, 70, 0.085) 42%,
-      transparent 74%
-    ),
+      transparent 74%),
     linear-gradient(135deg, #ffffff 0%, rgba(240, 249, 255, 0.9) 48%, rgba(224, 242, 254, 0.62) 84%, rgba(255, 255, 255, 0.95) 100%);
 }
 
@@ -208,12 +196,10 @@
   position: relative;
   overflow: hidden;
   background:
-    radial-gradient(
-      420px circle at var(--mouse-x, 70%) var(--mouse-y, 30%),
+    radial-gradient(420px circle at var(--mouse-x, 70%) var(--mouse-y, 30%),
       rgba(255, 255, 255, 0.55),
       rgba(56, 189, 248, 0.08) 44%,
-      transparent 74%
-    ),
+      transparent 74%),
     linear-gradient(135deg, #fef08a 0%, #fde047 38%, #fef9c3 78%, rgba(255, 255, 255, 0.9) 100%);
 }
 
@@ -221,23 +207,19 @@
   position: relative;
   overflow: hidden;
   background:
-    radial-gradient(
-      460px circle at var(--mouse-x, 50%) var(--mouse-y, 40%),
+    radial-gradient(460px circle at var(--mouse-x, 50%) var(--mouse-y, 40%),
       rgba(56, 189, 248, 0.24),
       rgba(248, 203, 70, 0.1) 42%,
-      transparent 74%
-    ),
+      transparent 74%),
     linear-gradient(145deg, #0f172a 0%, #1e3a8a 52%, #1d4ed8 88%, #0284c7 100%);
 }
 
 .rh-sidebar-blue-fade {
   background:
-    radial-gradient(
-      380px circle at var(--mouse-x, 45%) var(--mouse-y, 28%),
+    radial-gradient(380px circle at var(--mouse-x, 45%) var(--mouse-y, 28%),
       rgba(125, 211, 252, 0.24),
       rgba(248, 203, 70, 0.08) 42%,
-      transparent 74%
-    ),
+      transparent 74%),
     linear-gradient(180deg, #1d4ed8 0%, #1e40af 42%, #1a337d 78%, #142557 100%);
 }
 
@@ -247,50 +229,51 @@
   overflow: hidden;
   background:
     linear-gradient(180deg, #ffffff 0%, rgba(255, 255, 255, 0) 22%),
-    radial-gradient(
-      680px circle at var(--mouse-x, 65%) var(--mouse-y, 40%),
+    radial-gradient(680px circle at var(--mouse-x, 65%) var(--mouse-y, 40%),
       rgba(56, 189, 248, 0.18),
       rgba(248, 203, 70, 0.09) 42%,
-      transparent 72%
-    ),
+      transparent 72%),
     linear-gradient(180deg, #f8fcff 0%, #e0f2fe 52%, #dbeafe 100%);
 }
 
 .rh-footer-top-glow {
   height: 2px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(56, 189, 248, 0.55) 24%,
-    rgba(248, 203, 70, 0.8) 50%,
-    rgba(37, 99, 235, 0.55) 76%,
-    transparent 100%
-  );
+  background: linear-gradient(90deg,
+      transparent 0%,
+      rgba(56, 189, 248, 0.55) 24%,
+      rgba(248, 203, 70, 0.8) 50%,
+      rgba(37, 99, 235, 0.55) 76%,
+      transparent 100%);
 }
 
 /* Smooth fading top accent bars (transparent endpoints) */
 .rh-fade-bar-green {
   background: linear-gradient(90deg, transparent 0%, rgba(16, 185, 129, 0.78) 28%, rgba(52, 211, 153, 0.78) 72%, transparent 100%);
 }
+
 .rh-fade-bar-blue {
   background: linear-gradient(90deg, transparent 0%, rgba(14, 165, 233, 0.85) 28%, rgba(37, 99, 235, 0.85) 72%, transparent 100%);
 }
+
 .rh-fade-bar-amber {
   background: linear-gradient(90deg, transparent 0%, rgba(245, 158, 11, 0.85) 28%, rgba(248, 203, 70, 0.92) 72%, transparent 100%);
 }
+
 .rh-fade-bar-orange {
   background: linear-gradient(90deg, transparent 0%, rgba(249, 115, 22, 0.85) 28%, rgba(251, 191, 36, 0.85) 72%, transparent 100%);
 }
 
 /* ---------- CURSOR-RESPONSIVE CARD & PANEL SPOTLIGHT ---------- */
 @layer components {
+
   [data-rh-glow='card'],
   .rh-card-interactive {
     position: relative;
+    contain: layout style;
     transition:
-      border-color var(--rh-duration-smooth) cubic-bezier(0.22, 1, 0.36, 1),
-      box-shadow var(--rh-duration-smooth) cubic-bezier(0.22, 1, 0.36, 1),
-      transform var(--rh-duration-smooth) cubic-bezier(0.22, 1, 0.36, 1);
+      border-color var(--rh-duration-fast) cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow var(--rh-duration-fast) cubic-bezier(0.22, 1, 0.36, 1),
+      transform var(--rh-duration-fast) cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
 
@@ -302,12 +285,10 @@
   pointer-events: none;
   opacity: 0;
   transition: opacity var(--rh-duration-smooth) ease;
-  background: radial-gradient(
-    340px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
-    rgba(56, 189, 248, 0.1),
-    rgba(248, 203, 70, 0.055) 42%,
-    transparent 74%
-  );
+  background: radial-gradient(340px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
+      rgba(56, 189, 248, 0.1),
+      rgba(248, 203, 70, 0.055) 42%,
+      transparent 74%);
   z-index: 1;
 }
 
@@ -320,12 +301,10 @@
   pointer-events: none;
   opacity: 0;
   transition: opacity var(--rh-duration-smooth) ease;
-  background: radial-gradient(
-    260px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
-    rgba(14, 165, 233, 0.45),
-    rgba(248, 203, 70, 0.35) 45%,
-    transparent 75%
-  );
+  background: radial-gradient(260px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
+      rgba(14, 165, 233, 0.45),
+      rgba(248, 203, 70, 0.35) 45%,
+      transparent 75%);
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
@@ -338,17 +317,21 @@
 }
 
 /* Touch & Reduced Motion safeguards */
-@media (hover: none), (prefers-reduced-motion: reduce) {
+@media (hover: none),
+(prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
+
   .animate-pulse {
     animation: none !important;
   }
+
   .rh-card-interactive::before,
   .rh-card-interactive::after {
     display: none;
   }
+
   .rh-ambient-page,
   .rh-admin-canvas-bg {
     background-image:
@@ -361,6 +344,7 @@
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
@@ -397,13 +381,16 @@
 .admin-sidebar-scroll::-webkit-scrollbar {
   width: 5px;
 }
+
 .admin-sidebar-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
+
 .admin-sidebar-scroll::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.22);
   border-radius: 9999px;
 }
+
 .admin-sidebar-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.4);
 }
@@ -411,16 +398,20 @@
 .rh-light-sidebar-scroll::-webkit-scrollbar {
   width: 4px;
 }
+
 .rh-light-sidebar-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
+
 .rh-light-sidebar-scroll::-webkit-scrollbar-thumb {
   background: rgba(148, 163, 184, 0.38);
   border-radius: 9999px;
 }
+
 .rh-light-sidebar-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(37, 99, 235, 0.45);
 }
+
 .rh-light-sidebar-scroll {
   scrollbar-width: thin;
   scrollbar-color: rgba(148, 163, 184, 0.38) transparent;

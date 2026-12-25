@@ -18,23 +18,13 @@ import {
   X,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { countActiveSearchFilters, useAppStore, RoleName } from '../store/useAppStore';
+import { countActiveSearchFilters, useAppStore } from '../store/useAppStore';
 import { api } from '../services/api';
 import { formatINR, getCustomerDisplayName, getProductArt, getProductFallbackSvg } from '../utils/format';
 import { CURRENT_PORTAL, PORTAL_CONFIG } from '../utils/portal';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { useLanguage } from '../hooks/useLanguage';
 import { translateRole } from '../i18n/helpers';
-
-const ROLE_DASHBOARD_MAP: Record<RoleName, { path: string }> = {
-  customer: { path: '/dashboard/customer' },
-  business_buyer: { path: '/b2b/dashboard' },
-  retail_shopkeeper: { path: '/dashboard/shopkeeper' },
-  wholesaler: { path: '/dashboard/wholesaler' },
-  delivery_partner: { path: '/dashboard/delivery' },
-  admin: { path: '/admin' },
-  super_admin: { path: '/admin' },
-};
 
 export function Navbar() {
   const navigate = useNavigate();
@@ -59,7 +49,7 @@ export function Navbar() {
     setLocationModalOpen: setShowLocationModal,
     searchFilters,
     setSearchFilters,
-    setActiveRole,
+    refreshToken,
     logout,
   } = useAppStore();
   const activeFilterCount = countActiveSearchFilters(searchFilters, selectedShopId);
@@ -271,23 +261,11 @@ export function Navbar() {
     );
   };
 
-  const handleSwitchRole = async (role: RoleName) => {
-    try {
-      const res = await api.post('/auth/switch-role', { role });
-      setActiveRole(role, res.data.data.accessToken);
-      setShowProfileMenu(false);
-      navigate(ROLE_DASHBOARD_MAP[role].path);
-    } catch (err: unknown) {
-      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-      alert(msg || 'Role requires Super Admin approval before switching.');
-    }
-  };
-
   return (
     <>
       {/* Top Announcement Bar */}
-      <div className="rh-announcement-fade text-slate-950 text-xs py-1.5 px-4 text-center font-semibold border-b border-yellow-500/20">
-        <span className="inline-flex flex-wrap items-center justify-center gap-2">
+      <div className="rh-announcement-fade text-slate-950 text-[11px] sm:text-xs py-1.5 px-3 sm:px-4 text-center font-semibold border-b border-yellow-500/20">
+        <span className="inline-flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 leading-snug">
           <span className="bg-blue-800 text-white font-extrabold px-2.5 py-0.5 rounded-full text-[10px] tracking-wide uppercase">
             {CURRENT_PORTAL === 'wholesaler'
               ? isHindi
@@ -295,8 +273,8 @@ export function Navbar() {
                 : 'Wholesaler • B2B Supplier Portal'
               : CURRENT_PORTAL === 'customer'
               ? isHindi
-                ? 'ताज़ा किराना • तेज़ डिलीवरी'
-                : 'Fresh Groceries. Fast Delivery.'
+                ? 'ताज़ा किराना • नज़दीकी स्टोर'
+                : 'Fresh Groceries • Local Kiranas'
               : t('common:brand.tagline')}
           </span>
           <span>
@@ -324,28 +302,40 @@ export function Navbar() {
                   <strong>{topCoupon.code}</strong>
                 </>
               )
+            ) : (nearbyShops as unknown[]).length > 0 ? (
+              isHindi ? (
+                <>
+                  पिनकोड <strong>{pincode}</strong> ({areaName}) में सक्रिय • {(nearbyShops as unknown[]).length} सत्यापित किराना स्टोर उपलब्ध
+                </>
+              ) : (
+                <>
+                  Live in <strong>{pincode}</strong> ({areaName}) • {(nearbyShops as unknown[]).length} verified stores serving your area
+                </>
+              )
             ) : isHindi ? (
               <>
-                पिनकोड <strong>{pincode}</strong> ({areaName}) में सक्रिय • {nearbyShops.length} स्थानीय किराना स्टोर उपलब्ध
+                पिनकोड <strong>{pincode}</strong> ({areaName}) • सेवायोग्य क्षेत्र चुनने के लिए लोकेशन बदलें
               </>
             ) : (
               <>
-                Live in <strong>{pincode}</strong> ({areaName}) • {nearbyShops.length} verified stores serving your area
+                Selected PIN <strong>{pincode}</strong> ({areaName}) • Switch pincode to view live nearby stores
               </>
             )}
           </span>
         </span>
       </div>
 
-      <header className="sticky top-0 z-40 rh-topbar-fade backdrop-blur-md border-b border-blue-100/70 shadow-[0_4px_18px_rgba(37,99,235,0.04)]">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+      <header className="sticky top-0 z-50 rh-topbar-fade backdrop-blur-md border-b border-blue-100/80 shadow-[0_4px_18px_rgba(37,99,235,0.05)]">
+        <div className="max-w-7xl mx-auto px-2.5 sm:px-5 py-2 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 lg:gap-3">
           {/* Logo + Location */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 min-w-0">
             <Link to="/" className="flex items-center shrink-0 group" aria-label="RashanHub Home">
               <img
                 src="/images/rashanhub-logo.png?v=3d"
                 alt="RashanHub"
-                className="h-11 sm:h-14 lg:h-[66px] w-auto object-contain drop-shadow-[0_6px_12px_rgba(15,23,42,0.18)] group-hover:scale-[1.04] group-hover:-translate-y-0.5 transition-all duration-300"
+                width={140}
+                height={48}
+                className="h-9 sm:h-11 lg:h-[50px] w-auto object-contain drop-shadow-[0_4px_10px_rgba(15,23,42,0.14)] group-hover:scale-[1.03] transition-transform duration-200"
               />
             </Link>
 
@@ -356,11 +346,11 @@ export function Navbar() {
                 <button
                   type="button"
                   onClick={() => setShowLocationModal(true)}
-                  className="hidden md:flex items-center gap-2 text-left px-3 py-1.5 rounded-xl bg-blue-50/70 hover:bg-yellow-50 border border-blue-100 hover:border-yellow-400/70 transition-all"
+                  className="hidden md:flex items-center gap-1.5 text-left px-2.5 py-1.5 rounded-xl bg-blue-50/70 hover:bg-yellow-50 border border-blue-100 hover:border-yellow-400/70 transition-all"
                 >
                   <MapPin className="w-4 h-4 text-blue-600 shrink-0" />
                   <div>
-                    <div className="text-[11px] font-extrabold text-slate-900 flex items-center gap-1">
+                    <div className="text-[11px] font-extrabold text-slate-900 flex items-center gap-1 whitespace-nowrap">
                       {minEtaMins > 0
                         ? isHindi
                           ? `${minEtaMins} मिनट में डिलीवरी`
@@ -368,7 +358,7 @@ export function Navbar() {
                         : t('common:pincode.deliveringTo')}{' '}
                       <ChevronDown className="w-3 h-3 text-slate-500" />
                     </div>
-                    <div className="text-[11px] font-medium text-slate-600 truncate max-w-[185px]">
+                    <div className="text-[11px] font-medium text-slate-600 truncate max-w-[140px] xl:max-w-[170px]">
                       {pincode} • {areaName}
                     </div>
                   </div>
@@ -377,7 +367,7 @@ export function Navbar() {
                 {CURRENT_PORTAL === 'customer' && (
                   <Link
                     to="/stores"
-                    className={`hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-xl border text-left transition-all ${
+                    className={`hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-left transition-all ${
                       selectedShopId && selectedShopName
                         ? 'bg-emerald-50/80 border-emerald-200 hover:bg-emerald-100/80'
                         : 'bg-white border-slate-200 hover:border-blue-300 hover:bg-blue-50/40'
@@ -385,14 +375,14 @@ export function Navbar() {
                   >
                     <Store className={`w-4 h-4 shrink-0 ${selectedShopId ? 'text-emerald-600' : 'text-blue-600'}`} />
                     <div className="min-w-0">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 whitespace-nowrap">
                         {selectedShopId && selectedShopName
                           ? t('customer:stores.selectedStore')
                           : isHindi
                             ? 'नज़दीकी स्टोर'
                             : 'Discover Stores'}
                       </div>
-                      <div className="text-[11px] font-extrabold text-slate-900 truncate max-w-[155px]">
+                      <div className="text-[11px] font-extrabold text-slate-900 truncate max-w-[130px]">
                         {selectedShopId && selectedShopName
                           ? `${selectedShopName} • ${t('customer:stores.changeStore')}`
                           : `${(nearbyShops as unknown[]).length} ${isHindi ? 'स्टोर देखें' : 'Stores Near You'}`}
@@ -407,7 +397,7 @@ export function Navbar() {
           {/* Search Bar */}
           {!isWholesalerPortal && (
           <div
-            className={`relative flex-1 min-w-[200px] max-w-lg order-3 lg:order-2 w-full lg:w-auto ${
+            className={`relative flex-1 min-w-0 max-w-md order-3 lg:order-2 w-full lg:w-auto ${
               isAuthRoute ? 'hidden lg:block' : ''
             }`}
           >
@@ -646,7 +636,7 @@ export function Navbar() {
           )}
 
           {/* Mode Toggle + Language + Auth + Cart */}
-          <div className="flex items-center gap-2 order-2 lg:order-3">
+          <div className="flex items-center gap-1.5 sm:gap-2 order-2 lg:order-3 shrink-0">
             <LanguageSwitcher />
             {CURRENT_PORTAL === 'customer' && (
               <Link
@@ -729,53 +719,22 @@ export function Navbar() {
                       <p className="text-xs text-slate-500">+91 {user.mobile}</p>
                     </div>
                     <Link
-                      to={
-                        CURRENT_PORTAL === 'customer'
-                          ? ['business_buyer', 'wholesaler'].includes(user.activeRole)
-                            ? '/dashboard/customer'
-                            : ROLE_DASHBOARD_MAP[user.activeRole]?.path || '/dashboard/customer'
-                          : PORTAL_CONFIG[CURRENT_PORTAL].homePath
-                      }
+                      to={CURRENT_PORTAL === 'customer' ? '/dashboard/customer' : PORTAL_CONFIG[CURRENT_PORTAL].homePath}
                       onClick={() => setShowProfileMenu(false)}
                       className="flex items-center gap-2 px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 rounded-xl mt-1"
                     >
                       <LayoutDashboard className="w-4 h-4" />
                       {t('common:nav.dashboard')}:{' '}
-                      {CURRENT_PORTAL === 'customer'
-                        ? translateRole(
-                            ['business_buyer', 'wholesaler'].includes(user.activeRole) ? 'customer' : user.activeRole,
-                            t
-                          )
-                        : translateRole(CURRENT_PORTAL, t)}
+                      {CURRENT_PORTAL === 'customer' ? translateRole('customer', t) : translateRole(CURRENT_PORTAL, t)}
                     </Link>
-                    {CURRENT_PORTAL === 'customer' &&
-                      user.roles.filter((r) => r !== 'business_buyer' && r !== 'wholesaler').length > 1 && (
-                        <div className="mt-1 pt-1 border-t border-slate-100">
-                          <p className="px-3 py-1 text-[10px] font-bold uppercase text-slate-400">
-                            {isHindi ? 'भूमिका बदलें' : 'Switch Role'}
-                          </p>
-                          {user.roles
-                            .filter((r) => r !== 'business_buyer' && r !== 'wholesaler')
-                            .map((r) => (
-                              <button
-                                key={r}
-                                type="button"
-                                onClick={() => handleSwitchRole(r)}
-                                className={`w-full text-left px-3 py-1.5 text-xs rounded-lg flex items-center justify-between ${
-                                  user.activeRole === r
-                                    ? 'bg-blue-50 text-blue-700 font-bold'
-                                    : 'text-slate-700 hover:bg-surface'
-                                }`}
-                              >
-                                <span>{translateRole(r, t)}</span>
-                                {user.activeRole === r && <span className="text-[10px]">{t('common:status.active')}</span>}
-                              </button>
-                            ))}
-                        </div>
-                      )}
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={async () => {
+                        try {
+                          if (refreshToken) await api.post('/auth/logout', { refreshToken });
+                        } catch {
+                          // ignore network error while clearing local session
+                        }
                         logout();
                         setShowProfileMenu(false);
                         navigate(PORTAL_CONFIG[CURRENT_PORTAL].loginPath);
@@ -807,21 +766,52 @@ export function Navbar() {
               <button
                 type="button"
                 onClick={() => navigate(effectiveMode === 'b2b' ? '/b2b/cart' : '/cart')}
-                className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-sm transition-colors"
+                aria-label={t('common:nav.myCart')}
+                className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-sm transition-colors shrink-0"
               >
-                <ShoppingCart className="w-4 h-4" />
+                <ShoppingCart className="w-4 h-4 shrink-0" />
                 {cartCount > 0 ? (
                   <div className="text-left leading-tight">
-                    <div className="text-[11px] font-extrabold">{t('customer:cart.itemsCount', { count: cartCount })}</div>
-                    <div className="text-[10px] opacity-90">{formatINR(cartTotalPaise)}</div>
+                    <div className="text-[11px] font-extrabold whitespace-nowrap">{cartCount} {isHindi ? 'आइटम' : cartCount === 1 ? 'Item' : 'Items'}</div>
+                    <div className="text-[10px] opacity-90 whitespace-nowrap">{formatINR(cartTotalPaise)}</div>
                   </div>
                 ) : (
-                  <span className="hidden sm:inline">{t('common:nav.myCart')}</span>
+                  <span className="hidden sm:inline whitespace-nowrap">{t('common:nav.myCart')}</span>
                 )}
               </button>
             )}
           </div>
         </div>
+
+        {/* Mobile Location + Discover Stores Bar (< md) */}
+        {!isWholesalerPortal && !isAuthRoute && (
+          <div className="flex md:hidden items-center justify-between gap-2 px-2.5 pb-2 pt-0.5 max-w-7xl mx-auto">
+            <button
+              type="button"
+              onClick={() => setShowLocationModal(true)}
+              className="flex-1 min-w-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-blue-50/90 border border-blue-100 text-left"
+            >
+              <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span className="text-[11px] font-bold text-slate-900 truncate">
+                {pincode} • {areaName}
+              </span>
+              <ChevronDown className="w-3 h-3 text-slate-500 shrink-0 ml-auto" />
+            </button>
+            {CURRENT_PORTAL === 'customer' && (
+              <Link
+                to="/stores"
+                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-800 hover:border-blue-300"
+              >
+                <Store className="w-3.5 h-3.5 text-blue-600" />
+                <span>
+                  {selectedShopName
+                    ? selectedShopName
+                    : `${(nearbyShops as unknown[]).length} ${isHindi ? 'स्टोर' : 'Stores'}`}
+                </span>
+              </Link>
+            )}
+          </div>
+        )}
       </header>
 
       {/* Location Selector Modal */}

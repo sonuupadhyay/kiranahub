@@ -27,35 +27,17 @@ export function MouseGradientProvider({ children }: { children: React.ReactNode 
     let targetClientY = window.innerHeight * 0.22;
     let curClientX = targetClientX;
     let curClientY = targetClientY;
-    let lastPageX = -1;
-    let lastPageY = -1;
     let activeEl: HTMLElement | null = null;
     let pendingGlowEl: HTMLElement | null = null;
-    const EASE = 0.14;
+    const EASE = 0.22;
 
     const tick = () => {
       const dx = targetClientX - curClientX;
       const dy = targetClientY - curClientY;
-      const settled = Math.abs(dx) < 0.6 && Math.abs(dy) < 0.6;
+      const settled = Math.abs(dx) < 0.8 && Math.abs(dy) < 0.8;
 
       curClientX = settled ? targetClientX : curClientX + dx * EASE;
       curClientY = settled ? targetClientY : curClientY + dy * EASE;
-
-      const root = document.documentElement;
-      const vw = Math.max(1, window.innerWidth);
-      const vh = Math.max(1, window.innerHeight);
-      const pctX = Number(((curClientX / vw) * 100).toFixed(1));
-      const pctY = Number(((curClientY / vh) * 100).toFixed(1));
-
-      // Update global backdrop vars only when pointer moves meaningfully to avoid redundant root repaints
-      if (Math.abs(pctX - lastPageX) >= 0.25 || Math.abs(pctY - lastPageY) >= 0.25) {
-        lastPageX = pctX;
-        lastPageY = pctY;
-        root.style.setProperty('--rh-page-x', `${pctX}%`);
-        root.style.setProperty('--rh-page-y', `${pctY}%`);
-        root.style.setProperty('--rh-shift-x', `${(((pctX - 50) / 50) * 12).toFixed(1)}px`);
-        root.style.setProperty('--rh-shift-y', `${(((pctY - 50) / 50) * 8).toFixed(1)}px`);
-      }
 
       const nextEl = pendingGlowEl;
       if (activeEl && activeEl !== nextEl) {
@@ -71,7 +53,7 @@ export function MouseGradientProvider({ children }: { children: React.ReactNode 
       }
       activeEl = nextEl;
 
-      if (!settled) {
+      if (!settled && nextEl) {
         rafId = window.requestAnimationFrame(tick);
       } else {
         rafId = 0;
@@ -86,9 +68,11 @@ export function MouseGradientProvider({ children }: { children: React.ReactNode 
 
     const onPointerMove = (e: PointerEvent) => {
       if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
+      const glowTarget = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-rh-glow="card"]') || null;
+      if (!glowTarget && !activeEl) return;
       targetClientX = e.clientX;
       targetClientY = e.clientY;
-      pendingGlowEl = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-rh-glow]') || null;
+      pendingGlowEl = glowTarget;
       scheduleTick();
     };
 

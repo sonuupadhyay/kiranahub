@@ -78,6 +78,10 @@ export function CategoriesPage() {
                     <img
                       src={c.imageUrl || getCategoryImage(c.slug)}
                       alt={localizeField(c.name, c.nameI18n, language)}
+                      width={200}
+                      height={200}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
                   </div>

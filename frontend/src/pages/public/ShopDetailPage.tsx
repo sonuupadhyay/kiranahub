@@ -358,7 +358,14 @@ export function ShopDetailPage() {
       <Card className="overflow-hidden border-blue-100/80">
         {shop.bannerImage && (
           <div className="h-36 sm:h-48 w-full bg-slate-100 relative overflow-hidden">
-            <img src={resolveMediaUrl(shop.bannerImage)} alt={shop.name} className="w-full h-full object-cover" />
+            <img
+              src={resolveMediaUrl(shop.bannerImage)}
+              alt={shop.name}
+              width={1200}
+              height={192}
+              decoding="async"
+              className="w-full h-full object-cover"
+            />
             <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 to-transparent" />
           </div>
         )}
@@ -367,7 +374,14 @@ export function ShopDetailPage() {
             <div className="flex items-start gap-4">
               <div className="w-16 h-16 rounded-2xl bg-white border border-slate-200 shadow-sm flex items-center justify-center overflow-hidden shrink-0">
                 {shop.shopPhotoUrl ? (
-                  <img src={resolveMediaUrl(shop.shopPhotoUrl)} alt={shop.name} className="w-full h-full object-cover" />
+                  <img
+                    src={resolveMediaUrl(shop.shopPhotoUrl)}
+                    alt={shop.name}
+                    width={64}
+                    height={64}
+                    decoding="async"
+                    className="w-full h-full object-cover"
+                  />
                 ) : (
                   <Store className="w-7 h-7 text-blue-600" />
                 )}

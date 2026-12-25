@@ -348,18 +348,18 @@ export function GlobalSearchDrawer() {
         type="button"
         onClick={() => setSearchDrawerOpen(true)}
         aria-label={isHindi ? 'वैश्विक खोज और फ़िल्टर खोलें' : 'Open global product search and filters'}
-        className={`fixed right-4 sm:right-6 z-40 group flex items-center gap-2.5 pl-3.5 pr-4 py-3 rounded-full bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-700 text-white shadow-[0_12px_32px_rgba(37,99,235,0.38)] hover:shadow-[0_16px_38px_rgba(37,99,235,0.5)] hover:scale-[1.03] active:scale-[0.98] border border-blue-400/50 transition-all duration-200 ${
-          isCheckoutRoute ? 'bottom-24 sm:bottom-6' : 'bottom-5 sm:bottom-6'
+        className={`fixed right-3 sm:right-6 z-40 group flex items-center gap-2 p-2.5 sm:pl-3.5 sm:pr-4 sm:py-2.5 rounded-full bg-gradient-to-r from-blue-600 to-indigo-700 text-white shadow-lg hover:shadow-xl hover:scale-[1.03] active:scale-[0.98] border border-blue-400/50 transition-all duration-200 ${
+          isCheckoutRoute ? 'bottom-24 sm:bottom-6' : 'bottom-4 sm:bottom-6'
         }`}
       >
-        <span className="w-8 h-8 rounded-full bg-white/15 flex items-center justify-center shrink-0">
+        <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white/15 flex items-center justify-center shrink-0">
           <Search className="w-4 h-4" />
         </span>
-        <span className="text-xs sm:text-sm font-extrabold tracking-tight">
+        <span className="hidden sm:inline text-xs sm:text-sm font-extrabold tracking-tight">
           {isHindi ? 'खोजें व फ़िल्टर' : 'Search & Filter'}
         </span>
         {activeFilterCount > 0 ? (
-          <span className="px-2 py-0.5 rounded-full bg-[#F8CB46] text-slate-950 text-[11px] font-black shadow-xs tabular-nums">
+          <span className="px-1.5 sm:px-2 py-0.5 rounded-full bg-[#F8CB46] text-slate-950 text-[11px] font-black shadow-xs tabular-nums">
             {activeFilterCount}
           </span>
         ) : (

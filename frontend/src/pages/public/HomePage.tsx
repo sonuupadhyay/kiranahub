@@ -216,6 +216,14 @@ export function HomePage() {
     queryFn: async () => (await api.get('/faqs')).data.data || [],
   });
 
+  const { data: serviceablePincodes = [] } = useQuery<
+    Array<{ pincode: string; areaName: string; city?: string }>
+  >({
+    queryKey: ['pincodes'],
+    queryFn: async () => (await api.get('/pincodes')).data.data || [],
+    staleTime: 5 * 60_000,
+  });
+
   const banners: HeroBannerItem[] = homepageFeed?.banners || [];
   const categories: CategoryItem[] = homepageFeed?.categories || [];
   const popularBrands: PopularBrandItem[] = homepageFeed?.popularBrands || [];
@@ -455,11 +463,13 @@ export function HomePage() {
       case 'hero_banners': {
         const activeBanner = banners[bannerIdx] || banners[0];
         const primaryCoupon = specialOffers.find((o) => Boolean(o.code));
+        const hasStores = nearbyShops.length > 0;
+        const primarySuggestedPin = serviceablePincodes.find((p) => p.pincode !== pincode) || serviceablePincodes[0];
         return (
-          <DynamicGradientBackground key={sec.key} variant="atmosphere" glowRole="hero" className="pt-6 sm:pt-10 pb-10 sm:pb-12">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-6 relative z-10">
+          <DynamicGradientBackground key={sec.key} variant="atmosphere" glowRole="hero" className="pt-5 sm:pt-8 pb-6 sm:pb-8">
+            <div className="max-w-7xl mx-auto px-3 sm:px-6 space-y-5 relative z-10">
               {activeBanner ? (
-                <div className="relative rounded-3xl overflow-hidden border border-slate-200/80 shadow-xl bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-900 text-white min-h-[260px] sm:min-h-[340px] flex items-center">
+                <div className="relative rounded-3xl overflow-hidden border border-slate-200/80 shadow-lg bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-900 text-white min-h-[250px] sm:min-h-[320px] flex items-center">
                   {activeBanner.imageUrl && (
                     <picture>
                       {activeBanner.mobileImageUrl && (
@@ -468,6 +478,8 @@ export function HomePage() {
                       <img
                         src={resolveMediaUrl(activeBanner.imageUrl)}
                         alt={isHindi ? activeBanner.titleHi || activeBanner.title : activeBanner.title}
+                        fetchPriority="high"
+                        decoding="async"
                         className="absolute inset-0 w-full h-full object-cover opacity-35"
                       />
                     </picture>
@@ -546,80 +558,120 @@ export function HomePage() {
                   )}
                 </div>
               ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center py-2">
-                  <div className="lg:col-span-8 space-y-4">
-                    <div className="inline-flex items-center gap-2 bg-white/95 text-blue-800 border border-sky-200/80 px-3.5 py-1.5 rounded-full text-xs font-bold shadow-xs">
-                      <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                      <span>
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-7 items-center py-1">
+                  <div className="lg:col-span-7 space-y-4">
+                    <div className="inline-flex items-center gap-2 bg-white text-blue-800 border border-sky-200 px-3.5 py-1.5 rounded-full text-xs font-bold shadow-xs">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      <span className="truncate">
                         {isHindi
                           ? `पिनकोड ${pincode} (${areaName}) • ताज़ा किराना होम डिलीवरी`
                           : `Pincode ${pincode} (${areaName}) • Hyperlocal Grocery Delivery`}
                       </span>
                     </div>
-                    <h1 className="text-4xl sm:text-5xl font-black tracking-tight text-slate-900 leading-tight">
+                    <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-slate-900 leading-[1.08]">
                       {t('customer:home.heroTitleLine1')}
-                      <span className="block bg-gradient-to-r from-sky-500 via-blue-600 to-indigo-600 bg-clip-text text-transparent">
-                        {minEtaMins > 0
+                      <span className="block bg-gradient-to-r from-blue-600 via-sky-500 to-emerald-600 bg-clip-text text-transparent">
+                        {hasStores && minEtaMins > 0
                           ? isHindi
                             ? `${minEtaMins} मिनट में डिलीवरी।`
                             : `Delivered in ${minEtaMins} mins.`
-                          : t('customer:home.heroTitleAccent')}
+                          : isHindi
+                            ? 'तेज़ व भरोसेमंद डिलीवरी।'
+                            : 'Fast Local Delivery.'}
                       </span>
                     </h1>
-                    <p className="text-sm sm:text-base text-slate-600 max-w-2xl">{t('customer:home.heroSubtitle')}</p>
-                    <div className="flex flex-wrap gap-3">
+                    <p className="text-sm sm:text-base text-slate-600 max-w-xl leading-relaxed">
+                      {hasStores
+                        ? t('customer:home.heroSubtitle')
+                        : isHindi
+                          ? 'ताज़ा फल, सब्ज़ियाँ, डेयरी और रोज़मर्रा का किराना अपने नज़दीकी सत्यापित किराना स्टोर व डिजिटल खाता के साथ ऑर्डर करें।'
+                          : 'Order fresh staples, fruits, dairy, and household essentials from verified neighborhood kirana stores with transparent pricing & Digital Khata.'}
+                    </p>
+                    <div className="flex flex-wrap gap-2.5 pt-0.5">
                       <Link
                         to="/marketplace"
-                        className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-sm shadow-lg"
+                        className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-sm shadow-md shadow-blue-600/20 transition-all hover:-translate-y-0.5"
                       >
                         {t('customer:home.shopHomeBtn')} <ArrowRight className="w-4 h-4" />
                       </Link>
                       <button
                         type="button"
                         onClick={() => setSearchDrawerOpen(true)}
-                        className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 font-bold text-sm"
+                        className="inline-flex items-center gap-2 px-4 sm:px-5 py-3 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 font-bold text-sm shadow-xs transition-colors"
                       >
                         <SlidersHorizontal className="w-4 h-4 text-blue-600" />
                         {isHindi ? 'उत्पाद व ऑफर्स खोजें' : 'Search & Filter Products'}
                       </button>
+                      <Link
+                        to="/stores"
+                        className="inline-flex items-center gap-1.5 px-4 py-3 rounded-2xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold text-sm transition-colors"
+                      >
+                        <Store className="w-4 h-4 text-emerald-600" />
+                        {isHindi ? 'नज़दीकी स्टोर' : 'Browse Stores'}
+                      </Link>
                     </div>
                   </div>
-                  <div className="lg:col-span-4 bg-white/95 rounded-3xl border border-slate-200/80 p-5 shadow-md space-y-3">
-                    <div className="flex items-center justify-between text-xs font-bold text-slate-500">
-                      <span className="inline-flex items-center gap-1.5 text-emerald-700">
-                        <Truck className="w-4 h-4" />
+                  <div className="lg:col-span-5 bg-white rounded-3xl border border-slate-200/90 p-5 shadow-md space-y-3.5">
+                    <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                      <span className={`inline-flex items-center gap-1.5 ${hasStores ? 'text-emerald-700' : 'text-amber-700'}`}>
+                        <Truck className="w-4 h-4 shrink-0" />
                         {homepageFeed?.serviceable
                           ? t('customer:home.deliveryAvailableIn', { pincode })
                           : t('customer:home.deliveryUnavailableIn', { pincode })}
                       </span>
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-extrabold uppercase">
+                        PIN {pincode}
+                      </span>
                     </div>
-                    <div className="grid grid-cols-3 gap-2 text-center">
-                      <div className="rounded-2xl bg-blue-50/70 p-2.5">
-                        <div className="text-lg font-black text-blue-700">{nearbyShops.length}</div>
-                        <div className="text-[10px] font-bold text-slate-600">{t('customer:home.nearbyStores')}</div>
+                    <div className="grid grid-cols-3 gap-2.5 text-center">
+                      <div className="rounded-2xl bg-blue-50/80 border border-blue-100/70 p-3">
+                        <div className="text-xl font-black text-blue-700 tabular-nums">{nearbyShops.length}</div>
+                        <div className="text-[11px] font-bold text-slate-600">{t('customer:home.nearbyStores')}</div>
                       </div>
-                      <div className="rounded-2xl bg-emerald-50/70 p-2.5">
-                        <div className="text-lg font-black text-emerald-700">{minEtaMins > 0 ? `${minEtaMins}m` : '18m'}</div>
-                        <div className="text-[10px] font-bold text-slate-600">{isHindi ? 'औसत समय' : 'Avg ETA'}</div>
+                      <div className="rounded-2xl bg-emerald-50/80 border border-emerald-100/70 p-3">
+                        <div className="text-xl font-black text-emerald-700 tabular-nums">
+                          {hasStores && minEtaMins > 0 ? `${minEtaMins}m` : '—'}
+                        </div>
+                        <div className="text-[11px] font-bold text-slate-600">{isHindi ? 'औसत समय' : 'Avg ETA'}</div>
                       </div>
-                      <div className="rounded-2xl bg-amber-50/70 p-2.5">
-                        <div className="text-lg font-black text-amber-700">{specialOffers.length}</div>
-                        <div className="text-[10px] font-bold text-slate-600">{isHindi ? 'लाइव ऑफर्स' : 'Live Offers'}</div>
+                      <div className="rounded-2xl bg-amber-50/80 border border-amber-100/70 p-3">
+                        <div className="text-xl font-black text-amber-700 tabular-nums">{specialOffers.length}</div>
+                        <div className="text-[11px] font-bold text-slate-600">{isHindi ? 'लाइव ऑफर्स' : 'Live Offers'}</div>
                       </div>
                     </div>
-                    {primaryCoupon?.code && (
+                    {!hasStores && primarySuggestedPin ? (
+                      <div className="rounded-2xl bg-amber-50/90 border border-amber-200 p-3 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-amber-950">
+                          {isHindi
+                            ? `${primarySuggestedPin.areaName} (${primarySuggestedPin.pincode}) में लाइव स्टोर उपलब्ध हैं`
+                            : `Live stores available in ${primarySuggestedPin.areaName}`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLocation(
+                              primarySuggestedPin.pincode,
+                              [primarySuggestedPin.areaName, primarySuggestedPin.city].filter(Boolean).join(', ')
+                            )
+                          }
+                          className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold transition-colors"
+                        >
+                          {isHindi ? `${primarySuggestedPin.pincode} चुनें` : `Switch to ${primarySuggestedPin.pincode}`}
+                        </button>
+                      </div>
+                    ) : primaryCoupon?.code ? (
                       <button
                         type="button"
                         onClick={() => copyCoupon(primaryCoupon.code!)}
-                        className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                        className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900 hover:bg-amber-100 transition-colors"
                       >
-                        <span className="flex items-center gap-1.5">
-                          <Tag className="w-3.5 h-3.5 text-amber-600" />
-                          {primaryCoupon.code} • {isHindi ? primaryCoupon.titleHi || primaryCoupon.title : primaryCoupon.title}
+                        <span className="flex items-center gap-1.5 truncate">
+                          <Tag className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                          <span className="truncate">{primaryCoupon.code} • {isHindi ? primaryCoupon.titleHi || primaryCoupon.title : primaryCoupon.title}</span>
                         </span>
-                        {copiedCode === primaryCoupon.code ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedCode === primaryCoupon.code ? <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" /> : <Copy className="w-3.5 h-3.5 shrink-0" />}
                       </button>
-                    )}
+                    ) : null}
                   </div>
                 </div>
               )}
@@ -692,6 +744,10 @@ export function HomePage() {
                       <img
                         src={resolveMediaUrl(cat.imageUrl)}
                         alt={localizeField(cat.name, cat.nameI18n, language)}
+                        width={64}
+                        height={64}
+                        loading="lazy"
+                        decoding="async"
                         className="w-16 h-16 rounded-2xl object-cover bg-slate-50"
                       />
                     ) : (
@@ -747,7 +803,15 @@ export function HomePage() {
                   className="bg-white rounded-2xl border border-slate-200/80 p-4 flex items-center gap-3 hover:border-blue-400 hover:shadow-sm transition-all"
                 >
                   {b.logoUrl ? (
-                    <img src={resolveMediaUrl(b.logoUrl)} alt={b.name} className="w-10 h-10 rounded-xl object-contain bg-slate-50 p-1" />
+                    <img
+                      src={resolveMediaUrl(b.logoUrl)}
+                      alt={b.name}
+                      width={40}
+                      height={40}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-10 h-10 rounded-xl object-contain bg-slate-50 p-1"
+                    />
                   ) : (
                     <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 font-black text-sm flex items-center justify-center shrink-0">
                       {b.name.slice(0, 2).toUpperCase()}
@@ -769,7 +833,7 @@ export function HomePage() {
       case 'featured_products': {
         if (featuredProducts.length === 0) return null;
         return (
-          <section key={sec.key} className="max-w-7xl mx-auto px-4 sm:px-6 space-y-5">
+          <section key={sec.key} className="rh-cv-section max-w-7xl mx-auto px-3 sm:px-6 space-y-5">
             {renderSectionHeader(
               sec,
               t('customer:home.featuredTitle'),
@@ -777,7 +841,7 @@ export function HomePage() {
               '/marketplace',
               <Sparkles className="w-5 h-5 text-amber-500" />
             )}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
               {featuredProducts.slice(0, sec.itemLimit || 8).map((p) => (
                 <ProductCard
                   key={p._id}
@@ -797,7 +861,7 @@ export function HomePage() {
       case 'nearby_shops': {
         if (nearbyShops.length === 0) return null;
         return (
-          <section key={sec.key} className="max-w-7xl mx-auto px-4 sm:px-6 space-y-5">
+          <section key={sec.key} className="rh-cv-section max-w-7xl mx-auto px-3 sm:px-6 space-y-5">
             {renderSectionHeader(
               sec,
               t('customer:home.nearbyKirana'),
@@ -816,6 +880,10 @@ export function HomePage() {
                       <img
                         src={resolveMediaUrl(shop.shopPhotoUrl)}
                         alt={shop.name}
+                        width={56}
+                        height={56}
+                        loading="lazy"
+                        decoding="async"
                         className="w-14 h-14 rounded-2xl object-cover border border-slate-100 shrink-0"
                       />
                     ) : (
@@ -878,7 +946,7 @@ export function HomePage() {
       case 'best_selling': {
         if (bestSellers.length === 0) return null;
         return (
-          <section key={sec.key} className="max-w-7xl mx-auto px-4 sm:px-6 space-y-5">
+          <section key={sec.key} className="rh-cv-section max-w-7xl mx-auto px-3 sm:px-6 space-y-5">
             {renderSectionHeader(
               sec,
               t('customer:home.bestSellers', { pincode }),
@@ -886,7 +954,7 @@ export function HomePage() {
               '/marketplace',
               <Flame className="w-5 h-5 text-orange-500" />
             )}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
               {bestSellers.slice(0, sec.itemLimit || 8).map((p) => (
                 <div key={p._id} className="relative">
                   {Number(p.unitsSold || 0) > 0 && (
@@ -1005,11 +1073,15 @@ export function HomePage() {
                         <Link to={`/product/${p._id}`} className="block">
                           <img
                             src={p.images?.[0] || getProductArt(p.name)}
+                            width={320}
+                            height={240}
+                            loading="lazy"
+                            decoding="async"
                             onError={(e) => {
                               e.currentTarget.src = getProductFallbackSvg(p.name);
                             }}
                             alt={localizeField(p.name, p.nameI18n, language)}
-                            className="w-full h-32 object-cover rounded-xl bg-slate-50"
+                            className="w-full aspect-[4/3] object-contain rounded-xl bg-slate-50 p-1"
                           />
                           <h3 className="text-xs font-extrabold text-slate-900 mt-2 line-clamp-2">
                             {localizeField(p.name, p.nameI18n, language)}
@@ -1153,18 +1225,35 @@ export function HomePage() {
 
       {/* Empty area fallback when no local stores or products match pincode */}
       {!feedLoading && nearbyShops.length === 0 && featuredProducts.length === 0 && (
-        <div className="max-w-3xl mx-auto px-4 sm:px-6">
-          <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-3">
-            <MapPin className="w-8 h-8 text-amber-500 mx-auto" />
-            <h3 className="text-lg font-extrabold text-slate-900">{t('customer:home.noPincodeProducts', { pincode })}</h3>
-            {pincode !== '462001' && (
-              <button
-                type="button"
-                onClick={() => setLocation('462001', 'MP Nagar & New Market, Bhopal')}
-                className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-extrabold hover:bg-blue-700"
-              >
-                {isHindi ? '462001 (भोपाल) पर जाएँ' : 'Browse Pincode 462001 (Bhopal)'}
-              </button>
+        <div className="max-w-4xl mx-auto px-4 sm:px-6">
+          <div className="bg-white rounded-3xl border border-amber-200/80 shadow-sm p-6 sm:p-8 text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto">
+              <MapPin className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-lg font-extrabold text-slate-900">{t('customer:home.noPincodeProducts', { pincode })}</h3>
+              <p className="text-xs sm:text-sm text-slate-500 max-w-lg mx-auto">
+                {isHindi
+                  ? 'नीचे से किसी सक्रिय सेवायोग्य क्षेत्र का चयन करें ताकि ताज़ा उत्पाद और नज़दीकी किराना स्टोर तुरंत दिखाई दें।'
+                  : 'Select an active serviceable area below to browse live inventory, prices, and neighborhood kirana stores.'}
+              </p>
+            </div>
+            {serviceablePincodes.length > 0 && (
+              <div className="flex flex-wrap justify-center gap-2 pt-1">
+                {serviceablePincodes.slice(0, 8).map((area) => (
+                  <button
+                    key={area.pincode}
+                    type="button"
+                    onClick={() =>
+                      setLocation(area.pincode, [area.areaName, area.city].filter(Boolean).join(', '))
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-600 hover:text-white text-blue-700 text-xs font-extrabold border border-blue-200 transition-colors"
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                    {area.pincode} • {area.areaName}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
         </div>

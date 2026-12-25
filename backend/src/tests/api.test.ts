@@ -16483,3 +16483,96 @@ describe('70. Module 12, 13 & 14 Multi-Account E2E: Notifications, Contact Us, C
   }, 60000);
 });
 
+describe('71. Portal Separation, Customer vs Wholesaler Login Isolation, OTP & Session Scopes', () => {
+  it('forces Customer portal logins to customer session scope, blocks cross-portal roles, preserves refresh scope & revokes logout cleanly', async () => {
+    const bcrypt = await import('bcryptjs');
+    const uniq = `${Date.now().toString().slice(-6)}`;
+    const wsOnlyMobile = `9897${uniq}`;
+
+    // 1. Seeded wholesaler ('9829000001') logging into Customer portal MUST receive activeRole='customer' (never 'wholesaler')
+    const custPortalWsLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ mobile: '9829000001', password: 'Password@123', portal: 'customer' });
+    expect(custPortalWsLogin.status).toBe(200);
+    expect(custPortalWsLogin.body.data.user.activeRole).toBe('customer');
+
+    const custMe = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${custPortalWsLogin.body.data.accessToken}`);
+    expect(custMe.status).toBe(200);
+    expect(custMe.body.data.user.activeRole).toBe('customer');
+
+    // Refresh preserves portal-scoped 'customer' activeRole cleanly
+    const rotCust = await request(app)
+      .post('/api/auth/refresh')
+      .send({ refreshToken: custPortalWsLogin.body.data.refreshToken });
+    expect(rotCust.status).toBe(200);
+    const meAfterRot = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${rotCust.body.data.accessToken}`);
+    expect(meAfterRot.body.data.user.activeRole).toBe('customer');
+
+    // Same user logging into Wholesaler portal gets 'wholesaler' activeRole independently
+    const wsPortalLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ mobile: '9829000001', password: 'Password@123', portal: 'wholesaler' });
+    expect(wsPortalLogin.status).toBe(200);
+    expect(wsPortalLogin.body.data.user.activeRole).toBe('wholesaler');
+
+    // 2. Customer-only user logging into Customer portal via OTP receives activeRole='customer'
+    const otpReq = await request(app).post('/api/auth/otp/request').send({ mobile: '9826000001', purpose: 'login' });
+    expect(otpReq.status).toBe(200);
+    const otpCode = String(otpReq.body.data.devModeHint).match(/\d{6}/)?.[0];
+    const otpLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ mobile: '9826000001', otpCode, portal: 'customer' });
+    expect(otpLogin.status).toBe(200);
+    expect(otpLogin.body.data.user.activeRole).toBe('customer');
+
+    // Customer-only user attempting Wholesaler/Admin/Shopkeeper portal login rejected with 403
+    const [custToWs, custToShop, custToAdm] = await Promise.all([
+      request(app).post('/api/auth/login').send({ mobile: '9826000001', password: 'Password@123', portal: 'wholesaler' }),
+      request(app).post('/api/auth/login').send({ mobile: '9826000001', password: 'Password@123', portal: 'shopkeeper' }),
+      request(app).post('/api/auth/login').send({ mobile: '9826000001', password: 'Password@123', portal: 'admin' }),
+    ]);
+    expect(custToWs.status).toBe(403);
+    expect(custToShop.status).toBe(403);
+    expect(custToAdm.status).toBe(403);
+
+    // Customer token blocked from Wholesaler backend APIs
+    const custWsApi = await request(app)
+      .get('/api/wholesalers/me/overview')
+      .set('Authorization', `Bearer ${otpLogin.body.data.accessToken}`);
+    expect([401, 403, 404]).toContain(custWsApi.status);
+
+    // 3. Wholesaler-only user (without 'customer' role) rejected from Customer portal login (403 PORTAL_ACCESS_DENIED)
+    const wsOnlyUser = await User.create({
+      fullName: `Wholesaler Only ${uniq}`,
+      mobile: wsOnlyMobile,
+      passwordHash: await bcrypt.hash('Password@123', 10),
+      roles: ['wholesaler'],
+      activeRole: 'wholesaler',
+      status: 'active',
+    });
+    try {
+      const wsOnlyToCust = await request(app)
+        .post('/api/auth/login')
+        .send({ mobile: wsOnlyMobile, password: 'Password@123', portal: 'customer' });
+      expect(wsOnlyToCust.status).toBe(403);
+      expect(wsOnlyToCust.body.code).toBe('PORTAL_ACCESS_DENIED');
+
+      // Logout revokes refresh token cleanly
+      const logoutRes = await request(app)
+        .post('/api/auth/logout')
+        .send({ refreshToken: rotCust.body.data.refreshToken });
+      expect(logoutRes.status).toBe(200);
+      const replayAfterLogout = await request(app)
+        .post('/api/auth/refresh')
+        .send({ refreshToken: rotCust.body.data.refreshToken });
+      expect(replayAfterLogout.status).toBe(401);
+    } finally {
+      await User.deleteMany({ _id: wsOnlyUser._id });
+    }
+  }, 60000);
+});
+

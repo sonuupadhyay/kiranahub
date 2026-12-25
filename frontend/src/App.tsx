@@ -1,33 +1,9 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Navbar } from './components/Navbar';
-import { CartDrawer } from './components/CartDrawer';
-import { GlobalSearchDrawer } from './components/GlobalSearchDrawer';
 import { Footer } from './components/Footer';
 import { HomePage } from './pages/public/HomePage';
-import { MarketplacePage } from './pages/public/MarketplacePage';
-import { CategoriesPage } from './pages/public/CategoriesPage';
-import { StoresPage } from './pages/public/StoresPage';
-import { ShopDetailPage } from './pages/public/ShopDetailPage';
-import { ProductDetailPage } from './pages/public/ProductDetailPage';
-import { B2BMarketplacePage } from './pages/public/B2BMarketplacePage';
-import { B2BRegistrationPage } from './pages/b2b/B2BRegistrationPage';
-import { B2BAuthPage } from './pages/b2b/B2BAuthPage';
-import { B2BPendingApprovalPage } from './pages/b2b/B2BPendingApprovalPage';
-import { ForgotPasswordPage, LoginPage, RegisterPage } from './pages/public/AuthPages';
-import { CmsPageView, FaqPage } from './pages/public/StaticPages';
-import { CartPage } from './pages/customer/CartPage';
-import { CheckoutPage } from './pages/customer/CheckoutPage';
-import { OrderTrackingPage } from './pages/customer/OrderTrackingPage';
-import { CustomerDashboard } from './pages/customer/CustomerDashboard';
-import { ShopkeeperDashboard } from './pages/shopkeeper/ShopkeeperDashboard';
-import { BusinessBuyerDashboard } from './pages/business-buyer/BusinessBuyerDashboard';
-import { WholesalerDashboard } from './pages/wholesaler/WholesalerDashboard';
-import { WholesalerStatusPage } from './pages/wholesaler/WholesalerStatusPage';
-import { DeliveryDashboard } from './pages/delivery/DeliveryDashboard';
-import { AdminDashboard } from './pages/admin/AdminDashboard';
-import { AdminLoginPage } from './pages/admin/AdminLoginPage';
 import { api } from './services/api';
 import { useAppStore, RoleName } from './store/useAppStore';
 import { useRealtimeEvents } from './hooks/useRealtimeEvents';
@@ -35,9 +11,83 @@ import { MouseGradientProvider } from './components/gradient/MouseGradientSystem
 import {
   CURRENT_PORTAL,
   PORTAL_CONFIG,
+  type PortalMode,
   isAuthorizedAdminUser,
   isAuthorizedForPortalRole,
 } from './utils/portal';
+
+const CartDrawer = lazy(() => import('./components/CartDrawer').then((m) => ({ default: m.CartDrawer })));
+const GlobalSearchDrawer = lazy(() =>
+  import('./components/GlobalSearchDrawer').then((m) => ({ default: m.GlobalSearchDrawer }))
+);
+const MarketplacePage = lazy(() =>
+  import('./pages/public/MarketplacePage').then((m) => ({ default: m.MarketplacePage }))
+);
+const CategoriesPage = lazy(() =>
+  import('./pages/public/CategoriesPage').then((m) => ({ default: m.CategoriesPage }))
+);
+const StoresPage = lazy(() => import('./pages/public/StoresPage').then((m) => ({ default: m.StoresPage })));
+const ShopDetailPage = lazy(() =>
+  import('./pages/public/ShopDetailPage').then((m) => ({ default: m.ShopDetailPage }))
+);
+const ProductDetailPage = lazy(() =>
+  import('./pages/public/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage }))
+);
+const B2BMarketplacePage = lazy(() =>
+  import('./pages/public/B2BMarketplacePage').then((m) => ({ default: m.B2BMarketplacePage }))
+);
+const B2BRegistrationPage = lazy(() =>
+  import('./pages/b2b/B2BRegistrationPage').then((m) => ({ default: m.B2BRegistrationPage }))
+);
+const B2BAuthPage = lazy(() => import('./pages/b2b/B2BAuthPage').then((m) => ({ default: m.B2BAuthPage })));
+const B2BPendingApprovalPage = lazy(() =>
+  import('./pages/b2b/B2BPendingApprovalPage').then((m) => ({ default: m.B2BPendingApprovalPage }))
+);
+const LoginPage = lazy(() => import('./pages/public/AuthPages').then((m) => ({ default: m.LoginPage })));
+const RegisterPage = lazy(() => import('./pages/public/AuthPages').then((m) => ({ default: m.RegisterPage })));
+const ForgotPasswordPage = lazy(() =>
+  import('./pages/public/AuthPages').then((m) => ({ default: m.ForgotPasswordPage }))
+);
+const CmsPageView = lazy(() => import('./pages/public/StaticPages').then((m) => ({ default: m.CmsPageView })));
+const FaqPage = lazy(() => import('./pages/public/StaticPages').then((m) => ({ default: m.FaqPage })));
+const CartPage = lazy(() => import('./pages/customer/CartPage').then((m) => ({ default: m.CartPage })));
+const CheckoutPage = lazy(() => import('./pages/customer/CheckoutPage').then((m) => ({ default: m.CheckoutPage })));
+const OrderTrackingPage = lazy(() =>
+  import('./pages/customer/OrderTrackingPage').then((m) => ({ default: m.OrderTrackingPage }))
+);
+const CustomerDashboard = lazy(() =>
+  import('./pages/customer/CustomerDashboard').then((m) => ({ default: m.CustomerDashboard }))
+);
+const ShopkeeperDashboard = lazy(() =>
+  import('./pages/shopkeeper/ShopkeeperDashboard').then((m) => ({ default: m.ShopkeeperDashboard }))
+);
+const BusinessBuyerDashboard = lazy(() =>
+  import('./pages/business-buyer/BusinessBuyerDashboard').then((m) => ({ default: m.BusinessBuyerDashboard }))
+);
+const WholesalerDashboard = lazy(() =>
+  import('./pages/wholesaler/WholesalerDashboard').then((m) => ({ default: m.WholesalerDashboard }))
+);
+const WholesalerStatusPage = lazy(() =>
+  import('./pages/wholesaler/WholesalerStatusPage').then((m) => ({ default: m.WholesalerStatusPage }))
+);
+const DeliveryDashboard = lazy(() =>
+  import('./pages/delivery/DeliveryDashboard').then((m) => ({ default: m.DeliveryDashboard }))
+);
+const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard })));
+const AdminLoginPage = lazy(() => import('./pages/admin/AdminLoginPage').then((m) => ({ default: m.AdminLoginPage })));
+
+function RoutePageSkeleton() {
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 space-y-5" aria-busy="true" aria-label="Loading page">
+      <div className="h-36 rounded-3xl bg-slate-200/60 animate-pulse" />
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+        {[1, 2, 3, 4].map((i) => (
+          <div key={i} className="h-52 rounded-2xl bg-slate-200/60 animate-pulse" />
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function AdminPortalRootRedirect() {
   const user = useAppStore((s) => s.user);
@@ -78,7 +128,8 @@ function WholesalerNotFoundPage() {
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 30_000,
+      staleTime: 45_000,
+      gcTime: 10 * 60_000,
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,
       retry: 1,
@@ -96,18 +147,21 @@ function ProtectedRoute({
   loginPath?: string;
 }) {
   const user = useAppStore((s) => s.user);
+  const accessToken = useAppStore((s) => s.accessToken);
   const meta = PORTAL_CONFIG[CURRENT_PORTAL];
-  if (!user) return <Navigate to={loginPath || meta.loginPath} replace />;
-  if (CURRENT_PORTAL !== 'customer' && requiredRole && !isAuthorizedForPortalRole(user, requiredRole)) {
+  const effectiveRequiredRole = requiredRole || meta.requiredRole || (CURRENT_PORTAL === 'customer' ? 'customer' : undefined);
+
+  if (!user || !accessToken) return <Navigate to={loginPath || meta.loginPath} replace />;
+  if (effectiveRequiredRole && !isAuthorizedForPortalRole(user, effectiveRequiredRole)) {
     return (
       <div className="min-h-[70vh] flex items-center justify-center p-6 text-slate-900">
         <div className="max-w-md w-full bg-white border border-slate-200 shadow-lg rounded-2xl p-6 text-center space-y-3">
           <h1 className="text-xl font-extrabold text-rose-600">403 — {meta.label} Access Required</h1>
           <p className="text-xs text-slate-600">
-            Signed-in account ({user.fullName}) does not hold an active <strong>{requiredRole}</strong> role for this portal.
+            Signed-in account ({user.fullName}) does not hold an authorized <strong>{effectiveRequiredRole}</strong> role for this portal.
           </p>
           <div className="flex justify-center gap-3 pt-2">
-            <Link to="/login" className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
+            <Link to={meta.loginPath} className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
               Sign in with {meta.label} Account
             </Link>
           </div>
@@ -116,6 +170,28 @@ function ProtectedRoute({
     );
   }
   return <>{children}</>;
+}
+
+function CrossPortalBlockedPage({ targetPortal }: { targetPortal: PortalMode }) {
+  const meta = PORTAL_CONFIG[targetPortal];
+  return (
+    <div className="min-h-[65vh] flex items-center justify-center p-6 text-slate-900">
+      <div className="max-w-md w-full bg-white border border-slate-200 shadow-xl rounded-2xl p-6 text-center space-y-3">
+        <h1 className="text-xl font-extrabold text-rose-600">403 — Dedicated Portal Required</h1>
+        <p className="text-xs text-slate-600 leading-relaxed">
+          The <strong>{meta.label}</strong> portal is isolated from the Customer Storefront ({PORTAL_CONFIG.customer.port}) for security. Please use the dedicated {meta.label} portal (port <strong>{meta.port}</strong>).
+        </p>
+        <div className="flex justify-center gap-3 pt-2">
+          <Link to="/dashboard/customer" className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">
+            Go to Customer Dashboard
+          </Link>
+          <Link to="/" className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold">
+            Storefront Home
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function AdminProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -173,12 +249,21 @@ function AdminProtectedRoute({ children }: { children: React.ReactNode }) {
 
 function PublicLayout({ children }: { children: React.ReactNode }) {
   useRealtimeEvents();
+  const isCartDrawerOpen = useAppStore((s) => s.isCartDrawerOpen);
   return (
     <div className="min-h-screen flex flex-col rh-ambient-page">
       <Navbar />
-      <CartDrawer />
-      <GlobalSearchDrawer />
-      <div className="flex-1">{children}</div>
+      {isCartDrawerOpen && (
+        <Suspense fallback={null}>
+          <CartDrawer />
+        </Suspense>
+      )}
+      <Suspense fallback={null}>
+        <GlobalSearchDrawer />
+      </Suspense>
+      <main className="flex-1">
+        <Suspense fallback={<RoutePageSkeleton />}>{children}</Suspense>
+      </main>
       <Footer />
     </div>
   );
@@ -187,7 +272,9 @@ function PublicLayout({ children }: { children: React.ReactNode }) {
 export function App() {
   return (
     <MouseGradientProvider>
-      <AppPortalRouter />
+      <Suspense fallback={<RoutePageSkeleton />}>
+        <AppPortalRouter />
+      </Suspense>
     </MouseGradientProvider>
   );
 }
@@ -1109,7 +1196,7 @@ function AppPortalRouter() {
             }
           />
 
-          {/* Customer Storefront + Multi-Role Dashboards */}
+          {/* Customer Storefront Routes (Strictly Isolated from Wholesaler/Retailer/B2B/Delivery Dashboards) */}
           <Route
             path="*"
             element={
@@ -1121,8 +1208,6 @@ function AppPortalRouter() {
                   <Route path="/stores" element={<StoresPage />} />
                   <Route path="/shops/:slug" element={<ShopDetailPage />} />
                   <Route path="/product/:id" element={<ProductDetailPage />} />
-                  <Route path="/b2b" element={<Navigate to="/" replace />} />
-                  <Route path="/b2b/*" element={<Navigate to="/" replace />} />
                   <Route path="/login" element={<LoginPage />} />
                   <Route path="/register" element={<RegisterPage />} />
                   <Route path="/forgot-password" element={<ForgotPasswordPage />} />
@@ -1139,14 +1224,17 @@ function AppPortalRouter() {
                   <Route path="/lender-disclosures" element={<CmsPageView defaultSlug="lender-disclosures" />} />
                   <Route path="/faq" element={<FaqPage />} />
                   <Route path="/cart" element={<CartPage />} />
-                  <Route path="/checkout" element={<ProtectedRoute><CheckoutPage /></ProtectedRoute>} />
-                  <Route path="/track-order" element={<ProtectedRoute><OrderTrackingPage /></ProtectedRoute>} />
-                  <Route path="/orders/:id" element={<ProtectedRoute><OrderTrackingPage /></ProtectedRoute>} />
-                  <Route path="/dashboard/customer" element={<ProtectedRoute><CustomerDashboard /></ProtectedRoute>} />
-                  <Route path="/dashboard/shopkeeper" element={<ProtectedRoute><ShopkeeperDashboard /></ProtectedRoute>} />
-                  <Route path="/dashboard/business" element={<ProtectedRoute><BusinessBuyerDashboard /></ProtectedRoute>} />
-                  <Route path="/dashboard/wholesaler" element={<ProtectedRoute><WholesalerDashboard /></ProtectedRoute>} />
-                  <Route path="/dashboard/delivery" element={<ProtectedRoute><DeliveryDashboard /></ProtectedRoute>} />
+                  <Route path="/checkout" element={<ProtectedRoute requiredRole="customer"><CheckoutPage /></ProtectedRoute>} />
+                  <Route path="/track-order" element={<ProtectedRoute requiredRole="customer"><OrderTrackingPage /></ProtectedRoute>} />
+                  <Route path="/orders/:id" element={<ProtectedRoute requiredRole="customer"><OrderTrackingPage /></ProtectedRoute>} />
+                  <Route path="/dashboard/customer" element={<ProtectedRoute requiredRole="customer"><CustomerDashboard /></ProtectedRoute>} />
+                  {/* Explicit Cross-Portal Rejection Guards on Customer Port */}
+                  <Route path="/dashboard/wholesaler" element={<CrossPortalBlockedPage targetPortal="wholesaler" />} />
+                  <Route path="/dashboard/shopkeeper" element={<CrossPortalBlockedPage targetPortal="shopkeeper" />} />
+                  <Route path="/dashboard/business" element={<CrossPortalBlockedPage targetPortal="business" />} />
+                  <Route path="/dashboard/delivery" element={<CrossPortalBlockedPage targetPortal="delivery" />} />
+                  <Route path="/b2b" element={<CrossPortalBlockedPage targetPortal="business" />} />
+                  <Route path="/b2b/*" element={<CrossPortalBlockedPage targetPortal="business" />} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
               </PublicLayout>

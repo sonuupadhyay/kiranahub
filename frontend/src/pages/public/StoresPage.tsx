@@ -496,6 +496,10 @@ export function StoresPage() {
                         <img
                           src={resolveMediaUrl(shop.bannerImage)}
                           alt={shop.name}
+                          width={400}
+                          height={96}
+                          loading="lazy"
+                          decoding="async"
                           className="w-full h-full object-cover"
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-slate-950/50 to-transparent" />
@@ -510,6 +514,10 @@ export function StoresPage() {
                               <img
                                 src={resolveMediaUrl(shop.shopPhotoUrl)}
                                 alt={shop.name}
+                                width={48}
+                                height={48}
+                                loading="lazy"
+                                decoding="async"
                                 className="w-full h-full object-cover"
                               />
                             ) : (
