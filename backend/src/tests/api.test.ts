@@ -12716,3 +12716,182 @@ describe('58. Module 14: Reports & Analytics (All 11 Reports, 21 KPIs, 12 Charts
   }, 60000);
 });
 
+describe('59. Module 15: Staff & Warehouse Management (Roles, Granular Permissions, Multi-Warehouse Inventory, Transfers, Activity & Access Control)', () => {
+  it('verifies role CRUD + permission sync, staff onboarding, multi-warehouse stock & transfers, warehouse-scope blocking, activity stream & session revocation', async () => {
+    const uniq = `${Date.now()}`.slice(-6);
+
+    // 1. Ensure Dashboard & Preset Roles initialize
+    const [dashInit, rolesInit] = await Promise.all([
+      request(app).get('/api/wholesalers/staff-warehouse/dashboard').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/staff-warehouse/roles').set('Authorization', `Bearer ${wholesalerToken}`),
+    ]);
+    expect(dashInit.status).toBe(200);
+    expect(rolesInit.status).toBe(200);
+    expect(rolesInit.body.data.roles.length).toBeGreaterThanOrEqual(5);
+
+    // 2. Multiple Warehouses (Create WH1 primary + WH2 branch) + Seed Warehouse Stock
+    const [wh1Res, wh2Res] = await Promise.all([
+      request(app)
+        .post('/api/wholesalers/staff-warehouse/warehouses')
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ code: `GW1-${uniq}`, name: `Bhopal Hub ${uniq}`, address: 'Plot 12 Govindpura', city: 'Bhopal', pincode: '462023', capacityUnits: 20000, isPrimary: true }),
+      request(app)
+        .post('/api/wholesalers/staff-warehouse/warehouses')
+        .set('Authorization', `Bearer ${wholesalerToken}`)
+        .send({ code: `GW2-${uniq}`, name: `Kolar Depot ${uniq}`, address: 'Road 4 Kolar', city: 'Bhopal', pincode: '462042', capacityUnits: 12000 }),
+    ]);
+    expect(wh1Res.status).toBe(201);
+    expect(wh2Res.status).toBe(201);
+    const wh1Id = wh1Res.body.data._id as string;
+    const wh2Id = wh2Res.body.data._id as string;
+
+    const wsProfileRes = await request(app).get('/api/wholesalers/profile').set('Authorization', `Bearer ${wholesalerToken}`);
+    const wsId = wsProfileRes.body.data._id as string;
+    const taxOpt = await request(app).get('/api/wholesaler/products/taxonomy-options').set('Authorization', `Bearer ${wholesalerToken}`);
+    const prod = await Product.create({
+      name: `Godown Oil Tin 15L ${uniq}`,
+      sku: `SKU-M59-${uniq}`,
+      slug: `godown-oil-m59-${uniq}`,
+      sellerType: 'wholesaler',
+      sellerId: wsId,
+      categoryId: taxOpt.body.data.categories[0]._id,
+      brand: taxOpt.body.data.brands[0].name,
+      hsnCode: '1507',
+      description: 'Multi-warehouse stock SKU',
+      images: ['https://cdn.example.com/oil59.png'],
+      unit: 'pack',
+      packagingType: 'Tin',
+      packSize: '15 L',
+      cartonQuantity: 1,
+      gstBps: 500,
+      mrpPaise: 260000,
+      sellingPricePaise: 220000,
+      wholesalePricePaise: 220000,
+      moq: 1,
+      maxOrderQty: 500,
+      status: 'active',
+      isActive: true,
+      moderationStatus: 'approved',
+    });
+    await Inventory.create({
+      productId: prod._id,
+      sellerType: 'wholesaler',
+      sellerId: wsId,
+      totalStock: 100,
+      reservedStock: 0,
+      availableStock: 100,
+      lowStockThreshold: 10,
+      warehouseStocks: [{ warehouseId: wh1Id, warehouseName: wh1Res.body.data.name, qty: 100 }],
+    });
+
+    // 3. Create Custom Role -> Add Staff Scoped to WH1 Only -> Verify Role Sync & Warehouse Access Blocking
+    const roleCreate = await request(app)
+      .post('/api/wholesalers/staff-warehouse/roles')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        name: `Godown Lead ${uniq}`,
+        description: 'Warehouse-scoped stock operator',
+        permissions: ['view', 'manage_inventory'],
+        restrictToAssignedWarehouses: true,
+      });
+    expect(roleCreate.status).toBe(201);
+    const customRoleId = roleCreate.body.data._id as string;
+
+    const stMobile = `94${uniq}33`.slice(0, 10);
+    const stAdd = await request(app)
+      .post('/api/wholesalers/staff-warehouse/staff')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        fullName: `Ramesh Godown ${uniq}`,
+        mobile: stMobile,
+        password: 'Password@123',
+        roleId: customRoleId,
+        roleName: roleCreate.body.data.name,
+        assignedWarehouseIds: [wh1Id],
+        restrictToAssignedWarehouses: true,
+      });
+    expect(stAdd.status).toBe(201);
+    const staffMemberId = stAdd.body.data._id as string;
+
+    const stLogin = await request(app).post('/api/auth/login').send({ mobile: stMobile, password: 'Password@123' });
+    expect(stLogin.status).toBe(200);
+    const staffTok = stLogin.body.data.accessToken as string;
+
+    // Staff can inspect WH1 inventory, but gets 403 when touching unassigned WH2!
+    const [okWh1Inv, blockedWh2Inv, blockedCreateRole] = await Promise.all([
+      request(app).get(`/api/wholesalers/staff-warehouse/warehouse-inventory?warehouseId=${wh1Id}`).set('Authorization', `Bearer ${staffTok}`),
+      request(app).get(`/api/wholesalers/staff-warehouse/warehouse-inventory?warehouseId=${wh2Id}`).set('Authorization', `Bearer ${staffTok}`),
+      request(app).post('/api/wholesalers/staff-warehouse/roles').set('Authorization', `Bearer ${staffTok}`).send({ name: 'Self Admin', permissions: ['manage_finance'] }),
+    ]);
+    expect(okWh1Inv.status).toBe(200);
+    expect(okWh1Inv.body.data.items.some((r: { sku: string }) => r.sku === prod.sku)).toBe(true);
+    expect(blockedWh2Inv.status).toBe(403);
+    expect(blockedCreateRole.status).toBe(403);
+
+    // Updating role permissions syncs directly to assigned staff member
+    const syncRole = await request(app)
+      .patch(`/api/wholesalers/staff-warehouse/roles/${customRoleId}`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ permissions: ['view', 'manage_inventory', 'export'], syncAssignedStaff: true });
+    expect(syncRole.status).toBe(200);
+
+    const whCsv = await request(app)
+      .get(`/api/wholesalers/staff-warehouse/warehouse-inventory?warehouseId=${wh1Id}&export=csv`)
+      .set('Authorization', `Bearer ${staffTok}`);
+    expect(whCsv.status).toBe(200);
+    expect(whCsv.headers['content-type']).toContain('text/csv');
+
+    // 4. Inter-Warehouse Transfer (Create -> Immediate Dispatch -> Confirm Receipt)
+    const trfRes = await request(app)
+      .post('/api/wholesalers/staff-warehouse/transfers')
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({
+        sourceWarehouseId: wh1Id,
+        destinationWarehouseId: wh2Id,
+        productId: String(prod._id),
+        requestedQty: 25,
+        reason: 'Rebalance stock to Kolar depot',
+        immediateDispatch: true,
+      });
+    expect(trfRes.status, JSON.stringify(trfRes.body)).toBe(201);
+    expect(trfRes.body.data.status).toBe('in_transit');
+
+    const recvRes = await request(app)
+      .post(`/api/wholesalers/staff-warehouse/transfers/${trfRes.body.data._id}/receive`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ receivedQty: 25 });
+    expect(recvRes.status).toBe(200);
+
+    const invAfterTrf = await Inventory.findOne({ sellerId: wsId, productId: prod._id }).lean();
+    const wh1Qty = invAfterTrf!.warehouseStocks?.find((ws) => String(ws.warehouseId) === wh1Id)?.qty;
+    const wh2Qty = invAfterTrf!.warehouseStocks?.find((ws) => String(ws.warehouseId) === wh2Id)?.qty;
+    expect(wh1Qty).toBe(75);
+    expect(wh2Qty).toBe(25);
+
+    // 5. Staff Activity Feed & CSV + Access Control Live Session Revocation
+    const [actRes, actCsv, accRes] = await Promise.all([
+      request(app).get('/api/wholesalers/staff-warehouse/activity').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/staff-warehouse/activity?export=csv').set('Authorization', `Bearer ${wholesalerToken}`),
+      request(app).get('/api/wholesalers/staff-warehouse/access-control').set('Authorization', `Bearer ${wholesalerToken}`),
+    ]);
+    expect(actRes.status).toBe(200);
+    expect(actRes.body.data.events.length).toBeGreaterThanOrEqual(2);
+    expect(actCsv.status).toBe(200);
+    expect(actCsv.headers['content-type']).toContain('text/csv');
+    expect(accRes.status).toBe(200);
+    expect(accRes.body.data.sessions.length).toBeGreaterThanOrEqual(1);
+
+    // Deactivating staff immediately revokes sessions & increments tokenVersion -> staffTok returns 401
+    const deactRes = await request(app)
+      .patch(`/api/wholesalers/staff-warehouse/staff/${staffMemberId}`)
+      .set('Authorization', `Bearer ${wholesalerToken}`)
+      .send({ isActive: false });
+    expect(deactRes.status).toBe(200);
+
+    const postRevokeHit = await request(app)
+      .get('/api/wholesalers/staff-warehouse/dashboard')
+      .set('Authorization', `Bearer ${staffTok}`);
+    expect(postRevokeHit.status).toBe(401);
+  }, 60000);
+});
+

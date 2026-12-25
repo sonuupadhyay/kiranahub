@@ -11,8 +11,11 @@ import { AppError } from '../../utils/errors.js';
 export interface WholesalerActorContext {
   wholesaler: IWholesaler;
   isOwner: boolean;
+  roleId?: Types.ObjectId;
   roleName: string;
   permissions: WholesalerStaffPermission[];
+  assignedWarehouseIds: string[];
+  restrictToAssignedWarehouses: boolean;
   actorId: Types.ObjectId;
   actorName: string;
 }
@@ -59,6 +62,8 @@ export async function resolveApprovedWholesalerActor(
       isOwner: true,
       roleName: 'Owner',
       permissions: [...WHOLESALER_STAFF_PERMISSIONS],
+      assignedWarehouseIds: [],
+      restrictToAssignedWarehouses: false,
       actorId: user._id,
       actorName: user.fullName,
     };
@@ -85,11 +90,25 @@ export async function resolveApprovedWholesalerActor(
   return {
     wholesaler,
     isOwner: false,
+    roleId: staff.roleId,
     roleName: staff.roleName,
     permissions: perms,
+    assignedWarehouseIds: (staff.assignedWarehouseIds || []).map(String),
+    restrictToAssignedWarehouses: Boolean(staff.restrictToAssignedWarehouses),
     actorId: user._id,
     actorName: staff.fullName || user.fullName,
   };
+}
+
+export function assertWarehouseAccess(actor: WholesalerActorContext, warehouseId?: Types.ObjectId | string) {
+  if (actor.isOwner || !actor.restrictToAssignedWarehouses || !warehouseId) return;
+  if (!actor.assignedWarehouseIds.includes(String(warehouseId))) {
+    throw new AppError(
+      403,
+      'Access denied: you are not assigned to this warehouse location.',
+      'WAREHOUSE_ACCESS_DENIED'
+    );
+  }
 }
 
 export function csvCell(value: unknown): string {

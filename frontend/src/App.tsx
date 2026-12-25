@@ -848,12 +848,48 @@ function AppPortalRouter() {
                 element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="reports_settings" /></ProtectedRoute>}
               />
               <Route
+                path="/staff-warehouse"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="staff_add" /></ProtectedRoute>}
+              />
+              <Route
+                path="/staff-warehouse/add-staff"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="staff_add" /></ProtectedRoute>}
+              />
+              <Route
+                path="/staff-warehouse/roles"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="staff_roles" /></ProtectedRoute>}
+              />
+              <Route
+                path="/staff-warehouse/permissions"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="staff_permissions" /></ProtectedRoute>}
+              />
+              <Route
+                path="/staff-warehouse/warehouses"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="staff_warehouses" /></ProtectedRoute>}
+              />
+              <Route
+                path="/staff-warehouse/warehouse-inventory"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="staff_warehouse_inventory" /></ProtectedRoute>}
+              />
+              <Route
+                path="/staff-warehouse/transfers"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="staff_warehouse_transfers" /></ProtectedRoute>}
+              />
+              <Route
+                path="/staff-warehouse/activity"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="staff_activity" /></ProtectedRoute>}
+              />
+              <Route
+                path="/staff-warehouse/access-control"
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="staff_access_control" /></ProtectedRoute>}
+              />
+              <Route
                 path="/staff"
-                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="staff" /></ProtectedRoute>}
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="staff_add" /></ProtectedRoute>}
               />
               <Route
                 path="/warehouses"
-                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="warehouses" /></ProtectedRoute>}
+                element={<ProtectedRoute requiredRole="wholesaler"><WholesalerDashboard defaultTab="staff_warehouses" /></ProtectedRoute>}
               />
               <Route
                 path="/notifications"

@@ -443,30 +443,88 @@ export const WholesaleInvoice = mongoose.model<IWholesaleInvoice>(
   wholesaleInvoiceSchema
 );
 
+export interface IWholesalerRole extends Document {
+  wholesalerId: Types.ObjectId;
+  roleCode: string;
+  name: string;
+  description?: string;
+  permissions: WholesalerStaffPermission[];
+  restrictToAssignedWarehouses: boolean;
+  isSystemPreset: boolean;
+  isActive: boolean;
+  createdBy?: Types.ObjectId;
+  updatedBy?: Types.ObjectId;
+}
+
+const wholesalerRoleSchema = new Schema<IWholesalerRole>(
+  {
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    roleCode: { type: String, required: true, uppercase: true, trim: true },
+    name: { type: String, required: true, trim: true },
+    description: { type: String, default: '' },
+    permissions: { type: [String], default: ['view'] },
+    restrictToAssignedWarehouses: { type: Boolean, default: false },
+    isSystemPreset: { type: Boolean, default: false },
+    isActive: { type: Boolean, default: true, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true }
+);
+wholesalerRoleSchema.index({ wholesalerId: 1, roleCode: 1 }, { unique: true });
+
+export const WholesalerRole = mongoose.model<IWholesalerRole>('WholesalerRole', wholesalerRoleSchema);
+
 export interface IWholesalerStaffMember extends Document {
+  staffCode?: string;
   wholesalerId: Types.ObjectId;
   userId: Types.ObjectId;
   fullName: string;
   mobile: string;
   email?: string;
+  roleId?: Types.ObjectId;
   roleName: string;
   permissions: string[];
+  assignedWarehouseIds?: Types.ObjectId[];
+  restrictToAssignedWarehouses?: boolean;
   isActive: boolean;
   lastLoginAt?: Date;
+  notes?: string;
+  statusHistory?: Array<{
+    action: string;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    reason?: string;
+    timestamp: Date;
+  }>;
   addedBy: Types.ObjectId;
 }
 
 const wholesalerStaffMemberSchema = new Schema<IWholesalerStaffMember>(
   {
+    staffCode: { type: String, trim: true, index: true },
     wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     fullName: { type: String, required: true, trim: true },
     mobile: { type: String, required: true, trim: true },
     email: { type: String, trim: true, lowercase: true },
+    roleId: { type: Schema.Types.ObjectId, ref: 'WholesalerRole', index: true },
     roleName: { type: String, required: true, default: 'Operations Executive' },
     permissions: { type: [String], default: ['view'] },
+    assignedWarehouseIds: { type: [{ type: Schema.Types.ObjectId, ref: 'WholesalerWarehouse' }], default: [] },
+    restrictToAssignedWarehouses: { type: Boolean, default: false },
     isActive: { type: Boolean, default: true, index: true },
     lastLoginAt: Date,
+    notes: String,
+    statusHistory: [
+      {
+        action: String,
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        reason: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
     addedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
   },
   { timestamps: true }
