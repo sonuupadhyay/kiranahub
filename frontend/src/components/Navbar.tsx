@@ -57,6 +57,7 @@ export function Navbar() {
     logout,
   } = useAppStore();
   const activeFilterCount = countActiveSearchFilters(searchFilters, selectedShopId);
+  const isWholesalerPortal = CURRENT_PORTAL === 'wholesaler';
   const isBusinessPortal = CURRENT_PORTAL === 'business';
   const effectiveMode: 'b2c' | 'b2b' = isBusinessPortal ? shoppingMode : 'b2c';
 
@@ -96,16 +97,19 @@ export function Navbar() {
   const { data: pincodesData } = useQuery({
     queryKey: ['pincodes'],
     queryFn: async () => (await api.get('/pincodes')).data.data,
+    enabled: !isWholesalerPortal,
   });
 
   const { data: publicCoupons = [] } = useQuery({
     queryKey: ['public-coupons'],
     queryFn: async () => (await api.get('/coupons/public')).data.data,
+    enabled: !isWholesalerPortal,
   });
 
   const { data: nearbyShops = [] } = useQuery({
     queryKey: ['shops', pincode],
     queryFn: async () => (await api.get(`/shops?pincode=${pincode}`)).data.data,
+    enabled: !isWholesalerPortal,
   });
 
   const minEtaMins = (nearbyShops as Array<{ estimatedDeliveryMins?: number }>)
@@ -120,7 +124,7 @@ export function Navbar() {
       effectiveMode === 'b2b'
         ? (await api.get(`/b2b/cart?pincode=${pincode}`)).data.data
         : (await api.get(`/carts?mode=${effectiveMode}&pincode=${pincode}`)).data.data,
-    enabled: Boolean(user),
+    enabled: !isWholesalerPortal && Boolean(user),
   });
 
   const { data: suggestionPayload, isFetching: suggestionsLoading } = useQuery({
@@ -134,7 +138,7 @@ export function Navbar() {
       if (selectedShopId) qs.set('shopId', selectedShopId);
       return (await api.get(`/products/suggestions?${qs.toString()}`, { signal })).data.data;
     },
-    enabled: showSuggestions || debouncedSearch.length >= 2,
+    enabled: !isWholesalerPortal && (showSuggestions || debouncedSearch.length >= 2),
   });
 
   const cartCount =
@@ -308,31 +312,36 @@ export function Navbar() {
               />
             </Link>
 
-            <div className="hidden md:block h-7 w-px bg-slate-200" />
+            {!isWholesalerPortal && (
+              <>
+                <div className="hidden md:block h-7 w-px bg-slate-200" />
 
-            <button
-              type="button"
-              onClick={() => setShowLocationModal(true)}
-              className="hidden md:flex items-center gap-2 text-left px-3 py-1.5 rounded-xl bg-blue-50/70 hover:bg-yellow-50 border border-blue-100 hover:border-yellow-400/70 transition-all"
-            >
-              <MapPin className="w-4 h-4 text-blue-600 shrink-0" />
-              <div>
-                <div className="text-[11px] font-extrabold text-slate-900 flex items-center gap-1">
-                  {minEtaMins > 0
-                    ? isHindi
-                      ? `${minEtaMins} मिनट में डिलीवरी`
-                      : `Delivery in ${minEtaMins} mins`
-                    : t('common:pincode.deliveringTo')}{' '}
-                  <ChevronDown className="w-3 h-3 text-slate-500" />
-                </div>
-                <div className="text-[11px] font-medium text-slate-600 truncate max-w-[185px]">
-                  {pincode} • {areaName}
-                </div>
-              </div>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setShowLocationModal(true)}
+                  className="hidden md:flex items-center gap-2 text-left px-3 py-1.5 rounded-xl bg-blue-50/70 hover:bg-yellow-50 border border-blue-100 hover:border-yellow-400/70 transition-all"
+                >
+                  <MapPin className="w-4 h-4 text-blue-600 shrink-0" />
+                  <div>
+                    <div className="text-[11px] font-extrabold text-slate-900 flex items-center gap-1">
+                      {minEtaMins > 0
+                        ? isHindi
+                          ? `${minEtaMins} मिनट में डिलीवरी`
+                          : `Delivery in ${minEtaMins} mins`
+                        : t('common:pincode.deliveringTo')}{' '}
+                      <ChevronDown className="w-3 h-3 text-slate-500" />
+                    </div>
+                    <div className="text-[11px] font-medium text-slate-600 truncate max-w-[185px]">
+                      {pincode} • {areaName}
+                    </div>
+                  </div>
+                </button>
+              </>
+            )}
           </div>
 
           {/* Search Bar */}
+          {!isWholesalerPortal && (
           <div
             className={`relative flex-1 min-w-[200px] max-w-lg order-3 lg:order-2 w-full lg:w-auto ${
               isAuthRoute ? 'hidden lg:block' : ''
@@ -570,6 +579,7 @@ export function Navbar() {
               </div>
             )}
           </div>
+          )}
 
           {/* Mode Toggle + Language + Auth + Cart */}
           <div className="flex items-center gap-2 order-2 lg:order-3">
