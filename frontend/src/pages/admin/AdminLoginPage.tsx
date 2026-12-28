@@ -50,12 +50,13 @@ const ROLE_LANDING_TAB: Record<string, string> = {
 };
 
 function resolveLandingTab(user: AuthUser): string {
-  const roleKey = user.adminStaffRole || user.activeRole;
+  const perms = Array.isArray(user?.adminPermissions) ? user.adminPermissions : [];
+  const roleKey = user?.adminStaffRole || user?.activeRole || '';
   const preferred = ROLE_LANDING_TAB[roleKey];
   if (preferred) return preferred;
-  if (user.adminPermissions?.includes('dashboard.view')) return 'overview';
-  if (user.adminPermissions?.includes('orders.view')) return 'b2c-orders';
-  if (user.adminPermissions?.includes('reports.view')) return 'reports-analytics';
+  if (perms.includes('dashboard.view')) return 'overview';
+  if (perms.includes('orders.view')) return 'b2c-orders';
+  if (perms.includes('reports.view')) return 'reports-analytics';
   return 'overview';
 }
 
@@ -229,10 +230,14 @@ export function AdminLoginPage() {
   };
 
   const completeAdminAuth = (data: { accessToken: string; refreshToken: string; user: AuthUser }) => {
+    const roles = Array.isArray(data?.user?.roles) ? data.user.roles : [];
+    const perms = Array.isArray(data?.user?.adminPermissions) ? data.user.adminPermissions : [];
     const isAdminUser =
-      data.user.roles?.includes('super_admin') ||
-      data.user.roles?.includes('admin') ||
-      (data.user.adminPermissions && data.user.adminPermissions.length > 0);
+      roles.includes('super_admin') ||
+      roles.includes('admin') ||
+      data?.user?.activeRole === 'super_admin' ||
+      data?.user?.activeRole === 'admin' ||
+      perms.length > 0;
     if (!isAdminUser) {
       setOtpStage('error');
       setError(
@@ -544,7 +549,7 @@ export function AdminLoginPage() {
 
   return (
     <div
-      className="min-h-screen w-full relative flex items-center justify-center p-4 sm:p-6 overflow-hidden bg-slate-50 text-slate-900"
+      className="min-h-screen w-full relative flex items-center justify-center py-5 px-3 sm:p-6 overflow-x-hidden overflow-y-auto bg-slate-50 text-slate-900"
       style={{
         backgroundImage: `url('/images/admin-auth-bg.jpg')`,
         backgroundSize: 'cover',
