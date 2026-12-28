@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -518,6 +518,54 @@ export function hasAdminPermission(
   return hasPermission(user as any, permission);
 }
 
+const SECTION_ICON_MAP: Record<string, React.ReactNode> = {
+  'Core Command': <LayoutDashboard className="w-4 h-4" />,
+  'Location Management': <MapPin className="w-4 h-4" />,
+  'Category and Master Catalogue': <Layers className="w-4 h-4" />,
+  'Customer Management': <Users className="w-4 h-4" />,
+  'Retailer Management': <Store className="w-4 h-4" />,
+  'Wholesaler Management': <Warehouse className="w-4 h-4" />,
+  'B2C Order Management': <ShoppingBag className="w-4 h-4" />,
+  'B2B Order Management': <FileSpreadsheet className="w-4 h-4" />,
+  'Customer Promotions': <Sparkles className="w-4 h-4" />,
+  'Retailer / Wholesaler Promotions': <Tag className="w-4 h-4" />,
+  'Commission Management': <Coins className="w-4 h-4" />,
+  'Finance Management': <Landmark className="w-4 h-4" />,
+  'Credit Management': <CreditCard className="w-4 h-4" />,
+  'Lender Management': <Building2 className="w-4 h-4" />,
+  'Reports and Analytics': <BarChart3 className="w-4 h-4" />,
+  'Roles and Permissions': <ShieldCheck className="w-4 h-4" />,
+  'CMS Management': <FileText className="w-4 h-4" />,
+  'Homepage Management': <Monitor className="w-4 h-4" />,
+  'Legal and Agreement Management': <Scale className="w-4 h-4" />,
+  'Participants & KYC': <ShieldCheck className="w-4 h-4" />,
+  'Territory & Catalog': <Boxes className="w-4 h-4" />,
+  'Orders & Trade': <FileCheck2 className="w-4 h-4" />,
+  'Finance & Credit': <Wallet className="w-4 h-4" />,
+  'Revenue & Growth': <TrendingUp className="w-4 h-4" />,
+  'Governance & System': <KeyRound className="w-4 h-4" />,
+  'Support and Dispute Management': <Headphones className="w-4 h-4" />,
+  'System Settings': <Settings className="w-4 h-4" />,
+};
+
+function hasCountBadge(id: string): boolean {
+  return (
+    id.startsWith('b2c-orders-') ||
+    id.startsWith('b2b-orders-') ||
+    id.startsWith('cust-promo-') ||
+    id.startsWith('b2b-promo-') ||
+    id.startsWith('comm-') ||
+    id.startsWith('fin-') ||
+    id.startsWith('cred-') ||
+    id.startsWith('lnd-') ||
+    id.startsWith('rep-') ||
+    id.startsWith('rbac-') ||
+    id.startsWith('cms-') ||
+    id.startsWith('legal-') ||
+    id.startsWith('sup-')
+  );
+}
+
 function AdminLiveNotifCluster() {
   const user = useAppStore((s) => s.user);
   const { t, isHindi } = useLanguage();
@@ -722,32 +770,81 @@ export function AdminLayout({
   });
   const b2cOrderCounts = { ...(b2cOrderCountsQ.data || {}), ...(b2bOrderCountsQ.data || {}), ...(promoCountsQ.data || {}), ...(b2bPromoCountsQ.data || {}), ...(commCountsQ.data || {}), ...(finCountsQ.data || {}), ...(credCountsQ.data || {}), ...(lndCountsQ.data || {}), ...(repCountsQ.data || {}), ...(rbacCountsQ.data || {}), ...(cmsCountsQ.data || {}), ...(legalCountsQ.data || {}), ...(supCountsQ.data || {}) };
 
-  const permittedModules = useMemo(() => {
-    const allowed = ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
+  const allPermittedModules = useMemo(() => {
+    return ADMIN_37_MODULES.filter((m) => hasAdminPermission(user, m.permission)).map((m) => ({
       ...m,
       translatedLabel: t(`admin:modules.${m.id}`, { defaultValue: m.label }),
       translatedSection: t(`admin:sections.${m.section}`, { defaultValue: m.section }),
     }));
-    if (!navSearch.trim()) return allowed;
+  }, [user, t]);
+
+  const isSearchingNav = navSearch.trim().length > 0;
+
+  const filteredModules = useMemo(() => {
+    if (!isSearchingNav) return allPermittedModules;
     const q = navSearch.trim().toLowerCase();
-    return allowed.filter(
+    return allPermittedModules.filter(
       (m) =>
         m.translatedLabel.toLowerCase().includes(q) ||
         m.label.toLowerCase().includes(q) ||
-        m.translatedSection.toLowerCase().includes(q)
+        m.translatedSection.toLowerCase().includes(q) ||
+        m.section.toLowerCase().includes(q)
     );
-  }, [user, navSearch, t]);
+  }, [allPermittedModules, isSearchingNav, navSearch]);
 
   const sections = useMemo(() => {
-    const groups: Record<string, typeof permittedModules> = {};
-    for (const item of permittedModules) {
-      if (!groups[item.translatedSection]) groups[item.translatedSection] = [];
-      groups[item.translatedSection].push(item);
+    const map = new Map<
+      string,
+      { sectionKey: string; translatedSection: string; items: typeof filteredModules }
+    >();
+    for (const item of filteredModules) {
+      let grp = map.get(item.section);
+      if (!grp) {
+        grp = { sectionKey: item.section, translatedSection: item.translatedSection, items: [] };
+        map.set(item.section, grp);
+      }
+      grp.items.push(item);
     }
-    return Object.entries(groups);
-  }, [permittedModules]);
+    return Array.from(map.values());
+  }, [filteredModules]);
 
-  const activeModule = permittedModules.find((m) => m.id === activeTab) || permittedModules[0];
+  const activeModule = useMemo(
+    () => allPermittedModules.find((m) => m.id === activeTab) || allPermittedModules[0],
+    [allPermittedModules, activeTab]
+  );
+
+  const overviewModule = useMemo(
+    () => allPermittedModules.find((m) => m.id === 'overview'),
+    [allPermittedModules]
+  );
+
+  // Default state: all submenu groups collapsed on initial load (/admin or overview).
+  // When directly opening or navigating to a specific submenu route, auto-expand ONLY its parent section.
+  const [expandedSection, setExpandedSection] = useState<string | null>(() => {
+    if (activeTab && activeTab !== 'overview') {
+      const target = ADMIN_37_MODULES.find((m) => m.id === activeTab);
+      if (target && target.section !== 'Core Command') return target.section;
+    }
+    return null;
+  });
+
+  const lastSyncedTabRef = useRef<string>(activeTab);
+  useEffect(() => {
+    if (lastSyncedTabRef.current === activeTab) return;
+    lastSyncedTabRef.current = activeTab;
+    if (activeTab === 'overview') {
+      setExpandedSection(null);
+      return;
+    }
+    const target = allPermittedModules.find((m) => m.id === activeTab);
+    if (target) {
+      setExpandedSection(target.section);
+    }
+  }, [activeTab, allPermittedModules]);
+
+  const toggleSection = (sectionKey: string) => {
+    setExpandedSection((prev) => (prev === sectionKey ? null : sectionKey));
+  };
 
   const handleLogout = async () => {
     try {
@@ -758,6 +855,193 @@ export function AdminLayout({
     }
     logout();
     navigate('/admin/login');
+  };
+
+  const handleNavigateModule = (moduleId: string, closeMobileDrawer = false) => {
+    onTabChange(moduleId);
+    if (closeMobileDrawer) setMobileOpen(false);
+  };
+
+  const renderAccordionNavigation = (isMobileDrawer = false) => {
+    const isRailCollapsed = !isMobileDrawer && sidebarCollapsed;
+
+    if (isRailCollapsed) {
+      return (
+        <div className="space-y-1.5">
+          {overviewModule && (
+            <button
+              type="button"
+              onClick={() => handleNavigateModule(overviewModule.id)}
+              title={overviewModule.translatedLabel}
+              aria-label={overviewModule.translatedLabel}
+              className={`w-full flex items-center justify-center p-2.5 rounded-xl transition-all ${
+                activeTab === overviewModule.id
+                  ? 'bg-white text-blue-700 shadow-md'
+                  : 'text-blue-100 hover:bg-white/15 hover:text-white'
+              }`}
+            >
+              {overviewModule.icon}
+            </button>
+          )}
+          {sections.map(({ sectionKey, translatedSection, items }) => {
+            const hasActiveChild = items.some((it) => it.id === activeTab);
+            const secIcon = SECTION_ICON_MAP[sectionKey] || items[0]?.icon;
+            return (
+              <button
+                key={sectionKey}
+                type="button"
+                title={translatedSection}
+                aria-label={translatedSection}
+                onClick={() => {
+                  setSidebarCollapsed(false);
+                  setExpandedSection(sectionKey);
+                }}
+                className={`w-full flex items-center justify-center p-2.5 rounded-xl transition-all ${
+                  hasActiveChild
+                    ? 'bg-white/25 text-white ring-1 ring-amber-300/70 shadow-sm'
+                    : 'text-blue-100/90 hover:bg-white/15 hover:text-white'
+                }`}
+              >
+                {secIcon}
+              </button>
+            );
+          })}
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-2">
+        {/* Pinned Quick-Access Dashboard Overview entry (keeps Overview 1-click accessible even when all groups are collapsed) */}
+        {overviewModule && !isSearchingNav && (
+          <button
+            type="button"
+            onClick={() => {
+              setExpandedSection(null);
+              handleNavigateModule(overviewModule.id, isMobileDrawer);
+            }}
+            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs transition-all duration-200 text-left ${
+              activeTab === overviewModule.id
+                ? 'bg-gradient-to-r from-white via-white to-blue-50 text-blue-700 shadow-md shadow-blue-950/20 font-bold border-l-2 border-[#F8CB46]'
+                : 'bg-white/10 text-white hover:bg-white/15 font-semibold border border-white/10'
+            }`}
+          >
+            <span className="shrink-0">{overviewModule.icon}</span>
+            <span className="truncate flex-1">{overviewModule.translatedLabel}</span>
+          </button>
+        )}
+
+        {sections.length === 0 ? (
+          <div className="px-3 py-5 text-center text-xs text-blue-200/80 bg-white/5 rounded-xl border border-white/10">
+            {isHindi ? 'कोई मिलान मॉड्यूल नहीं मिला।' : 'No matching modules found.'}
+          </div>
+        ) : (
+          <div className="space-y-1">
+            {sections.map(({ sectionKey, translatedSection, items }) => {
+              const hasActiveChild = items.some((it) => it.id === activeTab);
+              const isExpanded = isSearchingNav || expandedSection === sectionKey;
+              const panelId = `admin-nav-${isMobileDrawer ? 'mob' : 'desk'}-${sectionKey
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')}`;
+              const sectionIcon = SECTION_ICON_MAP[sectionKey] || items[0]?.icon;
+
+              return (
+                <div
+                  key={sectionKey}
+                  data-admin-section={sectionKey}
+                  className={`rounded-xl transition-colors ${
+                    isExpanded
+                      ? 'bg-white/[0.06] border border-white/10 pb-1.5'
+                      : 'border border-transparent'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    aria-controls={panelId}
+                    onClick={() => toggleSection(sectionKey)}
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-xl text-left transition-all duration-150 ${
+                      isExpanded || hasActiveChild
+                        ? 'bg-white/15 text-white font-bold'
+                        : 'text-blue-100/90 hover:bg-white/10 hover:text-white font-semibold'
+                    }`}
+                  >
+                    <span
+                      className={`shrink-0 ${
+                        hasActiveChild ? 'text-[#F8CB46]' : isExpanded ? 'text-white' : 'text-blue-200'
+                      }`}
+                    >
+                      {sectionIcon}
+                    </span>
+                    <span className="flex-1 min-w-0 truncate text-xs tracking-tight">
+                      {translatedSection}
+                    </span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      {hasActiveChild && !isExpanded && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full bg-[#F8CB46]"
+                          title={isHindi ? 'सक्रिय अनुभाग' : 'Active section'}
+                        />
+                      )}
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-white/10 text-blue-100 tabular-nums">
+                        {items.length}
+                      </span>
+                      <ChevronRight
+                        className={`w-3.5 h-3.5 text-blue-200 transition-transform duration-200 ${
+                          isExpanded ? 'rotate-90 text-white' : ''
+                        }`}
+                      />
+                    </span>
+                  </button>
+
+                  <div
+                    id={panelId}
+                    aria-hidden={!isExpanded}
+                    className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                      isExpanded ? 'grid-rows-[1fr] opacity-100 mt-1' : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+                    }`}
+                  >
+                    <div className="overflow-hidden">
+                      <div className="pl-2.5 ml-3 pr-1.5 border-l border-white/15 space-y-0.5">
+                        {items.map((item) => {
+                          const active = activeTab === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              tabIndex={isExpanded ? 0 : -1}
+                              onClick={() => handleNavigateModule(item.id, isMobileDrawer)}
+                              title={item.translatedLabel}
+                              className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs transition-all duration-150 text-left ${
+                                active
+                                  ? 'bg-gradient-to-r from-white via-white to-blue-50 text-blue-700 shadow-md shadow-blue-950/20 font-bold border-l-2 border-[#F8CB46]'
+                                  : 'text-blue-50/90 hover:bg-white/15 hover:text-white font-medium'
+                              }`}
+                            >
+                              <span className="shrink-0">{item.icon}</span>
+                              <span className="truncate flex-1">{item.translatedLabel}</span>
+                              {hasCountBadge(item.id) && typeof b2cOrderCounts[item.id] === 'number' && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 tabular-nums ${
+                                    active ? 'bg-blue-100 text-blue-700' : 'bg-white/15 text-blue-100'
+                                  }`}
+                                >
+                                  {b2cOrderCounts[item.id]}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -800,56 +1084,43 @@ export function AdminLayout({
         {!sidebarCollapsed && (
           <div className="p-3 border-b border-white/15 shrink-0">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-blue-200 absolute left-3 top-2.5" />
+              <Search className="w-3.5 h-3.5 text-blue-200 absolute left-3 top-2.5 pointer-events-none" />
               <input
+                type="text"
                 value={navSearch}
                 onChange={(e) => setNavSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && navSearch) {
+                    e.preventDefault();
+                    setNavSearch('');
+                  } else if (e.key === 'Enter' && isSearchingNav && filteredModules[0]) {
+                    e.preventDefault();
+                    handleNavigateModule(filteredModules[0].id);
+                  }
+                }}
+                aria-label={t('admin:brand.searchPlaceholder')}
                 placeholder={t('admin:brand.searchPlaceholder')}
-                className="w-full bg-white/10 border border-white/20 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-blue-200 focus:outline-none focus:border-white/50 focus:bg-white/20"
+                className="w-full bg-white/10 border border-white/20 rounded-xl pl-8 pr-8 py-1.5 text-xs text-white placeholder:text-blue-200 focus:outline-none focus:border-white/50 focus:bg-white/20"
               />
+              {navSearch && (
+                <button
+                  type="button"
+                  onClick={() => setNavSearch('')}
+                  aria-label={isHindi ? 'खोज साफ़ करें' : 'Clear search'}
+                  className="absolute right-2.5 top-2 text-blue-200 hover:text-white p-0.5 rounded"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
         )}
 
-        <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 py-3 space-y-5 admin-sidebar-scroll">
-          {sections.map(([section, items]) => (
-            <div key={section}>
-              {!sidebarCollapsed && (
-                <p className="px-2.5 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-blue-200/80">{section}</p>
-              )}
-              <div className="space-y-0.5">
-                {items.map((item) => {
-                  const active = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => onTabChange(item.id)}
-                      title={item.translatedLabel}
-                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs transition-all duration-200 text-left ${active
-                        ? 'bg-gradient-to-r from-white via-white to-blue-50 text-blue-700 shadow-md shadow-blue-950/20 font-bold border-l-2 border-[#F8CB46]'
-                        : 'text-blue-50/90 hover:bg-gradient-to-r hover:from-white/15 hover:to-white/5 hover:text-white font-medium'
-                        }`}
-                    >
-                      <span className="shrink-0">{item.icon}</span>
-                      {!sidebarCollapsed && (
-                        <>
-                          <span className="truncate flex-1">{item.translatedLabel}</span>
-                          {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-') || item.id.startsWith('b2b-promo-') || item.id.startsWith('comm-') || item.id.startsWith('fin-') || item.id.startsWith('cred-') || item.id.startsWith('lnd-') || item.id.startsWith('rep-') || item.id.startsWith('rbac-') || item.id.startsWith('cms-') || item.id.startsWith('legal-') || item.id.startsWith('sup-')) && typeof b2cOrderCounts[item.id] === 'number' && (
-                            <span
-                              className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${active ? 'bg-blue-100 text-blue-700' : 'bg-white/15 text-blue-100'
-                                }`}
-                            >
-                              {b2cOrderCounts[item.id]}
-                            </span>
-                          )}
-                        </>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
+        <nav
+          aria-label={isHindi ? 'एडमिन नेविगेशन' : 'Admin navigation'}
+          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-2.5 py-3 admin-sidebar-scroll"
+        >
+          {renderAccordionNavigation(false)}
         </nav>
 
         <div className="p-3 border-t border-white/15 text-xs space-y-2 bg-blue-950/25 shrink-0">
@@ -885,40 +1156,60 @@ export function AdminLayout({
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs" onClick={() => setMobileOpen(false)} />
-          <div className="relative w-72 max-w-[85vw] rh-sidebar-blue-fade text-white h-full flex flex-col z-10 shadow-2xl">
-            <div className="h-14 px-4 border-b border-white/15 flex items-center justify-between">
-              <span className="font-bold text-sm text-white">{t('admin:brand.title')}</span>
-              <button onClick={() => setMobileOpen(false)} className="p-1.5 text-blue-100 hover:text-white">
+          <div className="relative w-72 max-w-[85vw] rh-sidebar-blue-fade text-white h-full flex flex-col z-10 shadow-2xl overflow-hidden">
+            <div className="h-14 px-4 border-b border-white/15 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="bg-white rounded-lg px-2 py-0.5 shrink-0 flex items-center">
+                  <img src="/images/rashanhub-logo.png" alt="RashanHub" className="h-5 w-auto object-contain" />
+                </div>
+                <span className="font-bold text-sm text-white truncate">{t('admin:brand.title')}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileOpen(false)}
+                aria-label={isHindi ? 'मेनू बंद करें' : 'Close menu'}
+                className="p-1.5 text-blue-100 hover:text-white"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="flex-1 overflow-y-auto p-3 space-y-4">
-              {sections.map(([section, items]) => (
-                <div key={section}>
-                  <p className="px-2 mb-1 text-[10px] font-bold uppercase tracking-widest text-blue-200/80">{section}</p>
-                  {items.map((item) => (
-                    <button
-                      key={item.id}
-                      onClick={() => {
-                        onTabChange(item.id);
-                        setMobileOpen(false);
-                      }}
-                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-left ${activeTab === item.id
-                        ? 'bg-white text-blue-700 font-bold shadow-sm'
-                        : 'text-blue-50 hover:bg-white/15'
-                        }`}
-                    >
-                      {item.icon}
-                      <span className="flex-1 truncate">{item.translatedLabel}</span>
-                      {(item.id.startsWith('b2c-orders-') || item.id.startsWith('b2b-orders-') || item.id.startsWith('cust-promo-')) && typeof b2cOrderCounts[item.id] === 'number' && (
-                        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-white/15 text-blue-100">
-                          {b2cOrderCounts[item.id]}
-                        </span>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              ))}
+            <div className="p-3 border-b border-white/15 shrink-0">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-blue-200 absolute left-3 top-2.5 pointer-events-none" />
+                <input
+                  type="text"
+                  value={navSearch}
+                  onChange={(e) => setNavSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && navSearch) {
+                      e.preventDefault();
+                      setNavSearch('');
+                    } else if (e.key === 'Enter' && isSearchingNav && filteredModules[0]) {
+                      e.preventDefault();
+                      handleNavigateModule(filteredModules[0].id, true);
+                    }
+                  }}
+                  aria-label={t('admin:brand.searchPlaceholder')}
+                  placeholder={t('admin:brand.searchPlaceholder')}
+                  className="w-full bg-white/10 border border-white/20 rounded-xl pl-8 pr-8 py-1.5 text-xs text-white placeholder:text-blue-200 focus:outline-none focus:border-white/50 focus:bg-white/20"
+                />
+                {navSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setNavSearch('')}
+                    aria-label={isHindi ? 'खोज साफ़ करें' : 'Clear search'}
+                    className="absolute right-2.5 top-2 text-blue-200 hover:text-white p-0.5 rounded"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+            <nav
+              aria-label={isHindi ? 'मोबाइल एडमिन नेविगेशन' : 'Mobile admin navigation'}
+              className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain p-3 admin-sidebar-scroll"
+            >
+              {renderAccordionNavigation(true)}
             </nav>
           </div>
         </div>
@@ -960,7 +1251,7 @@ export function AdminLayout({
                     <span className="font-bold text-blue-700">{detailBreadcrumb}</span>
                   </>
                 )}
-                <span className="ml-1 text-slate-400">• {t('admin:brand.permittedCount', { count: permittedModules.length })}</span>
+                <span className="ml-1 text-slate-400">• {t('admin:brand.permittedCount', { count: allPermittedModules.length })}</span>
               </div>
             </div>
           </div>

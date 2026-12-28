@@ -43,16 +43,34 @@
 }
 
 @layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
   html {
     scroll-behavior: smooth;
+    max-width: 100%;
+    overflow-x: clip;
   }
 
   body {
     font-family: 'Plus Jakarta Sans', 'Inter', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
     background-color: var(--rh-bg-page);
     color: #0f172a;
+    max-width: 100%;
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  img,
+  video,
+  svg,
+  canvas,
+  iframe {
+    max-width: 100%;
   }
 
   html[lang='hi'] body {
@@ -73,6 +91,7 @@
     border-color: rgba(37, 99, 235, 0.72);
     box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
   }
+
   a:focus-visible,
   button:focus-visible {
     outline: 2px solid rgba(37, 99, 235, 0.85);

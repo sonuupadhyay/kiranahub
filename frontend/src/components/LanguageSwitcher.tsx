@@ -41,7 +41,7 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
         onClick={() => void changeLanguage('en')}
         aria-pressed={language === 'en'}
         data-testid="lang-switch-en"
-        className={`rounded-lg px-2.5 py-1 text-xs font-bold transition-all ${
+        className={`rounded-lg px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-bold transition-all ${
           language === 'en'
             ? isDark
               ? 'bg-white text-blue-900 shadow-sm'
@@ -66,7 +66,7 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
         onClick={() => void changeLanguage('hi')}
         aria-pressed={language === 'hi'}
         data-testid="lang-switch-hi"
-        className={`rounded-lg px-2.5 py-1 text-xs font-bold transition-all ${
+        className={`rounded-lg px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-bold transition-all ${
           language === 'hi'
             ? isDark
               ? 'bg-amber-300 text-slate-900 shadow-sm'

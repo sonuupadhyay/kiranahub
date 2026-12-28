@@ -348,7 +348,7 @@ export function StoresPage() {
 
         {/* Search, Filter Pills & Sort */}
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[230px]">
+          <div className="relative w-full sm:flex-1 sm:min-w-[230px] min-w-0">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               value={search}

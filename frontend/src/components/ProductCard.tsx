@@ -131,7 +131,7 @@ export const ProductCard = React.memo(function ProductCard({
   return (
     <div
       data-rh-glow="card"
-      className="rh-card-interactive group bg-gradient-to-b from-white via-white to-blue-50/20 rounded-2xl border border-slate-200/80 shadow-card hover:shadow-hover hover:-translate-y-0.5 p-3 flex flex-col justify-between relative"
+      className="rh-card-interactive min-w-0 w-full overflow-hidden group bg-gradient-to-b from-white via-white to-blue-50/20 rounded-2xl border border-slate-200/80 shadow-card hover:shadow-hover hover:-translate-y-0.5 p-2.5 sm:p-3 flex flex-col justify-between relative"
     >
       {discount > 0 && (
         <span className="absolute top-2.5 left-2.5 z-10 bg-gradient-to-r from-[#F8CB46] via-yellow-300 to-[#F8CB46] text-slate-950 text-[10px] font-black px-2 py-0.5 rounded-md shadow-sm border border-yellow-500/35">
@@ -229,12 +229,12 @@ export const ProductCard = React.memo(function ProductCard({
         </div>
       </div>
 
-      <div className="mt-2.5 pt-2.5 border-t border-slate-100 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <div>
+      <div className="mt-2.5 pt-2.5 border-t border-slate-100 space-y-2 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+          <div className="min-w-0">
             <div className="text-sm font-black text-slate-900">{formatINR(displayPrice)}</div>
             {displayMrp > displayPrice && (
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1">
                 <span className="text-[11px] text-slate-400 line-through">{formatINR(displayMrp)}</span>
                 <span className="text-[10px] font-bold text-blue-700">
                   {isHindi ? 'बचत' : 'Save'} {formatINR(displayMrp - displayPrice)}
@@ -244,9 +244,9 @@ export const ProductCard = React.memo(function ProductCard({
           </div>
 
           {outOfStock ? (
-            <span className="text-[11px] font-bold text-rose-600 bg-rose-50 px-2.5 py-1.5 rounded-lg">{t('common:status.out_of_stock')}</span>
+            <span className="text-[10px] sm:text-[11px] font-bold text-rose-600 bg-rose-50 px-2 py-1 rounded-lg">{t('common:status.out_of_stock')}</span>
           ) : activeCartQty > 0 ? (
-            <div className="flex items-center bg-blue-600 text-white rounded-xl overflow-hidden shadow-sm">
+            <div className="flex items-center bg-blue-600 text-white rounded-xl overflow-hidden shadow-sm shrink-0">
               <button
                 type="button"
                 disabled={busy}
@@ -254,9 +254,9 @@ export const ProductCard = React.memo(function ProductCard({
                 className="px-2 py-1.5 hover:bg-blue-700 transition-colors"
                 aria-label="Decrease quantity"
               >
-                <Minus className="w-3.5 h-3.5" />
+                <Minus className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
               </button>
-              <span className="px-2 text-xs font-extrabold min-w-[24px] text-center">{activeCartQty}</span>
+              <span className="px-1.5 sm:px-2 text-xs font-extrabold min-w-[20px] text-center">{activeCartQty}</span>
               <button
                 type="button"
                 disabled={busy || activeCartQty >= availableStock}
@@ -264,7 +264,7 @@ export const ProductCard = React.memo(function ProductCard({
                 className="px-2 py-1.5 hover:bg-blue-700 transition-colors disabled:opacity-50"
                 aria-label="Increase quantity"
               >
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
               </button>
             </div>
           ) : (
@@ -272,7 +272,7 @@ export const ProductCard = React.memo(function ProductCard({
               type="button"
               disabled={busy}
               onClick={handleAdd}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold border transition-all active:scale-95 flex items-center gap-1 ${
+              className={`px-3 sm:px-3.5 py-1.5 rounded-xl text-xs font-extrabold border transition-all active:scale-95 flex items-center gap-1 shrink-0 ${
                 justAdded
                   ? 'bg-blue-600 text-white border-blue-600'
                   : 'bg-blue-50/80 text-blue-700 border-blue-600 hover:bg-blue-600 hover:text-white shadow-sm'

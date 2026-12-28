@@ -559,16 +559,16 @@ export function HomePage() {
                 </div>
               ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-7 items-center py-1">
-                  <div className="lg:col-span-7 space-y-4">
-                    <div className="inline-flex items-center gap-2 bg-white text-blue-800 border border-sky-200 px-3.5 py-1.5 rounded-full text-xs font-bold shadow-xs">
+                  <div className="lg:col-span-7 min-w-0 space-y-4">
+                    <div className="inline-flex max-w-full items-center gap-2 bg-white text-blue-800 border border-sky-200 px-3 sm:px-3.5 py-1.5 rounded-full text-[11px] sm:text-xs font-bold shadow-xs">
                       <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                      <span className="truncate">
+                      <span className="truncate min-w-0">
                         {isHindi
                           ? `पिनकोड ${pincode} (${areaName}) • ताज़ा किराना होम डिलीवरी`
                           : `Pincode ${pincode} (${areaName}) • Hyperlocal Grocery Delivery`}
                       </span>
                     </div>
-                    <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-slate-900 leading-[1.08]">
+                    <h1 className="text-[1.75rem] sm:text-4xl lg:text-5xl font-black tracking-tight text-slate-900 leading-[1.12] break-words">
                       {t('customer:home.heroTitleLine1')}
                       <span className="block bg-gradient-to-r from-blue-600 via-sky-500 to-emerald-600 bg-clip-text text-transparent">
                         {hasStores && minEtaMins > 0
@@ -587,56 +587,58 @@ export function HomePage() {
                           ? 'ताज़ा फल, सब्ज़ियाँ, डेयरी और रोज़मर्रा का किराना अपने नज़दीकी सत्यापित किराना स्टोर व डिजिटल खाता के साथ ऑर्डर करें।'
                           : 'Order fresh staples, fruits, dairy, and household essentials from verified neighborhood kirana stores with transparent pricing & Digital Khata.'}
                     </p>
-                    <div className="flex flex-wrap gap-2.5 pt-0.5">
+                    <div className="flex flex-wrap gap-2 sm:gap-2.5 pt-0.5">
                       <Link
                         to="/marketplace"
-                        className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-sm shadow-md shadow-blue-600/20 transition-all hover:-translate-y-0.5"
+                        className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-sm shadow-md shadow-blue-600/20 transition-all hover:-translate-y-0.5"
                       >
                         {t('customer:home.shopHomeBtn')} <ArrowRight className="w-4 h-4" />
                       </Link>
                       <button
                         type="button"
                         onClick={() => setSearchDrawerOpen(true)}
-                        className="inline-flex items-center gap-2 px-4 sm:px-5 py-3 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 font-bold text-sm shadow-xs transition-colors"
+                        className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3.5 sm:px-5 py-2.5 sm:py-3 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 font-bold text-xs sm:text-sm shadow-xs transition-colors"
                       >
-                        <SlidersHorizontal className="w-4 h-4 text-blue-600" />
-                        {isHindi ? 'उत्पाद व ऑफर्स खोजें' : 'Search & Filter Products'}
+                        <SlidersHorizontal className="w-4 h-4 text-blue-600 shrink-0" />
+                        <span className="truncate">{isHindi ? 'उत्पाद व ऑफर्स खोजें' : 'Search & Filter Products'}</span>
                       </button>
                       <Link
                         to="/stores"
-                        className="inline-flex items-center gap-1.5 px-4 py-3 rounded-2xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold text-sm transition-colors"
+                        className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold text-xs sm:text-sm transition-colors"
                       >
-                        <Store className="w-4 h-4 text-emerald-600" />
-                        {isHindi ? 'नज़दीकी स्टोर' : 'Browse Stores'}
+                        <Store className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span className="truncate">{isHindi ? 'नज़दीकी स्टोर' : 'Browse Stores'}</span>
                       </Link>
                     </div>
                   </div>
-                  <div className="lg:col-span-5 bg-white rounded-3xl border border-slate-200/90 p-5 shadow-md space-y-3.5">
-                    <div className="flex items-center justify-between gap-2 text-xs font-bold">
-                      <span className={`inline-flex items-center gap-1.5 ${hasStores ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  <div className="lg:col-span-5 min-w-0 bg-white rounded-3xl border border-slate-200/90 p-4 sm:p-5 shadow-md space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+                      <span className={`inline-flex items-center gap-1.5 min-w-0 ${hasStores ? 'text-emerald-700' : 'text-amber-700'}`}>
                         <Truck className="w-4 h-4 shrink-0" />
-                        {homepageFeed?.serviceable
-                          ? t('customer:home.deliveryAvailableIn', { pincode })
-                          : t('customer:home.deliveryUnavailableIn', { pincode })}
+                        <span className="truncate">
+                          {homepageFeed?.serviceable
+                            ? t('customer:home.deliveryAvailableIn', { pincode })
+                            : t('customer:home.deliveryUnavailableIn', { pincode })}
+                        </span>
                       </span>
-                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-extrabold uppercase">
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-extrabold uppercase shrink-0">
                         PIN {pincode}
                       </span>
                     </div>
-                    <div className="grid grid-cols-3 gap-2.5 text-center">
-                      <div className="rounded-2xl bg-blue-50/80 border border-blue-100/70 p-3">
-                        <div className="text-xl font-black text-blue-700 tabular-nums">{nearbyShops.length}</div>
-                        <div className="text-[11px] font-bold text-slate-600">{t('customer:home.nearbyStores')}</div>
+                    <div className="grid grid-cols-3 gap-2 sm:gap-2.5 text-center">
+                      <div className="min-w-0 rounded-2xl bg-blue-50/80 border border-blue-100/70 p-2 sm:p-3">
+                        <div className="text-lg sm:text-xl font-black text-blue-700 tabular-nums">{nearbyShops.length}</div>
+                        <div className="text-[10px] sm:text-[11px] font-bold text-slate-600 leading-tight">{t('customer:home.nearbyStores')}</div>
                       </div>
-                      <div className="rounded-2xl bg-emerald-50/80 border border-emerald-100/70 p-3">
-                        <div className="text-xl font-black text-emerald-700 tabular-nums">
+                      <div className="min-w-0 rounded-2xl bg-emerald-50/80 border border-emerald-100/70 p-2 sm:p-3">
+                        <div className="text-lg sm:text-xl font-black text-emerald-700 tabular-nums">
                           {hasStores && minEtaMins > 0 ? `${minEtaMins}m` : '—'}
                         </div>
-                        <div className="text-[11px] font-bold text-slate-600">{isHindi ? 'औसत समय' : 'Avg ETA'}</div>
+                        <div className="text-[10px] sm:text-[11px] font-bold text-slate-600 leading-tight">{isHindi ? 'औसत समय' : 'Avg ETA'}</div>
                       </div>
-                      <div className="rounded-2xl bg-amber-50/80 border border-amber-100/70 p-3">
-                        <div className="text-xl font-black text-amber-700 tabular-nums">{specialOffers.length}</div>
-                        <div className="text-[11px] font-bold text-slate-600">{isHindi ? 'लाइव ऑफर्स' : 'Live Offers'}</div>
+                      <div className="min-w-0 rounded-2xl bg-amber-50/80 border border-amber-100/70 p-2 sm:p-3">
+                        <div className="text-lg sm:text-xl font-black text-amber-700 tabular-nums">{specialOffers.length}</div>
+                        <div className="text-[10px] sm:text-[11px] font-bold text-slate-600 leading-tight">{isHindi ? 'लाइव ऑफर्स' : 'Live Offers'}</div>
                       </div>
                     </div>
                     {!hasStores && primarySuggestedPin ? (
@@ -728,13 +730,13 @@ export function HomePage() {
       case 'categories': {
         if (categories.length === 0) return null;
         return (
-          <section key={sec.key} className="max-w-7xl mx-auto px-4 sm:px-6 space-y-5">
+          <section key={sec.key} className="max-w-7xl mx-auto px-3 sm:px-6 space-y-4 sm:space-y-5">
             {renderSectionHeader(sec, t('customer:home.shopByCategory'), t('customer:home.shopByCategory'), '/marketplace')}
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5 sm:gap-3.5">
               {categories.slice(0, sec.itemLimit || 12).map((cat) => (
                 <div
                   key={cat._id}
-                  className="group bg-white rounded-2xl border border-slate-200/80 p-3.5 hover:border-blue-400 hover:shadow-md transition-all flex flex-col justify-between"
+                  className="min-w-0 group bg-white rounded-2xl border border-slate-200/80 p-3 sm:p-3.5 hover:border-blue-400 hover:shadow-md transition-all flex flex-col justify-between"
                 >
                   <Link
                     to={`/marketplace?categorySlug=${cat.slug}`}

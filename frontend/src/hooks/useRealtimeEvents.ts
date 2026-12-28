@@ -432,16 +432,29 @@ export function useRealtimeEvents() {
       };
     };
 
-    connectTimer = window.setTimeout(connect, 220);
-
-    return () => {
+    const closeGracefully = () => {
       closedByUser = true;
       if (connectTimer) window.clearTimeout(connectTimer);
       if (retryTimer) window.clearTimeout(retryTimer);
       if (flushTimer) window.clearTimeout(flushTimer);
       if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-        ws.close();
+        try {
+          ws.close(1000, 'Page closing');
+        } catch {
+          // ignore
+        }
       }
+    };
+
+    window.addEventListener('pagehide', closeGracefully);
+    window.addEventListener('beforeunload', closeGracefully);
+
+    connectTimer = window.setTimeout(connect, 220);
+
+    return () => {
+      window.removeEventListener('pagehide', closeGracefully);
+      window.removeEventListener('beforeunload', closeGracefully);
+      closeGracefully();
     };
   }, [accessToken, queryClient]);
 

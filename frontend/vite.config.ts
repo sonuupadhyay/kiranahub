@@ -1,4 +1,4 @@
-import { defineConfig, loadEnv } from 'vite';
+import { createLogger, defineConfig, loadEnv, type LogErrorOptions } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const MODE_PORTS: Record<string, number> = {
@@ -23,6 +23,35 @@ function logBackendOfflineOnce() {
   }
 }
 
+function createSafeViteLogger() {
+  const logger = createLogger();
+  const baseError = logger.error.bind(logger);
+  logger.error = (msg: string, options?: LogErrorOptions) => {
+    const err = options?.error as NodeJS.ErrnoException | undefined;
+    const code = err?.code || '';
+    const isTransientProxyErr =
+      (msg.includes('ws proxy error') || msg.includes('ws proxy socket error') || msg.includes('http proxy error')) &&
+      (code === 'ECONNRESET' ||
+        code === 'ECONNABORTED' ||
+        code === 'EPIPE' ||
+        msg.includes('ECONNRESET') ||
+        msg.includes('ECONNABORTED') ||
+        msg.includes('EPIPE'));
+    if (isTransientProxyErr) {
+      return;
+    }
+    if (
+      (msg.includes('ws proxy error') || msg.includes('http proxy error')) &&
+      (code === 'ECONNREFUSED' || msg.includes('ECONNREFUSED'))
+    ) {
+      logBackendOfflineOnce();
+      return;
+    }
+    baseError(msg, options);
+  };
+  return logger;
+}
+
 function attachSafeProxyHandlers(proxy: {
   on: (event: string, listener: (...args: any[]) => void) => void;
 }) {
@@ -36,8 +65,13 @@ function attachSafeProxyHandlers(proxy: {
     }
   });
 
-  proxy.on('proxyReqWs', (_proxyReq: unknown, _req: unknown, socket: { on: (e: string, fn: (err: NodeJS.ErrnoException) => void) => void }) => {
+  proxy.on('proxyReqWs', (proxyReq: { on?: (e: string, fn: (err: NodeJS.ErrnoException) => void) => void }, _req: unknown, socket: { on: (e: string, fn: (err: NodeJS.ErrnoException) => void) => void }) => {
     socket.on('error', (err: NodeJS.ErrnoException) => {
+      if (err?.code === 'ECONNABORTED' || err?.code === 'ECONNRESET' || err?.code === 'EPIPE') {
+        return;
+      }
+    });
+    proxyReq?.on?.('error', (err: NodeJS.ErrnoException) => {
       if (err?.code === 'ECONNABORTED' || err?.code === 'ECONNRESET' || err?.code === 'EPIPE') {
         return;
       }
@@ -51,6 +85,7 @@ export default defineConfig(({ mode }) => {
   const port = MODE_PORTS[portalKey] ?? MODE_PORTS[mode] ?? 5173;
 
   return {
+    customLogger: createSafeViteLogger(),
     plugins: [react()],
     build: {
       target: 'es2020',

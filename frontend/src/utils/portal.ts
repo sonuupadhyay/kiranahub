@@ -100,13 +100,15 @@ export const CURRENT_PORTAL: PortalMode = resolveCurrentPortal();
 
 export function isAuthorizedAdminUser(user: AuthUser | null): boolean {
   if (!user) return false;
+  const roles = Array.isArray(user.roles) ? user.roles : [];
+  const perms = Array.isArray(user.adminPermissions) ? user.adminPermissions : [];
   return Boolean(
-    user.roles?.includes('super_admin') ||
-      user.roles?.includes('admin') ||
+    roles.includes('super_admin') ||
+      roles.includes('admin') ||
       user.activeRole === 'super_admin' ||
       user.activeRole === 'admin' ||
       user.adminStaffRole ||
-      (user.adminPermissions && user.adminPermissions.length > 0)
+      perms.length > 0
   );
 }
 
@@ -116,5 +118,6 @@ export function isAuthorizedForPortalRole(user: AuthUser | null, requiredRole?: 
   if (requiredRole === 'admin' || requiredRole === 'super_admin') {
     return isAuthorizedAdminUser(user);
   }
-  return Boolean(user.roles?.includes(requiredRole) || user.activeRole === requiredRole);
+  const roles = Array.isArray(user.roles) ? user.roles : [];
+  return Boolean(roles.includes(requiredRole) || user.activeRole === requiredRole);
 }

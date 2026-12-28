@@ -2156,7 +2156,7 @@ export function CustomerDashboard() {
                         n.isRead ? 'bg-white border-slate-200' : 'bg-blue-50/70 border-blue-200'
                       }`}
                     >
-                      <div className="space-y-1 flex-1 min-w-[200px]">
+                      <div className="space-y-1 w-full sm:flex-1 sm:min-w-[200px] min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <Badge tone={n.isRead ? 'slate' : 'blue'}>{n.category || 'system'}</Badge>
                           <button

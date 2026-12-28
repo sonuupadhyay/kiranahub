@@ -325,17 +325,17 @@ export function Navbar() {
         </span>
       </div>
 
-      <header className="sticky top-0 z-50 rh-topbar-fade backdrop-blur-md border-b border-blue-100/80 shadow-[0_4px_18px_rgba(37,99,235,0.05)]">
+      <header className="sticky top-0 z-50 w-full max-w-full rh-topbar-fade backdrop-blur-md border-b border-blue-100/80 shadow-[0_4px_18px_rgba(37,99,235,0.05)]">
         <div className="max-w-7xl mx-auto px-2.5 sm:px-5 py-2 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 lg:gap-3">
           {/* Logo + Location */}
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 min-w-0">
             <Link to="/" className="flex items-center shrink-0 group" aria-label="RashanHub Home">
               <img
                 src="/images/rashanhub-logo.png?v=3d"
                 alt="RashanHub"
                 width={140}
                 height={48}
-                className="h-9 sm:h-11 lg:h-[50px] w-auto object-contain drop-shadow-[0_4px_10px_rgba(15,23,42,0.14)] group-hover:scale-[1.03] transition-transform duration-200"
+                className="h-8 sm:h-11 lg:h-[50px] w-auto object-contain drop-shadow-[0_4px_10px_rgba(15,23,42,0.14)] group-hover:scale-[1.03] transition-transform duration-200"
               />
             </Link>
 
@@ -394,10 +394,10 @@ export function Navbar() {
             )}
           </div>
 
-          {/* Search Bar */}
+          {/* Search Bar (Mobile Row 3 full-width via basis-full; Desktop Row 1 via lg:basis-auto lg:flex-1) */}
           {!isWholesalerPortal && (
           <div
-            className={`relative flex-1 min-w-0 max-w-md order-3 lg:order-2 w-full lg:w-auto ${
+            className={`relative order-3 lg:order-2 w-full basis-full lg:basis-auto lg:flex-1 lg:max-w-md min-w-0 ${
               isAuthRoute ? 'hidden lg:block' : ''
             }`}
           >
@@ -636,14 +636,14 @@ export function Navbar() {
           )}
 
           {/* Mode Toggle + Language + Auth + Cart */}
-          <div className="flex items-center gap-1.5 sm:gap-2 order-2 lg:order-3 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 order-2 lg:order-3 shrink-0 min-w-0">
             <LanguageSwitcher />
             {CURRENT_PORTAL === 'customer' && (
               <Link
                 to={user ? '/dashboard/customer?tab=wishlist' : '/login'}
                 title={isHindi ? 'विशलिस्ट' : 'Wishlist'}
                 aria-label={isHindi ? 'विशलिस्ट' : 'Wishlist'}
-                className="relative p-2 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-700 hover:text-rose-600 transition-colors"
+                className="relative p-1.5 sm:p-2 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-700 hover:text-rose-600 transition-colors shrink-0"
               >
                 <Heart className={`w-4 h-4 ${Array.isArray(wishlistItems) && wishlistItems.length > 0 ? 'fill-rose-500 text-rose-500' : ''}`} />
                 {Array.isArray(wishlistItems) && wishlistItems.length > 0 && (
@@ -686,7 +686,7 @@ export function Navbar() {
               <Link
                 to="/dashboard/customer?tab=notifications"
                 aria-label={isHindi ? 'सूचनाएँ' : 'Notifications'}
-                className="relative p-2 rounded-xl border border-slate-200 bg-white hover:bg-blue-50 text-slate-700 transition"
+                className="relative p-1.5 sm:p-2 rounded-xl border border-slate-200 bg-white hover:bg-blue-50 text-slate-700 transition shrink-0"
               >
                 <Bell className="w-4 h-4" />
                 {unreadNotifCount > 0 && (
@@ -702,16 +702,16 @@ export function Navbar() {
                 <button
                   type="button"
                   onClick={() => setShowProfileMenu((v) => !v)}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 hover:bg-surface text-sm font-semibold"
+                  className="flex items-center gap-1 sm:gap-2 px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl border border-slate-200 hover:bg-surface text-xs sm:text-sm font-semibold"
                 >
-                  <UserIcon className="w-4 h-4 text-blue-600" />
+                  <UserIcon className="w-4 h-4 text-blue-600 shrink-0" />
                   <span className="hidden sm:inline max-w-[110px] truncate">
                     {getCustomerDisplayName(user, translateRole(user.activeRole, t)).split(' ')[0]}
                   </span>
                   <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                 </button>
                 {showProfileMenu && (
-                  <div className="absolute right-0 mt-2 w-64 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 z-50">
+                  <div className="absolute right-0 mt-2 w-64 max-w-[calc(100vw-1rem)] bg-white border border-slate-200 rounded-2xl shadow-xl p-2 z-50">
                     <div className="px-3 py-2 border-b border-slate-100">
                       <p className="text-sm font-bold text-slate-900">
                         {getCustomerDisplayName(user, translateRole(user.activeRole, t))}
@@ -749,7 +749,7 @@ export function Navbar() {
             ) : (
               <Link
                 to="/login"
-                className="px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold text-slate-800 hover:bg-surface border border-slate-200 whitespace-nowrap"
+                className="px-2 sm:px-4 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-bold text-slate-800 hover:bg-surface border border-slate-200 whitespace-nowrap shrink-0"
               >
                 {t('common:nav.login')}
               </Link>
@@ -767,13 +767,13 @@ export function Navbar() {
                 type="button"
                 onClick={() => navigate(effectiveMode === 'b2b' ? '/b2b/cart' : '/cart')}
                 aria-label={t('common:nav.myCart')}
-                className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-sm transition-colors shrink-0"
+                className="flex items-center gap-1 sm:gap-2 px-2 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-sm transition-colors shrink-0"
               >
                 <ShoppingCart className="w-4 h-4 shrink-0" />
                 {cartCount > 0 ? (
                   <div className="text-left leading-tight">
-                    <div className="text-[11px] font-extrabold whitespace-nowrap">{cartCount} {isHindi ? 'आइटम' : cartCount === 1 ? 'Item' : 'Items'}</div>
-                    <div className="text-[10px] opacity-90 whitespace-nowrap">{formatINR(cartTotalPaise)}</div>
+                    <div className="text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap">{cartCount} {isHindi ? 'आइटम' : cartCount === 1 ? 'Item' : 'Items'}</div>
+                    <div className="hidden sm:block text-[10px] opacity-90 whitespace-nowrap">{formatINR(cartTotalPaise)}</div>
                   </div>
                 ) : (
                   <span className="hidden sm:inline whitespace-nowrap">{t('common:nav.myCart')}</span>
@@ -783,9 +783,9 @@ export function Navbar() {
           </div>
         </div>
 
-        {/* Mobile Location + Discover Stores Bar (< md) */}
+        {/* Mobile Location + Discover Stores Bar (Row 2 on < md) */}
         {!isWholesalerPortal && !isAuthRoute && (
-          <div className="flex md:hidden items-center justify-between gap-2 px-2.5 pb-2 pt-0.5 max-w-7xl mx-auto">
+          <div className="flex md:hidden items-center justify-between gap-2 px-2.5 pb-2 pt-0.5 max-w-7xl mx-auto min-w-0">
             <button
               type="button"
               onClick={() => setShowLocationModal(true)}
@@ -800,10 +800,10 @@ export function Navbar() {
             {CURRENT_PORTAL === 'customer' && (
               <Link
                 to="/stores"
-                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-800 hover:border-blue-300"
+                className="shrink-0 max-w-[44%] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-800 hover:border-blue-300"
               >
-                <Store className="w-3.5 h-3.5 text-blue-600" />
-                <span>
+                <Store className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                <span className="truncate">
                   {selectedShopName
                     ? selectedShopName
                     : `${(nearbyShops as unknown[]).length} ${isHindi ? 'स्टोर' : 'Stores'}`}

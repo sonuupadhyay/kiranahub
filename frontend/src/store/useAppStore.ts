@@ -274,6 +274,28 @@ export const useAppStore = create<AppState>()(
         guestCart: s.guestCart,
         language: s.language,
       }),
+      merge: (persistedState, currentState) => {
+        const persisted = (persistedState && typeof persistedState === 'object' ? persistedState : {}) as Partial<AppState>;
+        const rawUser = persisted.user && typeof persisted.user === 'object' ? persisted.user : null;
+        const safeUser = rawUser
+          ? {
+              ...rawUser,
+              roles: Array.isArray(rawUser.roles) ? rawUser.roles : rawUser.activeRole ? [rawUser.activeRole] : [],
+              adminPermissions: Array.isArray(rawUser.adminPermissions) ? rawUser.adminPermissions : undefined,
+              adminDeniedPermissions: Array.isArray(rawUser.adminDeniedPermissions) ? rawUser.adminDeniedPermissions : undefined,
+            }
+          : null;
+        return {
+          ...currentState,
+          ...persisted,
+          user: safeUser,
+          recentlyVisitedShopIds: Array.isArray(persisted.recentlyVisitedShopIds) ? persisted.recentlyVisitedShopIds : [],
+          recentSearches: Array.isArray(persisted.recentSearches) ? persisted.recentSearches : [],
+          guestCart: Array.isArray(persisted.guestCart) ? persisted.guestCart : [],
+          searchFilters: { ...DEFAULT_SEARCH_FILTERS, ...(persisted.searchFilters || {}) },
+          language: persisted.language === 'hi' || persisted.language === 'en' ? persisted.language : currentState.language,
+        };
+      },
     }
   )
 );

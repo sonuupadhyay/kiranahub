@@ -807,9 +807,9 @@ export function MarketplacePage() {
         </section>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6">
         {/* Sidebar Combined Filters */}
-        <aside className="lg:col-span-3 space-y-5">
+        <aside className="lg:col-span-3 min-w-0 space-y-5">
           <div className="bg-surface rounded-2xl p-4 border border-slate-200/70 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
@@ -1067,9 +1067,9 @@ export function MarketplacePage() {
         </aside>
 
         {/* Product Grid */}
-        <main className="lg:col-span-9 space-y-5">
+        <main className="lg:col-span-9 min-w-0 space-y-5">
           {isLoading ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 sm:gap-4">
               {Array.from({ length: 8 }).map((_, i) => (
                 <div key={i} className="h-64 rounded-2xl bg-slate-100 animate-pulse" />
               ))}
@@ -1088,7 +1088,7 @@ export function MarketplacePage() {
             />
           ) : (
             <>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 sm:gap-4">
                 {products.map((p) => (
                   <ProductCard
                     key={p._id}

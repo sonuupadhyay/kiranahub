@@ -631,7 +631,7 @@ export function ProductDetailPage() {
             <Button
               size="lg"
               variant="outline"
-              className="flex-1 min-w-[140px]"
+              className="flex-1 min-w-[120px] sm:min-w-[140px]"
               onClick={handleAdd}
               disabled={busy || availableStock <= 0 || !isDeliveryAvailable}
             >
@@ -647,7 +647,7 @@ export function ProductDetailPage() {
 
             <Button
               size="lg"
-              className="flex-1 min-w-[140px]"
+              className="flex-1 min-w-[120px] sm:min-w-[140px]"
               onClick={handleBuyNow}
               disabled={busy || availableStock <= 0 || !isDeliveryAvailable}
             >

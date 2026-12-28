@@ -1,9 +1,8 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Component, Suspense, lazy } from 'react';
 import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
-import { HomePage } from './pages/public/HomePage';
 import { api } from './services/api';
 import { useAppStore, RoleName } from './store/useAppStore';
 import { useRealtimeEvents } from './hooks/useRealtimeEvents';
@@ -16,65 +15,171 @@ import {
   isAuthorizedForPortalRole,
 } from './utils/portal';
 
-const CartDrawer = lazy(() => import('./components/CartDrawer').then((m) => ({ default: m.CartDrawer })));
-const GlobalSearchDrawer = lazy(() =>
+/**
+ * Wraps React.lazy with automatic retry + cache-stale recovery so transient
+ * Vite HMR / Outdated Optimize Dep / network hiccups do not white-screen routes.
+ */
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>
+): React.LazyExoticComponent<T> {
+  return lazy(async () => {
+    const retryKey = `rh_lazy_retry_${window.location.pathname}`;
+    try {
+      const mod = await factory();
+      try {
+        window.sessionStorage.removeItem(retryKey);
+      } catch {
+        // ignore
+      }
+      return mod;
+    } catch (err) {
+      await new Promise((r) => setTimeout(r, 250));
+      try {
+        const mod = await factory();
+        try {
+          window.sessionStorage.removeItem(retryKey);
+        } catch {
+          // ignore
+        }
+        return mod;
+      } catch (retryErr) {
+        try {
+          if (!window.sessionStorage.getItem(retryKey)) {
+            window.sessionStorage.setItem(retryKey, '1');
+            window.location.reload();
+            return new Promise<{ default: T }>(() => {});
+          }
+        } catch {
+          // ignore
+        }
+        throw retryErr;
+      }
+    }
+  });
+}
+
+class AppErrorBoundary extends Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: unknown) {
+    const message = error instanceof Error ? error.message : String(error || 'Unexpected application error');
+    return { hasError: true, message };
+  }
+
+  override componentDidCatch(error: unknown) {
+    console.error('[RashanHub AppErrorBoundary]', error);
+  }
+
+  override render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 text-slate-900">
+          <div className="max-w-md w-full bg-white border border-slate-200 shadow-xl rounded-2xl p-6 text-center space-y-4">
+            <div className="inline-flex items-center px-3 py-1 rounded-full bg-rose-50 text-rose-700 text-xs font-extrabold border border-rose-200">
+              Portal Recovery Mode
+            </div>
+            <h1 className="text-lg font-black text-slate-900">Unable to display this view</h1>
+            <p className="text-xs text-slate-600 break-words">
+              {this.state.message || 'A transient module or session error interrupted rendering.'}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+              >
+                Reload Page
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    window.localStorage.removeItem(`rashanhub-store-${CURRENT_PORTAL}`);
+                    window.sessionStorage.clear();
+                  } catch {
+                    // ignore
+                  }
+                  window.location.reload();
+                }}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
+              >
+                Reset Session &amp; Retry
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const HomePage = lazyWithRetry(() => import('./pages/public/HomePage').then((m) => ({ default: m.HomePage })));
+const CartDrawer = lazyWithRetry(() => import('./components/CartDrawer').then((m) => ({ default: m.CartDrawer })));
+const GlobalSearchDrawer = lazyWithRetry(() =>
   import('./components/GlobalSearchDrawer').then((m) => ({ default: m.GlobalSearchDrawer }))
 );
-const MarketplacePage = lazy(() =>
+const MarketplacePage = lazyWithRetry(() =>
   import('./pages/public/MarketplacePage').then((m) => ({ default: m.MarketplacePage }))
 );
-const CategoriesPage = lazy(() =>
+const CategoriesPage = lazyWithRetry(() =>
   import('./pages/public/CategoriesPage').then((m) => ({ default: m.CategoriesPage }))
 );
-const StoresPage = lazy(() => import('./pages/public/StoresPage').then((m) => ({ default: m.StoresPage })));
-const ShopDetailPage = lazy(() =>
+const StoresPage = lazyWithRetry(() => import('./pages/public/StoresPage').then((m) => ({ default: m.StoresPage })));
+const ShopDetailPage = lazyWithRetry(() =>
   import('./pages/public/ShopDetailPage').then((m) => ({ default: m.ShopDetailPage }))
 );
-const ProductDetailPage = lazy(() =>
+const ProductDetailPage = lazyWithRetry(() =>
   import('./pages/public/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage }))
 );
-const B2BMarketplacePage = lazy(() =>
+const B2BMarketplacePage = lazyWithRetry(() =>
   import('./pages/public/B2BMarketplacePage').then((m) => ({ default: m.B2BMarketplacePage }))
 );
-const B2BRegistrationPage = lazy(() =>
+const B2BRegistrationPage = lazyWithRetry(() =>
   import('./pages/b2b/B2BRegistrationPage').then((m) => ({ default: m.B2BRegistrationPage }))
 );
-const B2BAuthPage = lazy(() => import('./pages/b2b/B2BAuthPage').then((m) => ({ default: m.B2BAuthPage })));
-const B2BPendingApprovalPage = lazy(() =>
+const B2BAuthPage = lazyWithRetry(() => import('./pages/b2b/B2BAuthPage').then((m) => ({ default: m.B2BAuthPage })));
+const B2BPendingApprovalPage = lazyWithRetry(() =>
   import('./pages/b2b/B2BPendingApprovalPage').then((m) => ({ default: m.B2BPendingApprovalPage }))
 );
-const LoginPage = lazy(() => import('./pages/public/AuthPages').then((m) => ({ default: m.LoginPage })));
-const RegisterPage = lazy(() => import('./pages/public/AuthPages').then((m) => ({ default: m.RegisterPage })));
-const ForgotPasswordPage = lazy(() =>
+const LoginPage = lazyWithRetry(() => import('./pages/public/AuthPages').then((m) => ({ default: m.LoginPage })));
+const RegisterPage = lazyWithRetry(() => import('./pages/public/AuthPages').then((m) => ({ default: m.RegisterPage })));
+const ForgotPasswordPage = lazyWithRetry(() =>
   import('./pages/public/AuthPages').then((m) => ({ default: m.ForgotPasswordPage }))
 );
-const CmsPageView = lazy(() => import('./pages/public/StaticPages').then((m) => ({ default: m.CmsPageView })));
-const FaqPage = lazy(() => import('./pages/public/StaticPages').then((m) => ({ default: m.FaqPage })));
-const CartPage = lazy(() => import('./pages/customer/CartPage').then((m) => ({ default: m.CartPage })));
-const CheckoutPage = lazy(() => import('./pages/customer/CheckoutPage').then((m) => ({ default: m.CheckoutPage })));
-const OrderTrackingPage = lazy(() =>
+const CmsPageView = lazyWithRetry(() => import('./pages/public/StaticPages').then((m) => ({ default: m.CmsPageView })));
+const FaqPage = lazyWithRetry(() => import('./pages/public/StaticPages').then((m) => ({ default: m.FaqPage })));
+const CartPage = lazyWithRetry(() => import('./pages/customer/CartPage').then((m) => ({ default: m.CartPage })));
+const CheckoutPage = lazyWithRetry(() => import('./pages/customer/CheckoutPage').then((m) => ({ default: m.CheckoutPage })));
+const OrderTrackingPage = lazyWithRetry(() =>
   import('./pages/customer/OrderTrackingPage').then((m) => ({ default: m.OrderTrackingPage }))
 );
-const CustomerDashboard = lazy(() =>
+const CustomerDashboard = lazyWithRetry(() =>
   import('./pages/customer/CustomerDashboard').then((m) => ({ default: m.CustomerDashboard }))
 );
-const ShopkeeperDashboard = lazy(() =>
+const ShopkeeperDashboard = lazyWithRetry(() =>
   import('./pages/shopkeeper/ShopkeeperDashboard').then((m) => ({ default: m.ShopkeeperDashboard }))
 );
-const BusinessBuyerDashboard = lazy(() =>
+const BusinessBuyerDashboard = lazyWithRetry(() =>
   import('./pages/business-buyer/BusinessBuyerDashboard').then((m) => ({ default: m.BusinessBuyerDashboard }))
 );
-const WholesalerDashboard = lazy(() =>
+const WholesalerDashboard = lazyWithRetry(() =>
   import('./pages/wholesaler/WholesalerDashboard').then((m) => ({ default: m.WholesalerDashboard }))
 );
-const WholesalerStatusPage = lazy(() =>
+const WholesalerStatusPage = lazyWithRetry(() =>
   import('./pages/wholesaler/WholesalerStatusPage').then((m) => ({ default: m.WholesalerStatusPage }))
 );
-const DeliveryDashboard = lazy(() =>
+const DeliveryDashboard = lazyWithRetry(() =>
   import('./pages/delivery/DeliveryDashboard').then((m) => ({ default: m.DeliveryDashboard }))
 );
-const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard })));
-const AdminLoginPage = lazy(() => import('./pages/admin/AdminLoginPage').then((m) => ({ default: m.AdminLoginPage })));
+const AdminDashboard = lazyWithRetry(() => import('./pages/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard })));
+const AdminLoginPage = lazyWithRetry(() => import('./pages/admin/AdminLoginPage').then((m) => ({ default: m.AdminLoginPage })));
 
 function RoutePageSkeleton() {
   return (
@@ -251,7 +356,7 @@ function PublicLayout({ children }: { children: React.ReactNode }) {
   useRealtimeEvents();
   const isCartDrawerOpen = useAppStore((s) => s.isCartDrawerOpen);
   return (
-    <div className="min-h-screen flex flex-col rh-ambient-page">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col rh-ambient-page">
       <Navbar />
       {isCartDrawerOpen && (
         <Suspense fallback={null}>
@@ -261,7 +366,7 @@ function PublicLayout({ children }: { children: React.ReactNode }) {
       <Suspense fallback={null}>
         <GlobalSearchDrawer />
       </Suspense>
-      <main className="flex-1">
+      <main className="flex-1 min-w-0 w-full">
         <Suspense fallback={<RoutePageSkeleton />}>{children}</Suspense>
       </main>
       <Footer />
@@ -271,11 +376,13 @@ function PublicLayout({ children }: { children: React.ReactNode }) {
 
 export function App() {
   return (
-    <MouseGradientProvider>
-      <Suspense fallback={<RoutePageSkeleton />}>
-        <AppPortalRouter />
-      </Suspense>
-    </MouseGradientProvider>
+    <AppErrorBoundary>
+      <MouseGradientProvider>
+        <Suspense fallback={<RoutePageSkeleton />}>
+          <AppPortalRouter />
+        </Suspense>
+      </MouseGradientProvider>
+    </AppErrorBoundary>
   );
 }
 

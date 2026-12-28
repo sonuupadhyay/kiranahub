@@ -77,7 +77,7 @@ export function ServiceablePincodeInput({
             }
           }}
           placeholder={t('common:pincode.enter6Digit')}
-          className="flex-1 min-w-[200px] h-10 px-3 rounded-xl border border-slate-300 bg-white text-sm font-mono focus:ring-2 focus:ring-blue-500 outline-none"
+          className="w-full sm:flex-1 sm:min-w-[200px] min-w-0 h-10 px-3 rounded-xl border border-slate-300 bg-white text-sm font-mono focus:ring-2 focus:ring-blue-500 outline-none"
         />
         <Button type="button" size="sm" onClick={handleAdd}>
           <Plus className="w-4 h-4 mr-1" /> {t('common:pincode.addPincodeBtn')}

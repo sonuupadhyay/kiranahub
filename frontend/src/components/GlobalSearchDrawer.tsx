@@ -348,8 +348,8 @@ export function GlobalSearchDrawer() {
         type="button"
         onClick={() => setSearchDrawerOpen(true)}
         aria-label={isHindi ? 'वैश्विक खोज और फ़िल्टर खोलें' : 'Open global product search and filters'}
-        className={`fixed right-3 sm:right-6 z-40 group flex items-center gap-2 p-2.5 sm:pl-3.5 sm:pr-4 sm:py-2.5 rounded-full bg-gradient-to-r from-blue-600 to-indigo-700 text-white shadow-lg hover:shadow-xl hover:scale-[1.03] active:scale-[0.98] border border-blue-400/50 transition-all duration-200 ${
-          isCheckoutRoute ? 'bottom-24 sm:bottom-6' : 'bottom-4 sm:bottom-6'
+        className={`fixed right-3 sm:right-6 z-40 group flex items-center gap-2 p-2.5 sm:pl-3.5 sm:pr-4 sm:py-2.5 max-w-[calc(100vw-1.5rem)] rounded-full bg-gradient-to-r from-blue-600 to-indigo-700 text-white shadow-lg hover:shadow-xl hover:scale-[1.03] active:scale-[0.98] border border-blue-400/50 transition-all duration-200 ${
+          isCheckoutRoute ? 'bottom-24 sm:bottom-6' : 'bottom-[max(1rem,env(safe-area-inset-bottom))] sm:bottom-6'
         }`}
       >
         <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white/15 flex items-center justify-center shrink-0">
@@ -372,7 +372,7 @@ export function GlobalSearchDrawer() {
       {/* Global Full-Screen Search & Advanced Filter View */}
       {isSearchDrawerOpen && (
         <div
-          className="fixed inset-0 z-50 w-screen h-screen bg-white flex flex-col overflow-hidden animate-fadeIn"
+          className="fixed inset-0 z-50 w-full h-full max-w-full bg-white flex flex-col overflow-hidden animate-fadeIn"
           role="dialog"
           aria-modal="true"
           aria-label={isHindi ? 'उत्पाद खोज और फ़िल्टर' : 'Global Product Search and Filters'}
