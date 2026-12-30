@@ -19,10 +19,15 @@ import {
 } from 'recharts';
 import {
   AlertTriangle,
+  ArrowUpRight,
+  Ban,
+  BarChart3,
   Bell,
   Calendar,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
+  CreditCard,
   Download,
   Eye,
   FileText,
@@ -32,14 +37,19 @@ import {
   PackageCheck,
   Printer,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings,
   ShoppingBag,
+  Sparkles,
+  TrendingUp,
   Truck,
   UserCheck,
   Volume2,
   VolumeX,
+  Wallet,
   X,
+  XCircle,
 } from 'lucide-react';
 import { api, getApiError } from '../../../services/api';
 import { Badge, Button, Card, StatusPill } from '../../../components/ui/Primitives';
@@ -375,23 +385,34 @@ export function RetailerB2cOrdersModule({
     URL.revokeObjectURL(url);
   };
 
-  const renderDatePresetBar = () => (
+  const renderDatePresetBar = (darkSurface = false) => (
     <div className="flex flex-wrap items-center gap-2">
-      <div className="flex flex-wrap gap-1.5">
-        {DATE_PRESETS.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            onClick={() => setDatePreset(p.id)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-              datePreset === p.id
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            {isHindi ? p.hi : p.en}
-          </button>
-        ))}
+      <div
+        className={`flex flex-wrap gap-1.5 p-1 rounded-xl border ${
+          darkSurface ? 'bg-slate-950/35 border-white/15 backdrop-blur-xs' : 'bg-slate-100/80 border-slate-200'
+        }`}
+      >
+        {DATE_PRESETS.map((p) => {
+          const active = datePreset === p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setDatePreset(p.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                darkSurface
+                  ? active
+                    ? 'bg-white text-blue-900 shadow-sm'
+                    : 'text-blue-100/90 hover:text-white hover:bg-white/10'
+                  : active
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'text-slate-700 hover:bg-white hover:text-slate-900'
+              }`}
+            >
+              {isHindi ? p.hi : p.en}
+            </button>
+          );
+        })}
       </div>
       {datePreset === 'custom' && (
         <div className="flex flex-wrap items-center gap-2">
@@ -399,14 +420,14 @@ export function RetailerB2cOrdersModule({
             type="date"
             value={startDate}
             onChange={(e) => setStartDate(e.target.value)}
-            className="h-8 px-2.5 rounded-lg border border-slate-200 text-xs bg-white"
+            className="h-8 px-2.5 rounded-lg border border-slate-200 text-xs bg-white text-slate-800"
           />
-          <span className="text-xs text-slate-500">→</span>
+          <span className={`text-xs font-bold ${darkSurface ? 'text-blue-100' : 'text-slate-500'}`}>→</span>
           <input
             type="date"
             value={endDate}
             onChange={(e) => setEndDate(e.target.value)}
-            className="h-8 px-2.5 rounded-lg border border-slate-200 text-xs bg-white"
+            className="h-8 px-2.5 rounded-lg border border-slate-200 text-xs bg-white text-slate-800"
           />
         </div>
       )}
@@ -417,267 +438,478 @@ export function RetailerB2cOrdersModule({
   const renderDashboard = () => {
     const k = dashData?.kpis || {};
     const c = dashData?.charts || {};
-    const kpiCards: Array<{
+
+    type HeroCardSpec = {
       id: string;
       label: string;
+      sub: string;
       value: string | number;
-      tone: string;
+      icon: JSX.Element;
+      topBar: string;
+      surface: string;
+      iconWrap: string;
+      glowDot: string;
+      targetTab: B2cOrderSubTab;
+    };
+
+    const primaryCards: HeroCardSpec[] = [
+      {
+        id: 'total',
+        label: isHindi ? 'कुल ऑर्डर' : 'Total Orders',
+        sub: isHindi ? 'चयनित अवधि में सभी ऑर्डर' : 'All B2C channels combined',
+        value: k.totalOrders ?? 0,
+        icon: <ShoppingBag className="w-4 h-4" />,
+        topBar: 'from-blue-600 via-blue-500 to-sky-400',
+        surface: 'border-sky-100/90 hover:border-blue-400 from-white via-white to-sky-50/75',
+        iconWrap: 'bg-gradient-to-br from-blue-600 to-sky-500 text-white shadow-md shadow-blue-500/20',
+        glowDot: 'bg-blue-400/15',
+        targetTab: 'b2c_order_history',
+      },
+      {
+        id: 'today_sales',
+        label: isHindi ? 'आज की बिक्री' : "Today's Sales Value",
+        sub: isHindi ? 'आज का मान्य ग्राहक राजस्व (IST)' : 'Recognized revenue today (IST)',
+        value: formatINR(k.todaySalesPaise ?? 0),
+        icon: <IndianRupee className="w-4 h-4" />,
+        topBar: 'from-emerald-600 via-emerald-500 to-teal-400',
+        surface: 'border-emerald-100/90 hover:border-emerald-400 from-white via-white to-emerald-50/75',
+        iconWrap: 'bg-gradient-to-br from-emerald-600 to-teal-500 text-white shadow-md shadow-emerald-500/20',
+        glowDot: 'bg-emerald-400/15',
+        targetTab: 'b2c_order_reports',
+      },
+      {
+        id: 'month_sales',
+        label: isHindi ? 'मासिक बिक्री' : 'Monthly Sales Value',
+        sub: isHindi ? 'चालू माह का सकल ऑर्डर मूल्य' : 'Current calendar month GMV',
+        value: formatINR(k.monthlySalesPaise ?? 0),
+        icon: <TrendingUp className="w-4 h-4" />,
+        topBar: 'from-indigo-600 via-indigo-500 to-violet-400',
+        surface: 'border-indigo-100/90 hover:border-indigo-400 from-white via-white to-indigo-50/75',
+        iconWrap: 'bg-gradient-to-br from-indigo-600 to-violet-500 text-white shadow-md shadow-indigo-500/20',
+        glowDot: 'bg-indigo-400/15',
+        targetTab: 'b2c_order_reports',
+      },
+      {
+        id: 'online',
+        label: isHindi ? 'ऑनलाइन भुगतान ऑर्डर' : 'Online Paid Orders',
+        sub: isHindi ? 'UPI / कार्ड / डिजिटल भुगतान' : 'UPI, Card & digital settlements',
+        value: k.onlinePaidOrders ?? 0,
+        icon: <CreditCard className="w-4 h-4" />,
+        topBar: 'from-cyan-600 via-sky-500 to-blue-400',
+        surface: 'border-cyan-100/90 hover:border-cyan-400 from-white via-white to-cyan-50/70',
+        iconWrap: 'bg-gradient-to-br from-cyan-600 to-sky-500 text-white shadow-md shadow-cyan-500/20',
+        glowDot: 'bg-cyan-400/15',
+        targetTab: 'b2c_order_history',
+      },
+      {
+        id: 'cod',
+        label: isHindi ? 'कैश ऑन डिलीवरी (COD)' : 'COD Orders',
+        sub: isHindi ? 'डिलीवरी पर नकद संग्रहण' : 'Cash collected at doorstep',
+        value: k.codOrders ?? 0,
+        icon: <Wallet className="w-4 h-4" />,
+        topBar: 'from-amber-500 via-amber-400 to-yellow-300',
+        surface: 'border-amber-100/90 hover:border-amber-400 from-white via-white to-amber-50/70',
+        iconWrap: 'bg-gradient-to-br from-amber-500 to-orange-400 text-white shadow-md shadow-amber-500/20',
+        glowDot: 'bg-amber-400/15',
+        targetTab: 'b2c_order_history',
+      },
+    ];
+
+    const pipelineCards: Array<{
+      id: string;
+      label: string;
+      sub: string;
+      value: string | number;
+      icon: JSX.Element;
+      accent: string;
+      iconBg: string;
       targetTab: B2cOrderSubTab;
     }> = [
-      { id: 'total', label: isHindi ? 'कुल ऑर्डर' : 'Total Orders', value: k.totalOrders ?? 0, tone: 'from-blue-600 to-indigo-700 text-white', targetTab: 'b2c_order_history' },
-      { id: 'new', label: isHindi ? 'नए ऑर्डर' : 'New Orders', value: k.newOrders ?? 0, tone: 'bg-sky-50 text-sky-900 border-sky-200', targetTab: 'b2c_new_orders' },
-      { id: 'pending', label: isHindi ? 'स्वीकृति लंबित' : 'Pending Acceptance', value: k.pendingAcceptanceOrders ?? 0, tone: 'bg-amber-50 text-amber-900 border-amber-200', targetTab: 'b2c_pending_acceptance' },
-      { id: 'accepted', label: isHindi ? 'स्वीकृत ऑर्डर' : 'Accepted Orders', value: k.acceptedOrders ?? 0, tone: 'bg-indigo-50 text-indigo-900 border-indigo-200', targetTab: 'b2c_accepted_orders' },
-      { id: 'processing', label: isHindi ? 'प्रोसेसिंग ऑर्डर' : 'Processing Orders', value: k.processingOrders ?? 0, tone: 'bg-violet-50 text-violet-900 border-violet-200', targetTab: 'b2c_processing_orders' },
-      { id: 'packed', label: isHindi ? 'पैक किए गए' : 'Packed Orders', value: k.packedOrders ?? 0, tone: 'bg-cyan-50 text-cyan-900 border-cyan-200', targetTab: 'b2c_packed_orders' },
-      { id: 'pickup', label: isHindi ? 'पिकअप तैयार' : 'Ready for Pickup', value: k.readyForPickupOrders ?? 0, tone: 'bg-teal-50 text-teal-900 border-teal-200', targetTab: 'b2c_ready_for_pickup' },
-      { id: 'ofd', label: isHindi ? 'डिलीवरी हेतु निकले' : 'Out for Delivery', value: k.outForDeliveryOrders ?? 0, tone: 'bg-blue-50 text-blue-900 border-blue-200', targetTab: 'b2c_out_for_delivery' },
-      { id: 'delivered', label: isHindi ? 'डिलीवर हुए' : 'Delivered Orders', value: k.deliveredOrders ?? 0, tone: 'bg-emerald-50 text-emerald-900 border-emerald-200', targetTab: 'b2c_delivered_orders' },
-      { id: 'cancelled', label: isHindi ? 'रद्द ऑर्डर' : 'Cancelled Orders', value: k.cancelledOrders ?? 0, tone: 'bg-rose-50 text-rose-900 border-rose-200', targetTab: 'b2c_cancelled_orders' },
-      { id: 'rejected', label: isHindi ? 'अस्वीकृत ऑर्डर' : 'Rejected Orders', value: k.rejectedOrders ?? 0, tone: 'bg-red-50 text-red-900 border-red-200', targetTab: 'b2c_rejected_orders' },
-      { id: 'returns', label: isHindi ? 'रिटर्न अनुरोध' : 'Return Requests', value: k.returnRequests ?? 0, tone: 'bg-orange-50 text-orange-900 border-orange-200', targetTab: 'b2c_return_requests' },
-      { id: 'refunds', label: isHindi ? 'रिफंड ऑर्डर' : 'Refunded Orders', value: k.refundedOrders ?? 0, tone: 'bg-fuchsia-50 text-fuchsia-900 border-fuchsia-200', targetTab: 'b2c_refund_management' },
-      { id: 'today_sales', label: isHindi ? 'आज की बिक्री' : "Today's Sales Value", value: formatINR(k.todaySalesPaise ?? 0), tone: 'bg-emerald-600 text-white', targetTab: 'b2c_order_reports' },
-      { id: 'month_sales', label: isHindi ? 'मासिक बिक्री' : 'Monthly Sales Value', value: formatINR(k.monthlySalesPaise ?? 0), tone: 'bg-slate-900 text-white', targetTab: 'b2c_order_reports' },
-      { id: 'cod', label: isHindi ? 'कैश ऑन डिलीवरी (COD)' : 'COD Orders', value: k.codOrders ?? 0, tone: 'bg-yellow-50 text-yellow-900 border-yellow-200', targetTab: 'b2c_order_history' },
-      { id: 'online', label: isHindi ? 'ऑनलाइन भुगतान ऑर्डर' : 'Online Paid Orders', value: k.onlinePaidOrders ?? 0, tone: 'bg-green-50 text-green-900 border-green-200', targetTab: 'b2c_order_history' },
+      { id: 'new', label: isHindi ? 'नए ऑर्डर' : 'New Orders', sub: isHindi ? 'अभी प्राप्त' : 'Fresh queue', value: k.newOrders ?? 0, icon: <Sparkles className="w-3.5 h-3.5" />, accent: 'bg-sky-500', iconBg: 'bg-sky-100 text-sky-700', targetTab: 'b2c_new_orders' },
+      { id: 'pending', label: isHindi ? 'स्वीकृति लंबित' : 'Pending Acceptance', sub: isHindi ? 'त्वरित कार्रवाई' : 'Needs confirm', value: k.pendingAcceptanceOrders ?? 0, icon: <Clock className="w-3.5 h-3.5" />, accent: 'bg-amber-500', iconBg: 'bg-amber-100 text-amber-700', targetTab: 'b2c_pending_acceptance' },
+      { id: 'accepted', label: isHindi ? 'स्वीकृत ऑर्डर' : 'Accepted Orders', sub: isHindi ? 'प्रक्रिया हेतु तैयार' : 'Ready to prep', value: k.acceptedOrders ?? 0, icon: <CheckCircle2 className="w-3.5 h-3.5" />, accent: 'bg-indigo-500', iconBg: 'bg-indigo-100 text-indigo-700', targetTab: 'b2c_accepted_orders' },
+      { id: 'processing', label: isHindi ? 'प्रोसेसिंग ऑर्डर' : 'Processing Orders', sub: isHindi ? 'आइटम चयन जारी' : 'Picking items', value: k.processingOrders ?? 0, icon: <Package className="w-3.5 h-3.5" />, accent: 'bg-violet-500', iconBg: 'bg-violet-100 text-violet-700', targetTab: 'b2c_processing_orders' },
+      { id: 'packed', label: isHindi ? 'पैक किए गए' : 'Packed Orders', sub: isHindi ? 'सील व लेबल पूर्ण' : 'Ready to handoff', value: k.packedOrders ?? 0, icon: <PackageCheck className="w-3.5 h-3.5" />, accent: 'bg-cyan-500', iconBg: 'bg-cyan-100 text-cyan-700', targetTab: 'b2c_packed_orders' },
+      { id: 'pickup', label: isHindi ? 'पिकअप तैयार' : 'Ready for Pickup', sub: isHindi ? 'स्टोर / राइडर प्रतीक्षा' : 'Awaiting dispatch', value: k.readyForPickupOrders ?? 0, icon: <UserCheck className="w-3.5 h-3.5" />, accent: 'bg-teal-500', iconBg: 'bg-teal-100 text-teal-700', targetTab: 'b2c_ready_for_pickup' },
+      { id: 'ofd', label: isHindi ? 'डिलीवरी हेतु निकले' : 'Out for Delivery', sub: isHindi ? 'लाइव ट्रांज़िट' : 'Rider en route', value: k.outForDeliveryOrders ?? 0, icon: <Truck className="w-3.5 h-3.5" />, accent: 'bg-blue-600', iconBg: 'bg-blue-100 text-blue-700', targetTab: 'b2c_out_for_delivery' },
+      { id: 'delivered', label: isHindi ? 'डिलीवर हुए' : 'Delivered Orders', sub: isHindi ? 'POD सत्यापित' : 'Completed safely', value: k.deliveredOrders ?? 0, icon: <ClipboardCheck className="w-3.5 h-3.5" />, accent: 'bg-emerald-500', iconBg: 'bg-emerald-100 text-emerald-700', targetTab: 'b2c_delivered_orders' },
+      { id: 'cancelled', label: isHindi ? 'रद्द ऑर्डर' : 'Cancelled Orders', sub: isHindi ? 'स्टॉक स्वतः वापस' : 'Stock released', value: k.cancelledOrders ?? 0, icon: <XCircle className="w-3.5 h-3.5" />, accent: 'bg-rose-500', iconBg: 'bg-rose-100 text-rose-700', targetTab: 'b2c_cancelled_orders' },
+      { id: 'rejected', label: isHindi ? 'अस्वीकृत ऑर्डर' : 'Rejected Orders', sub: isHindi ? 'स्टोर द्वारा अस्वीकृत' : 'Store declined', value: k.rejectedOrders ?? 0, icon: <Ban className="w-3.5 h-3.5" />, accent: 'bg-red-500', iconBg: 'bg-red-100 text-red-700', targetTab: 'b2c_rejected_orders' },
+      { id: 'returns', label: isHindi ? 'रिटर्न अनुरोध' : 'Return Requests', sub: isHindi ? 'निरीक्षण कतार' : 'Quality review', value: k.returnRequests ?? 0, icon: <RotateCcw className="w-3.5 h-3.5" />, accent: 'bg-orange-500', iconBg: 'bg-orange-100 text-orange-700', targetTab: 'b2c_return_requests' },
+      { id: 'refunds', label: isHindi ? 'रिफंड ऑर्डर' : 'Refunded Orders', sub: isHindi ? 'राशि वापसी स्थिति' : 'Payout reversal', value: k.refundedOrders ?? 0, icon: <IndianRupee className="w-3.5 h-3.5" />, accent: 'bg-fuchsia-500', iconBg: 'bg-fuchsia-100 text-fuchsia-700', targetTab: 'b2c_refund_management' },
     ];
+
+    const renderChartFrame = (num: number, title: string, subtitle: string, rows: unknown[], chartNode: JSX.Element) => {
+      const hasData = Array.isArray(rows) && rows.length > 0;
+      return (
+        <Card className="p-4 sm:p-5 flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5">
+          <div className="flex items-start justify-between gap-2 mb-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-blue-50 border border-blue-200/80 text-[11px] font-black text-blue-700 shrink-0">
+                  {num}
+                </span>
+                <h4 className="text-sm font-black text-slate-900 truncate">{title}</h4>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5 pl-8">{subtitle}</p>
+            </div>
+            <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+              hasData ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80' : 'bg-slate-50 text-slate-500 border-slate-200'
+            }`}>
+              {hasData ? (isHindi ? `${rows.length} बिंदु` : `${rows.length} pts`) : (isHindi ? 'प्रतीक्षारत' : 'Idle')}
+            </span>
+          </div>
+          {hasData ? (
+            <div className="h-60">{chartNode}</div>
+          ) : (
+            <div className="h-60 rounded-xl border border-dashed border-slate-200 bg-gradient-to-br from-slate-50/70 via-white to-sky-50/50 flex flex-col items-center justify-center text-center px-6">
+              <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-50 to-sky-100 border border-blue-200/60 text-blue-600 flex items-center justify-center mb-2.5 shadow-sm">
+                <BarChart3 className="w-5 h-5" />
+              </div>
+              <div className="text-xs font-extrabold text-slate-700">
+                {isHindi ? 'चयनित अवधि में कोई डेटा नहीं' : 'No activity in selected range yet'}
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1 max-w-xs leading-relaxed">
+                {isHindi
+                  ? 'ग्राहक ऑर्डर प्राप्त होते ही यह लाइव चार्ट वास्तविक डेटा के साथ स्वतः अपडेट होगा।'
+                  : 'Real-time analytics render automatically here as soon as verified customer orders arrive.'}
+              </p>
+            </div>
+          )}
+        </Card>
+      );
+    };
 
     return (
       <div className="space-y-5">
-        <Card className="p-4 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-blue-50 via-white to-emerald-50 border-blue-100">
-          <div>
-            <h3 className="text-base font-black text-slate-900">
-              {isHindi ? 'लाइव B2C ग्राहक ऑर्डर विश्लेषण' : 'Live B2C Customer Order Analytics'}
-            </h3>
-            <p className="text-xs text-slate-500">
-              {isHindi ? 'वास्तविक MongoDB रिकॉर्ड और वेबसॉकेट सिंक द्वारा संचालित' : 'Driven strictly by real MongoDB orders, returns, refunds & WebSocket sync'}
-            </p>
+        {/* Consolidated Cobalt Hero Command Bar */}
+        <div
+          data-rh-glow="card"
+          className="rh-card-interactive rh-hero-blue-fade relative overflow-hidden rounded-3xl p-5 sm:p-6 text-white shadow-lg border border-blue-500/30"
+        >
+          <div aria-hidden className="pointer-events-none absolute -right-14 -top-14 w-56 h-56 rounded-full bg-sky-400/20 blur-3xl" />
+          <div aria-hidden className="pointer-events-none absolute -left-12 -bottom-16 w-48 h-48 rounded-full bg-indigo-400/20 blur-3xl" />
+
+          <div className="relative flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 border border-white/25 text-[11px] font-extrabold text-white backdrop-blur-xs">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  {isHindi ? 'रियल-टाइम B2C ऑर्डर इंजन' : 'Real-Time B2C Order Engine'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigateSection('b2c_new_orders')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-300/20 hover:bg-amber-300/30 border border-amber-200/40 text-[11px] font-extrabold text-amber-100 transition"
+                >
+                  <Bell className="w-3 h-3" />
+                  {isHindi ? 'नए ऑर्डर कतार' : 'New Queue'}: {dashData?.kpis?.newOrders ?? 0}
+                </button>
+              </div>
+              <h3 className="text-xl sm:text-2xl font-black tracking-tight text-white">
+                {isHindi ? 'लाइव B2C ग्राहक ऑर्डर विश्लेषण' : 'Live B2C Customer Order Analytics'}
+              </h3>
+              <p className="text-xs sm:text-[13px] text-blue-100/90 max-w-2xl">
+                {isHindi
+                  ? 'वास्तविक MongoDB ऑर्डर, रिटर्न, रिफंड और लाइव वेबसॉकेट सिंक द्वारा संचालित'
+                  : 'Driven strictly by real MongoDB orders, returns, refunds & WebSocket sync'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleToggleSound}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/12 hover:bg-white/22 border border-white/25 text-xs font-bold text-white backdrop-blur-xs transition-all active:scale-[0.98]"
+              >
+                {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                {soundEnabled ? (isHindi ? 'साउंड चालू' : 'Sound On') : isHindi ? 'म्यूट' : 'Muted'}
+              </button>
+              <button
+                type="button"
+                onClick={() => invalidateAllB2c()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/12 hover:bg-white/22 border border-white/25 text-xs font-bold text-white backdrop-blur-xs transition-all active:scale-[0.98]"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${dashLoading ? 'animate-spin' : ''}`} />
+                {isHindi ? 'रीफ़्रेश' : 'Refresh'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateSection('b2c_new_orders')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white text-blue-900 hover:bg-sky-50 text-xs font-extrabold shadow-sm transition-all active:scale-[0.98]"
+              >
+                <ShoppingBag className="w-3.5 h-3.5 text-blue-600" />
+                {isHindi ? 'नए ऑर्डर देखें' : 'View New Orders'}
+              </button>
+            </div>
           </div>
-          {renderDatePresetBar()}
-        </Card>
+
+          <div className="relative mt-4 pt-3.5 border-t border-white/15 flex flex-wrap items-center justify-between gap-3">
+            {renderDatePresetBar(true)}
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-100/90">
+              <Calendar className="w-3.5 h-3.5 text-sky-200" />
+              {isHindi ? 'लाइव ऑटो-सिंक (20 सेकंड + WS)' : 'Live Auto-Sync (20s + WS)'}
+            </span>
+          </div>
+        </div>
 
         {dashLoading ? (
-          <Card className="p-8 text-center text-sm text-slate-500">{isHindi ? 'डैशबोर्ड लोड हो रहा है...' : 'Loading live order analytics...'}</Card>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+            {[1, 2, 3, 4, 5].map((i) => (
+              <div key={i} className="h-32 rounded-2xl bg-white border border-sky-100 animate-pulse" />
+            ))}
+          </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-              {kpiCards.map((card) => {
-                const isGradient = card.tone.includes('text-white');
-                return (
+            {/* Tier 1: Executive Revenue & Channel Split (5 Equal Columns) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+              {primaryCards.map((card) => (
+                <button
+                  key={card.id}
+                  type="button"
+                  onClick={() => onNavigateSection(card.targetTab)}
+                  data-rh-glow="card"
+                  className={`rh-card-interactive relative overflow-hidden text-left rounded-2xl border bg-gradient-to-br p-4 shadow-card transition-all duration-200 hover:shadow-hover hover:-translate-y-0.5 group ${card.surface}`}
+                >
+                  <div className={`absolute top-0 left-0 right-0 h-[3px] bg-gradient-to-r ${card.topBar}`} />
+                  <div aria-hidden className={`pointer-events-none absolute -right-5 -bottom-5 w-20 h-20 rounded-full blur-2xl ${card.glowDot}`} />
+                  <div className="relative flex items-start justify-between gap-2 pt-0.5">
+                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105 ${card.iconWrap}`}>
+                      {card.icon}
+                    </div>
+                    <span className="w-6 h-6 rounded-full bg-white/90 border border-slate-200/80 text-slate-400 group-hover:bg-blue-600 group-hover:text-white group-hover:border-blue-600 flex items-center justify-center transition-colors shrink-0">
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+                  <div className="relative mt-3 text-[11px] font-bold uppercase tracking-wide text-slate-500 truncate">
+                    {card.label}
+                  </div>
+                  <div className="relative mt-0.5 text-2xl font-black text-slate-900 tracking-tight tabular-nums truncate">
+                    {card.value}
+                  </div>
+                  <div className="relative mt-1 text-[11px] text-slate-500 truncate">{card.sub}</div>
+                </button>
+              ))}
+            </div>
+
+            {/* Tier 2: Order Fulfillment Pipeline & Exceptions (12 Equal Cards = 2 Balanced Rows of 6) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between px-0.5">
+                <div className="flex items-center gap-2">
+                  <span className="w-1.5 h-4 rounded-full bg-gradient-to-b from-blue-600 to-indigo-600" />
+                  <h4 className="text-xs font-black uppercase tracking-wider text-slate-700">
+                    {isHindi ? 'ऑर्डर लाइफसाइकिल और स्थिति पाइपलाइन' : 'Order Lifecycle & Fulfillment Pipeline'}
+                  </h4>
+                </div>
+                <span className="text-[11px] font-semibold text-slate-500">
+                  {isHindi ? 'विस्तृत कतार खोलने हेतु कार्ड चुनें' : 'Select any stage to open filtered queue'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
+                {pipelineCards.map((card) => (
                   <button
                     key={card.id}
                     type="button"
                     onClick={() => onNavigateSection(card.targetTab)}
-                    className={`text-left rounded-2xl p-3.5 transition-all hover:-translate-y-0.5 hover:shadow-md border ${
-                      isGradient ? `bg-gradient-to-br ${card.tone} border-transparent` : `${card.tone}`
-                    }`}
+                    data-rh-glow="card"
+                    className="rh-card-interactive relative overflow-hidden text-left rounded-2xl border border-slate-200/85 hover:border-blue-400 bg-gradient-to-br from-white via-white to-slate-50/70 p-3.5 shadow-card transition-all duration-200 hover:shadow-hover hover:-translate-y-0.5 group"
                   >
-                    <div className={`text-[11px] font-bold uppercase tracking-wide ${isGradient ? 'text-white/85' : 'opacity-75'}`}>
+                    <div className={`absolute top-0 left-0 right-0 h-[2.5px] ${card.accent} opacity-80 group-hover:opacity-100`} />
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 ${card.iconBg}`}>
+                        {card.icon}
+                      </span>
+                      <ArrowUpRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-blue-600 transition-colors" />
+                    </div>
+                    <div className="mt-2.5 text-[11px] font-bold text-slate-600 leading-tight truncate">
                       {card.label}
                     </div>
-                    <div className="text-xl font-black mt-1 truncate">{card.value}</div>
+                    <div className="mt-0.5 text-xl font-black text-slate-900 tabular-nums truncate">
+                      {card.value}
+                    </div>
+                    <div className="mt-0.5 text-[10.5px] text-slate-400 truncate">{card.sub}</div>
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </div>
 
             {/* 10 Real-Data Analytics Charts */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* 1. Daily Order Trends */}
-              <Card className="p-4">
-                <h4 className="text-sm font-black text-slate-900 mb-3">
-                  {isHindi ? '1. दैनिक ऑर्डर रुझान' : '1. Daily Order Trends'}
-                </h4>
-                <div className="h-60">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={c.dailyOrderTrends || []}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                      <Tooltip />
-                      <Legend />
-                      <Line type="monotone" dataKey="total" name={isHindi ? 'कुल' : 'Total'} stroke="#2563eb" strokeWidth={2} />
-                      <Line type="monotone" dataKey="delivered" name={isHindi ? 'डिलीवर' : 'Delivered'} stroke="#10b981" strokeWidth={2} />
-                      <Line type="monotone" dataKey="cancelled" name={isHindi ? 'रद्द' : 'Cancelled'} stroke="#ef4444" strokeWidth={2} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              </Card>
+              {renderChartFrame(
+                1,
+                isHindi ? 'दैनिक ऑर्डर रुझान' : 'Daily Order Trends',
+                isHindi ? 'दैनिक कुल, डिलीवर और रद्द ऑर्डर' : 'Daily total, delivered & cancelled volume',
+                c.dailyOrderTrends || [],
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={c.dailyOrderTrends || []}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                    <Tooltip />
+                    <Legend />
+                    <Line type="monotone" dataKey="total" name={isHindi ? 'कुल' : 'Total'} stroke="#2563eb" strokeWidth={2} />
+                    <Line type="monotone" dataKey="delivered" name={isHindi ? 'डिलीवर' : 'Delivered'} stroke="#10b981" strokeWidth={2} />
+                    <Line type="monotone" dataKey="cancelled" name={isHindi ? 'रद्द' : 'Cancelled'} stroke="#ef4444" strokeWidth={2} />
+                  </LineChart>
+                </ResponsiveContainer>
+              )}
 
-              {/* 2. Monthly Order Trends */}
-              <Card className="p-4">
-                <h4 className="text-sm font-black text-slate-900 mb-3">
-                  {isHindi ? '2. मासिक ऑर्डर रुझान' : '2. Monthly Order Trends'}
-                </h4>
-                <div className="h-60">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={c.monthlyOrderTrends || []}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                      <Tooltip />
-                      <Legend />
-                      <Bar dataKey="orders" name={isHindi ? 'ऑर्डर' : 'Orders'} fill="#1d4ed8" radius={[4, 4, 0, 0]} />
-                      <Bar dataKey="delivered" name={isHindi ? 'डिलीवर' : 'Delivered'} fill="#10b981" radius={[4, 4, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </Card>
+              {renderChartFrame(
+                2,
+                isHindi ? 'मासिक ऑर्डर रुझान' : 'Monthly Order Trends',
+                isHindi ? 'मासिक ऑर्डर बनाम पूर्ण डिलीवरी' : 'Monthly total vs delivered comparison',
+                c.monthlyOrderTrends || [],
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={c.monthlyOrderTrends || []}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="month" tick={{ fontSize: 11 }} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                    <Tooltip />
+                    <Legend />
+                    <Bar dataKey="orders" name={isHindi ? 'ऑर्डर' : 'Orders'} fill="#1d4ed8" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="delivered" name={isHindi ? 'डिलीवर' : 'Delivered'} fill="#10b981" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
 
-              {/* 3. Order Status Distribution */}
-              <Card className="p-4">
-                <h4 className="text-sm font-black text-slate-900 mb-3">
-                  {isHindi ? '3. ऑर्डर स्थिति वितरण' : '3. Order Status Distribution'}
-                </h4>
-                <div className="h-60">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie data={c.statusDistribution || []} dataKey="count" nameKey="status" cx="50%" cy="50%" outerRadius={78} label>
-                        {(c.statusDistribution || []).map((_: unknown, idx: number) => (
-                          <Cell key={idx} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
-                        ))}
-                      </Pie>
-                      <Tooltip />
-                      <Legend />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-              </Card>
+              {renderChartFrame(
+                3,
+                isHindi ? 'ऑर्डर स्थिति वितरण' : 'Order Status Distribution',
+                isHindi ? 'सक्रिय व पूर्ण ऑर्डर विभाजन' : 'Live stage-wise order breakdown',
+                c.statusDistribution || [],
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie data={c.statusDistribution || []} dataKey="count" nameKey="status" cx="50%" cy="50%" outerRadius={78} label>
+                      {(c.statusDistribution || []).map((_: unknown, idx: number) => (
+                        <Cell key={idx} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
+                      ))}
+                    </Pie>
+                    <Tooltip />
+                    <Legend />
+                  </PieChart>
+                </ResponsiveContainer>
+              )}
 
-              {/* 4. Daily Sales */}
-              <Card className="p-4">
-                <h4 className="text-sm font-black text-slate-900 mb-3">
-                  {isHindi ? '4. दैनिक बिक्री (₹)' : '4. Daily Sales (INR)'}
-                </h4>
-                <div className="h-60">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={c.dailySales || []}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                      <YAxis tick={{ fontSize: 11 }} />
-                      <Tooltip />
-                      <Area type="monotone" dataKey="revenueRupees" name="INR" stroke="#059669" fill="#d1fae5" strokeWidth={2} />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              </Card>
+              {renderChartFrame(
+                4,
+                isHindi ? 'दैनिक बिक्री (₹)' : 'Daily Sales (INR)',
+                isHindi ? 'दैनिक सकल ग्राहक बिक्री' : 'Recognized daily customer revenue',
+                c.dailySales || [],
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={c.dailySales || []}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                    <YAxis tick={{ fontSize: 11 }} />
+                    <Tooltip />
+                    <Area type="monotone" dataKey="revenueRupees" name="INR" stroke="#059669" fill="#d1fae5" strokeWidth={2} />
+                  </AreaChart>
+                </ResponsiveContainer>
+              )}
 
-              {/* 5. Monthly Revenue */}
-              <Card className="p-4">
-                <h4 className="text-sm font-black text-slate-900 mb-3">
-                  {isHindi ? '5. मासिक राजस्व (₹)' : '5. Monthly Revenue (INR)'}
-                </h4>
-                <div className="h-60">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={c.monthlyRevenue || []}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-                      <YAxis tick={{ fontSize: 11 }} />
-                      <Tooltip />
-                      <Bar dataKey="revenueRupees" name="INR" fill="#0ea5e9" radius={[6, 6, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </Card>
+              {renderChartFrame(
+                5,
+                isHindi ? 'मासिक राजस्व (₹)' : 'Monthly Revenue (INR)',
+                isHindi ? 'महीने के अनुसार B2C राजस्व' : 'Month-over-month revenue curve',
+                c.monthlyRevenue || [],
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={c.monthlyRevenue || []}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="month" tick={{ fontSize: 11 }} />
+                    <YAxis tick={{ fontSize: 11 }} />
+                    <Tooltip />
+                    <Bar dataKey="revenueRupees" name="INR" fill="#0ea5e9" radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
 
-              {/* 6. Delivered vs Cancelled Orders */}
-              <Card className="p-4">
-                <h4 className="text-sm font-black text-slate-900 mb-3">
-                  {isHindi ? '6. डिलीवर बनाम रद्द ऑर्डर' : '6. Delivered vs Cancelled Orders'}
-                </h4>
-                <div className="h-60">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={c.deliveredVsCancelled || []}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                      <Tooltip />
-                      <Bar dataKey="count" name={isHindi ? 'संख्या' : 'Orders'} radius={[6, 6, 0, 0]}>
-                        {(c.deliveredVsCancelled || []).map((_: unknown, idx: number) => (
-                          <Cell key={idx} fill={['#10b981', '#ef4444', '#f97316', '#3b82f6'][idx % 4]} />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </Card>
+              {renderChartFrame(
+                6,
+                isHindi ? 'डिलीवर बनाम रद्द ऑर्डर' : 'Delivered vs Cancelled Orders',
+                isHindi ? 'ऑर्डर पूर्णता और रद्दीकरण तुलना' : 'Completion rate vs cancellation impact',
+                c.deliveredVsCancelled || [],
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={c.deliveredVsCancelled || []}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                    <Tooltip />
+                    <Bar dataKey="count" name={isHindi ? 'संख्या' : 'Orders'} radius={[6, 6, 0, 0]}>
+                      {(c.deliveredVsCancelled || []).map((_: unknown, idx: number) => (
+                        <Cell key={idx} fill={['#10b981', '#ef4444', '#f97316', '#3b82f6'][idx % 4]} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
 
-              {/* 7. Payment Method Distribution */}
-              <Card className="p-4">
-                <h4 className="text-sm font-black text-slate-900 mb-3">
-                  {isHindi ? '7. भुगतान विधि वितरण' : '7. Payment Method Distribution'}
-                </h4>
-                <div className="h-60">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie data={c.paymentMethodDistribution || []} dataKey="count" nameKey="method" cx="50%" cy="50%" innerRadius={42} outerRadius={78} label>
-                        {(c.paymentMethodDistribution || []).map((_: unknown, idx: number) => (
-                          <Cell key={idx} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
-                        ))}
-                      </Pie>
-                      <Tooltip />
-                      <Legend />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-              </Card>
+              {renderChartFrame(
+                7,
+                isHindi ? 'भुगतान विधि वितरण' : 'Payment Method Distribution',
+                isHindi ? 'COD, UPI और ऑनलाइन भुगतान हिस्सेदारी' : 'Split across COD, UPI & Online methods',
+                c.paymentMethodDistribution || [],
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie data={c.paymentMethodDistribution || []} dataKey="count" nameKey="method" cx="50%" cy="50%" innerRadius={42} outerRadius={78} label>
+                      {(c.paymentMethodDistribution || []).map((_: unknown, idx: number) => (
+                        <Cell key={idx} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
+                      ))}
+                    </Pie>
+                    <Tooltip />
+                    <Legend />
+                  </PieChart>
+                </ResponsiveContainer>
+              )}
 
-              {/* 8. Top-Selling Products */}
-              <Card className="p-4">
-                <h4 className="text-sm font-black text-slate-900 mb-3">
-                  {isHindi ? '8. शीर्ष बिकने वाले उत्पाद (राजस्व ₹)' : '8. Top-Selling Products (Revenue INR)'}
-                </h4>
-                <div className="h-60">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={c.topSellingProducts || []} layout="vertical">
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis type="number" tick={{ fontSize: 11 }} />
-                      <YAxis dataKey="name" type="category" width={115} tick={{ fontSize: 10 }} />
-                      <Tooltip />
-                      <Bar dataKey="revenueRupees" name="INR" fill="#8b5cf6" radius={[0, 4, 4, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </Card>
+              {renderChartFrame(
+                8,
+                isHindi ? 'शीर्ष बिकने वाले उत्पाद (राजस्व ₹)' : 'Top-Selling Products (Revenue INR)',
+                isHindi ? 'सबसे अधिक राजस्व देने वाले SKU' : 'Highest revenue-generating SKUs',
+                c.topSellingProducts || [],
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={c.topSellingProducts || []} layout="vertical">
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis type="number" tick={{ fontSize: 11 }} />
+                    <YAxis dataKey="name" type="category" width={115} tick={{ fontSize: 10 }} />
+                    <Tooltip />
+                    <Bar dataKey="revenueRupees" name="INR" fill="#8b5cf6" radius={[0, 4, 4, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
 
-              {/* 9. Most Frequently Ordered Products */}
-              <Card className="p-4">
-                <h4 className="text-sm font-black text-slate-900 mb-3">
-                  {isHindi ? '9. सर्वाधिक बार ऑर्डर किए गए उत्पाद' : '9. Most Frequently Ordered Products'}
-                </h4>
-                <div className="h-60">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={c.mostFrequentProducts || []}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis dataKey="name" tick={{ fontSize: 10 }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                      <Tooltip />
-                      <Bar dataKey="orderFrequency" name={isHindi ? 'ऑर्डर संख्या' : 'Orders'} fill="#14b8a6" radius={[4, 4, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </Card>
+              {renderChartFrame(
+                9,
+                isHindi ? 'सर्वाधिक बार ऑर्डर किए गए उत्पाद' : 'Most Frequently Ordered Products',
+                isHindi ? 'ग्राहक द्वारा बार-बार खरीदे गए आइटम' : 'Repeat-ordered items by frequency',
+                c.mostFrequentProducts || [],
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={c.mostFrequentProducts || []}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="name" tick={{ fontSize: 10 }} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                    <Tooltip />
+                    <Bar dataKey="orderFrequency" name={isHindi ? 'ऑर्डर संख्या' : 'Orders'} fill="#14b8a6" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
 
-              {/* 10. Return and Refund Trends */}
-              <Card className="p-4">
-                <h4 className="text-sm font-black text-slate-900 mb-3">
-                  {isHindi ? '10. रिटर्न और रिफंड रुझान' : '10. Return & Refund Trends'}
-                </h4>
-                <div className="h-60">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={c.returnRefundTrends || []}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                      <Tooltip />
-                      <Legend />
-                      <Line type="monotone" dataKey="returns" name={isHindi ? 'रिटर्न' : 'Returns'} stroke="#f97316" strokeWidth={2} />
-                      <Line type="monotone" dataKey="refunds" name={isHindi ? 'रिफंड' : 'Refunds'} stroke="#ec4899" strokeWidth={2} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              </Card>
+              {renderChartFrame(
+                10,
+                isHindi ? 'रिटर्न और रिफंड रुझान' : 'Return & Refund Trends',
+                isHindi ? 'रिटर्न अनुरोध और रिफंड निपटान' : 'Return inspection & refund settlement flow',
+                c.returnRefundTrends || [],
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={c.returnRefundTrends || []}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                    <Tooltip />
+                    <Legend />
+                    <Line type="monotone" dataKey="returns" name={isHindi ? 'रिटर्न' : 'Returns'} stroke="#f97316" strokeWidth={2} />
+                    <Line type="monotone" dataKey="refunds" name={isHindi ? 'रिफंड' : 'Refunds'} stroke="#ec4899" strokeWidth={2} />
+                  </LineChart>
+                </ResponsiveContainer>
+              )}
             </div>
           </>
         )}
@@ -1482,32 +1714,38 @@ export function RetailerB2cOrdersModule({
 
   return (
     <div className="space-y-4">
-      {/* Top Status & Sound Control Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-2xl px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 text-xs font-black text-blue-700">
-            <Bell className="w-3.5 h-3.5" />
-            {isHindi ? 'रियल-टाइम B2C ऑर्डर इंजन' : 'Real-Time B2C Order Engine'}
-          </span>
-          <button
-            type="button"
-            onClick={() => onNavigateSection('b2c_new_orders')}
-            className="px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 text-[11px] font-bold hover:bg-sky-100"
-          >
-            {isHindi ? 'नए ऑर्डर' : 'New Queue'}: {dashData?.kpis?.newOrders ?? 'Live'}
-          </button>
+      {/* Compact Top Control Bar for Queue / Non-Dashboard Subviews */}
+      {!isDashboardView && (
+        <div
+          data-rh-glow="card"
+          className="rh-card-interactive flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-white via-white to-sky-50/70 border border-sky-100 rounded-2xl px-4 py-2.5 shadow-card"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-black text-blue-700">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              <Bell className="w-3.5 h-3.5" />
+              {isHindi ? 'रियल-टाइम B2C ऑर्डर इंजन' : 'Real-Time B2C Order Engine'}
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigateSection('b2c_new_orders')}
+              className="px-2.5 py-0.5 rounded-full bg-sky-50 border border-sky-200/80 text-sky-700 text-[11px] font-bold hover:bg-sky-100 transition"
+            >
+              {isHindi ? 'नए ऑर्डर' : 'New Queue'}: {dashData?.kpis?.newOrders ?? 'Live'}
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="outline" onClick={handleToggleSound}>
+              {soundEnabled ? <Volume2 className="w-3.5 h-3.5 mr-1" /> : <VolumeX className="w-3.5 h-3.5 mr-1" />}
+              {soundEnabled ? (isHindi ? 'साउंड चालू' : 'Sound On') : isHindi ? 'म्यूट' : 'Muted'}
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => invalidateAllB2c()}>
+              <RefreshCw className="w-3.5 h-3.5 mr-1" />
+              {isHindi ? 'रीफ़्रेश' : 'Refresh'}
+            </Button>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Button size="sm" variant="outline" onClick={handleToggleSound}>
-            {soundEnabled ? <Volume2 className="w-3.5 h-3.5 mr-1" /> : <VolumeX className="w-3.5 h-3.5 mr-1" />}
-            {soundEnabled ? (isHindi ? 'साउंड चालू' : 'Sound On') : isHindi ? 'म्यूट' : 'Muted'}
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => invalidateAllB2c()}>
-            <RefreshCw className="w-3.5 h-3.5 mr-1" />
-            {isHindi ? 'रीफ़्रेश' : 'Refresh'}
-          </Button>
-        </div>
-      </div>
+      )}
 
       {liveAlertBanner && (
         <div className="flex items-center justify-between bg-emerald-600 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow-sm">
