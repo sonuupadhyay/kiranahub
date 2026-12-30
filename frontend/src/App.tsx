@@ -1230,6 +1230,10 @@ function AppPortalRouter() {
           <BrowserRouter>
             <Routes>
               <Route
+                path="/dashboard"
+                element={<Navigate to="/dashboard/shopkeeper" replace />}
+              />
+              <Route
                 path="/dashboard/shopkeeper"
                 element={
                   <ProtectedRoute requiredRole="retail_shopkeeper">

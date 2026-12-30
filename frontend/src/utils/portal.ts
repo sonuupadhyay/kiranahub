@@ -86,6 +86,15 @@ export function resolveCurrentPortal(): PortalMode {
   ) {
     return 'wholesaler';
   }
+  if (
+    host === 'retailerkiranahub.vercel.app' ||
+    host.startsWith('retailerkiranahub') ||
+    host.startsWith('kiranahub-retailer') ||
+    host.startsWith('kiranahub-shopkeeper') ||
+    host === 'rashanhub-retailer.onrender.com'
+  ) {
+    return 'shopkeeper';
+  }
   const rawEnvMode = String(import.meta.env.VITE_PORTAL_MODE || '').trim().toLowerCase();
   const rawViteMode = String(import.meta.env.MODE || '').trim().toLowerCase();
   const candidate = (rawEnvMode === 'business-buyer' ? 'business' : rawEnvMode) || (rawViteMode === 'business-buyer' ? 'business' : rawViteMode);

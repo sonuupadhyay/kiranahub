@@ -15,6 +15,7 @@
     "build": "tsc -b && vite build",
     "build:admin": "tsc -b && vite build --mode admin",
     "build:wholesaler": "tsc -b && vite build --mode wholesaler",
+    "build:shopkeeper": "tsc -b && vite build --mode shopkeeper",
     "preview": "vite preview"
   },
   "dependencies": {
