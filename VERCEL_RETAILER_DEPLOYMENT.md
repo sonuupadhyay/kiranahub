@@ -20,6 +20,11 @@ In **Vercel Dashboard -> Project (`retailerkiranahub`) -> Settings -> Build & De
 - **Output Directory:** `dist`
 - **Production Domain:** `https://retailerkiranahub.vercel.app`
 
+> [!IMPORTANT]
+> If Vercel reports `[STATIC_BUILD_NO_OUT_DIR] No Output Directory named "dist" found after the Build completed` even after Vite prints `dist/index.html`, verify in **Vercel Dashboard -> Settings -> Build & Deployment** that:
+> 1. **Root Directory** is strictly set to `frontend` (not empty / repo root `.` paired with `cd frontend && npm run build:shopkeeper`, which writes `frontend/dist` while Vercel looks for `<repo>/dist`).
+> 2. **Output Directory** is set to `dist` (or Override OFF so `frontend/vercel.json`'s `"outputDirectory": "dist"` applies), never `frontend/dist` on top of `Root Directory: frontend`.
+
 ## 3. Environment Variables (`retailerkiranahub`)
 Set in **Vercel -> Project Settings -> Environment Variables** (Production & Preview):
 - `VITE_PORTAL_MODE` = `shopkeeper`

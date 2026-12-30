@@ -88,6 +88,8 @@ export default defineConfig(({ mode }) => {
     customLogger: createSafeViteLogger(),
     plugins: [react()],
     build: {
+      outDir: 'dist',
+      emptyOutDir: true,
       target: 'es2020',
       cssCodeSplit: true,
       chunkSizeWarningLimit: 700,
