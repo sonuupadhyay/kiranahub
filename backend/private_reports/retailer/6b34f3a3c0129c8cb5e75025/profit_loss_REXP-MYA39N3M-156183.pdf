@@ -1,0 +1,45 @@
+%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [5 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Courier >> endobj
+4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >> endobj
+5 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >> endobj
+6 0 obj << /Length 2613 >> stream
+BT /F2 13 Tf 36 800 Td (RashanHub ? M15 Report Shop A 350241 - Profit & Loss Statement) Tj ET
+BT /F1 8 Tf 36 782 Td (Category: profit_loss | Date Range: This Month) Tj ET
+BT /F1 8 Tf 36 769 Td (Filters: preset=this_month | Generated: 30/12/2026, 5:35:59 pm IST) Tj ET
+BT /F2 9 Tf 36 752 Td (Summary Metrics:) Tj ET
+BT /F1 8 Tf 36 738 Td (  - Net Sales Revenue: INR 250.00) Tj ET
+BT /F1 8 Tf 36 725 Td (  - Verified COGS: INR 140.00) Tj ET
+BT /F1 8 Tf 36 712 Td (  - Net Platform Commission: INR 7.50) Tj ET
+BT /F1 8 Tf 36 699 Td (  - Estimated Net Contribution: INR 102.50) Tj ET
+BT /F2 7 Tf 36 680 Td (Line Key                 Particulars              Category                 Amount \(INR\)            ) Tj ET
+BT /F1 7 Tf 36 668 Td (----------------------------------------------------------------------------------------------------) Tj ET
+BT /F1 7 Tf 36 656 Td (gross_online_sales       Gross B2C Online Sales   revenue                  INR 250.00                 ) Tj ET
+BT /F1 7 Tf 36 644 Td (gross_pos_sales          Gross Walk-in POS Sales  revenue                  INR 0.00                   ) Tj ET
+BT /F1 7 Tf 36 632 Td (gross_revenue            Total Gross Sales Reven  subtotal                 INR 250.00                 ) Tj ET
+BT /F1 7 Tf 36 620 Td (discounts_applied        Discounts & Coupons Giv  info                     INR 0.00                   ) Tj ET
+BT /F1 7 Tf 36 608 Td (refunds_returns          Less: Verified Refunds   deduction                INR 0.00                   ) Tj ET
+BT /F1 7 Tf 36 596 Td (net_sales_revenue        Net Sales Revenue        subtotal                 INR 250.00                 ) Tj ET
+BT /F1 7 Tf 36 584 Td (verified_cogs            Less: Verified Cost of   cogs                     INR -140.00                ) Tj ET
+BT /F1 7 Tf 36 572 Td (gross_profit             Estimated Gross Profit   subtotal                 INR 110.00                 ) Tj ET
+BT /F1 7 Tf 36 560 Td (platform_commission      Less: Net Platform Comm  expense                  INR -7.50                  ) Tj ET
+BT /F1 7 Tf 36 548 Td (tax_gst_info             GST / Tax Collected \(Pa  info                     INR 0.00                   ) Tj ET
+BT /F1 7 Tf 36 536 Td (delivery_charges_info    Delivery Charges Collec  info                     INR 0.00                   ) Tj ET
+BT /F1 7 Tf 36 524 Td (operating_expenses       Less: Store Operating E  incomplete_flag          INR 0.00                   ) Tj ET
+BT /F1 7 Tf 36 512 Td (net_operating_contribut  Estimated Net Contribut  total                    INR 102.50                 ) Tj ET
+BT /F1 8 Tf 36 28 Td (Page 1 of 1) Tj ET
+endstream endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000183 00000 n 
+0000000256 00000 n 
+0000000392 00000 n 
+trailer << /Size 7 /Root 1 0 R >>
+startxref
+3057
+%%EOF

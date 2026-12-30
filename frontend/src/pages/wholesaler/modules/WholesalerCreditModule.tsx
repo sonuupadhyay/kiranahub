@@ -140,6 +140,15 @@ export function WholesalerCreditModule({
     if (initialFilter === 'overdue') setDueStatusFilter('overdue');
   }, [initialFilter]);
 
+  useEffect(() => {
+    const onWcEvt = () => {
+      qc.invalidateQueries({ queryKey: ['ws-credit'] });
+      qc.invalidateQueries({ queryKey: ['ws-erp-credit'] });
+    };
+    window.addEventListener('rh:wholesaler-credit-event', onWcEvt);
+    return () => window.removeEventListener('rh:wholesaler-credit-event', onWcEvt);
+  }, [qc]);
+
   const invalidateCredit = () => {
     qc.invalidateQueries({ queryKey: ['ws-credit'] });
     qc.invalidateQueries({ queryKey: ['ws-erp-credit'] });
@@ -696,7 +705,7 @@ export function WholesalerCreditModule({
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex gap-1.5">
-                          {['submitted', 'pending_review', 'under_review'].includes(r.status) && (
+                          {['submitted', 'pending_review', 'under_review', 'additional_info_required'].includes(r.status) && (
                             <>
                               <button
                                 onClick={() =>
@@ -712,6 +721,22 @@ export function WholesalerCreditModule({
                                 className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-bold"
                               >
                                 {L('Approve', 'स्वीकार')}
+                              </button>
+                              <button
+                                onClick={async () => {
+                                  const note = window.prompt(L('Specify additional information or document required:', 'अतिरिक्त जानकारी या दस्तावेज़ लिखें:'));
+                                  if (!note || note.trim().length < 4) return;
+                                  try {
+                                    await api.post(`/wholesalers/credit/requests/${r._id}/request-info`, { note: note.trim() });
+                                    invalidateCredit();
+                                    notify(L('Additional information requested from retailer', 'अतिरिक्त जानकारी अनुरोध भेजा गया'));
+                                  } catch (e: any) {
+                                    notify(e?.response?.data?.message || L('Request failed', 'अनुरोध विफल'));
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-amber-500 text-white font-bold"
+                              >
+                                {L('Ask Info', 'जानकारी मांगें')}
                               </button>
                               <button
                                 onClick={() => setRejectModal({ id: r._id, businessName: r.businessName, reason: '' })}

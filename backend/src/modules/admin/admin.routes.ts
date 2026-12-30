@@ -83,6 +83,16 @@ import {
   evaluateAndRecognizeOrderCommission,
   reverseOrderCommissionForEvent,
 } from '../../services/commissions.js';
+import {
+  adminVerifyRetailerBankAccount,
+  transitionRetailerPayoutStatus,
+} from '../../services/retailerFinanceService.js';
+import {
+  getAdminDeliveryPolicy,
+  updateAdminDeliveryPolicy,
+} from '../../services/retailerDeliveryService.js';
+import { RetailerDeliveryProof, RetailerDeliveryReturn, RetailerPayout } from '../../models/RetailerErp.js';
+import { Delivery } from '../../models/Orders.js';
 
 const router = Router();
 
@@ -91,6 +101,7 @@ router.use('/records', adminDetailRoutes);
 router.use('/kpi', adminKpiRoutes);
 router.use('/locations', adminLocationsRoutes);
 router.use('/catalogue', adminCatalogueRoutes);
+router.use('/master-catalogue', adminCatalogueRoutes);
 router.use(adminCustomerRoutes);
 router.use(adminRetailerRoutes);
 router.use(adminWholesalerRoutes);
@@ -1545,6 +1556,144 @@ router.patch(
     });
     await recordAudit({ actorId: req.user!._id, actorRole: req.adminStaffRoleCode, action: 'SETTLEMENT_SETTLED', resourceType: 'Settlement', resourceId: stl.settlementRef, details: { utrNumber: utr.trim() }, req });
     return ok(res, stl, 'Settlement marked settled');
+  })
+);
+
+router.get(
+  '/settlements/retailer-payouts',
+  requirePermission('settlements.manage'),
+  asyncHandler(async (req, res) => {
+    const query: Record<string, unknown> = {};
+    if (req.query.shopId) query.shopId = req.query.shopId;
+    if (req.query.status && req.query.status !== 'all') query.status = req.query.status;
+    const payouts = await RetailerPayout.find(query).populate('shopId', 'name pincode').sort({ createdAt: -1 }).limit(150).lean();
+    return ok(res, payouts);
+  })
+);
+
+router.patch(
+  '/settlements/retailer-payouts/:payoutId/transition',
+  requirePermission('settlements.manage'),
+  validate(
+    z.object({
+      targetStatus: z.enum(['pending', 'processing', 'paid', 'failed', 'on_hold']),
+      utrNumber: z.string().max(80).optional(),
+      providerReference: z.string().max(120).optional(),
+      reason: z.string().max(300).optional(),
+      notes: z.string().max(300).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const result = await transitionRetailerPayoutStatus({
+      payoutId: String(req.params.payoutId),
+      targetStatus: req.body.targetStatus,
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+      utrNumber: req.body.utrNumber,
+      providerReference: req.body.providerReference,
+      reason: req.body.reason,
+      notes: req.body.notes,
+    });
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: `RETAILER_PAYOUT_${req.body.targetStatus.toUpperCase()}`,
+      resourceType: 'RetailerPayout',
+      resourceId: result.payout.payoutId,
+      details: req.body,
+      req,
+    });
+    return ok(res, result.payout, `Retailer payout updated to ${result.payout.status}`);
+  })
+);
+
+router.patch(
+  '/settlements/retailer-bank-verify/:shopId',
+  requirePermission('settlements.manage'),
+  validate(
+    z.object({
+      bankAccountId: z.string().optional(),
+      status: z.enum(['verified', 'rejected']),
+      notes: z.string().max(300).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const verified = await adminVerifyRetailerBankAccount({
+      shopId: String(req.params.shopId),
+      bankAccountId: req.body.bankAccountId,
+      status: req.body.status,
+      notes: req.body.notes,
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+    });
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: `RETAILER_BANK_${req.body.status.toUpperCase()}`,
+      resourceType: 'RetailerBankAccount',
+      resourceId: String(verified._id),
+      details: { shopId: req.params.shopId, status: req.body.status },
+      req,
+    });
+    return ok(res, verified, `Retailer bank account ${req.body.status}`);
+  })
+);
+
+router.get(
+  '/delivery/overview',
+  requirePermission('settings.manage'),
+  asyncHandler(async (_req, res) => {
+    const [policy, totalStaff, activeStaff, totalDeliveries, failedReturns, proofs] = await Promise.all([
+      getAdminDeliveryPolicy(),
+      DeliveryPartner.countDocuments(),
+      DeliveryPartner.countDocuments({ employmentStatus: 'active' }),
+      Delivery.countDocuments(),
+      RetailerDeliveryReturn.find().sort({ createdAt: -1 }).limit(50).lean(),
+      RetailerDeliveryProof.find().select('-otpHash').sort({ createdAt: -1 }).limit(50).lean(),
+    ]);
+    return ok(res, { policy, totalStaff, activeStaff, totalDeliveries, failedReturns, proofs });
+  })
+);
+
+router.get(
+  '/delivery/staff',
+  requirePermission('settings.manage'),
+  asyncHandler(async (_req, res) => {
+    const staff = await DeliveryPartner.find().populate('userId', 'fullName mobile').populate('shopId', 'name city').sort({ createdAt: -1 }).limit(150).lean();
+    return ok(res, staff);
+  })
+);
+
+router.get(
+  '/delivery/policy',
+  requirePermission('settings.manage'),
+  asyncHandler(async (_req, res) => ok(res, await getAdminDeliveryPolicy()))
+);
+
+router.put(
+  '/delivery/policy',
+  requirePermission('settings.manage'),
+  validate(
+    z.object({
+      maxDeliveryRadiusKm: z.number().min(1).max(200).optional(),
+      maxDeliveryFeePaise: z.number().int().min(0).optional(),
+      allowPickupFee: z.boolean().optional(),
+      mandatoryOtpForHighValueAbovePaise: z.number().int().min(0).optional(),
+      requireVerifiedRiderForAssignment: z.boolean().optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const updated = await updateAdminDeliveryPolicy(req.body, req.user!._id);
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: 'ADMIN_DELIVERY_POLICY_UPDATED',
+      resourceType: 'SystemSetting',
+      resourceId: 'admin_delivery_policy',
+      details: updated as unknown as Record<string, unknown>,
+      req,
+    });
+    return ok(res, updated, 'Platform delivery policy updated');
   })
 );
 

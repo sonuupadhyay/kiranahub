@@ -14,7 +14,11 @@ import { notificationService } from '../../services/notifications.js';
 import { recordRetailerActivity } from '../../services/retailerCrmService.js';
 import { executeStockInWorkflow } from '../../services/wholesaleInventoryEngine.js';
 import { reverseB2BOrderPromotions } from '../../services/b2bPromotionEngine.js';
-import { creditSupplierCreditAtomic } from '../../services/supplierCreditService.js';
+import {
+  creditSupplierCreditAtomic,
+  postCreditFromReservationOnDispatchAtomic,
+  releaseSupplierCreditReservationAtomic,
+} from '../../services/supplierCreditService.js';
 import { generateRef } from '../../utils/crypto.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { calculateGstPaise } from '../../utils/money.js';
@@ -57,6 +61,42 @@ async function emitOrderLifecycleEvent(params: {
   if (params.wholesalerOwnerId) targets.push(String(params.wholesalerOwnerId));
   await publishDomainEvent({
     eventType: params.eventType,
+    aggregateType: 'Order',
+    aggregateId: String(params.order._id),
+    targetUserIds: targets,
+    targetRoles: ['super_admin', 'operations_manager'],
+    payload: {
+      orderId: String(params.order._id),
+      orderNumber: params.order.orderNumber,
+      wholesalerId: String(params.order.sellerId),
+      status: params.order.status,
+      ...(params.extra || {}),
+    },
+  }).catch(() => {});
+
+  const mappedEvt =
+    params.eventType === 'b2b_order.accepted'
+      ? 'b2b:order_accepted'
+      : params.eventType === 'b2b_order.rejected'
+      ? 'b2b:order_rejected'
+      : params.eventType === 'b2b_order.packed'
+      ? 'b2b:order_packed'
+      : params.eventType === 'b2b_order.dispatched'
+      ? 'b2b:order_dispatched'
+      : params.eventType === 'b2b_order.partially_delivered'
+      ? 'b2b:order_partially_received'
+      : params.eventType === 'b2b_order.delivered'
+      ? 'b2b:order_status_updated'
+      : params.eventType === 'b2b_order.return_requested'
+      ? 'b2b:return_requested'
+      : params.eventType === 'b2b_order.return_updated'
+      ? 'b2b:return_updated'
+      : params.eventType === 'b2b_order.payment_updated'
+      ? 'b2b:payment_updated'
+      : 'b2b:order_status_updated';
+
+  await publishDomainEvent({
+    eventType: mappedEvt,
     aggregateType: 'Order',
     aggregateId: String(params.order._id),
     targetUserIds: targets,
@@ -621,6 +661,13 @@ router.post(
     await reverseB2BOrderPromotions(order);
 
     if (order.paymentMode === 'supplier_credit') {
+      await releaseSupplierCreditReservationAtomic({
+        orderId: order._id,
+        orderNumber: order.orderNumber,
+        reason: req.body.reason || 'Rejected by wholesaler',
+        actorId,
+        actorName,
+      }).catch(() => {});
       const creditSaleTxn = await SupplierCreditTransaction.findOne({
         wholesalerId: wholesaler!._id,
         buyerId: order.buyerId,
@@ -1200,6 +1247,32 @@ router.post(
       note: req.body.notes || `Dispatched (${dispatchId})`,
     });
     await order.save();
+
+    if (order.paymentMode === 'supplier_credit') {
+      let dispatchedLineTotalPaise = 0;
+      for (const di of dispatchItems) {
+        const oi = order.items.find((x) => String(x.productId) === String(di.productId));
+        if (oi && oi.quantity > 0) {
+          dispatchedLineTotalPaise += Math.round((oi.lineTotalPaise * di.quantity) / oi.quantity);
+        }
+      }
+      const isFinalFullDispatch = order.items.every((x) => (x.dispatchedQty || 0) >= (x.acceptedQty ?? x.quantity));
+      const proportionalAmount = isFinalFullDispatch
+        ? order.totalPaise
+        : dispatchedLineTotalPaise + (prevDispatches.length === 1 ? order.deliveryFeePaise || 0 : 0);
+
+      await postCreditFromReservationOnDispatchAtomic({
+        orderId: order._id,
+        orderNumber: order.orderNumber,
+        wholesalerId: order.sellerId,
+        buyerId: order.buyerId,
+        invoiceNumber: order.invoiceNumber,
+        dispatchAmountPaise: proportionalAmount,
+        dispatchRef: dispatchId,
+        actorId,
+        actorName,
+      }).catch(() => {});
+    }
 
     let dpId: Types.ObjectId | undefined;
     if (req.body.deliveryPartnerId && Types.ObjectId.isValid(req.body.deliveryPartnerId)) {

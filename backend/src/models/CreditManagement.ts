@@ -67,6 +67,19 @@ const CreditRequestSchema = new Schema(
     dueDateRule: { type: String, enum: ['net_days', 'end_of_month', 'fixed_cycle'], default: 'net_days' },
     specialConditions: { type: String, default: '' },
     requestedDocsNote: { type: String, default: '' },
+    additionalInfoResponses: {
+      type: [
+        {
+          message: String,
+          documentName: String,
+          documentUrl: String,
+          respondedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+          respondedByName: String,
+          respondedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
     businessReason: { type: String, required: true, trim: true },
     supportingDocuments: {
       type: [{ name: String, url: String, uploadedAt: { type: Date, default: Date.now } }],
@@ -74,7 +87,7 @@ const CreditRequestSchema = new Schema(
     },
     status: {
       type: String,
-      enum: ['draft', 'submitted', 'pending_review', 'under_review', 'approved', 'partially_approved', 'rejected', 'cancelled'],
+      enum: ['draft', 'submitted', 'pending_review', 'under_review', 'additional_info_required', 'approved', 'partially_approved', 'rejected', 'withdrawn', 'expired', 'cancelled'],
       default: 'submitted',
       index: true,
     },
@@ -450,6 +463,32 @@ const SupplierCreditStatementSchema = new Schema(
   { timestamps: true }
 );
 
+const SupplierCreditDueScheduleSchema = new Schema(
+  {
+    scheduleNumber: { type: String, required: true, unique: true, trim: true, index: true },
+    wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true, index: true },
+    buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    accountId: { type: Schema.Types.ObjectId, ref: 'SupplierCreditAccount', required: true, index: true },
+    orderId: { type: Schema.Types.ObjectId, ref: 'Order', required: true, index: true },
+    orderNumber: { type: String, required: true, index: true },
+    invoiceId: { type: Schema.Types.ObjectId, ref: 'WholesaleInvoice', required: false, index: true },
+    invoiceNumber: { type: String, default: '' },
+    dueAmountPaise: { type: Number, required: true, min: 1 },
+    paidAmountPaise: { type: Number, default: 0, min: 0 },
+    remainingAmountPaise: { type: Number, required: true, min: 0 },
+    dueDate: { type: Date, required: true, index: true },
+    status: {
+      type: String,
+      enum: ['upcoming', 'due_today', 'partially_paid', 'paid', 'overdue'],
+      default: 'upcoming',
+      index: true,
+    },
+    lastReminderAt: { type: Date, required: false },
+  },
+  { timestamps: true }
+);
+SupplierCreditDueScheduleSchema.index({ accountId: 1, orderId: 1 }, { unique: true });
+
 export const CreditAccountMeta = model('CreditAccountMeta', CreditAccountMetaSchema);
 export const CreditRequest = model('CreditRequest', CreditRequestSchema);
 export const CreditLimitHistory = model('CreditLimitHistory', CreditLimitHistorySchema);
@@ -464,3 +503,4 @@ export const CreditGlobalSettings = model('CreditGlobalSettings', CreditGlobalSe
 export const SupplierCreditRepayment = model('SupplierCreditRepayment', SupplierCreditRepaymentSchema);
 export const SupplierCreditReminder = model('SupplierCreditReminder', SupplierCreditReminderSchema);
 export const SupplierCreditStatement = model('SupplierCreditStatement', SupplierCreditStatementSchema);
+export const SupplierCreditDueSchedule = model('SupplierCreditDueSchedule', SupplierCreditDueScheduleSchema);

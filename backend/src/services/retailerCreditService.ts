@@ -4,6 +4,7 @@ import { IShop, Shop } from '../models/Business.js';
 import {
   FinancialLedgerEntry,
   IShopkeeperCreditAccount,
+  RetailerCreditSettings,
   ShopkeeperCreditAccount,
   ShopkeeperCreditRequest,
   ShopkeeperCreditTransaction,
@@ -17,19 +18,22 @@ import { publishDomainEvent } from './events.js';
 export function computeObligationDueDate(params: {
   baseDate?: Date;
   durationDays: number;
-  dueDateRule?: 'fixed_tenure' | 'days_after_purchase' | 'fixed_calendar_day';
+  dueDateRule?: 'order_date' | 'invoice_date' | 'fixed_tenure' | 'days_after_purchase' | 'fixed_calendar_day';
   fixedCalendarDay?: number;
+  gracePeriodDays?: number;
 }): Date {
   const base = params.baseDate || new Date();
+  const grace = Math.max(0, params.gracePeriodDays || 0);
   if (params.dueDateRule === 'fixed_calendar_day' && params.fixedCalendarDay) {
     const day = Math.min(28, Math.max(1, params.fixedCalendarDay));
     const candidate = new Date(base.getFullYear(), base.getMonth(), day, 23, 59, 59, 999);
-    if (candidate.getTime() <= base.getTime() + 3 * 86400000) {
-      return new Date(base.getFullYear(), base.getMonth() + 1, day, 23, 59, 59, 999);
-    }
-    return candidate;
+    const resolved =
+      candidate.getTime() <= base.getTime() + 3 * 86400000
+        ? new Date(base.getFullYear(), base.getMonth() + 1, day, 23, 59, 59, 999)
+        : candidate;
+    return grace > 0 ? new Date(resolved.getTime() + grace * 86400000) : resolved;
   }
-  return new Date(base.getTime() + (params.durationDays || 15) * 86400000);
+  return new Date(base.getTime() + ((params.durationDays || 15) + grace) * 86400000);
 }
 
 export async function syncOverdueObligations(filter: { customerId?: Types.ObjectId; shopId?: Types.ObjectId; accountId?: Types.ObjectId }) {
@@ -54,6 +58,13 @@ export async function syncOverdueObligations(filter: { customerId?: Types.Object
       ],
       targetRoles: ['retail_shopkeeper', 'admin', 'super_admin'],
       payload: { modifiedCount: updated.modifiedCount },
+    });
+    await publishDomainEvent({
+      eventType: 'customer:credit-overdue',
+      aggregateType: 'RetailerCustomer',
+      aggregateId: String(filter.shopId || filter.customerId || 'all'),
+      targetRoles: ['retail_shopkeeper', 'admin'],
+      payload: { shopId: filter.shopId ? String(filter.shopId) : undefined, customerId: filter.customerId ? String(filter.customerId) : undefined, modifiedCount: updated.modifiedCount },
     });
   }
 }
@@ -97,8 +108,9 @@ export async function postAtomicCreditPurchase(params: {
     return { account: existingAcct!, transaction: existingTxn, obligation: existingOb, idempotentReplay: true };
   }
 
-  if (!shop.creditEnabled) {
-    throw new AppError(400, `${shop.name} does not allow credit orders`, 'CREDIT_DISABLED');
+  const credSettings = await RetailerCreditSettings.findOne({ shopId: shop._id }).lean();
+  if (!shop.creditEnabled || (credSettings && (!credSettings.enabled || !credSettings.allowNewTransactions))) {
+    throw new AppError(400, `${shop.name} does not allow new credit orders at this time`, 'CREDIT_DISABLED');
   }
   if (shop.creditMinOrderPaise && totalPaise < shop.creditMinOrderPaise) {
     throw new AppError(
@@ -116,8 +128,37 @@ export async function postAtomicCreditPurchase(params: {
   }
 
   const acct = await ShopkeeperCreditAccount.findOne({ shopId: shop._id, customerId });
-  if (!acct || acct.status !== 'active' || !acct.isCustomerVerified) {
-    throw new AppError(403, 'You do not have an approved active Khata credit account with this shop', 'CREDIT_NOT_APPROVED');
+  if (!acct || acct.status !== 'active' || !acct.isCustomerVerified || acct.creditEnabled === false) {
+    throw new AppError(403, 'You do not have an enabled active Khata credit account with this shop', 'CREDIT_NOT_APPROVED');
+  }
+  if ((acct.requiresExplicitTermsAcceptance || credSettings?.requireTermsAcceptance) && !acct.termsAcceptedAt) {
+    throw new AppError(
+      403,
+      `Please review and accept ${shop.name}'s credit terms and conditions before placing a credit order`,
+      'CREDIT_TERMS_NOT_ACCEPTED'
+    );
+  }
+  const maxCustOut = acct.maxOutstandingPaise ?? credSettings?.maximumCustomerOutstandingPaise;
+  if (maxCustOut && acct.outstandingPaise + totalPaise > maxCustOut) {
+    throw new AppError(
+      400,
+      `Order exceeds maximum allowed customer outstanding balance of ₹${(maxCustOut / 100).toFixed(2)}`,
+      'MAX_CUSTOMER_OUTSTANDING_EXCEEDED'
+    );
+  }
+  if (credSettings?.maximumPortfolioOutstandingPaise && credSettings.maximumPortfolioOutstandingPaise > 0) {
+    const portAgg = await ShopkeeperCreditAccount.aggregate([
+      { $match: { shopId: shop._id } },
+      { $group: { _id: null, totalOut: { $sum: '$outstandingPaise' } } },
+    ]);
+    const currentPort = Number(portAgg[0]?.totalOut || 0);
+    if (currentPort + totalPaise > credSettings.maximumPortfolioOutstandingPaise) {
+      throw new AppError(
+        400,
+        'Retailer credit portfolio limit temporarily reached; please use another payment method',
+        'MAX_PORTFOLIO_OUTSTANDING_EXCEEDED'
+      );
+    }
   }
   const effStatus = await getEffectiveAccountFacilityStatus(acct);
   if (!['active', 'approved'].includes(effStatus)) {
@@ -269,6 +310,38 @@ export async function postAtomicCreditPurchase(params: {
         outstandingPaise: balanceAfter,
         availableCreditPaise: Math.max(0, updatedAcct.creditLimitPaise - balanceAfter),
       },
+    }),
+    publishDomainEvent({
+      eventType: 'customer:credit-utilized',
+      aggregateType: 'RetailerCustomer',
+      aggregateId: `${String(shop._id)}:${String(customerId)}`,
+      targetUserIds: [String(shop.ownerId), String(customerId)],
+      targetRoles: ['retail_shopkeeper', 'admin'],
+      payload: { shopId: String(shop._id), customerId: String(customerId), amountPaise: totalPaise, outstandingPaise: balanceAfter },
+    }),
+    publishDomainEvent({
+      eventType: 'credit:order-created',
+      aggregateType: 'ShopkeeperCreditAccount',
+      aggregateId: String(updatedAcct._id),
+      targetUserIds: [String(shop.ownerId), String(customerId)],
+      targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
+      payload: { accountId: String(updatedAcct._id), shopId: String(shop._id), customerId: String(customerId), orderNumber, txnRef, amountPaise: totalPaise, outstandingPaise: balanceAfter },
+    }),
+    publishDomainEvent({
+      eventType: 'credit:transaction-created',
+      aggregateType: 'ShopkeeperCreditAccount',
+      aggregateId: String(updatedAcct._id),
+      targetUserIds: [String(shop.ownerId), String(customerId)],
+      targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
+      payload: { accountId: String(updatedAcct._id), shopId: String(shop._id), txnRef, type: 'CREDIT_SALE', amountPaise: totalPaise, outstandingPaise: balanceAfter },
+    }),
+    publishDomainEvent({
+      eventType: 'credit:outstanding-updated',
+      aggregateType: 'ShopkeeperCreditAccount',
+      aggregateId: String(updatedAcct._id),
+      targetUserIds: [String(shop.ownerId), String(customerId)],
+      targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
+      payload: { accountId: String(updatedAcct._id), shopId: String(shop._id), outstandingPaise: balanceAfter, availableCreditPaise: Math.max(0, updatedAcct.creditLimitPaise - balanceAfter) },
     }),
   ]);
 
@@ -488,6 +561,38 @@ export async function applyVerifiedCreditRepayment(params: {
         outstandingPaise: after,
         availableCreditPaise: Math.max(0, updatedAcct.creditLimitPaise - after),
       },
+    }),
+    publishDomainEvent({
+      eventType: 'customer:credit-repaid',
+      aggregateType: 'RetailerCustomer',
+      aggregateId: `${String(updatedAcct.shopId)}:${String(updatedAcct.customerId)}`,
+      targetUserIds: targetIds,
+      targetRoles: ['retail_shopkeeper', 'admin'],
+      payload: { shopId: String(updatedAcct.shopId), customerId: String(updatedAcct.customerId), amountPaise: params.amountPaise, outstandingPaise: after },
+    }),
+    publishDomainEvent({
+      eventType: 'credit:repayment-created',
+      aggregateType: 'ShopkeeperCreditAccount',
+      aggregateId: String(updatedAcct._id),
+      targetUserIds: targetIds,
+      targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
+      payload: { accountId: String(updatedAcct._id), shopId: String(updatedAcct.shopId), txnRef, amountPaise: params.amountPaise, outstandingPaise: after },
+    }),
+    publishDomainEvent({
+      eventType: 'credit:repayment-verified',
+      aggregateType: 'ShopkeeperCreditAccount',
+      aggregateId: String(updatedAcct._id),
+      targetUserIds: targetIds,
+      targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
+      payload: { accountId: String(updatedAcct._id), shopId: String(updatedAcct.shopId), txnRef, amountPaise: params.amountPaise, outstandingPaise: after },
+    }),
+    publishDomainEvent({
+      eventType: 'credit:outstanding-updated',
+      aggregateType: 'ShopkeeperCreditAccount',
+      aggregateId: String(updatedAcct._id),
+      targetUserIds: targetIds,
+      targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
+      payload: { accountId: String(updatedAcct._id), shopId: String(updatedAcct.shopId), outstandingPaise: after, availableCreditPaise: Math.max(0, updatedAcct.creditLimitPaise - after) },
     }),
   ]);
 

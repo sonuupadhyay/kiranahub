@@ -8,7 +8,7 @@ import { Category, Inventory, MasterProduct, Product, QuantityPriceSlab } from '
 import { CMSPage, ContactEnquiry, Coupon, FAQ, Review } from '../../models/Platform.js';
 import { CMSContentVersion } from '../../models/CmsManagement.js';
 import { AdCampaign } from '../../models/Enterprise.js';
-import { CatalogTaxonomy, PromotionCampaign } from '../../models/EnterpriseGovernance.js';
+import { CatalogTaxonomy, CatalogueSettings, PromotionCampaign } from '../../models/EnterpriseGovernance.js';
 import {
   DiscountRule,
   FlashSale,
@@ -41,6 +41,11 @@ import {
   getEligibleProductCountsByShop,
   sanitizePublicShop,
 } from '../../services/shopDiscoveryService.js';
+import {
+  computeRetailerProductEffectivePrice,
+  isRetailerProductCustomerEligible,
+  resolveProductDisplayImages,
+} from '../../services/retailerCataloguePricing.js';
 import { User } from '../../models/User.js';
 
 const router = Router();
@@ -1016,10 +1021,17 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
       { status: { $in: ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval'] } },
     ],
   });
+  const nowFilter = new Date();
   const filter: Record<string, unknown> = {
     isActive: true,
     moderationStatus: 'approved',
-    approvalStatus: { $nin: ['rejected', 'draft'] },
+    approvalStatus: { $nin: ['rejected', 'draft', 'pending_approval', 'submitted'] },
+    isAvailableForOrder: { $ne: false },
+    status: { $nin: ['inactive', 'suspended', 'archived', 'discontinued', 'draft', 'pending', 'pending_approval', 'rejected'] },
+    $and: [
+      { $or: [{ scheduledAvailableFrom: { $exists: false } }, { scheduledAvailableFrom: null }, { scheduledAvailableFrom: { $lte: nowFilter } }] },
+      { $or: [{ scheduledAvailableTo: { $exists: false } }, { scheduledAvailableTo: null }, { scheduledAvailableTo: { $gte: nowFilter } }] },
+    ],
     ...(inactiveMasterIds.length > 0 ? { masterProductId: { $nin: inactiveMasterIds } } : {}),
   };
   if (sellerType !== 'all') {
@@ -1187,7 +1199,7 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
   const shopSellerIds = items.filter((i) => i.sellerType === 'shop').map((i) => i.sellerId);
   const wholesalerSellerIds = items.filter((i) => i.sellerType === 'wholesaler').map((i) => i.sellerId);
 
-  const [inventories, slabs, shops, wholesalers] = await Promise.all([
+  const [inventories, slabs, shops, wholesalers, catSettings] = await Promise.all([
     Inventory.find({ productId: { $in: productIds } }).lean(),
     wholesalerSellerIds.length > 0
       ? QuantityPriceSlab.find({ productId: { $in: productIds } }).sort({ minQty: 1 }).lean()
@@ -1200,7 +1212,9 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
           .select('companyName slug dispatchTimeHours ratingAvg serviceablePincodes pincode')
           .lean()
       : Promise.resolve([]),
+    CatalogueSettings.findOne({ key: 'default' }).select('allowSellerCustomImages').lean(),
   ]);
+  const allowCustomImg = catSettings?.allowSellerCustomImages !== false;
 
   const invMap = new Map(inventories.map((i) => [`${i.sellerId}:${i.productId}`, i]));
   const shopMap = new Map(shops.map((s) => [String(s._id), s]));
@@ -1221,23 +1235,33 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
     const mrpPaise = Number(p.mrpPaise || 0);
     const sellingPricePaise = Number(p.sellingPricePaise || 0);
     const wholesalePricePaise = p.wholesalePricePaise !== undefined ? Number(p.wholesalePricePaise) : undefined;
+    const retailEff =
+      p.sellerType === 'wholesaler'
+        ? null
+        : computeRetailerProductEffectivePrice({ product: p as unknown as Parameters<typeof computeRetailerProductEffectivePrice>[0]['product'] });
     const displayPrice =
-      p.sellerType === 'wholesaler' ? wholesalePricePaise ?? sellingPricePaise : sellingPricePaise;
-    const mergedImages = Array.from(
-      new Set([
-        ...(p.primaryImageUrl ? [p.primaryImageUrl] : []),
-        ...(p.images || []),
-        ...(mp?.images || []),
-        ...(mp?.gallery || []),
-      ].filter(Boolean))
-    );
+      p.sellerType === 'wholesaler'
+        ? wholesalePricePaise ?? sellingPricePaise
+        : retailEff?.effectivePricePaise ?? sellingPricePaise;
+    const mergedImages = resolveProductDisplayImages({
+      product: p as unknown as Parameters<typeof resolveProductDisplayImages>[0]['product'],
+      masterProduct: mp as unknown as Parameters<typeof resolveProductDisplayImages>[0]['masterProduct'],
+      allowSellerCustomImages: allowCustomImg,
+    });
     const normalizedVariants = (p.variants || [])
-      .filter((v) => v.status !== 'inactive')
+      .filter((v) => v.status !== 'inactive' && v.isAvailableForOrder !== false)
       .map((v) => {
+        const vRetailEff =
+          p.sellerType === 'wholesaler'
+            ? null
+            : computeRetailerProductEffectivePrice({
+                product: p as unknown as Parameters<typeof computeRetailerProductEffectivePrice>[0]['product'],
+                variant: v as unknown as Parameters<typeof computeRetailerProductEffectivePrice>[0]['variant'],
+              });
         const vSell =
           p.sellerType === 'wholesaler'
             ? Number(v.wholesalePricePaise || wholesalePricePaise || sellingPricePaise)
-            : Number(v.sellingPricePaise ?? v.wholesalePricePaise ?? sellingPricePaise);
+            : vRetailEff?.effectivePricePaise ?? Number(v.sellingPricePaise ?? v.wholesalePricePaise ?? sellingPricePaise);
         const vMrp = Number(v.mrpPaise || mrpPaise || vSell);
         return {
           variantId: v.variantId,
@@ -1250,6 +1274,8 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
           attributes: v.attributes || {},
           mrpPaise: vMrp,
           sellingPricePaise: vSell,
+          baseSellingPricePaise: vRetailEff?.baseSellingPricePaise ?? vSell,
+          appliedDiscountName: vRetailEff?.appliedDiscountName || null,
           wholesalePricePaise: Number(v.wholesalePricePaise || vSell),
           discountPct: calculateDiscountPct(vMrp, vSell),
           stockQty: v.stockQty && v.stockQty > 0 ? v.stockQty : inv?.availableStock ?? 0,
@@ -1259,6 +1285,9 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
       });
     return {
       ...p,
+      sellingPricePaise: p.sellerType === 'wholesaler' ? p.sellingPricePaise : displayPrice,
+      baseSellingPricePaise: retailEff?.baseSellingPricePaise ?? p.sellingPricePaise,
+      appliedDiscountName: retailEff?.appliedDiscountName || null,
       images: mergedImages,
       description: p.description || mp?.description || '',
       attributes: (p.attributes && Object.keys(p.attributes).length > 0 ? p.attributes : mp?.attributes) || {},
@@ -1396,14 +1425,18 @@ router.get(
 
     const sellerPins = (seller as { serviceablePincodes?: string[] } | null)?.serviceablePincodes || [];
     const sellerApproved = (seller as { approvalStatus?: string } | null)?.approvalStatus === 'approved';
+    const prodEligibility = isRetailerProductCustomerEligible({
+      product: product as unknown as Parameters<typeof isRetailerProductCustomerEligible>[0]['product'],
+      masterProduct: masterPop as unknown as Parameters<typeof isRetailerProductCustomerEligible>[0]['masterProduct'],
+    });
     const isAvailable =
-      !masterDeactivated && Boolean(seller && sellerApproved) && (!pincode || sellerPins.includes(pincode));
+      prodEligibility.eligible && Boolean(seller && sellerApproved) && (!pincode || sellerPins.includes(pincode));
 
     const deliveryAvailability = {
       pincode: pincode || null,
       isAvailable,
-      message: masterDeactivated
-        ? 'This product is currently unavailable in the marketplace catalogue.'
+      message: !prodEligibility.eligible
+        ? prodEligibility.reason || 'This product is currently unavailable in the marketplace catalogue.'
         : !pincode
         ? 'Select a delivery pincode to verify delivery availability.'
         : isAvailable
@@ -1460,14 +1493,33 @@ router.get(
       .limit(8)
       .lean();
 
+    const detailSettings = await CatalogueSettings.findOne({ key: 'default' }).select('allowSellerCustomImages').lean();
+    product.images = resolveProductDisplayImages({
+      product: product as unknown as Parameters<typeof resolveProductDisplayImages>[0]['product'],
+      masterProduct: masterPop as unknown as Parameters<typeof resolveProductDisplayImages>[0]['masterProduct'],
+      allowSellerCustomImages: detailSettings?.allowSellerCustomImages !== false,
+    });
     const baseAvailStock = inv?.availableStock ?? 0;
+    const retailDetailEff =
+      product.sellerType === 'wholesaler'
+        ? null
+        : computeRetailerProductEffectivePrice({
+            product: product as unknown as Parameters<typeof computeRetailerProductEffectivePrice>[0]['product'],
+          });
     const embeddedVariants = (product.variants || [])
-      .filter((v) => v.status !== 'inactive')
+      .filter((v) => v.status !== 'inactive' && v.isAvailableForOrder !== false)
       .map((v) => {
+        const vRetailEff =
+          product.sellerType === 'wholesaler'
+            ? null
+            : computeRetailerProductEffectivePrice({
+                product: product as unknown as Parameters<typeof computeRetailerProductEffectivePrice>[0]['product'],
+                variant: v as unknown as Parameters<typeof computeRetailerProductEffectivePrice>[0]['variant'],
+              });
         const vSell =
           product.sellerType === 'wholesaler'
             ? Number(v.wholesalePricePaise || product.wholesalePricePaise || product.sellingPricePaise)
-            : Number(v.sellingPricePaise ?? v.wholesalePricePaise ?? product.sellingPricePaise);
+            : vRetailEff?.effectivePricePaise ?? Number(v.sellingPricePaise ?? v.wholesalePricePaise ?? product.sellingPricePaise);
         const vMrp = Number(v.mrpPaise || product.mrpPaise || vSell);
         return {
           variantId: v.variantId,
@@ -1480,6 +1532,8 @@ router.get(
           attributes: v.attributes || {},
           mrpPaise: vMrp,
           sellingPricePaise: vSell,
+          baseSellingPricePaise: vRetailEff?.baseSellingPricePaise ?? vSell,
+          appliedDiscountName: vRetailEff?.appliedDiscountName || null,
           wholesalePricePaise: Number(v.wholesalePricePaise || vSell),
           discountPct: calculateDiscountPct(vMrp, vSell),
           stockQty: v.stockQty && v.stockQty > 0 ? v.stockQty : baseAvailStock,
@@ -1488,15 +1542,23 @@ router.get(
         };
       });
 
+    const effSellPrice =
+      product.sellerType === 'wholesaler'
+        ? product.wholesalePricePaise ?? product.sellingPricePaise
+        : retailDetailEff?.effectivePricePaise ?? product.sellingPricePaise;
+
     return ok(res, {
       product: {
         ...product,
+        sellingPricePaise: product.sellerType === 'wholesaler' ? product.sellingPricePaise : effSellPrice,
+        baseSellingPricePaise: retailDetailEff?.baseSellingPricePaise ?? product.sellingPricePaise,
+        appliedDiscountName: retailDetailEff?.appliedDiscountName || null,
         variants: embeddedVariants,
         manufacturer: masterPop?.manufacturer,
         countryOfOrigin: masterPop?.countryOfOrigin,
         shelfLife: masterPop?.shelfLife,
         storageInstructions: masterPop?.storageInstructions,
-        discountPct: calculateDiscountPct(product.mrpPaise, product.sellingPricePaise),
+        discountPct: calculateDiscountPct(product.mrpPaise, effSellPrice),
         availableStock: baseAvailStock,
       },
       variants: siblingVariants,

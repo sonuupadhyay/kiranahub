@@ -4,7 +4,13 @@ import { authenticate, AuthenticatedRequest, requireRole } from '../../middlewar
 import { validate } from '../../middleware/security.js';
 import { DeliveryPartner } from '../../models/Business.js';
 import { Delivery, Order } from '../../models/Orders.js';
+import { RetailerDeliveryAssignment } from '../../models/RetailerErp.js';
 import { UserRole } from '../../models/User.js';
+import {
+  emitDeliveryRealtimeEvent,
+  recordDeliveryFailureAndCreateReturn,
+  verifyProofAndCompleteDelivery,
+} from '../../services/retailerDeliveryService.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { commitReservedStockAtomic } from '../orders/b2c.routes.js';
 import { notificationService } from '../../services/notifications.js';
@@ -87,6 +93,30 @@ router.get(
   })
 );
 
+router.patch(
+  '/availability',
+  validate(z.object({ availabilityStatus: z.enum(['available', 'busy', 'offline', 'on_break']) })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const partner = await DeliveryPartner.findOne({ userId: req.user!._id });
+    if (!partner) throw new AppError(404, 'Partner not found');
+    if (partner.employmentStatus && partner.employmentStatus !== 'active') {
+      throw new AppError(403, `Cannot change availability while status is ${partner.employmentStatus}`);
+    }
+    partner.availabilityStatus = req.body.availabilityStatus;
+    partner.isAvailable = req.body.availabilityStatus === 'available';
+    partner.availabilityUpdatedAt = new Date();
+    partner.lastActiveAt = new Date();
+    await partner.save();
+    if (partner.shopId) {
+      await emitDeliveryRealtimeEvent('delivery:staff-availability-updated', partner.shopId, {
+        staffId: String(partner._id),
+        availabilityStatus: partner.availabilityStatus,
+      });
+    }
+    return ok(res, partner, 'Availability updated');
+  })
+);
+
 router.post(
   '/:id/accept',
   asyncHandler(async (req: AuthenticatedRequest, res) => {
@@ -97,7 +127,8 @@ router.post(
     if (!candidate) throw new AppError(404, 'Delivery job not found', 'NOT_FOUND');
     const pinAllowed = (partner.serviceablePincodes || []).includes(candidate.pincode);
     const zoneAllowed = Boolean(candidate.zoneCode && (partner.assignedZoneCodes || []).includes(candidate.zoneCode));
-    if (!pinAllowed && !zoneAllowed) {
+    const storeAssignedToMe = candidate.status === 'assigned' && String(candidate.deliveryPartnerId) === String(partner._id);
+    if (!pinAllowed && !zoneAllowed && !storeAssignedToMe) {
       throw new AppError(
         403,
         `Delivery PIN ${candidate.pincode} is outside your approved service coverage`,
@@ -106,17 +137,33 @@ router.post(
     }
 
     const job = await Delivery.findOneAndUpdate(
-      { _id: req.params.id, status: 'unassigned' },
+      {
+        _id: req.params.id,
+        $or: [
+          { status: 'unassigned' },
+          { status: 'assigned', deliveryPartnerId: partner._id },
+        ],
+      },
       {
         deliveryPartnerId: partner._id,
         status: 'accepted',
+        assignmentStatus: 'accepted',
+        acceptedAt: new Date(),
         $push: { timeline: { status: 'accepted', timestamp: new Date(), note: `Accepted by ${req.user!.fullName}` } },
       },
       { new: true }
     );
     if (!job) throw new AppError(409, 'Delivery already claimed or unavailable', 'ALREADY_ASSIGNED');
 
-    const ord = await Order.findById(job.orderId).select('_id orderNumber buyerId').lean();
+    await RetailerDeliveryAssignment.updateMany(
+      { orderId: job.orderId, deliveryPartnerId: partner._id, status: 'assigned' },
+      {
+        $set: { status: 'accepted', respondedAt: new Date() },
+        $push: { history: { action: 'accepted', partnerId: partner._id, actorId: req.user!._id, actorName: req.user!.fullName, timestamp: new Date() } },
+      }
+    );
+
+    const ord = await Order.findById(job.orderId).select('_id orderNumber buyerId sellerId').lean();
     if (ord) {
       await notificationService.dispatch({
         userId: ord.buyerId,
@@ -126,16 +173,163 @@ router.post(
         dedupeKey: `dlv_assign_${job._id}_${partner._id}`,
         metadata: { orderId: String(ord._id), orderNumber: ord.orderNumber },
       });
-      await publishDomainEvent({
-        eventType: 'DELIVERY_ASSIGNED',
-        aggregateType: 'Delivery',
-        aggregateId: String(ord._id),
-        payload: { orderId: String(ord._id), orderNumber: ord.orderNumber, partnerName: req.user!.fullName },
-        targetRoles: ['super_admin', 'operations_manager'],
-        targetUserIds: [String(ord.buyerId)],
-      });
+      await emitDeliveryRealtimeEvent(
+        'delivery:assignment-accepted',
+        ord.sellerId,
+        { orderId: String(ord._id), orderNumber: ord.orderNumber, partnerName: req.user!.fullName },
+        [String(ord.buyerId)]
+      );
     }
     return ok(res, job, 'Delivery accepted');
+  })
+);
+
+router.post(
+  '/:id/reject',
+  validate(z.object({ reason: z.string().min(3).max(300) })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const partner = await DeliveryPartner.findOne({ userId: req.user!._id });
+    if (!partner) throw new AppError(404, 'Partner not found');
+    const job = await Delivery.findOne({ _id: req.params.id, deliveryPartnerId: partner._id });
+    if (!job) throw new AppError(404, 'Assigned delivery job not found', 'NOT_FOUND');
+    if (!['assigned', 'accepted'].includes(job.status)) {
+      throw new AppError(400, 'Cannot reject delivery after pickup');
+    }
+
+    const now = new Date();
+    job.status = 'unassigned';
+    job.assignmentStatus = 'rejected';
+    job.deliveryPartnerId = undefined;
+    job.timeline.push({ status: 'rejected', timestamp: now, note: `Rejected by ${req.user!.fullName}: ${req.body.reason}` });
+    await job.save();
+
+    await RetailerDeliveryAssignment.updateMany(
+      { orderId: job.orderId, deliveryPartnerId: partner._id, status: { $in: ['assigned', 'accepted'] } },
+      {
+        $set: { status: 'rejected', rejectionReason: req.body.reason, respondedAt: now },
+        $push: { history: { action: 'rejected', partnerId: partner._id, reason: req.body.reason, actorId: req.user!._id, actorName: req.user!.fullName, timestamp: now } },
+      }
+    );
+
+    const activeLeft = await RetailerDeliveryAssignment.countDocuments({
+      deliveryPartnerId: partner._id,
+      status: { $in: ['assigned', 'accepted'] },
+    });
+    if (activeLeft === 0 && partner.employmentStatus === 'active') {
+      partner.availabilityStatus = 'available';
+      partner.isAvailable = true;
+      partner.currentDeliveryId = undefined;
+      partner.currentOrderId = undefined;
+      await partner.save();
+    }
+
+    await emitDeliveryRealtimeEvent('delivery:assignment-rejected', job.sellerId, {
+      orderId: String(job.orderId),
+      deliveryId: String(job._id),
+      partnerId: String(partner._id),
+      reason: req.body.reason,
+    });
+    return ok(res, job, 'Assignment rejected');
+  })
+);
+
+router.post(
+  '/:id/location',
+  validate(
+    z.object({
+      lat: z.number().min(-90).max(90),
+      lng: z.number().min(-180).max(180),
+      accuracyMeters: z.number().min(0).optional(),
+      source: z.enum(['device_gps', 'browser_geolocation']).default('browser_geolocation'),
+      consentGiven: z.boolean(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    if (!req.body.consentGiven) {
+      throw new AppError(400, 'Explicit staff location-sharing consent is required', 'LOCATION_CONSENT_REQUIRED');
+    }
+    const partner = await DeliveryPartner.findOne({ userId: req.user!._id });
+    if (!partner) throw new AppError(404, 'Partner not found');
+    const job = await Delivery.findOne({ _id: req.params.id, deliveryPartnerId: partner._id });
+    if (!job) throw new AppError(404, 'Delivery job not found', 'NOT_FOUND');
+    if (['delivered', 'failed'].includes(job.status)) {
+      throw new AppError(400, 'Location tracking stops automatically after delivery completes or fails.', 'TRACKING_CLOSED');
+    }
+
+    const now = new Date();
+    job.latestLocation = {
+      lat: req.body.lat,
+      lng: req.body.lng,
+      accuracyMeters: req.body.accuracyMeters,
+      capturedAt: now,
+      source: req.body.source,
+      consentGiven: true,
+    };
+    job.locationHistory = [...(job.locationHistory || []).slice(-49), { lat: req.body.lat, lng: req.body.lng, accuracyMeters: req.body.accuracyMeters, capturedAt: now, recordedBy: req.user!._id }];
+    await job.save();
+
+    await emitDeliveryRealtimeEvent(
+      'delivery:location-updated',
+      job.sellerId,
+      { orderId: String(job.orderId), deliveryId: String(job._id), latestLocation: job.latestLocation },
+      [String(job.buyerId)]
+    );
+    return ok(res, job.latestLocation, 'Verified device location recorded');
+  })
+);
+
+router.post(
+  '/:id/fail',
+  validate(
+    z.object({
+      failureReason: z.enum(['customer_unavailable', 'incorrect_address', 'customer_refused', 'customer_not_reachable', 'area_inaccessible', 'other']),
+      failureNotes: z.string().max(300).optional(),
+      failureProofUrl: z.string().optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const partner = await DeliveryPartner.findOne({ userId: req.user!._id });
+    if (!partner) throw new AppError(404, 'Partner not found');
+    const job = await Delivery.findOne({ _id: req.params.id, deliveryPartnerId: partner._id });
+    if (!job) throw new AppError(404, 'Delivery job not found');
+    const result = await recordDeliveryFailureAndCreateReturn({
+      orderId: String(job.orderId),
+      deliveryPartnerId: partner._id,
+      ...req.body,
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+    });
+    return ok(res, result, 'Delivery failure recorded');
+  })
+);
+
+router.post(
+  '/:id/verify-pod',
+  validate(
+    z.object({
+      verificationMethod: z.enum(['customer_otp', 'delivery_photo', 'customer_signature', 'authorized_recipient']).default('customer_otp'),
+      otpCode: z.string().optional(),
+      proofImageUrl: z.string().optional(),
+      signatureDataUrl: z.string().optional(),
+      recipientName: z.string().optional(),
+      notes: z.string().max(300).optional(),
+      collectedCodAmountPaise: z.number().int().min(0).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const partner = await DeliveryPartner.findOne({ userId: req.user!._id });
+    if (!partner) throw new AppError(404, 'Partner not found');
+    const job = await Delivery.findOne({ _id: req.params.id, deliveryPartnerId: partner._id });
+    if (!job) throw new AppError(404, 'Delivery job not found');
+    const result = await verifyProofAndCompleteDelivery({
+      orderId: String(job.orderId),
+      deliveryPartnerId: partner._id,
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+      actorRole: 'delivery_partner',
+      ...req.body,
+    });
+    return ok(res, result, 'Proof of Delivery verified and order delivered');
   })
 );
 
@@ -165,23 +359,33 @@ router.patch(
       if (req.body.status === 'picked_up') order.status = 'dispatched';
       if (req.body.status === 'in_transit') order.status = 'out_for_delivery';
       if (req.body.status === 'delivered') {
-        if (order.status !== 'delivered') {
+        if (order.status !== 'delivered' && order.stockStatus !== 'committed') {
           for (const item of order.items) {
             await commitReservedStockAtomic({
               sellerId: order.sellerId,
               productId: item.productId,
+              variantId: item.variantId,
               qty: item.quantity,
+              orderId: order._id,
               actorId: req.user!._id,
+              actorName: req.user!.fullName,
               referenceType: 'DeliveryCompleted',
               referenceId: order.orderNumber,
             });
           }
+          order.stockStatus = 'committed';
           partner.totalDeliveries += 1;
           partner.totalEarningsPaise += job.partnerEarningPaise;
           await partner.save();
         }
         order.status = 'delivered';
-        if (order.paymentMode === 'cash') order.paymentStatus = 'paid';
+        order.deliveredAt = order.deliveredAt || new Date();
+        if (order.paymentMode === 'cash') {
+          order.paymentStatus = 'paid';
+          order.codCollectedPaise = order.totalPaise;
+          order.codCollectedAt = new Date();
+          order.codCollectedBy = req.user!._id;
+        }
       }
       order.statusHistory.push({
         previousStatus: prevOrderStatus,
@@ -243,6 +447,25 @@ router.patch(
         aggregateId: String(order._id),
         payload: { orderId: String(order._id), orderNumber: order.orderNumber, status: order.status, deliveryStatus: req.body.status },
         targetRoles: ['super_admin', 'operations_manager'],
+        targetUserIds: [String(order.buyerId)],
+      });
+      await publishDomainEvent({
+        eventType:
+          req.body.status === 'delivered'
+            ? 'b2c-order:delivered'
+            : req.body.status === 'in_transit'
+              ? 'b2c-order:out-for-delivery'
+              : 'b2c-order:updated',
+        aggregateType: 'Order',
+        aggregateId: String(order._id),
+        payload: {
+          orderId: String(order._id),
+          orderNumber: order.orderNumber,
+          shopId: String(order.sellerId),
+          status: order.status,
+          deliveryStatus: req.body.status,
+        },
+        targetRoles: ['super_admin', 'admin', 'retail_shopkeeper', 'customer', 'delivery_partner'],
         targetUserIds: [String(order.buyerId)],
       });
     }

@@ -82,6 +82,7 @@ export interface IUser extends Document {
   referredBy?: Types.ObjectId;
   deletionRequestedAt?: Date;
   lastLoginAt?: Date;
+  passwordUpdatedAt?: Date;
   failedLoginAttempts: number;
   lockedUntil?: Date;
   tokenVersion?: number;
@@ -189,6 +190,7 @@ const userSchema = new Schema<IUser>(
     referredBy: { type: Schema.Types.ObjectId, ref: 'User' },
     deletionRequestedAt: Date,
     lastLoginAt: Date,
+    passwordUpdatedAt: Date,
     failedLoginAttempts: { type: Number, default: 0 },
     lockedUntil: Date,
     tokenVersion: { type: Number, default: 0 },

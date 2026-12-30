@@ -21,6 +21,15 @@ export const REPORT_CATEGORIES = [
   'commission',
   'settlements',
   'gst',
+  'daily_sales',
+  'monthly_sales',
+  'customer_sales',
+  'b2b_purchases',
+  'b2c_orders',
+  'profit_loss',
+  'credit_outstanding',
+  'credit_collection',
+  'payouts_ledger',
   'custom',
 ] as const;
 
@@ -28,6 +37,7 @@ const CustomReportTemplateSchema = new Schema(
   {
     templateRef: { type: String, required: true, unique: true, trim: true, index: true },
     wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: false, index: true },
+    shopId: { type: Schema.Types.ObjectId, ref: 'Shop', required: false, index: true },
     name: { type: String, required: true, trim: true },
     description: { type: String, default: '' },
     category: { type: String, enum: REPORT_CATEGORIES, required: true, index: true },
@@ -50,6 +60,8 @@ const ScheduledReportSchema = new Schema(
   {
     scheduleRef: { type: String, required: true, unique: true, trim: true, index: true },
     wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: false, index: true },
+    shopId: { type: Schema.Types.ObjectId, ref: 'Shop', required: false, index: true },
+    lastScheduledBucketKey: { type: String, default: '' },
     name: { type: String, required: true, trim: true },
     reportKey: { type: String, required: true, trim: true, index: true },
     category: { type: String, enum: REPORT_CATEGORIES, required: true },
@@ -93,6 +105,7 @@ const ReportExportJobSchema = new Schema(
   {
     exportRef: { type: String, required: true, unique: true, trim: true, index: true },
     wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: false, index: true },
+    shopId: { type: Schema.Types.ObjectId, ref: 'Shop', required: false, index: true },
     reportKey: { type: String, required: true, index: true },
     reportName: { type: String, required: true },
     category: { type: String, required: true, index: true },
@@ -118,6 +131,7 @@ const ReportExportJobSchema = new Schema(
 const ReportAuditLogSchema = new Schema(
   {
     wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: false, index: true },
+    shopId: { type: Schema.Types.ObjectId, ref: 'Shop', required: false, index: true },
     action: { type: String, required: true, index: true },
     reportKey: { type: String, required: true, index: true },
     format: { type: String, default: 'json' },
@@ -149,6 +163,25 @@ const WholesalerReportSettingsSchema = new Schema(
   { timestamps: true }
 );
 
+const RetailerReportSettingsSchema = new Schema(
+  {
+    shopId: { type: Schema.Types.ObjectId, ref: 'Shop', required: true, unique: true },
+    defaultCurrency: { type: String, default: 'INR' },
+    defaultDateRange: { type: String, default: 'last_30_days' },
+    defaultPageSize: { type: Number, default: 25, min: 10, max: 100 },
+    exportRetentionDays: { type: Number, default: 14, min: 1, max: 90 },
+    maxExportRows: { type: Number, default: 10000, min: 100, max: 50000 },
+    includePosInSales: { type: Boolean, default: true },
+    maskCustomerPii: { type: Boolean, default: false },
+    maskCustomerPiiForStaff: { type: Boolean, default: true },
+    autoRefreshIntervalSeconds: { type: Number, default: 60, min: 0, max: 600 },
+    notifyOnScheduledReport: { type: Boolean, default: true },
+    updatedBy: { type: Schema.Types.ObjectId, ref: 'User', required: false },
+    updatedByName: { type: String, default: '' },
+  },
+  { timestamps: true }
+);
+
 const ReportGlobalSettingsSchema = new Schema(
   {
     key: { type: String, default: 'default', unique: true },
@@ -172,3 +205,4 @@ export const ReportExportJob = model('ReportExportJob', ReportExportJobSchema);
 export const ReportAuditLog = model('ReportAuditLog', ReportAuditLogSchema);
 export const ReportGlobalSettings = model('ReportGlobalSettings', ReportGlobalSettingsSchema);
 export const WholesalerReportSettings = model('WholesalerReportSettings', WholesalerReportSettingsSchema);
+export const RetailerReportSettings = model('RetailerReportSettings', RetailerReportSettingsSchema);

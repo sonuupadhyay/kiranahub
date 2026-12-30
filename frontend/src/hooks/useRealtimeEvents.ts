@@ -11,21 +11,23 @@ export interface RealtimeDomainEvent {
   createdAt?: string;
 }
 
+const RETAILER_DASH_PREFIX = 'retailer-dash-';
+
 const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
-  ORDER_CREATED: ['admin-', 'shopkeeper-', 'wholesaler-', 'ws-', 'customer-', 'business-', 'buyer-', 'delivery-', 'analytics-', 'my-orders', 'my-orders-track'],
-  ORDER_CONFIRMED: ['admin-', 'customer-', 'shopkeeper-', 'order-track-detail', 'my-orders-track', 'my-orders', 'customer-overview'],
-  ORDER_ACCEPTED: ['admin-', 'customer-', 'shopkeeper-', 'wholesaler-', 'ws-', 'business-', 'buyer-', 'analytics-', 'order-track-detail', 'my-orders-track', 'my-orders'],
-  ORDER_REJECTED: ['admin-', 'customer-', 'shopkeeper-', 'wholesaler-', 'ws-', 'business-', 'buyer-', 'analytics-', 'order-track-detail', 'my-orders-track', 'my-orders'],
-  ORDER_PROCESSING: ['admin-', 'customer-', 'shopkeeper-', 'order-track-detail', 'my-orders-track', 'my-orders', 'customer-overview'],
-  ORDER_PACKED: ['admin-', 'customer-', 'shopkeeper-', 'delivery-', 'order-track-detail', 'my-orders-track', 'my-orders', 'customer-overview'],
-  ORDER_DISPATCHED: ['admin-', 'customer-', 'delivery-', 'shopkeeper-', 'wholesaler-', 'ws-', 'business-', 'buyer-', 'analytics-', 'order-track-detail', 'my-orders-track', 'my-orders'],
-  ORDER_DELIVERED: ['admin-', 'customer-', 'delivery-', 'shopkeeper-', 'wholesaler-', 'ws-', 'business-', 'buyer-', 'analytics-', 'order-track-detail', 'my-orders-track', 'my-orders'],
-  ORDER_CANCELLED: ['admin-', 'customer-', 'shopkeeper-', 'wholesaler-', 'ws-', 'business-', 'buyer-', 'analytics-', 'order-track-detail', 'my-orders-track', 'my-orders'],
-  DELIVERY_ASSIGNED: ['admin-', 'customer-', 'delivery-', 'shopkeeper-', 'order-track-detail', 'my-orders-track', 'my-orders', 'customer-overview'],
-  DELIVERY_STATUS_UPDATED: ['admin-', 'customer-', 'delivery-', 'shopkeeper-', 'order-track-detail', 'my-orders-track', 'my-orders', 'customer-overview'],
-  ORDER_RETURN_UPDATED: ['admin-', 'customer-', 'shopkeeper-', 'analytics-', 'order-track-detail', 'my-orders-track', 'my-orders'],
-  ORDER_DISPUTE_UPDATED: ['admin-', 'customer-', 'shopkeeper-', 'analytics-', 'order-track-detail', 'my-orders'],
-  B2B_ORDER_UPDATED: ['admin-', 'wholesaler-', 'ws-', 'business-', 'buyer-', 'delivery-', 'analytics-'],
+  ORDER_CREATED: ['admin-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'wholesaler-', 'ws-', 'customer-', 'business-', 'buyer-', 'delivery-', 'analytics-', 'my-orders', 'my-orders-track'],
+  ORDER_CONFIRMED: ['admin-', 'customer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'order-track-detail', 'my-orders-track', 'my-orders', 'customer-overview'],
+  ORDER_ACCEPTED: ['admin-', 'customer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'wholesaler-', 'ws-', 'business-', 'buyer-', 'analytics-', 'order-track-detail', 'my-orders-track', 'my-orders'],
+  ORDER_REJECTED: ['admin-', 'customer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'wholesaler-', 'ws-', 'business-', 'buyer-', 'analytics-', 'order-track-detail', 'my-orders-track', 'my-orders'],
+  ORDER_PROCESSING: ['admin-', 'customer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'order-track-detail', 'my-orders-track', 'my-orders', 'customer-overview'],
+  ORDER_PACKED: ['admin-', 'customer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'delivery-', 'order-track-detail', 'my-orders-track', 'my-orders', 'customer-overview'],
+  ORDER_DISPATCHED: ['admin-', 'customer-', 'delivery-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'wholesaler-', 'ws-', 'business-', 'buyer-', 'analytics-', 'order-track-detail', 'my-orders-track', 'my-orders'],
+  ORDER_DELIVERED: ['admin-', 'customer-', 'delivery-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'wholesaler-', 'ws-', 'business-', 'buyer-', 'analytics-', 'order-track-detail', 'my-orders-track', 'my-orders'],
+  ORDER_CANCELLED: ['admin-', 'customer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'wholesaler-', 'ws-', 'business-', 'buyer-', 'analytics-', 'order-track-detail', 'my-orders-track', 'my-orders'],
+  DELIVERY_ASSIGNED: ['admin-', 'customer-', 'delivery-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'order-track-detail', 'my-orders-track', 'my-orders', 'customer-overview'],
+  DELIVERY_STATUS_UPDATED: ['admin-', 'customer-', 'delivery-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'order-track-detail', 'my-orders-track', 'my-orders', 'customer-overview'],
+  ORDER_RETURN_UPDATED: ['admin-', 'customer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'analytics-', 'order-track-detail', 'my-orders-track', 'my-orders'],
+  ORDER_DISPUTE_UPDATED: ['admin-', 'customer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'analytics-', 'order-track-detail', 'my-orders'],
+  B2B_ORDER_UPDATED: ['admin-', 'wholesaler-', 'ws-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'business-', 'buyer-', 'delivery-', 'analytics-'],
   B2B_RETURN_UPDATED: ['admin-', 'wholesaler-', 'ws-', 'business-', 'buyer-', 'analytics-'],
   B2B_DISPUTE_UPDATED: ['admin-', 'wholesaler-', 'ws-', 'business-', 'buyer-', 'analytics-'],
   PROMOTION_UPDATED: ['admin-promo-', 'customer-eligible-promos', 'homepage-feed', 'public-coupons', 'cart'],
@@ -41,32 +43,33 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   B2B_COUPON_REDEEMED: ['admin-b2b-promo', 'b2b-eligible-promos', 'b2b-cart'],
   B2B_FLASH_SALE_UPDATED: ['admin-b2b-promo', 'b2b-eligible-promos', 'b2b-cart', 'b2b-'],
   B2B_BANNER_UPDATED: ['admin-b2b-promo', 'b2b-eligible-promos', 'b2b-', 'ws-'],
-  PAYMENT_VERIFIED: ['admin-', 'admin-rep', 'customer-', 'business-', 'buyer-', 'shopkeeper-', 'wholesaler-', 'ws-', 'analytics-'],
-  REFUND_COMPLETED: ['admin-', 'admin-rep', 'customer-', 'business-', 'buyer-', 'wholesaler-', 'ws-', 'analytics-'],
+  PAYMENT_VERIFIED: ['admin-', 'admin-rep', 'customer-', 'business-', 'buyer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'wholesaler-', 'ws-', 'analytics-'],
+  PAYMENT_FAILED: ['admin-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'analytics-'],
+  REFUND_COMPLETED: ['admin-', 'admin-rep', 'customer-', 'business-', 'buyer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'wholesaler-', 'ws-', 'analytics-'],
   SELLER_APPROVED: ['admin-', 'marketplace', 'home-', 'homepage-feed', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'b2b-', 'verifications', 'ws-'],
   SELLER_REJECTED: ['admin-', 'verifications', 'ws-'],
   SELLER_SUSPENDED: ['admin-', 'marketplace', 'home-', 'homepage-feed', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'b2b-', 'cart', 'ws-'],
   RETAILER_STATUS_UPDATED: ['admin-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'shopkeeper-shop', 'marketplace-products', 'homepage-feed', 'cart'],
   RETAILER_STORE_UPDATED: ['admin-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'shopkeeper-shop', 'marketplace-products', 'homepage-feed', 'cart'],
-  CREDIT_GRANTED: ['admin-', 'customer-', 'shopkeeper-', 'khata', 'supplier-credit', 'buyer-', 'ws-'],
-  CREDIT_REPAID: ['admin-', 'customer-', 'shopkeeper-', 'wholesaler-', 'ws-', 'khata', 'supplier-credit', 'buyer-'],
+  CREDIT_GRANTED: ['admin-', 'customer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'khata', 'supplier-credit', 'buyer-', 'ws-'],
+  CREDIT_REPAID: ['admin-', 'customer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'wholesaler-', 'ws-', 'khata', 'supplier-credit', 'buyer-'],
   RFQ_CREATED: ['admin-', 'wholesaler-', 'ws-', 'business-', 'buyer-', 'rfqs'],
   QUOTATION_SUBMITTED: ['admin-', 'business-', 'buyer-', 'wholesaler-', 'ws-', 'rfqs'],
   QUOTATION_ACCEPTED: ['admin-', 'business-', 'buyer-', 'wholesaler-', 'ws-', 'rfqs'],
-  SETTLEMENT_COMPLETED: ['admin-', 'admin-comm', 'admin-rep', 'shopkeeper-', 'wholesaler-', 'ws-', 'analytics-'],
-  COMMISSION_UPDATED: ['admin-', 'admin-comm', 'admin-rep', 'commissions', 'ws-', 'analytics-'],
-  COMMISSION_ELIGIBILITY_UPDATED: ['admin-comm', 'admin-rep', 'admin-', 'ws-'],
-  COMMISSION_RECOGNIZED: ['admin-comm', 'admin-rep', 'admin-', 'ws-'],
-  COMMISSION_REVERSED: ['admin-comm', 'admin-rep', 'admin-', 'ws-'],
-  COMMISSION_ADJUSTED: ['admin-comm', 'admin-', 'ws-'],
+  SETTLEMENT_COMPLETED: ['admin-', 'admin-comm', 'admin-rep', 'shopkeeper-', RETAILER_DASH_PREFIX, 'wholesaler-', 'ws-', 'analytics-'],
+  COMMISSION_UPDATED: ['admin-', 'admin-comm', 'admin-rep', 'commissions', 'shopkeeper-', RETAILER_DASH_PREFIX, 'ws-', 'analytics-'],
+  COMMISSION_ELIGIBILITY_UPDATED: ['admin-comm', 'admin-rep', 'admin-', RETAILER_DASH_PREFIX, 'ws-'],
+  COMMISSION_RECOGNIZED: ['admin-comm', 'admin-rep', 'admin-', RETAILER_DASH_PREFIX, 'ws-'],
+  COMMISSION_REVERSED: ['admin-comm', 'admin-rep', 'admin-', RETAILER_DASH_PREFIX, 'ws-'],
+  COMMISSION_ADJUSTED: ['admin-comm', 'admin-', RETAILER_DASH_PREFIX, 'ws-'],
   COMMISSION_RULE_UPDATED: ['admin-comm'],
-  FINANCE_JOURNAL_POSTED: ['admin-fin', 'admin-'],
-  FINANCE_RECONCILED: ['admin-fin', 'admin-', 'ws-'],
+  FINANCE_JOURNAL_POSTED: ['admin-fin', 'admin-', RETAILER_DASH_PREFIX],
+  FINANCE_RECONCILED: ['admin-fin', 'admin-', RETAILER_DASH_PREFIX, 'ws-'],
   FINANCE_TAX_UPDATED: ['admin-fin', 'admin-'],
-  FINANCE_RECEIVABLE_UPDATED: ['admin-fin', 'admin-'],
-  FINANCE_PAYABLE_UPDATED: ['admin-fin', 'admin-'],
-  COD_COLLECTION_UPDATED: ['admin-fin', 'admin-'],
-  PAYOUT_UPDATED: ['admin-fin', 'admin-', 'ws-'],
+  FINANCE_RECEIVABLE_UPDATED: ['admin-fin', 'admin-', RETAILER_DASH_PREFIX],
+  FINANCE_PAYABLE_UPDATED: ['admin-fin', 'admin-', RETAILER_DASH_PREFIX],
+  COD_COLLECTION_UPDATED: ['admin-fin', 'admin-', RETAILER_DASH_PREFIX],
+  PAYOUT_UPDATED: ['admin-fin', 'admin-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'ws-'],
   CREDIT_REQUEST_UPDATED: ['admin-cred', 'admin-', 'ws-'],
   CREDIT_LIMIT_UPDATED: ['admin-cred', 'admin-', 'ws-'],
   CREDIT_RESERVATION_UPDATED: ['admin-cred', 'admin-', 'ws-'],
@@ -156,8 +159,8 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   BULK_DISCOUNT_UPDATED: ['ws-pricing', 'b2b-', 'cart', 'ws-'],
   SCHEDULED_PRICE_ACTIVATED: ['ws-pricing', 'b2b-', 'cart', 'ws-'],
   SCHEDULED_PRICE_EXPIRED: ['ws-pricing', 'b2b-', 'cart', 'ws-'],
-  STOCK_UPDATED: ['admin-', 'shopkeeper-', 'wholesaler-', 'ws-', 'ws-inventory', 'ws-products', 'ws-live-dashboard', 'marketplace', 'home-', 'homepage-feed', 'products', 'b2b-', 'cart'],
-  inventory_stock_added: ['ws-inventory', 'ws-live-dashboard', 'ws-products', 'b2b-', 'cart', 'admin-', 'ws-'],
+  STOCK_UPDATED: ['admin-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'wholesaler-', 'ws-', 'ws-inventory', 'ws-products', 'ws-live-dashboard', 'marketplace', 'home-', 'homepage-feed', 'products', 'b2b-', 'cart'],
+  inventory_stock_added: ['ws-inventory', 'ws-live-dashboard', 'ws-products', 'b2b-', 'cart', 'admin-', 'ws-', 'shopkeeper-', RETAILER_DASH_PREFIX],
   inventory_stock_adjusted: ['ws-inventory', 'ws-live-dashboard', 'ws-products', 'b2b-', 'cart', 'admin-', 'ws-'],
   inventory_stock_in: ['ws-inventory', 'ws-live-dashboard', 'ws-products', 'b2b-', 'cart', 'admin-', 'ws-'],
   inventory_stock_out: ['ws-inventory', 'ws-live-dashboard', 'ws-products', 'b2b-', 'cart', 'admin-', 'ws-'],
@@ -289,7 +292,7 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   PAYMENT_REVERSED: ['admin-', 'admin-fin', 'ws-', 'ws-live-dashboard', 'ws-notifications'],
   WHOLESALER_STATUS_UPDATED: ['admin-', 'ws-', 'ws-live-dashboard', 'ws-security', 'ws-notifications'],
   WHOLESALER_SECURITY_UPDATED: ['ws-security', 'ws-staff-warehouse', 'ws-notifications', 'ws-'],
-  SESSION_REVOKED: ['ws-security', 'ws-staff-warehouse', 'ws-notifications', 'ws-'],
+  SESSION_REVOKED: ['ws-security', 'ws-staff-warehouse', 'ws-notifications', 'ws-', 'retailer-stg-', 'retailer-stf-', 'auth-sessions'],
   WHOLESALER_WAREHOUSE_UPDATED: ['ws-staff-warehouse', 'ws-inventory', 'ws-warehouses', 'ws-notifications', 'ws-'],
   SECURITY_ALERT: ['ws-security', 'ws-notifications', 'ws-', 'admin-'],
   TICKET_CREATED: ['admin-support', 'support-tickets'],
@@ -328,12 +331,199 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   'credit:facility_activated': ['my-khata', 'shopkeeper-khata', 'shop-detail', 'checkout-session', 'admin-cred'],
   'credit:facility_suspended': ['my-khata', 'shopkeeper-khata', 'shop-detail', 'checkout-session', 'admin-cred'],
   'credit:limit_updated': ['my-khata', 'shopkeeper-khata', 'shop-detail', 'checkout-session', 'admin-cred'],
-  'credit:purchase_created': ['my-khata', 'shopkeeper-khata', 'shopkeeper-ledger', 'admin-cred'],
-  'credit:balance_updated': ['my-khata', 'shopkeeper-khata', 'shopkeeper-ledger', 'checkout-session', 'admin-cred'],
-  'credit:repayment_received': ['my-khata', 'shopkeeper-khata', 'shopkeeper-ledger', 'checkout-session', 'admin-cred'],
-  'credit:repayment_failed': ['my-khata', 'shopkeeper-khata'],
-  'credit:due_date_updated': ['my-khata', 'shopkeeper-khata', 'admin-cred'],
-  'credit:overdue_updated': ['my-khata', 'shopkeeper-khata', 'admin-cred'],
+  'credit:purchase_created': ['my-khata', 'shopkeeper-khata', 'shopkeeper-ledger', RETAILER_DASH_PREFIX, 'admin-cred'],
+  'credit:balance_updated': ['my-khata', 'shopkeeper-khata', 'shopkeeper-ledger', RETAILER_DASH_PREFIX, 'checkout-session', 'admin-cred'],
+  'credit:repayment_received': ['my-khata', 'shopkeeper-khata', 'shopkeeper-ledger', RETAILER_DASH_PREFIX, 'checkout-session', 'admin-cred'],
+  'credit:repayment_failed': ['my-khata', 'shopkeeper-khata', RETAILER_DASH_PREFIX],
+  'credit:due_date_updated': ['my-khata', 'shopkeeper-khata', RETAILER_DASH_PREFIX, 'admin-cred'],
+  'credit:overdue_updated': ['my-khata', 'shopkeeper-khata', RETAILER_DASH_PREFIX, 'admin-cred'],
+  'retailer:store-profile-updated': ['retailer-store-', 'retailer-dash-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'homepage-feed', 'cart', 'checkout-session', 'admin-'],
+  'retailer:store-logo-updated': ['retailer-store-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'homepage-feed', 'admin-'],
+  'retailer:store-photos-updated': ['retailer-store-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store'],
+  'retailer:store-address-updated': ['retailer-store-', 'retailer-dash-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'cart', 'checkout-session', 'admin-'],
+  'retailer:operating-hours-updated': ['retailer-store-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'checkout-session', 'checkout-slots'],
+  'retailer:holiday-updated': ['retailer-store-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'checkout-session', 'checkout-slots', 'cart'],
+  'retailer:delivery-settings-updated': ['retailer-store-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'checkout-session', 'checkout-slots', 'cart'],
+  'retailer:serviceable-pincodes-updated': ['retailer-store-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'checkout-session', 'checkout-slots', 'cart', 'homepage-feed', 'admin-'],
+  'retailer:minimum-order-updated': ['retailer-store-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'cart', 'checkout-session'],
+  'retailer:delivery-charges-updated': ['retailer-store-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'cart', 'checkout-session'],
+  'retailer:pickup-settings-updated': ['retailer-store-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'checkout-session', 'checkout-slots', 'cart'],
+  'retailer:online-ordering-updated': ['retailer-store-', 'retailer-dash-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'checkout-session', 'checkout-slots', 'cart', 'homepage-feed', 'admin-'],
+  'retailer:store-status-updated': ['retailer-store-', 'retailer-dash-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'checkout-session', 'checkout-slots', 'cart', 'homepage-feed', 'admin-'],
+  'master-product:created': ['retailer-catalogue-', 'shopkeeper-master-catalogue', 'admin-catalogue', 'admin-'],
+  'master-product:updated': ['retailer-catalogue-', 'shopkeeper-products', 'shopkeeper-master-catalogue', 'marketplace-products', 'product-detail', 'homepage-feed', 'admin-catalogue'],
+  'master-product:approved': ['retailer-catalogue-', 'shopkeeper-master-catalogue', 'shopkeeper-products', 'marketplace-products', 'homepage-feed', 'admin-catalogue'],
+  'master-product:deactivated': ['retailer-catalogue-', 'shopkeeper-products', 'shopkeeper-master-catalogue', 'marketplace-products', 'product-detail', 'shop-detail', 'cart', 'checkout-session', 'homepage-feed', 'admin-catalogue'],
+  'retailer-product:added': ['retailer-catalogue-', 'retailer-dash-', 'shopkeeper-products', 'shopkeeper-master-catalogue', 'marketplace-products', 'shop-detail', 'homepage-feed', 'admin-catalogue'],
+  'retailer-product:updated': ['retailer-catalogue-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'shop-detail', 'cart', 'checkout-session'],
+  'retailer-product:activated': ['retailer-catalogue-', 'retailer-dash-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'shop-detail', 'homepage-feed'],
+  'retailer-product:deactivated': ['retailer-catalogue-', 'retailer-dash-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'shop-detail', 'cart', 'checkout-session'],
+  'retailer-product:availability-updated': ['retailer-catalogue-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'shop-detail', 'cart', 'checkout-session'],
+  'retailer-product:price-updated': ['retailer-catalogue-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'shop-detail', 'cart', 'checkout-session'],
+  'retailer-product:variant-updated': ['retailer-catalogue-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'shop-detail', 'cart'],
+  'retailer-product:discount-updated': ['retailer-catalogue-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'shop-detail', 'cart', 'checkout-session'],
+  'retailer-product:image-updated': ['retailer-catalogue-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'shop-detail', 'homepage-feed'],
+  'retailer-product:approval-updated': ['retailer-catalogue-', 'shopkeeper-products', 'shopkeeper-product-requests', 'admin-catalogue'],
+  'inventory:stock-updated': ['retailer-inv-', 'retailer-catalogue-', 'retailer-dash-', 'shopkeeper-products', 'shopkeeper-alerts', 'marketplace-products', 'product-detail', 'shop-detail', 'cart', 'checkout-session', 'admin-'],
+  'inventory:stock-in': ['retailer-inv-', 'retailer-catalogue-', 'retailer-dash-', 'shopkeeper-products', 'marketplace-products', 'cart', 'admin-'],
+  'inventory:stock-out': ['retailer-inv-', 'retailer-catalogue-', 'retailer-dash-', 'shopkeeper-products', 'marketplace-products', 'cart', 'admin-'],
+  'inventory:stock-adjusted': ['retailer-inv-', 'retailer-catalogue-', 'retailer-dash-', 'shopkeeper-products', 'marketplace-products', 'cart', 'admin-'],
+  'inventory:low-stock': ['retailer-inv-', 'retailer-dash-', 'shopkeeper-alerts', 'notifications', 'admin-'],
+  'inventory:out-of-stock': ['retailer-inv-', 'retailer-catalogue-', 'retailer-dash-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'cart', 'notifications', 'admin-'],
+  'inventory:batch-created': ['retailer-inv-', 'admin-'],
+  'inventory:batch-updated': ['retailer-inv-', 'admin-'],
+  'inventory:expiry-warning': ['retailer-inv-', 'notifications', 'admin-'],
+  'inventory:expired': ['retailer-inv-', 'retailer-catalogue-', 'retailer-dash-', 'marketplace-products', 'cart', 'notifications', 'admin-'],
+  'inventory:transfer-created': ['retailer-inv-', 'admin-'],
+  'inventory:transfer-dispatched': ['retailer-inv-', 'admin-'],
+  'inventory:transfer-received': ['retailer-inv-', 'retailer-dash-', 'admin-'],
+  'inventory:receipt-accepted': ['retailer-inv-', 'retailer-dash-', 'shopkeeper-products', 'marketplace-products', 'admin-'],
+  'inventory:receipt-rejected': ['retailer-inv-', 'admin-'],
+  'inventory:history-updated': ['retailer-inv-', 'retailer-dash-', 'admin-'],
+  'b2c-order:created': ['retailer-b2c-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'order-', 'orders', 'admin-', 'notifications'],
+  'b2c-order:new': ['retailer-b2c-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'notifications'],
+  'b2c-order:accepted': ['retailer-b2c-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'order-', 'orders', 'delivery-', 'admin-', 'notifications'],
+  'b2c-order:rejected': ['retailer-b2c-', 'retailer-inv-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'order-', 'orders', 'delivery-', 'admin-', 'notifications'],
+  'b2c-order:processing': ['retailer-b2c-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'order-', 'orders', 'admin-'],
+  'b2c-order:packed': ['retailer-b2c-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'order-', 'orders', 'delivery-', 'admin-'],
+  'b2c-order:ready-for-pickup': ['retailer-b2c-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'order-', 'orders', 'admin-', 'notifications'],
+  'b2c-order:delivery-assigned': ['retailer-b2c-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'order-', 'orders', 'delivery-', 'admin-', 'notifications'],
+  'b2c-order:out-for-delivery': ['retailer-b2c-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'order-', 'orders', 'delivery-', 'admin-', 'notifications'],
+  'b2c-order:delivered': ['retailer-b2c-', 'retailer-inv-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'order-', 'orders', 'delivery-', 'admin-', 'notifications'],
+  'b2c-order:cancelled': ['retailer-b2c-', 'retailer-inv-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'order-', 'orders', 'delivery-', 'admin-', 'notifications'],
+  'b2c-order:updated': ['retailer-b2c-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'order-', 'orders', 'delivery-', 'admin-'],
+  'b2c-order:return-requested': ['retailer-b2c-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'order-', 'orders', 'admin-', 'notifications'],
+  'b2c-order:return-approved': ['retailer-b2c-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'order-', 'orders', 'admin-', 'notifications'],
+  'b2c-order:return-received': ['retailer-b2c-', 'retailer-inv-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'order-', 'orders', 'admin-'],
+  'b2c-order:refund-initiated': ['retailer-b2c-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'order-', 'orders', 'admin-', 'notifications'],
+  'b2c-order:refund-updated': ['retailer-b2c-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'order-', 'orders', 'admin-', 'notifications'],
+  'customer:created': ['retailer-crm-', 'retailer-dash-', 'shopkeeper-erp-customers', 'admin-'],
+  'customer:updated': ['retailer-crm-', 'shopkeeper-erp-customers', 'admin-'],
+  'customer:first-purchase': ['retailer-crm-', 'retailer-dash-', 'shopkeeper-erp-customers', 'admin-', 'notifications'],
+  'customer:order-created': ['retailer-crm-', 'retailer-b2c-', 'retailer-dash-', 'shopkeeper-erp-customers'],
+  'customer:order-updated': ['retailer-crm-', 'retailer-b2c-', 'retailer-dash-', 'shopkeeper-erp-customers'],
+  'customer:order-delivered': ['retailer-crm-', 'retailer-b2c-', 'retailer-dash-', 'shopkeeper-erp-customers'],
+  'customer:payment-updated': ['retailer-crm-', 'retailer-dash-', 'shopkeeper-khata'],
+  'customer:credit-approved': ['retailer-crm-', 'shopkeeper-khata', 'retailer-dash-', 'notifications'],
+  'customer:credit-utilized': ['retailer-crm-', 'shopkeeper-khata', 'retailer-dash-'],
+  'customer:credit-repaid': ['retailer-crm-', 'shopkeeper-khata', 'retailer-dash-'],
+  'customer:credit-overdue': ['retailer-crm-', 'shopkeeper-khata', 'retailer-dash-', 'notifications'],
+  'customer:return-requested': ['retailer-crm-', 'retailer-b2c-', 'notifications'],
+  'customer:refund-updated': ['retailer-crm-', 'retailer-b2c-', 'retailer-dash-'],
+  'customer:activity-updated': ['retailer-crm-'],
+  'credit:account-created': ['retailer-cred-', 'my-khata', 'checkout-session', 'retailer-crm-', 'retailer-dash-'],
+  'credit:account-updated': ['retailer-cred-', 'my-khata', 'checkout-session', 'retailer-crm-', 'retailer-dash-'],
+  'credit:enabled': ['retailer-cred-', 'my-khata', 'checkout-session', 'retailer-crm-'],
+  'credit:disabled': ['retailer-cred-', 'my-khata', 'checkout-session', 'retailer-crm-'],
+  'credit:limit-updated': ['retailer-cred-', 'my-khata', 'checkout-session', 'retailer-crm-', 'notifications'],
+  'credit:terms-accepted': ['retailer-cred-', 'my-khata', 'checkout-session', 'notifications'],
+  'credit:order-created': ['retailer-cred-', 'my-khata', 'retailer-crm-', 'retailer-dash-', 'notifications'],
+  'credit:transaction-created': ['retailer-cred-', 'my-khata', 'retailer-crm-', 'retailer-dash-'],
+  'credit:repayment-created': ['retailer-cred-', 'my-khata', 'retailer-crm-', 'retailer-dash-', 'notifications'],
+  'credit:repayment-verified': ['retailer-cred-', 'my-khata', 'retailer-crm-', 'retailer-dash-', 'notifications'],
+  'credit:repayment-reversed': ['retailer-cred-', 'my-khata', 'retailer-crm-', 'retailer-dash-'],
+  'credit:transaction-reversed': ['retailer-cred-', 'my-khata', 'retailer-crm-', 'retailer-dash-'],
+  'credit:adjustment-created': ['retailer-cred-', 'my-khata', 'retailer-crm-', 'retailer-dash-'],
+  'credit:outstanding-updated': ['retailer-cred-', 'my-khata', 'checkout-session', 'retailer-crm-', 'retailer-dash-'],
+  'credit:due-approaching': ['retailer-cred-', 'my-khata', 'notifications'],
+  'credit:overdue': ['retailer-cred-', 'my-khata', 'retailer-crm-', 'notifications'],
+  'credit:account-suspended': ['retailer-cred-', 'my-khata', 'checkout-session', 'notifications'],
+  'credit:account-reactivated': ['retailer-cred-', 'my-khata', 'checkout-session', 'notifications'],
+  'credit:statement-generated': ['retailer-cred-'],
+  'marketplace:wholesalers_updated': ['retailer-b2b-mkt-', 'retailer-erp-'],
+  'marketplace:product_updated': ['retailer-b2b-mkt-', 'retailer-erp-'],
+  'marketplace:price_updated': ['retailer-b2b-mkt-', 'retailer-erp-'],
+  'marketplace:slab_updated': ['retailer-b2b-mkt-', 'retailer-erp-'],
+  'marketplace:cart_updated': ['retailer-b2b-mkt-'],
+  'b2b:order_created': ['retailer-b2b-mkt-', 'retailer-erp-', 'retailer-dash-', 'ws-', 'wholesaler-'],
+  'b2b:order_status_updated': ['retailer-b2b-mkt-', 'retailer-erp-', 'retailer-dash-', 'ws-', 'wholesaler-'],
+  'b2b:order_accepted': ['retailer-b2b-mkt-', 'retailer-erp-', 'retailer-dash-', 'ws-', 'wholesaler-'],
+  'b2b:order_rejected': ['retailer-b2b-mkt-', 'retailer-erp-', 'retailer-dash-', 'ws-', 'wholesaler-'],
+  'b2b:order_packed': ['retailer-b2b-mkt-', 'retailer-erp-', 'retailer-dash-', 'ws-', 'wholesaler-'],
+  'b2b:order_dispatched': ['retailer-b2b-mkt-', 'retailer-erp-', 'retailer-dash-', 'ws-', 'wholesaler-'],
+  'b2b:order_partially_received': ['retailer-b2b-mkt-', 'retailer-erp-', 'retailer-dash-', 'shopkeeper-products'],
+  'b2b:order_received': ['retailer-b2b-mkt-', 'retailer-erp-', 'retailer-dash-', 'shopkeeper-products'],
+  'b2b:grn_created': ['retailer-b2b-mkt-', 'retailer-erp-', 'retailer-dash-', 'shopkeeper-products'],
+  'b2b:grn_updated': ['retailer-b2b-mkt-', 'retailer-erp-', 'retailer-dash-', 'shopkeeper-products'],
+  'b2b:return_requested': ['retailer-b2b-mkt-', 'retailer-erp-', 'ws-', 'wholesaler-'],
+  'b2b:return_updated': ['retailer-b2b-mkt-', 'retailer-erp-', 'ws-', 'wholesaler-'],
+  'b2b:invoice_generated': ['retailer-b2b-mkt-', 'retailer-erp-', 'retailer-dash-'],
+  'b2b:payment_updated': ['retailer-b2b-mkt-', 'retailer-erp-', 'retailer-dash-', 'ws-'],
+  'b2b:credit_updated': ['retailer-b2b-mkt-', 'retailer-wc-', 'retailer-erp-', 'retailer-dash-', 'ws-'],
+  'wholesaler-credit:request-created': ['retailer-wc-', 'ws-cred', 'ws-credit', 'ws-'],
+  'wholesaler-credit:request-updated': ['retailer-wc-', 'ws-cred', 'ws-credit', 'ws-'],
+  'wholesaler-credit:additional-info-requested': ['retailer-wc-', 'ws-cred', 'ws-credit', 'notifications'],
+  'wholesaler-credit:approved': ['retailer-wc-', 'retailer-b2b-mkt-', 'ws-cred', 'ws-credit', 'notifications'],
+  'wholesaler-credit:partially-approved': ['retailer-wc-', 'retailer-b2b-mkt-', 'ws-cred', 'ws-credit', 'notifications'],
+  'wholesaler-credit:rejected': ['retailer-wc-', 'ws-cred', 'ws-credit', 'notifications'],
+  'wholesaler-credit:account-activated': ['retailer-wc-', 'retailer-b2b-mkt-', 'ws-cred', 'ws-credit'],
+  'wholesaler-credit:limit-updated': ['retailer-wc-', 'retailer-b2b-mkt-', 'ws-cred', 'ws-credit', 'notifications'],
+  'wholesaler-credit:account-suspended': ['retailer-wc-', 'retailer-b2b-mkt-', 'ws-cred', 'ws-credit', 'notifications'],
+  'wholesaler-credit:account-reactivated': ['retailer-wc-', 'retailer-b2b-mkt-', 'ws-cred', 'ws-credit', 'notifications'],
+  'wholesaler-credit:reservation-created': ['retailer-wc-', 'retailer-b2b-mkt-', 'ws-cred', 'ws-credit', 'retailer-dash-'],
+  'wholesaler-credit:reservation-released': ['retailer-wc-', 'retailer-b2b-mkt-', 'ws-cred', 'ws-credit', 'retailer-dash-'],
+  'wholesaler-credit:purchase-created': ['retailer-wc-', 'retailer-b2b-mkt-', 'ws-cred', 'ws-credit'],
+  'wholesaler-credit:purchase-posted': ['retailer-wc-', 'retailer-b2b-mkt-', 'ws-cred', 'ws-credit', 'retailer-dash-'],
+  'wholesaler-credit:repayment-created': ['retailer-wc-', 'ws-cred', 'ws-credit', 'notifications'],
+  'wholesaler-credit:repayment-verified': ['retailer-wc-', 'retailer-b2b-mkt-', 'ws-cred', 'ws-credit', 'retailer-dash-', 'notifications'],
+  'wholesaler-credit:repayment-reversed': ['retailer-wc-', 'ws-cred', 'ws-credit', 'retailer-dash-'],
+  'wholesaler-credit:outstanding-updated': ['retailer-wc-', 'retailer-b2b-mkt-', 'ws-cred', 'ws-credit', 'retailer-dash-'],
+  'wholesaler-credit:due-approaching': ['retailer-wc-', 'ws-cred', 'notifications'],
+  'wholesaler-credit:overdue': ['retailer-wc-', 'ws-cred', 'notifications'],
+  'wholesaler-credit:statement-generated': ['retailer-wc-', 'ws-cred'],
+  'finance:sales-updated': ['retailer-fin-', 'retailer-dash-', 'shopkeeper-'],
+  'finance:commission-updated': ['retailer-fin-', 'retailer-dash-', 'admin-comm'],
+  'finance:tax-updated': ['retailer-fin-', 'retailer-dash-', 'admin-fin'],
+  'finance:earnings-updated': ['retailer-fin-', 'retailer-dash-', 'shopkeeper-'],
+  'finance:payout-created': ['retailer-fin-', 'retailer-dash-', 'admin-fin', 'notifications'],
+  'finance:payout-updated': ['retailer-fin-', 'retailer-dash-', 'admin-fin', 'notifications'],
+  'finance:payment-updated': ['retailer-fin-', 'retailer-dash-', 'shopkeeper-'],
+  'finance:refund-updated': ['retailer-fin-', 'retailer-b2c-', 'retailer-dash-', 'admin-fin', 'notifications'],
+  'finance:bank-details-updated': ['retailer-fin-', 'retailer-store-', 'admin-fin', 'notifications'],
+  'finance:statement-generated': ['retailer-fin-'],
+  'finance:reconciliation-updated': ['retailer-fin-', 'admin-fin'],
+  'delivery:staff-created': ['retailer-dlv-', 'admin-'],
+  'delivery:staff-updated': ['retailer-dlv-', 'admin-'],
+  'delivery:staff-availability-updated': ['retailer-dlv-', 'retailer-dash-', 'delivery-profile'],
+  'delivery:assignment-created': ['retailer-dlv-', 'retailer-b2c-', 'delivery-my-jobs', 'my-orders', 'notifications'],
+  'delivery:assignment-accepted': ['retailer-dlv-', 'retailer-b2c-', 'delivery-my-jobs', 'my-orders'],
+  'delivery:assignment-rejected': ['retailer-dlv-', 'retailer-b2c-', 'delivery-my-jobs', 'notifications'],
+  'delivery:assignment-reassigned': ['retailer-dlv-', 'retailer-b2c-', 'delivery-my-jobs', 'my-orders'],
+  'delivery:status-updated': ['retailer-dlv-', 'retailer-b2c-', 'my-orders', 'order-track-detail', 'delivery-my-jobs'],
+  'delivery:location-updated': ['retailer-dlv-', 'my-orders-track', 'order-track-detail'],
+  'delivery:slot-updated': ['retailer-dlv-', 'checkout-slots'],
+  'delivery:pickup-created': ['retailer-dlv-', 'retailer-b2c-'],
+  'delivery:pickup-ready': ['retailer-dlv-', 'retailer-b2c-', 'my-orders', 'notifications'],
+  'delivery:pickup-collected': ['retailer-dlv-', 'retailer-b2c-', 'retailer-fin-', 'my-orders'],
+  'delivery:proof-submitted': ['retailer-dlv-', 'my-orders', 'notifications'],
+  'delivery:proof-verified': ['retailer-dlv-', 'retailer-b2c-', 'retailer-fin-', 'my-orders'],
+  'delivery:failed': ['retailer-dlv-', 'retailer-b2c-', 'notifications'],
+  'delivery:returned': ['retailer-dlv-', 'retailer-b2c-', 'retailer-inv-'],
+  'delivery:completed': ['retailer-dlv-', 'retailer-b2c-', 'retailer-fin-', 'retailer-dash-', 'my-orders'],
+  'reports:sales-updated': ['retailer-rpt-', 'retailer-dash-'],
+  'reports:product-sales-updated': ['retailer-rpt-'],
+  'reports:customer-sales-updated': ['retailer-rpt-'],
+  'reports:inventory-updated': ['retailer-rpt-', 'retailer-inv-'],
+  'reports:b2b-purchase-updated': ['retailer-rpt-', 'retailer-b2b-'],
+  'reports:b2c-order-updated': ['retailer-rpt-', 'retailer-b2c-'],
+  'reports:credit-outstanding-updated': ['retailer-rpt-', 'retailer-cred-'],
+  'reports:credit-collection-updated': ['retailer-rpt-', 'retailer-cred-'],
+  'reports:commission-updated': ['retailer-rpt-', 'retailer-fin-'],
+  'reports:payout-updated': ['retailer-rpt-', 'retailer-fin-'],
+  'reports:profit-loss-updated': ['retailer-rpt-', 'retailer-fin-'],
+  'staff:added': ['retailer-stf-', 'retailer-dash-'],
+  'staff:invitation-sent': ['retailer-stf-'],
+  'staff:invitation-accepted': ['retailer-stf-', 'retailer-dash-'],
+  'staff:profile-updated': ['retailer-stf-'],
+  'staff:role-changed': ['retailer-stf-', 'shopkeeper-shop'],
+  'staff:permissions-updated': ['retailer-stf-', 'shopkeeper-shop'],
+  'staff:status-changed': ['retailer-stf-', 'retailer-dash-'],
+  'staff:session-revoked': ['retailer-stf-'],
+  'staff:activity-created': ['retailer-stf-'],
+  'staff:login-event': ['retailer-stf-'],
+  'retailer:settings-updated': ['retailer-stg-', 'retailer-store-', 'shopkeeper-shop', 'retailer-dash-'],
+  'retailer:document-updated': ['retailer-stg-', 'admin-'],
+  'retailer:notification-settings-updated': ['retailer-stg-'],
 };
 
 export function useRealtimeEvents() {
@@ -391,8 +581,24 @@ export function useRealtimeEvents() {
           socket.close();
           return;
         }
+        const wasReconnect = attempt > 0;
         attempt = 0;
         setStatus((prev) => (prev === 'connected' ? prev : 'connected'));
+        try {
+          socket.send(JSON.stringify({ action: 'subscribe_retailer_dashboard' }));
+        } catch {
+          // ignore
+        }
+        if (wasReconnect) {
+          // Reconcile active retailer dashboard, B2C order & CRM queries on WS reconnection
+          queryClient.invalidateQueries({
+            predicate: (q) => {
+              const k = String(q.queryKey[0] ?? '');
+              return k.startsWith(RETAILER_DASH_PREFIX) || k.startsWith('retailer-b2c-') || k.startsWith('retailer-crm-') || k.startsWith('retailer-cred-');
+            },
+            refetchType: 'active',
+          });
+        }
       };
 
       socket.onmessage = (msg) => {
@@ -404,7 +610,45 @@ export function useRealtimeEvents() {
             if (evt.eventId && prev.some((x) => x.eventId === evt.eventId)) return prev;
             return [evt, ...prev].slice(0, 20);
           });
-          const prefixes = EVENT_QUERY_PREFIXES[evt.eventType] || ['admin-', 'analytics-'];
+          if (evt.eventType.startsWith('b2c-order:')) {
+            window.dispatchEvent(new CustomEvent('rh:b2c-order-event', { detail: evt }));
+          }
+          if (evt.eventType.startsWith('customer:')) {
+            window.dispatchEvent(new CustomEvent('rh:customer-crm-event', { detail: evt }));
+          }
+          if (evt.eventType.startsWith('credit:') || evt.eventType.startsWith('credit.')) {
+            window.dispatchEvent(new CustomEvent('rh:retailer-credit-event', { detail: evt }));
+          }
+          if (evt.eventType.startsWith('marketplace:') || evt.eventType.startsWith('b2b:')) {
+            window.dispatchEvent(new CustomEvent('rh:b2b-marketplace-event', { detail: evt }));
+          }
+          if (evt.eventType.startsWith('wholesaler-credit:') || evt.eventType.startsWith('credit.')) {
+            window.dispatchEvent(new CustomEvent('rh:wholesaler-credit-event', { detail: evt }));
+          }
+          if (evt.eventType.startsWith('finance:')) {
+            window.dispatchEvent(new CustomEvent('rh:retailer-finance-event', { detail: evt }));
+          }
+          if (evt.eventType.startsWith('delivery:')) {
+            window.dispatchEvent(new CustomEvent('rh:retailer-delivery-event', { detail: evt }));
+          }
+          if (evt.eventType.startsWith('reports:')) {
+            window.dispatchEvent(new CustomEvent('rh:retailer-reports-event', { detail: evt }));
+          }
+          if (evt.eventType.startsWith('staff:')) {
+            window.dispatchEvent(new CustomEvent('rh:retailer-staff-event', { detail: evt }));
+          }
+          if (evt.eventType.startsWith('retailer:settings') || evt.eventType.startsWith('retailer:document') || evt.eventType.startsWith('retailer:notification')) {
+            window.dispatchEvent(new CustomEvent('rh:retailer-settings-event', { detail: evt }));
+          }
+          const mapped = EVENT_QUERY_PREFIXES[evt.eventType];
+          const isRetailerDomain =
+            evt.eventType.startsWith('order:') ||
+            evt.eventType.startsWith('b2b_order.') ||
+            evt.eventType.startsWith('credit.') ||
+            evt.eventType.startsWith('finance.') ||
+            evt.eventType.startsWith('inventory_') ||
+            evt.eventType.startsWith('retailer_');
+          const prefixes = mapped || (isRetailerDomain ? ['shopkeeper-', RETAILER_DASH_PREFIX] : ['admin-', 'analytics-']);
           prefixes.forEach((p) => pendingPrefixes.add(p));
           if (!flushTimer) {
             flushTimer = window.setTimeout(flushInvalidations, 900);

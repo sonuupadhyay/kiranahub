@@ -7,6 +7,7 @@ import { logger } from '../../config/logger.js';
 import { Address, OTPRequest, RoleName, Session, User, UserRole } from '../../models/User.js';
 import { BusinessProfile, DeliveryPartner, Shop, Wholesaler } from '../../models/Business.js';
 import { AdminStaffAssignment } from '../../models/Enterprise.js';
+import { RetailerStaffAuditLog, RetailerStaffMember } from '../../models/RetailerErp.js';
 import { LoginHistory, RbacSecuritySettings } from '../../models/RbacManagement.js';
 import { AuditLog } from '../../models/Platform.js';
 import { publishDomainEvent } from '../../services/events.js';
@@ -82,6 +83,53 @@ async function logLoginEvent(params: {
       sessionId: params.sessionId,
       ...meta,
     });
+    if (params.user?._id) {
+      const stf = await RetailerStaffMember.findOne({ userId: params.user._id })
+        .select('_id shopId staffCode fullName roleCode status')
+        .lean();
+      if (stf) {
+        if (params.loginStatus === 'success') {
+          await RetailerStaffMember.updateOne({ _id: stf._id }, { $set: { lastLoginAt: new Date(), lastActiveAt: new Date() } });
+        }
+        const actionMap: Record<string, string> = {
+          success: 'STAFF_LOGIN_SUCCESS',
+          failed: 'STAFF_LOGIN_FAILED',
+          deactivated_attempt: 'STAFF_LOGIN_BLOCKED',
+          locked: 'STAFF_ACCOUNT_LOCKED',
+          logout: 'STAFF_LOGOUT',
+          session_expired: 'STAFF_SESSION_EXPIRED',
+        };
+        const logDoc = await RetailerStaffAuditLog.create({
+          shopId: stf.shopId,
+          actorId: params.user._id,
+          actorName: stf.fullName || params.user.fullName,
+          roleCode: stf.roleCode,
+          staffMemberId: stf._id,
+          staffCodeSnapshot: stf.staffCode,
+          action: actionMap[params.loginStatus] || 'STAFF_LOGIN_EVENT',
+          actionType: params.loginStatus,
+          module: 'auth',
+          description: params.failureReason || `Staff login ${params.loginStatus} (${meta.device} ${meta.browser})`,
+          resourceType: 'Session',
+          resourceId: params.sessionId,
+          ipAddress: params.req.ip,
+          deviceInfo: `${meta.device} • ${meta.browser} • ${meta.os}`,
+          outcome: ['success', 'logout'].includes(params.loginStatus) ? 'success' : 'failure',
+        });
+        publishDomainEvent({
+          eventType: 'staff:login-event',
+          aggregateType: 'retailer_staff',
+          aggregateId: String(stf._id),
+          payload: {
+            shopId: String(stf.shopId),
+            staffMemberId: String(stf._id),
+            loginStatus: params.loginStatus,
+            auditId: String(logDoc._id),
+          },
+          targetRoles: ['retail_shopkeeper'],
+        }).catch(() => undefined);
+      }
+    }
   } catch {
     // Non-blocking audit logging
   }
@@ -470,14 +518,19 @@ router.post(
   })
 );
 
-const loginSchema = z.object({
-  mobile: z.string().regex(/^[6-9]\d{9}$/),
-  password: z.string().optional(),
-  otpCode: z.string().length(6).optional(),
-  otpSessionId: z.string().optional(),
-  rememberDevice: z.boolean().default(true),
-  portal: z.enum(['customer', 'admin', 'shopkeeper', 'wholesaler', 'business', 'delivery']).optional(),
-});
+const loginSchema = z
+  .object({
+    mobile: z.string().regex(/^[6-9]\d{9}$/).optional(),
+    identifier: z.string().trim().min(3).max(160).optional(),
+    password: z.string().optional(),
+    otpCode: z.string().length(6).optional(),
+    otpSessionId: z.string().optional(),
+    rememberDevice: z.boolean().default(true),
+    portal: z.enum(['customer', 'admin', 'shopkeeper', 'wholesaler', 'business', 'delivery']).optional(),
+  })
+  .refine((d) => Boolean((d.identifier || d.mobile || '').trim()), {
+    message: 'Mobile number or email address is required',
+  });
 
 const PORTAL_TO_ROLE: Record<'customer' | 'shopkeeper' | 'wholesaler' | 'business' | 'delivery', RoleName> = {
   customer: 'customer',
@@ -538,12 +591,17 @@ router.post(
   authLimiter,
   validate(loginSchema),
   asyncHandler(async (req, res) => {
-    const { mobile, password, otpCode, otpSessionId, rememberDevice, portal } = req.body;
-    const user = await User.findOne({ mobile }).select('+passwordHash');
+    const { mobile, identifier, password, otpCode, otpSessionId, rememberDevice, portal } = req.body;
+    const rawIdentifier = String(identifier || mobile || '').trim();
+    const isMobile = /^[6-9]\d{9}$/.test(rawIdentifier);
+    const user = await User.findOne(
+      isMobile ? { mobile: rawIdentifier } : { email: rawIdentifier.toLowerCase() }
+    ).select('+passwordHash');
+    const auditMobile = user?.mobile || rawIdentifier;
     if (!user || ['deleted', 'suspended', 'blocked', 'rejected', 'inactive'].includes(user.status)) {
       await logLoginEvent({
         user,
-        mobile,
+        mobile: auditMobile,
         portal: 'public',
         loginStatus: user ? 'deactivated_attempt' : 'failed',
         failureReason: user ? `Account status: ${user.status}` : 'Account not found',
@@ -553,7 +611,10 @@ router.post(
     }
 
     if (otpCode) {
-      await verifyOtpOrThrow(mobile, 'login', otpCode, otpSessionId);
+      if (!isMobile && !user.mobile) {
+        throw new AppError(400, 'Registered mobile number is required for OTP login', 'AUTH_INPUT_REQUIRED');
+      }
+      await verifyOtpOrThrow(user.mobile, 'login', otpCode, otpSessionId);
     } else if (password) {
       await verifyPasswordWithLockout(user, password, req, 'public');
     } else {
@@ -590,6 +651,46 @@ router.post(
         }
         if (['retail_shopkeeper', 'wholesaler', 'delivery_partner'].includes(expectedRole)) {
           const rec = roleRecords.find((r) => r.role === expectedRole);
+          if (expectedRole === 'retail_shopkeeper') {
+            const stfCheck = await RetailerStaffMember.findOne({ userId: user._id })
+              .select('shopId status suspensionReason')
+              .lean();
+            if (stfCheck && stfCheck.status !== 'active') {
+              await logLoginEvent({
+                user,
+                mobile: user.mobile,
+                portal: 'public',
+                loginStatus: 'deactivated_attempt',
+                failureReason: stfCheck.suspensionReason || `Staff status: ${stfCheck.status}`,
+                req,
+              });
+              throw new AppError(
+                403,
+                `Your retailer staff access is ${stfCheck.status.replace(/_/g, ' ')}. Contact the store owner.`,
+                'STAFF_ACCESS_RESTRICTED'
+              );
+            }
+            const linkedShop = await Shop.findOne({ $or: [{ ownerId: user._id }, { staffIds: user._id }] })
+              .select('name retailerCode approvalStatus accountStatus rejectionReason blockedReason requestedDocuments suspendedUntil')
+              .lean();
+            if (linkedShop && (linkedShop.approvalStatus !== 'approved' || (linkedShop.accountStatus && linkedShop.accountStatus !== 'active'))) {
+              throw new AppError(
+                403,
+                `Retailer account "${linkedShop.name}" is ${linkedShop.approvalStatus !== 'approved' ? linkedShop.approvalStatus.replace(/_/g, ' ') : linkedShop.accountStatus}.`,
+                'SHOP_ACCOUNT_NOT_APPROVED',
+                {
+                  name: linkedShop.name,
+                  retailerCode: linkedShop.retailerCode,
+                  approvalStatus: linkedShop.approvalStatus,
+                  accountStatus: linkedShop.accountStatus,
+                  rejectionReason: linkedShop.rejectionReason,
+                  blockedReason: linkedShop.blockedReason,
+                  requestedDocuments: linkedShop.requestedDocuments || [],
+                  suspendedUntil: linkedShop.suspendedUntil,
+                }
+              );
+            }
+          }
           if (!rec || rec.approvalStatus !== 'approved') {
             throw new AppError(
               403,
@@ -825,6 +926,10 @@ router.post(
           { sessionId: String(sess._id), logoutAt: { $exists: false } },
           { $set: { logoutAt: new Date() } }
         );
+        const u = await User.findById(sess.userId).select('fullName email mobile');
+        if (u) {
+          await logLoginEvent({ user: u, mobile: u.mobile, portal: 'public', loginStatus: 'logout', sessionId: String(sess._id), req });
+        }
       }
     }
     res.clearCookie(REFRESH_COOKIE_NAME, {

@@ -54,6 +54,11 @@ interface KhataAccount {
   status: string;
   facilityStatus?: string;
   isCustomerVerified?: boolean;
+  requiresExplicitTermsAcceptance?: boolean;
+  termsAccepted?: boolean;
+  termsAcceptedAt?: string;
+  termsVersion?: string;
+  creditAgreementRef?: string;
   nextDueDate?: string;
   suspensionReason?: string;
   rejectionReason?: string;
@@ -486,6 +491,41 @@ export function CustomerRetailerCreditPanel({
                       <p className="text-[11px] text-rose-700 font-semibold">
                         Note: {a.suspensionReason || a.rejectionReason}
                       </p>
+                    )}
+
+                    {a.requiresExplicitTermsAcceptance && !a.termsAcceptedAt && (
+                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs space-y-2">
+                        <p className="font-bold text-amber-950">
+                          {isHindi
+                            ? 'क्रेडिट का उपयोग करने से पहले दुकान की शर्तें स्वीकार करें:'
+                            : 'Accept Retailer Credit Terms before placing Pay Later orders:'}
+                        </p>
+                        <p className="text-amber-900">
+                          {a.repaymentTerms || `${a.durationDays} days tenure`} • {a.conditions || 'Zero-interest store Khata credit.'}
+                        </p>
+                        <Button
+                          size="sm"
+                          disabled={busy}
+                          onClick={async () => {
+                            setBusy(true);
+                            try {
+                              await api.post(`/khata/my/${a._id}/accept-terms`, {
+                                termsAccepted: true,
+                                termsVersion: a.termsVersion || 'v1.0',
+                                acceptanceMethod: 'customer_portal',
+                              });
+                              onNotify(isHindi ? 'क्रेडिट शर्तें स्वीकार की गईं।' : 'Credit terms accepted.');
+                              await qc.invalidateQueries({ queryKey: ['my-khata'] });
+                            } catch (err) {
+                              onError(err);
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                        >
+                          {isHindi ? 'शर्तें स्वीकार करें' : 'Accept Credit Terms'}
+                        </Button>
+                      </div>
                     )}
 
                     {a.outstandingPaise > 0 && (

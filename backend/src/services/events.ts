@@ -338,7 +338,194 @@ export type DomainEventType =
   | 'offer:updated'
   | 'loyalty:points_updated'
   | 'support:ticket_updated'
-  | 'notification:created';
+  | 'notification:created'
+  | 'retailer:store-profile-updated'
+  | 'retailer:store-logo-updated'
+  | 'retailer:store-photos-updated'
+  | 'retailer:store-address-updated'
+  | 'retailer:operating-hours-updated'
+  | 'retailer:holiday-updated'
+  | 'retailer:delivery-settings-updated'
+  | 'retailer:serviceable-pincodes-updated'
+  | 'retailer:minimum-order-updated'
+  | 'retailer:delivery-charges-updated'
+  | 'retailer:pickup-settings-updated'
+  | 'retailer:online-ordering-updated'
+  | 'retailer:store-status-updated'
+  | 'retailer:settings-updated'
+  | 'retailer:document-updated'
+  | 'retailer:notification-settings-updated'
+  | 'master-product:created'
+  | 'master-product:updated'
+  | 'master-product:approved'
+  | 'master-product:deactivated'
+  | 'retailer-product:added'
+  | 'retailer-product:updated'
+  | 'retailer-product:activated'
+  | 'retailer-product:deactivated'
+  | 'retailer-product:availability-updated'
+  | 'retailer-product:price-updated'
+  | 'retailer-product:variant-updated'
+  | 'retailer-product:discount-updated'
+  | 'retailer-product:image-updated'
+  | 'retailer-product:approval-updated'
+  | 'inventory:stock-updated'
+  | 'inventory:stock-in'
+  | 'inventory:stock-out'
+  | 'inventory:stock-adjusted'
+  | 'inventory:low-stock'
+  | 'inventory:out-of-stock'
+  | 'inventory:batch-created'
+  | 'inventory:batch-updated'
+  | 'inventory:expiry-warning'
+  | 'inventory:expired'
+  | 'inventory:transfer-created'
+  | 'inventory:transfer-dispatched'
+  | 'inventory:transfer-received'
+  | 'inventory:receipt-accepted'
+  | 'inventory:receipt-rejected'
+  | 'inventory:history-updated'
+  | 'b2c-order:created'
+  | 'b2c-order:new'
+  | 'b2c-order:accepted'
+  | 'b2c-order:rejected'
+  | 'b2c-order:processing'
+  | 'b2c-order:packed'
+  | 'b2c-order:ready-for-pickup'
+  | 'b2c-order:delivery-assigned'
+  | 'b2c-order:out-for-delivery'
+  | 'b2c-order:delivered'
+  | 'b2c-order:cancelled'
+  | 'b2c-order:updated'
+  | 'b2c-order:return-requested'
+  | 'b2c-order:return-approved'
+  | 'b2c-order:return-received'
+  | 'b2c-order:refund-initiated'
+  | 'b2c-order:refund-updated'
+  | 'customer:created'
+  | 'customer:updated'
+  | 'customer:first-purchase'
+  | 'customer:order-created'
+  | 'customer:order-updated'
+  | 'customer:order-delivered'
+  | 'customer:payment-updated'
+  | 'customer:credit-approved'
+  | 'customer:credit-utilized'
+  | 'customer:credit-repaid'
+  | 'customer:credit-overdue'
+  | 'customer:return-requested'
+  | 'customer:refund-updated'
+  | 'customer:activity-updated'
+  | 'credit:account-created'
+  | 'credit:account-updated'
+  | 'credit:enabled'
+  | 'credit:disabled'
+  | 'credit:limit-updated'
+  | 'credit:terms-accepted'
+  | 'credit:order-created'
+  | 'credit:transaction-created'
+  | 'credit:repayment-created'
+  | 'credit:repayment-verified'
+  | 'credit:repayment-reversed'
+  | 'credit:transaction-reversed'
+  | 'credit:adjustment-created'
+  | 'credit:outstanding-updated'
+  | 'credit:due-approaching'
+  | 'credit:overdue'
+  | 'credit:account-suspended'
+  | 'credit:account-reactivated'
+  | 'credit:statement-generated'
+  | 'marketplace:wholesalers_updated'
+  | 'marketplace:product_updated'
+  | 'marketplace:price_updated'
+  | 'marketplace:slab_updated'
+  | 'marketplace:cart_updated'
+  | 'b2b:order_created'
+  | 'b2b:order_status_updated'
+  | 'b2b:order_accepted'
+  | 'b2b:order_rejected'
+  | 'b2b:order_packed'
+  | 'b2b:order_dispatched'
+  | 'b2b:order_partially_received'
+  | 'b2b:order_received'
+  | 'b2b:grn_created'
+  | 'b2b:grn_updated'
+  | 'b2b:return_requested'
+  | 'b2b:return_updated'
+  | 'b2b:invoice_generated'
+  | 'b2b:payment_updated'
+  | 'b2b:credit_updated'
+  | 'wholesaler-credit:request-created'
+  | 'wholesaler-credit:request-updated'
+  | 'wholesaler-credit:additional-info-requested'
+  | 'wholesaler-credit:approved'
+  | 'wholesaler-credit:partially-approved'
+  | 'wholesaler-credit:rejected'
+  | 'wholesaler-credit:account-activated'
+  | 'wholesaler-credit:limit-updated'
+  | 'wholesaler-credit:account-suspended'
+  | 'wholesaler-credit:account-reactivated'
+  | 'wholesaler-credit:reservation-created'
+  | 'wholesaler-credit:reservation-released'
+  | 'wholesaler-credit:purchase-created'
+  | 'wholesaler-credit:purchase-posted'
+  | 'wholesaler-credit:repayment-created'
+  | 'wholesaler-credit:repayment-verified'
+  | 'wholesaler-credit:repayment-reversed'
+  | 'wholesaler-credit:outstanding-updated'
+  | 'wholesaler-credit:due-approaching'
+  | 'wholesaler-credit:overdue'
+  | 'wholesaler-credit:statement-generated'
+  | 'finance:sales-updated'
+  | 'finance:commission-updated'
+  | 'finance:tax-updated'
+  | 'finance:earnings-updated'
+  | 'finance:payout-created'
+  | 'finance:payout-updated'
+  | 'finance:payment-updated'
+  | 'finance:refund-updated'
+  | 'finance:bank-details-updated'
+  | 'finance:statement-generated'
+  | 'finance:reconciliation-updated'
+  | 'delivery:staff-created'
+  | 'delivery:staff-updated'
+  | 'delivery:staff-availability-updated'
+  | 'delivery:assignment-created'
+  | 'delivery:assignment-accepted'
+  | 'delivery:assignment-rejected'
+  | 'delivery:assignment-reassigned'
+  | 'delivery:status-updated'
+  | 'delivery:location-updated'
+  | 'delivery:slot-updated'
+  | 'delivery:pickup-created'
+  | 'delivery:pickup-ready'
+  | 'delivery:pickup-collected'
+  | 'delivery:proof-submitted'
+  | 'delivery:proof-verified'
+  | 'delivery:failed'
+  | 'delivery:returned'
+  | 'delivery:completed'
+  | 'reports:sales-updated'
+  | 'reports:product-sales-updated'
+  | 'reports:customer-sales-updated'
+  | 'reports:inventory-updated'
+  | 'reports:b2b-purchase-updated'
+  | 'reports:b2c-order-updated'
+  | 'reports:credit-outstanding-updated'
+  | 'reports:credit-collection-updated'
+  | 'reports:commission-updated'
+  | 'reports:payout-updated'
+  | 'reports:profit-loss-updated'
+  | 'staff:added'
+  | 'staff:invitation-sent'
+  | 'staff:invitation-accepted'
+  | 'staff:profile-updated'
+  | 'staff:role-changed'
+  | 'staff:permissions-updated'
+  | 'staff:status-changed'
+  | 'staff:session-revoked'
+  | 'staff:activity-created'
+  | 'staff:login-event';
 
 interface AuthedSocket {
   ws: WebSocket;
@@ -346,6 +533,7 @@ interface AuthedSocket {
   roles: RoleName[];
   subscribedOrderIds: Set<string>;
   subscribedTicketIds: Set<string>;
+  subscribedShopId?: string;
 }
 
 const clients = new Set<AuthedSocket>();
@@ -429,6 +617,21 @@ export function attachWebSocketServer(server: http.Server) {
             ws.send(JSON.stringify({ type: 'SUBSCRIBED', scope: 'ticket', id: String(msg.ticketId) }));
           } else if (msg.action === 'subscribe_notifications') {
             ws.send(JSON.stringify({ type: 'SUBSCRIBED', scope: 'notifications', id: client.userId }));
+          } else if (msg.action === 'subscribe_retailer_dashboard') {
+            const owned = await Shop.findOne({ ownerId: client.userId, approvalStatus: 'approved' }).select('_id').lean();
+            if (owned) {
+              client.subscribedShopId = String(owned._id);
+              ws.send(JSON.stringify({ type: 'SUBSCRIBED', scope: 'retailer_dashboard', id: String(owned._id) }));
+            } else {
+              const { RetailerStaffMember } = await import('../models/RetailerErp.js');
+              const staff = await RetailerStaffMember.findOne({ userId: client.userId, status: 'active' }).select('shopId').lean();
+              if (staff) {
+                client.subscribedShopId = String(staff.shopId);
+                ws.send(JSON.stringify({ type: 'SUBSCRIBED', scope: 'retailer_dashboard', id: String(staff.shopId) }));
+              } else {
+                ws.send(JSON.stringify({ type: 'SUBSCRIPTION_DENIED', scope: 'retailer_dashboard' }));
+              }
+            }
           }
         } catch {
           // ignore malformed client messages
@@ -447,8 +650,18 @@ export function attachWebSocketServer(server: http.Server) {
   return wss;
 }
 
-function isAuthorizedRecipient(client: AuthedSocket, targetUserIds: string[], targetRoles: string[]): boolean {
+function isAuthorizedRecipient(
+  client: AuthedSocket,
+  targetUserIds: string[],
+  targetRoles: string[],
+  payloadShopId?: string
+): boolean {
   if (client.roles.includes('super_admin')) return true;
+  if (payloadShopId) {
+    if (targetUserIds.includes(client.userId)) return true;
+    if (client.subscribedShopId && client.subscribedShopId === payloadShopId) return true;
+    return false;
+  }
   if (targetUserIds.includes(client.userId)) return true;
   if (targetRoles.some((r) => client.roles.includes(r as RoleName))) return true;
   return false;
@@ -493,10 +706,12 @@ export async function publishDomainEvent(params: {
     timestamp: new Date().toISOString(),
   });
 
+  const payloadShopId = params.payload?.shopId ? String(params.payload.shopId) : undefined;
+
   try {
     let delivered = 0;
     for (const c of clients) {
-      if (c.ws.readyState === WebSocket.OPEN && isAuthorizedRecipient(c, targetUserIds, targetRoles)) {
+      if (c.ws.readyState === WebSocket.OPEN && isAuthorizedRecipient(c, targetUserIds, targetRoles, payloadShopId)) {
         c.ws.send(envelope);
         delivered++;
       }

@@ -166,6 +166,12 @@ const CustomerDashboard = lazyWithRetry(() =>
 const ShopkeeperDashboard = lazyWithRetry(() =>
   import('./pages/shopkeeper/ShopkeeperDashboard').then((m) => ({ default: m.ShopkeeperDashboard }))
 );
+const RetailerStatusPage = lazyWithRetry(() =>
+  import('./pages/shopkeeper/RetailerStatusPage').then((m) => ({ default: m.RetailerStatusPage }))
+);
+const StaffInvitationActivatePage = lazyWithRetry(() =>
+  import('./pages/shopkeeper/StaffInvitationActivatePage').then((m) => ({ default: m.StaffInvitationActivatePage }))
+);
 const BusinessBuyerDashboard = lazyWithRetry(() =>
   import('./pages/business-buyer/BusinessBuyerDashboard').then((m) => ({ default: m.BusinessBuyerDashboard }))
 );
@@ -1203,10 +1209,56 @@ function AppPortalRouter() {
                       <Route path="/login" element={<LoginPage />} />
                       <Route path="/register" element={<RegisterPage />} />
                       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/retailer/staff-activate" element={<StaffInvitationActivatePage />} />
                       <Route path="/registration-status" element={<WholesalerStatusPage />} />
                       <Route path="/page/:slug" element={<CmsPageView />} />
                       <Route path="/faq" element={<FaqPage />} />
                       <Route path="*" element={<WholesalerNotFoundPage />} />
+                    </Routes>
+                  </PublicLayout>
+                }
+              />
+            </Routes>
+          </BrowserRouter>
+        </QueryClientProvider>
+      );
+    }
+
+    if (CURRENT_PORTAL === 'shopkeeper') {
+      return (
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter>
+            <Routes>
+              <Route
+                path="/dashboard/shopkeeper"
+                element={
+                  <ProtectedRoute requiredRole="retail_shopkeeper">
+                    <ShopkeeperDashboard />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/dashboard/shopkeeper/*"
+                element={
+                  <ProtectedRoute requiredRole="retail_shopkeeper">
+                    <ShopkeeperDashboard />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="*"
+                element={
+                  <PublicLayout>
+                    <Routes>
+                      <Route path="/login" element={<LoginPage />} />
+                      <Route path="/register" element={<RegisterPage />} />
+                      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/retailer/staff-activate" element={<StaffInvitationActivatePage />} />
+                      <Route path="/registration-status" element={<RetailerStatusPage />} />
+                      <Route path="/retailer/staff-activate" element={<StaffInvitationActivatePage />} />
+                      <Route path="/page/:slug" element={<CmsPageView />} />
+                      <Route path="/faq" element={<FaqPage />} />
+                      <Route path="*" element={<DedicatedPortalRootRedirect />} />
                     </Routes>
                   </PublicLayout>
                 }
@@ -1225,14 +1277,9 @@ function AppPortalRouter() {
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/retailer/staff-activate" element={<StaffInvitationActivatePage />} />
               <Route path="/page/:slug" element={<CmsPageView />} />
               <Route path="/faq" element={<FaqPage />} />
-              {CURRENT_PORTAL === 'shopkeeper' && (
-                <Route
-                  path="/dashboard/shopkeeper"
-                  element={<ProtectedRoute requiredRole="retail_shopkeeper"><ShopkeeperDashboard /></ProtectedRoute>}
-                />
-              )}
               {CURRENT_PORTAL === 'business' && (
                 <>
                   <Route path="/b2b" element={<B2BMarketplacePage />} />
@@ -1318,6 +1365,7 @@ function AppPortalRouter() {
                   <Route path="/login" element={<LoginPage />} />
                   <Route path="/register" element={<RegisterPage />} />
                   <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/retailer/staff-activate" element={<StaffInvitationActivatePage />} />
                   <Route path="/page/:slug" element={<CmsPageView />} />
                   <Route path="/about-us" element={<CmsPageView defaultSlug="about-us" />} />
                   <Route path="/contact-us" element={<CmsPageView defaultSlug="contact-us" />} />

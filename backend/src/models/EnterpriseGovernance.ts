@@ -219,12 +219,18 @@ export interface ICatalogueSettings extends Document {
   requireBarcodeForMaster: boolean;
   requireHsnForB2B: boolean;
   allowSellerCustomImages: boolean;
+  allowRetailerMrpOverride: boolean;
+  requireApprovalForNewRetailerListing: boolean;
   allowInactiveParentAssignment: boolean;
   allowMultiLevelCategories: boolean;
   duplicateDetectionStrictness: 'strict' | 'warn' | 'off';
   defaultTaxClass: string;
   defaultGstBps: number;
   maxVariantsPerProduct: number;
+  defaultExpiryWarningDays?: number;
+  retailerAdjustmentApprovalThresholdUnits?: number;
+  allowNegativeRetailerStock?: boolean;
+  enforceFefoForPerishables?: boolean;
   updatedBy?: Types.ObjectId;
 }
 
@@ -235,12 +241,18 @@ const catalogueSettingsSchema = new Schema<ICatalogueSettings>(
     requireBarcodeForMaster: { type: Boolean, default: false },
     requireHsnForB2B: { type: Boolean, default: true },
     allowSellerCustomImages: { type: Boolean, default: true },
+    allowRetailerMrpOverride: { type: Boolean, default: true },
+    requireApprovalForNewRetailerListing: { type: Boolean, default: false },
     allowInactiveParentAssignment: { type: Boolean, default: false },
     allowMultiLevelCategories: { type: Boolean, default: true },
     duplicateDetectionStrictness: { type: String, enum: ['strict', 'warn', 'off'], default: 'strict' },
     defaultTaxClass: { type: String, default: 'GST 5%' },
     defaultGstBps: { type: Number, default: 500 },
     maxVariantsPerProduct: { type: Number, default: 25 },
+    defaultExpiryWarningDays: { type: Number, default: 30, min: 1, max: 365 },
+    retailerAdjustmentApprovalThresholdUnits: { type: Number, default: 200, min: 1 },
+    allowNegativeRetailerStock: { type: Boolean, default: false },
+    enforceFefoForPerishables: { type: Boolean, default: true },
     updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: true }

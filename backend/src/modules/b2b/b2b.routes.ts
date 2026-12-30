@@ -32,7 +32,13 @@ import {
   reserveB2BPromoStockAtomic,
   reverseB2BOrderPromotions,
 } from '../../services/b2bPromotionEngine.js';
-import { creditSupplierCreditAtomic, debitSupplierCreditAtomic, recordCreditAudit } from '../../services/supplierCreditService.js';
+import {
+  creditSupplierCreditAtomic,
+  debitSupplierCreditAtomic,
+  postCreditFromReservationOnDispatchAtomic,
+  recordCreditAudit,
+  releaseSupplierCreditReservationAtomic,
+} from '../../services/supplierCreditService.js';
 import { resolveAuthoritativeWholesaleQuote } from '../../services/wholesalePricingEngine.js';
 import { commitReservedStockAtomic, releaseInventoryAtomic, reserveInventoryAtomic } from '../orders/b2c.routes.js';
 import { Types } from 'mongoose';
@@ -1353,6 +1359,27 @@ router.patch(
       }
       order.rejectionReason = req.body.note || 'Rejected by wholesaler';
       await reverseB2BOrderPromotions(order);
+      if (order.paymentMode === 'supplier_credit') {
+        await releaseSupplierCreditReservationAtomic({
+          orderId: order._id,
+          orderNumber: order.orderNumber,
+          reason: order.rejectionReason || 'Rejected by wholesaler',
+          actorId: req.user!._id,
+          actorName: req.user!.fullName,
+        }).catch(() => {});
+      }
+    } else if (req.body.status === 'dispatched' && order.paymentMode === 'supplier_credit') {
+      await postCreditFromReservationOnDispatchAtomic({
+        orderId: order._id,
+        orderNumber: order.orderNumber,
+        wholesalerId: w._id,
+        buyerId: order.buyerId,
+        invoiceNumber: order.invoiceNumber,
+        dispatchAmountPaise: order.totalPaise,
+        dispatchRef: `WS_STATUS_${order._id}_${Date.now()}`,
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
+      }).catch(() => {});
     } else if (req.body.status === 'delivered' && order.status !== 'delivered') {
       for (const item of order.items) {
         await commitReservedStockAtomic({
@@ -1375,6 +1402,37 @@ router.patch(
       note: req.body.note,
     });
     await order.save();
+
+    const mappedStatusEvt =
+      req.body.status === 'accepted'
+        ? 'b2b:order_accepted'
+        : req.body.status === 'rejected'
+        ? 'b2b:order_rejected'
+        : req.body.status === 'packed'
+        ? 'b2b:order_packed'
+        : req.body.status === 'dispatched'
+        ? 'b2b:order_dispatched'
+        : 'b2b:order_status_updated';
+
+    await Promise.all([
+      publishDomainEvent({
+        eventType: mappedStatusEvt,
+        aggregateType: 'Order',
+        aggregateId: String(order._id),
+        targetUserIds: [String(order.buyerId), String(w.ownerId)],
+        targetRoles: ['super_admin', 'operations_manager'],
+        payload: { orderId: String(order._id), orderNumber: order.orderNumber, status: order.status },
+      }),
+      publishDomainEvent({
+        eventType: 'b2b:order_status_updated',
+        aggregateType: 'Order',
+        aggregateId: String(order._id),
+        targetUserIds: [String(order.buyerId), String(w.ownerId)],
+        targetRoles: ['super_admin', 'operations_manager'],
+        payload: { orderId: String(order._id), orderNumber: order.orderNumber, status: order.status },
+      }),
+    ]).catch(() => {});
+
     return ok(res, order, 'B2B order updated');
   })
 );

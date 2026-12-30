@@ -217,6 +217,13 @@ export function AdminRetailerManagement({ tab, onNotify }: { tab: string; onNoti
     refetchOnWindowFocus: false,
   });
 
+  const inventoryOversightQ = useQuery({
+    queryKey: ['admin-retailers-inventory-oversight'],
+    queryFn: async () => (await api.get('/admin/retailers/inventory/oversight')).data.data,
+    enabled: normalizedTab === 'ret-inventory',
+    refetchOnWindowFocus: false,
+  });
+
   const ordersQ = useQuery({
     queryKey: ['admin-retailers-orders', search, pincode, subFilter, period, from, to, page],
     queryFn: async () => (await api.get('/admin/retailers/orders', { params: { search: search || undefined, pincode: pincode || undefined, status: subFilter !== 'all' ? subFilter : undefined, period, from: from || undefined, to: to || undefined, page, limit: 20 } })).data.data,
@@ -693,38 +700,122 @@ export function AdminRetailerManagement({ tab, onNotify }: { tab: string; onNoti
         </Card>
       )}
 
-      {/* 11. INVENTORY */}
+      {/* 11. INVENTORY & GLOBAL OVERSIGHT */}
       {normalizedTab === 'ret-inventory' && (
-        <Card className="p-4">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-slate-500 text-left">
-                  <th className="py-2 pr-3">Product / SKU</th>
-                  <th className="py-2 pr-3">Retailer</th>
-                  <th className="py-2 pr-3">Available</th>
-                  <th className="py-2 pr-3">Reserved</th>
-                  <th className="py-2 pr-3">Alert</th>
-                  <th className="py-2 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(inventoryQ.data?.items || []).map((i: { _id: string; sellerId: string; retailerName: string; productName: string; sku: string; availableStock: number; reservedStock: number; isOutOfStock: boolean; isLowStock: boolean }) => (
-                  <tr key={i._id} className="border-b border-slate-100">
-                    <td className="py-2.5 pr-3 font-bold"><Boxes className="w-3.5 h-3.5 inline mr-1 text-blue-600" />{i.productName} <span className="font-mono text-[10px] text-slate-400">{i.sku}</span></td>
-                    <td className="py-2.5 pr-3"><button onClick={() => openRetailerDetail(i.sellerId)} className="text-blue-700 hover:underline font-semibold">{i.retailerName}</button></td>
-                    <td className="py-2.5 pr-3 font-black">{i.availableStock}</td>
-                    <td className="py-2.5 pr-3">{i.reservedStock}</td>
-                    <td className="py-2.5 pr-3">{i.isOutOfStock ? <Badge tone="red">OUT OF STOCK</Badge> : i.isLowStock ? <Badge tone="amber">LOW STOCK</Badge> : <Badge tone="green">HEALTHY</Badge>}</td>
-                    <td className="py-2.5 text-right">
-                      {can.products && <Button size="sm" variant="outline" onClick={() => setStockModal({ inventoryId: i._id, name: i.productName })}>Adjust</Button>}
-                    </td>
+        <div className="space-y-4">
+          {inventoryOversightQ.data?.summary && (
+            <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs">
+              <Card className="p-3"><span className="text-slate-500">Tracked Retailers</span><div className="text-lg font-black">{inventoryOversightQ.data.summary.totalRetailersTracked}</div></Card>
+              <Card className="p-3"><span className="text-slate-500">Total SKUs</span><div className="text-lg font-black text-blue-700">{inventoryOversightQ.data.summary.totalSkus}</div></Card>
+              <Card className="p-3"><span className="text-slate-500">Low / Out Stock</span><div className="text-lg font-black text-amber-700">{inventoryOversightQ.data.summary.lowStockCount}</div></Card>
+              <Card className="p-3"><span className="text-slate-500">Expiry Alerts</span><div className="text-lg font-black text-rose-700">{inventoryOversightQ.data.summary.expiryAlertsCount}</div></Card>
+              <Card className="p-3"><span className="text-slate-500">Pending Adj. Approvals</span><div className="text-lg font-black text-indigo-700">{inventoryOversightQ.data.summary.pendingAdjustmentsCount}</div></Card>
+              <Card className="p-3"><span className="text-slate-500">Active Transfers</span><div className="text-lg font-black text-emerald-700">{inventoryOversightQ.data.summary.activeTransfersCount}</div></Card>
+            </div>
+          )}
+
+          <Card className="p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-black text-slate-900">Retailer Stock Directory</h4>
+              <div className="flex gap-2">
+                {can.products && inventoryOversightQ.data?.policy && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      const days = window.prompt('Global Expiry Warning Window (days):', String(inventoryOversightQ.data.policy.defaultExpiryWarningDays ?? 30));
+                      const thr = window.prompt('Adjustment Approval Threshold (units):', String(inventoryOversightQ.data.policy.retailerAdjustmentApprovalThresholdUnits ?? 200));
+                      if (!days || !thr) return;
+                      await api.put('/admin/retailers/inventory/policies', {
+                        defaultExpiryWarningDays: Number(days),
+                        retailerAdjustmentApprovalThresholdUnits: Number(thr),
+                      });
+                      await inventoryOversightQ.refetch();
+                    }}
+                  >
+                    Configure Global Policy
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    const resp = await api.get('/admin/retailers/inventory/oversight?export=csv', { responseType: 'blob' });
+                    const url = window.URL.createObjectURL(new Blob([resp.data], { type: 'text/csv;charset=utf-8;' }));
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'admin-retailer-inventory.csv';
+                    a.click();
+                    window.URL.revokeObjectURL(url);
+                  }}
+                >
+                  Export CSV
+                </Button>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500 text-left">
+                    <th className="py-2 pr-3">Product / SKU</th>
+                    <th className="py-2 pr-3">Retailer</th>
+                    <th className="py-2 pr-3">Available</th>
+                    <th className="py-2 pr-3">Reserved</th>
+                    <th className="py-2 pr-3">Alert</th>
+                    <th className="py-2 text-right">Actions</th>
                   </tr>
+                </thead>
+                <tbody>
+                  {(inventoryQ.data?.items || []).map((i: { _id: string; sellerId: string; retailerName: string; productName: string; sku: string; availableStock: number; reservedStock: number; isOutOfStock: boolean; isLowStock: boolean }) => (
+                    <tr key={i._id} className="border-b border-slate-100">
+                      <td className="py-2.5 pr-3 font-bold"><Boxes className="w-3.5 h-3.5 inline mr-1 text-blue-600" />{i.productName} <span className="font-mono text-[10px] text-slate-400">{i.sku}</span></td>
+                      <td className="py-2.5 pr-3"><button onClick={() => openRetailerDetail(i.sellerId)} className="text-blue-700 hover:underline font-semibold">{i.retailerName}</button></td>
+                      <td className="py-2.5 pr-3 font-black">{i.availableStock}</td>
+                      <td className="py-2.5 pr-3">{i.reservedStock}</td>
+                      <td className="py-2.5 pr-3">{i.isOutOfStock ? <Badge tone="red">OUT OF STOCK</Badge> : i.isLowStock ? <Badge tone="amber">LOW STOCK</Badge> : <Badge tone="green">HEALTHY</Badge>}</td>
+                      <td className="py-2.5 text-right">
+                        {can.products && <Button size="sm" variant="outline" onClick={() => setStockModal({ inventoryId: i._id, name: i.productName })}>Adjust</Button>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
+          {(inventoryOversightQ.data?.pendingAdjustments?.length || 0) > 0 && (
+            <Card className="p-4 space-y-2 text-xs">
+              <h4 className="font-black text-slate-900">Pending High-Value Retailer Stock Adjustments</h4>
+              {inventoryOversightQ.data.pendingAdjustments.map((adj: { adjustmentId: string; retailerName: string; productId?: { name?: string }; differenceQty: number; reason: string }) => (
+                <div key={adj.adjustmentId} className="p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <strong>{adj.retailerName}</strong> • {adj.productId?.name || 'Product'} ({adj.differenceQty > 0 ? `+${adj.differenceQty}` : adj.differenceQty}) — {adj.reason}
+                  </div>
+                  {can.products && (
+                    <div className="flex gap-1.5">
+                      <Button size="sm" onClick={async () => { await api.post(`/admin/retailers/inventory/adjustments/${adj.adjustmentId}/review`, { decision: 'approve' }); await inventoryQ.refetch(); await inventoryOversightQ.refetch(); }}>Approve</Button>
+                      <Button size="sm" variant="danger" onClick={async () => { await api.post(`/admin/retailers/inventory/adjustments/${adj.adjustmentId}/review`, { decision: 'reject', rejectionReason: 'Rejected by Admin' }); await inventoryOversightQ.refetch(); }}>Reject</Button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </Card>
+          )}
+
+          {(inventoryOversightQ.data?.expiryAlerts?.length || 0) > 0 && (
+            <Card className="p-4 space-y-2 text-xs">
+              <h4 className="font-black text-rose-800">Retailer Expiry Alerts ({inventoryOversightQ.data.expiryAlerts.length})</h4>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {inventoryOversightQ.data.expiryAlerts.slice(0, 12).map((b: { batchId: string; batchNo: string; retailerName: string; productId?: { name?: string }; daysRemaining: number | null; remainingQty: number }) => (
+                  <div key={b.batchId} className="p-2.5 rounded-xl border border-rose-200 bg-rose-50/40">
+                    <div className="font-bold">{b.productId?.name || 'Product'} ({b.batchNo})</div>
+                    <div className="text-[11px] text-slate-600">{b.retailerName} • Qty: {b.remainingQty} • {b.daysRemaining !== null ? `${b.daysRemaining}d` : ''}</div>
+                  </div>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+              </div>
+            </Card>
+          )}
+        </div>
       )}
 
       {/* 12. CUSTOMER ORDERS */}

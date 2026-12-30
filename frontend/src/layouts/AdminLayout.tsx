@@ -874,11 +874,10 @@ export function AdminLayout({
               onClick={() => handleNavigateModule(overviewModule.id)}
               title={overviewModule.translatedLabel}
               aria-label={overviewModule.translatedLabel}
-              className={`w-full flex items-center justify-center p-2.5 rounded-xl transition-all ${
-                activeTab === overviewModule.id
+              className={`w-full flex items-center justify-center p-2.5 rounded-xl transition-all ${activeTab === overviewModule.id
                   ? 'bg-white text-blue-700 shadow-md'
                   : 'text-blue-100 hover:bg-white/15 hover:text-white'
-              }`}
+                }`}
             >
               {overviewModule.icon}
             </button>
@@ -896,11 +895,10 @@ export function AdminLayout({
                   setSidebarCollapsed(false);
                   setExpandedSection(sectionKey);
                 }}
-                className={`w-full flex items-center justify-center p-2.5 rounded-xl transition-all ${
-                  hasActiveChild
+                className={`w-full flex items-center justify-center p-2.5 rounded-xl transition-all ${hasActiveChild
                     ? 'bg-white/25 text-white ring-1 ring-amber-300/70 shadow-sm'
                     : 'text-blue-100/90 hover:bg-white/15 hover:text-white'
-                }`}
+                  }`}
               >
                 {secIcon}
               </button>
@@ -920,11 +918,10 @@ export function AdminLayout({
               setExpandedSection(null);
               handleNavigateModule(overviewModule.id, isMobileDrawer);
             }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs transition-all duration-200 text-left ${
-              activeTab === overviewModule.id
+            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs transition-all duration-200 text-left ${activeTab === overviewModule.id
                 ? 'bg-gradient-to-r from-white via-white to-blue-50 text-blue-700 shadow-md shadow-blue-950/20 font-bold border-l-2 border-[#F8CB46]'
                 : 'bg-white/10 text-white hover:bg-white/15 font-semibold border border-white/10'
-            }`}
+              }`}
           >
             <span className="shrink-0">{overviewModule.icon}</span>
             <span className="truncate flex-1">{overviewModule.translatedLabel}</span>
@@ -949,27 +946,24 @@ export function AdminLayout({
                 <div
                   key={sectionKey}
                   data-admin-section={sectionKey}
-                  className={`rounded-xl transition-colors ${
-                    isExpanded
+                  className={`rounded-xl transition-colors ${isExpanded
                       ? 'bg-white/[0.06] border border-white/10 pb-1.5'
                       : 'border border-transparent'
-                  }`}
+                    }`}
                 >
                   <button
                     type="button"
                     aria-expanded={isExpanded}
                     aria-controls={panelId}
                     onClick={() => toggleSection(sectionKey)}
-                    className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-xl text-left transition-all duration-150 ${
-                      isExpanded || hasActiveChild
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-xl text-left transition-all duration-150 ${isExpanded || hasActiveChild
                         ? 'bg-white/15 text-white font-bold'
                         : 'text-blue-100/90 hover:bg-white/10 hover:text-white font-semibold'
-                    }`}
+                      }`}
                   >
                     <span
-                      className={`shrink-0 ${
-                        hasActiveChild ? 'text-[#F8CB46]' : isExpanded ? 'text-white' : 'text-blue-200'
-                      }`}
+                      className={`shrink-0 ${hasActiveChild ? 'text-[#F8CB46]' : isExpanded ? 'text-white' : 'text-blue-200'
+                        }`}
                     >
                       {sectionIcon}
                     </span>
@@ -987,9 +981,8 @@ export function AdminLayout({
                         {items.length}
                       </span>
                       <ChevronRight
-                        className={`w-3.5 h-3.5 text-blue-200 transition-transform duration-200 ${
-                          isExpanded ? 'rotate-90 text-white' : ''
-                        }`}
+                        className={`w-3.5 h-3.5 text-blue-200 transition-transform duration-200 ${isExpanded ? 'rotate-90 text-white' : ''
+                          }`}
                       />
                     </span>
                   </button>
@@ -997,9 +990,8 @@ export function AdminLayout({
                   <div
                     id={panelId}
                     aria-hidden={!isExpanded}
-                    className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
-                      isExpanded ? 'grid-rows-[1fr] opacity-100 mt-1' : 'grid-rows-[0fr] opacity-0 pointer-events-none'
-                    }`}
+                    className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${isExpanded ? 'grid-rows-[1fr] opacity-100 mt-1' : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+                      }`}
                   >
                     <div className="overflow-hidden">
                       <div className="pl-2.5 ml-3 pr-1.5 border-l border-white/15 space-y-0.5">
@@ -1012,19 +1004,17 @@ export function AdminLayout({
                               tabIndex={isExpanded ? 0 : -1}
                               onClick={() => handleNavigateModule(item.id, isMobileDrawer)}
                               title={item.translatedLabel}
-                              className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs transition-all duration-150 text-left ${
-                                active
+                              className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs transition-all duration-150 text-left ${active
                                   ? 'bg-gradient-to-r from-white via-white to-blue-50 text-blue-700 shadow-md shadow-blue-950/20 font-bold border-l-2 border-[#F8CB46]'
                                   : 'text-blue-50/90 hover:bg-white/15 hover:text-white font-medium'
-                              }`}
+                                }`}
                             >
                               <span className="shrink-0">{item.icon}</span>
                               <span className="truncate flex-1">{item.translatedLabel}</span>
                               {hasCountBadge(item.id) && typeof b2cOrderCounts[item.id] === 'number' && (
                                 <span
-                                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 tabular-nums ${
-                                    active ? 'bg-blue-100 text-blue-700' : 'bg-white/15 text-blue-100'
-                                  }`}
+                                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 tabular-nums ${active ? 'bg-blue-100 text-blue-700' : 'bg-white/15 text-blue-100'
+                                    }`}
                                 >
                                   {b2cOrderCounts[item.id]}
                                 </span>

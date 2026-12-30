@@ -25,6 +25,10 @@ import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { encryptSensitive, generateRef } from '../../utils/crypto.js';
 import { calculateGstPaise } from '../../utils/money.js';
 import { commitReservedStockAtomic, releaseInventoryAtomic } from '../orders/b2c.routes.js';
+import {
+  consumeRetailerPosStock,
+  emitRetailerInventoryEvents,
+} from '../../services/retailerInventoryService.js';
 import { notificationAdapter } from '../../integrations/adapters.js';
 import { notificationService } from '../../services/notifications.js';
 import { publishDomainEvent } from '../../services/events.js';
@@ -39,6 +43,12 @@ import {
   evaluateAndRecognizeOrderCommission,
   reverseOrderCommissionForEvent,
 } from '../../services/commissions.js';
+import {
+  createRetailerOnboardingRouter,
+  resolveRetailerShopAccess,
+  shopkeeperErpRoutes,
+} from './shopkeeperErp.routes.js';
+import { emitRetailerDashboardEvent } from '../../services/retailerDashboardService.js';
 
 const router = Router();
 
@@ -48,16 +58,12 @@ const uploadShopDoc = multer({
 });
 
 async function getMyApprovedShop(userId: unknown) {
-  const shop = await Shop.findOne({ $or: [{ ownerId: userId }, { staffIds: userId }] });
-  if (!shop) throw new AppError(404, 'Shop profile not found', 'SHOP_NOT_FOUND');
-  if (shop.approvalStatus !== 'approved') {
-    throw new AppError(403, `Shop account is not approved (${shop.approvalStatus})`, 'SHOP_NOT_APPROVED');
-  }
-  if (shop.accountStatus && shop.accountStatus !== 'active') {
-    throw new AppError(403, `Shop selling access restricted (${shop.accountStatus})`, 'SHOP_RESTRICTED');
-  }
-  return shop;
+  const ctx = await resolveRetailerShopAccess(userId as never);
+  return ctx.shop;
 }
+
+// Module 1 & 2 Onboarding, Drafts, Metadata, and Status routes
+router.use('/', createRetailerOnboardingRouter());
 
 // Register a new retail shop (available to any authenticated user; creates pending approval)
 router.post(
@@ -337,6 +343,7 @@ router.post(
 
 // Protected Shopkeeper Dashboard Endpoints
 router.use(authenticate, requireRole('retail_shopkeeper'));
+router.use('/erp', shopkeeperErpRoutes);
 
 router.get(
   '/shop',
@@ -756,12 +763,20 @@ router.post(
       createdBy: req.user!._id,
     });
 
-    await publishDomainEvent({
+    await emitRetailerDashboardEvent({
+      shopId: shop._id,
+      ownerId: shop.ownerId,
       eventType: 'STOCK_UPDATED',
       aggregateType: 'Inventory',
       aggregateId: String(inv._id),
-      targetRoles: ['super_admin', 'admin', 'retail_shopkeeper'],
       payload: { shopId: String(shop._id), productId: String(inv.productId), availableStock: inv.availableStock, type: req.body.type },
+    });
+    await publishDomainEvent({
+      eventType: 'inventory:stock-updated',
+      aggregateType: 'Inventory',
+      aggregateId: String(inv._id),
+      payload: { shopId: String(shop._id), productId: String(inv.productId), availableStock: inv.availableStock },
+      targetRoles: ['super_admin', 'admin', 'customer', 'retail_shopkeeper'],
     });
 
     return ok(res, inv, 'Inventory updated');
@@ -821,14 +836,25 @@ router.patch(
       if (prevStatus !== 'pending') {
         throw new AppError(400, 'Only pending orders can be rejected', 'INVALID_TRANSITION');
       }
-      for (const item of order.items) {
-        await releaseInventoryAtomic({
-          sellerId: shop._id,
-          productId: item.productId,
-          qty: item.quantity,
-          actorId: req.user!._id,
-          referenceType: 'OrderRejection',
-          referenceId: order.orderNumber,
+      if (!order.cancellation?.stockRestored) {
+        for (const item of order.items) {
+          await releaseInventoryAtomic({
+            sellerId: shop._id,
+            productId: item.productId,
+            variantId: item.variantId,
+            qty: item.quantity,
+            orderId: order._id,
+            actorId: req.user!._id,
+            actorName: req.user!.fullName,
+            referenceType: 'OrderRejection',
+            referenceId: order.orderNumber,
+          });
+        }
+        await emitRetailerInventoryEvents({
+          shopId: shop._id,
+          eventTypes: ['inventory:stock-updated', 'inventory:history-updated'],
+          payload: { orderNumber: order.orderNumber, action: 'rejected' },
+          includeCustomers: true,
         });
       }
       order.rejectionReason = req.body.note || 'Rejected by shopkeeper';
@@ -837,12 +863,21 @@ router.patch(
         await commitReservedStockAtomic({
           sellerId: shop._id,
           productId: item.productId,
+          variantId: item.variantId,
           qty: item.quantity,
+          orderId: order._id,
           actorId: req.user!._id,
+          actorName: req.user!.fullName,
           referenceType: 'OrderDelivered',
           referenceId: order.orderNumber,
         });
       }
+      await emitRetailerInventoryEvents({
+        shopId: shop._id,
+        eventTypes: ['inventory:stock-out', 'inventory:stock-updated', 'inventory:history-updated'],
+        payload: { orderNumber: order.orderNumber, action: 'delivered' },
+        includeCustomers: true,
+      });
       if (order.paymentMode === 'cash') {
         order.paymentStatus = 'paid';
       }
@@ -989,19 +1024,20 @@ router.post(
     let subtotalPaise = 0;
     let taxPaise = 0;
     const lines = [];
+    const billNumber = generateRef('POS');
 
     for (const item of req.body.items) {
       const prod = await Product.findOne({ _id: item.productId, sellerId: shop._id });
       if (!prod) throw new AppError(404, 'POS product not found', 'NOT_FOUND');
 
-      const updatedInv = await Inventory.findOneAndUpdate(
-        { sellerId: shop._id, productId: prod._id, availableStock: { $gte: item.quantity } },
-        { $inc: { availableStock: -item.quantity, totalStock: -item.quantity } },
-        { new: true }
-      );
-      if (!updatedInv) {
-        throw new AppError(409, `Insufficient stock for ${prod.name}`, 'INSUFFICIENT_STOCK');
-      }
+      await consumeRetailerPosStock({
+        shopId: shop._id,
+        productId: prod._id,
+        qty: item.quantity,
+        billNumber,
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
+      });
 
       const base = prod.sellingPricePaise * item.quantity;
       const tax = calculateGstPaise(base, prod.gstBps);
@@ -1021,7 +1057,6 @@ router.post(
 
     const discountPaise = Math.min(req.body.discountPaise, subtotalPaise);
     const totalPaise = subtotalPaise - discountPaise + taxPaise;
-    const billNumber = generateRef('POS');
 
     let customerId = undefined;
     if (req.body.customerMobile) {
@@ -1076,6 +1111,15 @@ router.post(
       paymentMode: req.body.paymentMode,
       syncStatus: 'synced',
       clientGeneratedId: req.body.clientGeneratedId,
+    });
+
+    await emitRetailerDashboardEvent({
+      shopId: shop._id,
+      ownerId: shop.ownerId,
+      eventType: 'ORDER_CREATED',
+      aggregateType: 'PosBill',
+      aggregateId: String(bill._id),
+      payload: { billNumber: bill.billNumber, totalPaise: bill.totalPaise, paymentMode: bill.paymentMode, isPos: true },
     });
 
     return ok(res, bill, 'POS bill generated and synced', 201);

@@ -1197,6 +1197,13 @@ async function createMasterProductHandler(req: AuthenticatedRequest, res: any) {
     req,
   });
   await publishDomainEvent({
+    eventType: 'master-product:created',
+    aggregateType: 'MasterProduct',
+    aggregateId: String(mp._id),
+    payload: { kind: 'MASTER_PRODUCT_CREATED', sku: mp.sku, status: mp.status },
+    targetRoles: ['super_admin', 'admin', 'customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler'],
+  });
+  await publishDomainEvent({
     eventType: 'STOCK_UPDATED',
     aggregateType: 'MasterProduct',
     aggregateId: String(mp._id),
@@ -1318,6 +1325,13 @@ async function updateMasterProductHandler(req: AuthenticatedRequest, res: any) {
     resourceId: String(mp._id),
     details: { updates, reason },
     req,
+  });
+  await publishDomainEvent({
+    eventType: mp.isActive ? 'master-product:updated' : 'master-product:deactivated',
+    aggregateType: 'MasterProduct',
+    aggregateId: String(mp._id),
+    payload: { kind: 'MASTER_PRODUCT_UPDATED', status: mp.status, isActive: mp.isActive },
+    targetRoles: ['super_admin', 'admin', 'customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler'],
   });
   await publishDomainEvent({
     eventType: 'STOCK_UPDATED',
@@ -1836,6 +1850,14 @@ async function reviewApprovalRequest(
     req,
   });
   await publishDomainEvent({
+    eventType: 'retailer-product:approval-updated',
+    aggregateType: 'ProductApprovalRequest',
+    aggregateId: String(reqDoc._id),
+    payload: { status: reqDoc.status, sellerId: String(reqDoc.sellerId), masterProductId: reqDoc.masterProductId ? String(reqDoc.masterProductId) : undefined },
+    targetRoles: ['super_admin', 'admin', 'customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler'],
+    targetUserIds: [String(reqDoc.requestedBy)],
+  });
+  await publishDomainEvent({
     eventType: action === 'approve' ? 'PRODUCT_APPROVED' : action === 'reject' ? 'PRODUCT_REJECTED' : 'STOCK_UPDATED',
     aggregateType: 'MasterProduct',
     aggregateId: String(reqDoc.masterProductId || reqDoc._id),
@@ -2096,6 +2118,8 @@ router.put(
       requireBarcodeForMaster: z.boolean().optional(),
       requireHsnForB2B: z.boolean().optional(),
       allowSellerCustomImages: z.boolean().optional(),
+      allowRetailerMrpOverride: z.boolean().optional(),
+      requireApprovalForNewRetailerListing: z.boolean().optional(),
       allowInactiveParentAssignment: z.boolean().optional(),
       allowMultiLevelCategories: z.boolean().optional(),
       duplicateDetectionStrictness: z.enum(['strict', 'warn', 'off']).optional(),
@@ -2122,5 +2146,78 @@ router.put(
     return ok(res, doc, 'Catalogue settings saved');
   })
 );
+
+// Master Catalogue Approval & Alias Routes (for /api/admin/master-catalogue & /api/admin/catalogue/master-products/:id/approval)
+async function masterProductApprovalHandler(req: AuthenticatedRequest, res: any) {
+  const mp = await MasterProduct.findById(req.params.id);
+  if (!mp) throw new AppError(404, 'Master product not found', 'NOT_FOUND');
+
+  const prevStatus = mp.status;
+  const prevApproval = mp.approvalStatus;
+  const nextApproval = req.body.approvalStatus as 'approved' | 'rejected' | 'pending_review' | 'suspended';
+  const approveBool = nextApproval === 'approved';
+
+  mp.approvalStatus = nextApproval;
+  mp.status = approveBool ? 'active' : nextApproval === 'rejected' ? 'rejected' : nextApproval === 'suspended' ? 'suspended' : 'pending_approval';
+  mp.isActive = approveBool;
+  mp.updatedBy = req.user!._id;
+  if (approveBool) {
+    mp.approvedBy = req.user!._id;
+    mp.approvedAt = new Date();
+    mp.rejectionReason = undefined;
+  } else if (req.body.reason) {
+    mp.rejectionReason = req.body.reason;
+  }
+  mp.approvalHistory.push({
+    action: `ADMIN_${nextApproval.toUpperCase()}`,
+    status: mp.status,
+    reason: req.body.reason || `Approval status set to ${nextApproval}`,
+    actorId: req.user!._id,
+    actorName: req.user!.fullName,
+    timestamp: new Date(),
+  });
+  await mp.save();
+
+  await ProductStatusHistory.create({
+    masterProductId: mp._id,
+    previousStatus: prevStatus,
+    newStatus: mp.status,
+    previousApprovalStatus: prevApproval,
+    newApprovalStatus: mp.approvalStatus,
+    reason: req.body.reason || `Admin ${nextApproval}`,
+    actorId: req.user!._id,
+    actorName: req.user!.fullName,
+  });
+
+  if (!approveBool) {
+    await Product.updateMany(
+      { masterProductId: mp._id },
+      { $set: { isActive: false, status: nextApproval === 'suspended' ? 'suspended' : 'inactive', moderationStatus: 'flagged' } }
+    );
+  }
+
+  await publishDomainEvent({
+    eventType: approveBool ? 'master-product:approved' : 'master-product:deactivated',
+    aggregateType: 'MasterProduct',
+    aggregateId: String(mp._id),
+    payload: { status: mp.status, approvalStatus: mp.approvalStatus },
+    targetRoles: ['super_admin', 'admin', 'customer', 'business_buyer', 'retail_shopkeeper', 'wholesaler'],
+  });
+
+  return ok(res, mp, `Master product ${nextApproval}`);
+}
+
+const masterApprovalSchema = z.object({
+  approvalStatus: z.enum(['approved', 'rejected', 'pending_review', 'suspended']),
+  reason: z.string().max(400).optional(),
+});
+
+router.patch('/master-products/:id/approval', requirePermission('products.moderate'), validate(masterApprovalSchema), asyncHandler(masterProductApprovalHandler));
+router.patch('/products/:id/approval', requirePermission('products.moderate'), validate(masterApprovalSchema), asyncHandler(masterProductApprovalHandler));
+router.get('/', requirePermission('products.moderate'), asyncHandler(listMasterProductsHandler));
+router.post('/', requirePermission('products.moderate'), validate(masterProductCreateSchema), asyncHandler(createMasterProductHandler));
+router.put('/:id', requirePermission('products.moderate'), validate(masterProductCreateSchema.partial().extend({ reason: z.string().optional() })), asyncHandler(updateMasterProductHandler));
+router.patch('/:id/status', requirePermission('products.moderate'), validate(z.object({ status: z.enum(MASTER_STATUSES), reason: z.string().optional() })), asyncHandler(updateMasterProductHandler));
+router.patch('/:id/approval', requirePermission('products.moderate'), validate(masterApprovalSchema), asyncHandler(masterProductApprovalHandler));
 
 export default router;

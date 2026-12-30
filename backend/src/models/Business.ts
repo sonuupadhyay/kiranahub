@@ -68,10 +68,49 @@ pincodeServiceAreaSchema.index({ location: '2dsphere' });
 
 export const PincodeServiceArea = mongoose.model<IPincodeServiceArea>('PincodeServiceArea', pincodeServiceAreaSchema);
 
+export interface IShopWeeklySession {
+  open: string;
+  close: string;
+  label?: string;
+}
+
+export interface IShopWeeklyDaySchedule {
+  day: 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+  isOpen: boolean;
+  sessions: IShopWeeklySession[];
+}
+
+export interface IShopHoliday {
+  id: string;
+  name: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string;   // YYYY-MM-DD
+  closureType: 'one_day' | 'multi_day' | 'festival' | 'temporary' | 'emergency' | 'special_hours';
+  description?: string;
+  specialOpen?: string;
+  specialClose?: string;
+  isRecurringAnnual?: boolean;
+  isActive: boolean;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+export interface IShopGalleryPhoto {
+  id: string;
+  url: string;
+  fileKey?: string;
+  caption?: string;
+  isPrimary?: boolean;
+  sortOrder: number;
+  uploadedAt?: Date;
+}
+
 export interface IShop extends Document {
   ownerId: Types.ObjectId;
   retailerCode?: string;
   name: string;
+  displayName?: string;
+  ownerDisplayName?: string;
   businessName?: string;
   businessType?: string;
   businessRegistrationNumber?: string;
@@ -82,27 +121,36 @@ export interface IShop extends Document {
   ownerPhotoUrl?: string;
   shopType?: string;
   shopPhotoUrl?: string;
+  galleryPhotos?: IShopGalleryPhoto[];
   slug: string;
   description: string;
   mobile: string;
   address: string;
+  shopNumber?: string;
+  buildingName?: string;
+  street?: string;
+  landmark?: string;
   areaName?: string;
   district?: string;
   pincode: string;
   city: string;
   state: string;
   country?: string;
+  addressVerifiedCoordinates?: boolean;
   primaryZoneCode?: string;
   serviceablePincodes: string[];
   serviceAreaConfigs?: Array<{
     pincode: string;
+    locality?: string;
     city?: string;
     state?: string;
     deliveryAvailable: boolean;
     warehouseId?: Types.ObjectId;
+    estimatedDeliveryMins?: number;
     estimatedDeliveryHours?: number;
     minOrderPaise?: number;
     deliveryChargePaise?: number;
+    freeDeliveryAbovePaise?: number;
     isActive: boolean;
     updatedAt?: Date;
     updatedBy?: Types.ObjectId;
@@ -114,15 +162,40 @@ export interface IShop extends Document {
     state: string;
     areaName?: string;
     zoneCode?: string;
+    coordinates?: [number, number];
     changedAt: Date;
     changedBy?: Types.ObjectId;
   }[];
   deliveryRadiusKm: number;
+  deliveryUnit?: 'km' | 'm';
+  minDeliveryChargePaise?: number;
+  maxDeliveryDistanceKm?: number;
+  distanceChargePerKmPaise?: number;
   location: { type: 'Point'; coordinates: [number, number] };
   operatingHours: { open: string; close: string };
+  weeklySchedule?: IShopWeeklyDaySchedule[];
+  allowOvernightSchedule?: boolean;
+  allowScheduledOutsideHours?: boolean;
+  holidays?: IShopHoliday[];
   isOpen: boolean;
   deliveryAvailable: boolean;
   pickupAvailable: boolean;
+  pickupSettings?: {
+    enabled: boolean;
+    operatingHours: { open: string; close: string };
+    availableDays: string[];
+    prepTimeMins: number;
+    instructions?: string;
+    maxCapacityPerSlot: number;
+  };
+  onlineOrderingHistory?: Array<{
+    previousEnabled: boolean;
+    newEnabled: boolean;
+    reason?: string;
+    changedBy?: Types.ObjectId;
+    changedByName?: string;
+    timestamp: Date;
+  }>;
   estimatedDeliveryMins: number;
   minOrderPaise: number;
   deliveryFeePaise: number;
@@ -132,8 +205,8 @@ export interface IShop extends Document {
   creditMaxLimitPaise?: number;
   creditMinOrderPaise?: number;
   creditMaxOrderPaise?: number;
-  creditDefaultTenureDays?: 7 | 15 | 30;
-  creditDueDateRule?: 'fixed_tenure' | 'days_after_purchase' | 'fixed_calendar_day';
+  creditDefaultTenureDays?: number;
+  creditDueDateRule?: 'order_date' | 'invoice_date' | 'fixed_tenure' | 'days_after_purchase' | 'fixed_calendar_day';
   creditAllowPartialRepayment?: boolean;
   creditAllowCashRepayment?: boolean;
   creditRequireDocs?: boolean;
@@ -171,6 +244,8 @@ export interface IShop extends Document {
     previousVersions?: Array<{ url: string; fileKey?: string; uploadedAt: Date; status?: string }>;
     verifiedBy?: Types.ObjectId;
     verifiedAt?: Date;
+    expiresAt?: Date;
+    expiryNotifiedAt?: Date;
     uploadedAt: Date;
   }>;
   bankDetails?: {
@@ -179,7 +254,95 @@ export interface IShop extends Document {
     accountNumberMasked?: string;
     ifscCode?: string;
     bankName?: string;
+    bankCode?: string;
+    branchName?: string;
+    branchAddress?: string;
+    bankCity?: string;
+    bankDistrict?: string;
+    bankState?: string;
+    micrCode?: string;
+    bankContact?: string;
+    ifscLookupStatus?: 'not_checked' | 'verified' | 'invalid' | 'unavailable';
+    ifscVerifiedAt?: Date;
     upiId?: string;
+    verificationStatus?: 'not_submitted' | 'pending_verification' | 'verified' | 'rejected' | 'update_requested';
+    verificationNotes?: string;
+    verifiedBy?: Types.ObjectId;
+    verifiedAt?: Date;
+  };
+  bankDetailsHistory?: Array<{
+    action: string;
+    accountHolderName?: string;
+    accountNumberMasked?: string;
+    bankName?: string;
+    bankCode?: string;
+    ifscCode?: string;
+    branchName?: string;
+    ifscLookupStatus?: string;
+    verificationStatus?: string;
+    notes?: string;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    timestamp: Date;
+  }>;
+  yearsInOperation?: number;
+  gstRegistered?: boolean;
+  fssaiNumber?: string;
+  weeklyOffDays?: string[];
+  secondaryMobile?: string;
+  locationHierarchy?: {
+    countryId?: Types.ObjectId;
+    stateId?: Types.ObjectId;
+    cityId?: Types.ObjectId;
+    areaId?: Types.ObjectId;
+  };
+  onboardingStep?: number;
+  onboardingDraft?: Record<string, unknown>;
+  requestedDocuments?: string[];
+  acceptedAgreements?: Array<{
+    templateId?: Types.ObjectId;
+    agreementCode: string;
+    version: string;
+    acceptedAt: Date;
+    ipAddress?: string;
+  }>;
+  packagingConfig?: {
+    defaultPackagingType: string;
+    materialOptions: string[];
+    requireSealVerification: boolean;
+    autoPrintSlip: boolean;
+    specialHandlingInstructions?: string;
+  };
+  deliveryConfig?: {
+    modes: string[];
+    defaultCarrier: 'shop_rider' | 'platform_partner' | 'delhivery_one';
+    delhiveryOneConfigured?: boolean;
+    delhiveryClientCode?: string;
+    baseFeePaise: number;
+    freeAbovePaise: number;
+    maxRadiusKm: number;
+  };
+  notificationPrefs?: {
+    orders: boolean;
+    orderAcceptance?: boolean;
+    orderCancellation?: boolean;
+    deliveryUpdates?: boolean;
+    paymentUpdates?: boolean;
+    lowStock: boolean;
+    b2bOrders: boolean;
+    khataDue: boolean;
+    wholesalerCredit?: boolean;
+    payouts: boolean;
+    staffSecurityAlerts?: boolean;
+    documentUpdates?: boolean;
+    promotions: boolean;
+    inAppEnabled?: boolean;
+    smsEnabled: boolean;
+    emailEnabled: boolean;
+    pushEnabled?: boolean;
+    quietHoursEnabled?: boolean;
+    quietHoursStart?: string;
+    quietHoursEnd?: string;
   };
   approvalHistory?: Array<{
     action: string;
@@ -218,6 +381,8 @@ const shopSchema = new Schema<IShop>(
     ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     retailerCode: { type: String, trim: true, index: true },
     name: { type: String, required: true, trim: true },
+    displayName: { type: String, trim: true },
+    ownerDisplayName: { type: String, trim: true },
     businessName: { type: String, trim: true },
     businessType: { type: String, trim: true },
     businessRegistrationNumber: { type: String, trim: true },
@@ -228,29 +393,51 @@ const shopSchema = new Schema<IShop>(
     ownerPhotoUrl: String,
     shopType: { type: String, default: 'Kirana / General Store' },
     shopPhotoUrl: String,
+    galleryPhotos: {
+      type: [
+        {
+          id: { type: String, required: true },
+          url: { type: String, required: true },
+          fileKey: String,
+          caption: String,
+          isPrimary: { type: Boolean, default: false },
+          sortOrder: { type: Number, default: 0 },
+          uploadedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
     slug: { type: String, required: true, unique: true, lowercase: true },
     description: { type: String, default: '' },
     mobile: { type: String, required: true },
     address: { type: String, required: true },
+    shopNumber: { type: String, trim: true },
+    buildingName: { type: String, trim: true },
+    street: { type: String, trim: true },
+    landmark: { type: String, trim: true },
     areaName: { type: String, trim: true },
     district: { type: String, trim: true },
     pincode: { type: String, required: true, index: true },
     city: { type: String, default: 'Bhopal' },
     state: { type: String, default: 'Madhya Pradesh' },
     country: { type: String, default: 'India' },
+    addressVerifiedCoordinates: { type: Boolean, default: false },
     primaryZoneCode: { type: String, uppercase: true, trim: true },
     serviceablePincodes: { type: [String], default: [], index: true },
     serviceAreaConfigs: {
       type: [
         {
           pincode: { type: String, required: true, trim: true },
+          locality: { type: String, default: '' },
           city: { type: String, default: '' },
           state: { type: String, default: '' },
           deliveryAvailable: { type: Boolean, default: true },
           warehouseId: { type: Schema.Types.ObjectId, ref: 'WholesalerWarehouse' },
+          estimatedDeliveryMins: { type: Number },
           estimatedDeliveryHours: { type: Number, default: 24 },
-          minOrderPaise: { type: Number, default: 0 },
-          deliveryChargePaise: { type: Number, default: 0 },
+          minOrderPaise: { type: Number },
+          deliveryChargePaise: { type: Number },
+          freeDeliveryAbovePaise: { type: Number },
           isActive: { type: Boolean, default: true },
           updatedAt: { type: Date, default: Date.now },
           updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
@@ -266,11 +453,16 @@ const shopSchema = new Schema<IShop>(
         state: String,
         areaName: String,
         zoneCode: String,
+        coordinates: [Number],
         changedAt: { type: Date, default: Date.now },
         changedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       },
     ],
     deliveryRadiusKm: { type: Number, default: 6 },
+    deliveryUnit: { type: String, enum: ['km', 'm'], default: 'km' },
+    minDeliveryChargePaise: { type: Number, default: 0, min: 0 },
+    maxDeliveryDistanceKm: { type: Number, default: 15, min: 1 },
+    distanceChargePerKmPaise: { type: Number, default: 0, min: 0 },
     location: {
       type: { type: String, enum: ['Point'], default: 'Point' },
       coordinates: { type: [Number], default: [77.4126, 23.2599] },
@@ -279,9 +471,74 @@ const shopSchema = new Schema<IShop>(
       open: { type: String, default: '07:00' },
       close: { type: String, default: '22:00' },
     },
+    weeklySchedule: {
+      type: [
+        {
+          day: { type: String, enum: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], required: true },
+          isOpen: { type: Boolean, default: true },
+          sessions: {
+            type: [
+              {
+                open: { type: String, required: true },
+                close: { type: String, required: true },
+                label: String,
+              },
+            ],
+            default: [],
+          },
+        },
+      ],
+      default: [],
+    },
+    allowOvernightSchedule: { type: Boolean, default: false },
+    allowScheduledOutsideHours: { type: Boolean, default: true },
+    holidays: {
+      type: [
+        {
+          id: { type: String, required: true },
+          name: { type: String, required: true, trim: true },
+          startDate: { type: String, required: true },
+          endDate: { type: String, required: true },
+          closureType: {
+            type: String,
+            enum: ['one_day', 'multi_day', 'festival', 'temporary', 'emergency', 'special_hours'],
+            default: 'one_day',
+          },
+          description: String,
+          specialOpen: String,
+          specialClose: String,
+          isRecurringAnnual: { type: Boolean, default: false },
+          isActive: { type: Boolean, default: true },
+          createdAt: { type: Date, default: Date.now },
+          updatedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
     isOpen: { type: Boolean, default: true },
     deliveryAvailable: { type: Boolean, default: true },
     pickupAvailable: { type: Boolean, default: true },
+    pickupSettings: {
+      enabled: { type: Boolean, default: true },
+      operatingHours: {
+        open: { type: String, default: '07:00' },
+        close: { type: String, default: '22:00' },
+      },
+      availableDays: { type: [String], default: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] },
+      prepTimeMins: { type: Number, default: 15, min: 5, max: 180 },
+      instructions: { type: String, default: '' },
+      maxCapacityPerSlot: { type: Number, default: 15, min: 1, max: 200 },
+    },
+    onlineOrderingHistory: [
+      {
+        previousEnabled: Boolean,
+        newEnabled: Boolean,
+        reason: String,
+        changedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+        changedByName: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
     estimatedDeliveryMins: { type: Number, default: 25 },
     minOrderPaise: { type: Number, default: 9900 },
     deliveryFeePaise: { type: Number, default: 2000 },
@@ -294,10 +551,10 @@ const shopSchema = new Schema<IShop>(
     creditMaxLimitPaise: { type: Number, default: 5000000 },
     creditMinOrderPaise: { type: Number, default: 0 },
     creditMaxOrderPaise: { type: Number, default: 2500000 },
-    creditDefaultTenureDays: { type: Number, enum: [7, 15, 30], default: 15 },
+    creditDefaultTenureDays: { type: Number, min: 1, max: 365, default: 15 },
     creditDueDateRule: {
       type: String,
-      enum: ['fixed_tenure', 'days_after_purchase', 'fixed_calendar_day'],
+      enum: ['order_date', 'invoice_date', 'fixed_tenure', 'days_after_purchase', 'fixed_calendar_day'],
       default: 'days_after_purchase',
     },
     creditAllowPartialRepayment: { type: Boolean, default: true },
@@ -360,6 +617,8 @@ const shopSchema = new Schema<IShop>(
         previousVersions: [{ url: String, fileKey: String, uploadedAt: Date, status: String }],
         verifiedBy: { type: Schema.Types.ObjectId, ref: 'User' },
         verifiedAt: Date,
+        expiresAt: Date,
+        expiryNotifiedAt: Date,
         uploadedAt: { type: Date, default: Date.now },
       },
     ],
@@ -369,7 +628,111 @@ const shopSchema = new Schema<IShop>(
       accountNumberMasked: String,
       ifscCode: String,
       bankName: String,
+      bankCode: String,
+      branchName: String,
+      branchAddress: String,
+      bankCity: String,
+      bankDistrict: String,
+      bankState: String,
+      micrCode: String,
+      bankContact: String,
+      ifscLookupStatus: {
+        type: String,
+        enum: ['not_checked', 'verified', 'invalid', 'unavailable'],
+        default: 'not_checked',
+      },
+      ifscVerifiedAt: Date,
       upiId: String,
+      verificationStatus: {
+        type: String,
+        enum: ['not_submitted', 'pending_verification', 'verified', 'rejected', 'update_requested'],
+        default: 'pending_verification',
+      },
+      verificationNotes: String,
+      verifiedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      verifiedAt: Date,
+    },
+    bankDetailsHistory: [
+      {
+        action: String,
+        accountHolderName: String,
+        accountNumberMasked: String,
+        bankName: String,
+        bankCode: String,
+        ifscCode: String,
+        branchName: String,
+        ifscLookupStatus: String,
+        verificationStatus: String,
+        notes: String,
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
+    yearsInOperation: { type: Number, min: 0, max: 150 },
+    gstRegistered: { type: Boolean, default: false },
+    fssaiNumber: { type: String, trim: true },
+    weeklyOffDays: { type: [String], default: [] },
+    secondaryMobile: { type: String, trim: true },
+    locationHierarchy: {
+      countryId: { type: Schema.Types.ObjectId, ref: 'LocationNode' },
+      stateId: { type: Schema.Types.ObjectId, ref: 'LocationNode' },
+      cityId: { type: Schema.Types.ObjectId, ref: 'LocationNode' },
+      areaId: { type: Schema.Types.ObjectId, ref: 'LocationNode' },
+    },
+    onboardingStep: { type: Number, min: 1, max: 8, default: 1 },
+    onboardingDraft: { type: Schema.Types.Mixed, default: {} },
+    requestedDocuments: { type: [String], default: [] },
+    acceptedAgreements: [
+      {
+        templateId: { type: Schema.Types.ObjectId, ref: 'AgreementTemplate' },
+        agreementCode: String,
+        version: String,
+        acceptedAt: { type: Date, default: Date.now },
+        ipAddress: String,
+      },
+    ],
+    packagingConfig: {
+      defaultPackagingType: { type: String, default: 'Carry Bag' },
+      materialOptions: { type: [String], default: ['Carry Bag', 'Corrugated Box', 'Tamper-Evident Pouch', 'Crate'] },
+      requireSealVerification: { type: Boolean, default: false },
+      autoPrintSlip: { type: Boolean, default: true },
+      specialHandlingInstructions: String,
+    },
+    deliveryConfig: {
+      modes: { type: [String], default: ['shop_delivery', 'platform_delivery', 'store_pickup'] },
+      defaultCarrier: {
+        type: String,
+        enum: ['shop_rider', 'platform_partner', 'delhivery_one'],
+        default: 'shop_rider',
+      },
+      delhiveryOneConfigured: { type: Boolean, default: false },
+      delhiveryClientCode: String,
+      baseFeePaise: { type: Number, default: 2000, min: 0 },
+      freeAbovePaise: { type: Number, default: 49900, min: 0 },
+      maxRadiusKm: { type: Number, default: 6, min: 1, max: 100 },
+    },
+    notificationPrefs: {
+      orders: { type: Boolean, default: true },
+      orderAcceptance: { type: Boolean, default: true },
+      orderCancellation: { type: Boolean, default: true },
+      deliveryUpdates: { type: Boolean, default: true },
+      paymentUpdates: { type: Boolean, default: true },
+      lowStock: { type: Boolean, default: true },
+      b2bOrders: { type: Boolean, default: true },
+      khataDue: { type: Boolean, default: true },
+      wholesalerCredit: { type: Boolean, default: true },
+      payouts: { type: Boolean, default: true },
+      staffSecurityAlerts: { type: Boolean, default: true },
+      documentUpdates: { type: Boolean, default: true },
+      promotions: { type: Boolean, default: true },
+      inAppEnabled: { type: Boolean, default: true },
+      smsEnabled: { type: Boolean, default: true },
+      emailEnabled: { type: Boolean, default: true },
+      pushEnabled: { type: Boolean, default: false },
+      quietHoursEnabled: { type: Boolean, default: false },
+      quietHoursStart: { type: String, default: '22:00' },
+      quietHoursEnd: { type: String, default: '07:00' },
     },
     approvalHistory: [
       {
@@ -691,6 +1054,9 @@ export interface IWholesaler extends Document {
     defaultCreditLimitPaise?: number;
     defaultTenureDays?: number;
     defaultDueDateRule?: 'net_days' | 'end_of_month' | 'fixed_cycle';
+    creditPostingTrigger?: 'on_dispatch' | 'on_confirmation';
+    minCreditRequestPaise?: number;
+    maxCreditLimitPaise?: number;
     maxOutstandingPaise?: number;
     minPurchaseForCreditPaise?: number;
     maxCreditPerOrderPaise?: number;
@@ -864,6 +1230,9 @@ const wholesalerSchema = new Schema<IWholesaler>(
       defaultCreditLimitPaise: { type: Number, default: 10000000 },
       defaultTenureDays: { type: Number, default: 30 },
       defaultDueDateRule: { type: String, enum: ['net_days', 'end_of_month', 'fixed_cycle'], default: 'net_days' },
+      creditPostingTrigger: { type: String, enum: ['on_dispatch', 'on_confirmation'], default: 'on_dispatch' },
+      minCreditRequestPaise: { type: Number, default: 500000 },
+      maxCreditLimitPaise: { type: Number, default: 50000000 },
       maxOutstandingPaise: { type: Number, default: 50000000 },
       minPurchaseForCreditPaise: { type: Number, default: 0 },
       maxCreditPerOrderPaise: { type: Number, default: 0 },
@@ -935,6 +1304,8 @@ const wholesalerSchema = new Schema<IWholesaler>(
         previousVersions: [{ url: String, fileKey: String, uploadedAt: Date, status: String }],
         verifiedBy: { type: Schema.Types.ObjectId, ref: 'User' },
         verifiedAt: Date,
+        expiresAt: Date,
+        expiryNotifiedAt: Date,
         uploadedAt: { type: Date, default: Date.now },
       },
     ],
@@ -1077,30 +1448,78 @@ export const WholesalerWarehouse = mongoose.model<IWholesalerWarehouse>(
   wholesalerWarehouseSchema
 );
 
+export const DELIVERY_AVAILABILITY_STATUSES = [
+  'available',
+  'busy',
+  'offline',
+  'on_break',
+  'inactive',
+  'suspended',
+] as const;
+
+export type DeliveryAvailabilityStatus = (typeof DELIVERY_AVAILABILITY_STATUSES)[number];
+
 export interface IDeliveryPartner extends Document {
   userId: Types.ObjectId;
-  vehicleType: 'bike' | 'scooter' | 'mini_truck' | 'tempo';
+  shopId?: Types.ObjectId;
+  staffCode?: string;
+  fullName?: string;
+  mobile?: string;
+  email?: string;
+  profilePhotoUrl?: string;
+  gender?: string;
+  address?: string;
+  emergencyContact?: string;
+  vehicleType: 'bike' | 'scooter' | 'mini_truck' | 'tempo' | 'bicycle' | 'van';
   vehicleNumber: string;
   licenseNumber: string;
+  licenseExpiryDate?: Date;
   city?: string;
   state?: string;
+  pincode?: string;
   assignedZoneCodes?: string[];
   serviceablePincodes: string[];
   verificationStatus: ApprovalStatus;
+  employmentStatus?: 'active' | 'inactive' | 'suspended';
+  availabilityStatus?: DeliveryAvailabilityStatus;
+  availabilityUpdatedAt?: Date;
+  lastActiveAt?: Date;
+  currentDeliveryId?: Types.ObjectId;
+  currentOrderId?: Types.ObjectId;
+  suspensionReason?: string;
   isAvailable: boolean;
   totalDeliveries: number;
+  failedDeliveries?: number;
+  cancelledAssignments?: number;
+  avgDeliveryTimeMins?: number;
   totalEarningsPaise: number;
   ratingAvg: number;
+  createdBy?: Types.ObjectId;
 }
 
 const deliveryPartnerSchema = new Schema<IDeliveryPartner>(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
-    vehicleType: { type: String, enum: ['bike', 'scooter', 'mini_truck', 'tempo'], default: 'bike' },
+    shopId: { type: Schema.Types.ObjectId, ref: 'Shop', index: true },
+    staffCode: { type: String, trim: true, uppercase: true, sparse: true, index: true },
+    fullName: { type: String, trim: true },
+    mobile: { type: String, trim: true },
+    email: { type: String, trim: true, lowercase: true },
+    profilePhotoUrl: String,
+    gender: String,
+    address: String,
+    emergencyContact: String,
+    vehicleType: {
+      type: String,
+      enum: ['bike', 'scooter', 'mini_truck', 'tempo', 'bicycle', 'van'],
+      default: 'bike',
+    },
     vehicleNumber: { type: String, required: true, uppercase: true },
     licenseNumber: { type: String, required: true, uppercase: true },
+    licenseExpiryDate: Date,
     city: { type: String, default: 'Bhopal', trim: true },
     state: { type: String, default: 'Madhya Pradesh', trim: true },
+    pincode: { type: String, trim: true },
     assignedZoneCodes: { type: [String], default: [] },
     serviceablePincodes: { type: [String], default: [], index: true },
     verificationStatus: {
@@ -1109,12 +1528,34 @@ const deliveryPartnerSchema = new Schema<IDeliveryPartner>(
       default: 'pending',
       index: true,
     },
+    employmentStatus: {
+      type: String,
+      enum: ['active', 'inactive', 'suspended'],
+      default: 'active',
+      index: true,
+    },
+    availabilityStatus: {
+      type: String,
+      enum: DELIVERY_AVAILABILITY_STATUSES,
+      default: 'available',
+      index: true,
+    },
+    availabilityUpdatedAt: Date,
+    lastActiveAt: Date,
+    currentDeliveryId: { type: Schema.Types.ObjectId, ref: 'Delivery' },
+    currentOrderId: { type: Schema.Types.ObjectId, ref: 'Order' },
+    suspensionReason: String,
     isAvailable: { type: Boolean, default: true },
     totalDeliveries: { type: Number, default: 0 },
+    failedDeliveries: { type: Number, default: 0 },
+    cancelledAssignments: { type: Number, default: 0 },
+    avgDeliveryTimeMins: { type: Number, default: 0 },
     totalEarningsPaise: { type: Number, default: 0 },
     ratingAvg: { type: Number, default: 4.7 },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: true }
 );
+deliveryPartnerSchema.index({ shopId: 1, employmentStatus: 1, availabilityStatus: 1 });
 
 export const DeliveryPartner = mongoose.model<IDeliveryPartner>('DeliveryPartner', deliveryPartnerSchema);

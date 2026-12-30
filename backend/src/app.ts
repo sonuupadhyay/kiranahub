@@ -18,6 +18,24 @@ import userAddressRoutes from './modules/users/addresses.routes.js';
 import catalogRoutes from './modules/marketplace/catalog.routes.js';
 import b2cOrderRoutes from './modules/orders/b2c.routes.js';
 import shopkeeperRoutes from './modules/shopkeeper/shopkeeper.routes.js';
+import { authenticate } from './middleware/auth.js';
+import { createRetailerDashboardRouter } from './modules/shopkeeper/shopkeeperErp.routes.js';
+import { createRetailerStoreRouter } from './modules/shopkeeper/retailerStore.routes.js';
+import { createRetailerCatalogueRouter } from './modules/shopkeeper/retailerCatalogue.routes.js';
+import { createRetailerInventoryRouter } from './modules/shopkeeper/retailerInventory.routes.js';
+import { createRetailerB2cOrdersRouter } from './modules/shopkeeper/retailerB2cOrders.routes.js';
+import { createRetailerCustomersRouter } from './modules/shopkeeper/retailerCustomers.routes.js';
+import { createRetailerCreditRouter } from './modules/shopkeeper/retailerCredit.routes.js';
+import { createRetailerB2bMarketplaceRouter } from './modules/shopkeeper/retailerB2bMarketplace.routes.js';
+import { createRetailerWholesalerCreditRouter } from './modules/shopkeeper/retailerWholesalerCredit.routes.js';
+import { createRetailerFinanceRouter } from './modules/shopkeeper/retailerFinance.routes.js';
+import { createRetailerDeliveryRouter } from './modules/shopkeeper/retailerDelivery.routes.js';
+import { createRetailerReportsRouter } from './modules/shopkeeper/retailerReports.routes.js';
+import {
+  createRetailerStaffInvitationPublicRouter,
+  createRetailerStaffRouter,
+} from './modules/shopkeeper/retailerStaff.routes.js';
+import { createRetailerSettingsRouter } from './modules/shopkeeper/retailerSettings.routes.js';
 import b2bRoutes from './modules/b2b/b2b.routes.js';
 import b2bMarketplaceRoutes from './modules/b2b/b2bMarketplace.routes.js';
 import businessBuyersRoutes from './modules/b2b/businessBuyers.routes.js';
@@ -32,6 +50,7 @@ import analyticsRoutes from './modules/analytics/analytics.routes.js';
 import uploadRoutes from './modules/uploads/uploads.routes.js';
 import portalAgreementsRoutes from './modules/agreements/portalAgreements.routes.js';
 import portalSupportRoutes from './modules/support/portalSupport.routes.js';
+import banksRoutes from './modules/banking/banks.routes.js';
 import { FAVICON_ICO_BUFFER } from './assets/faviconData.js';
 
 export function createApp() {
@@ -158,12 +177,30 @@ export function createApp() {
 
   app.use('/api', apiLimiter);
   app.use('/api/auth', authRoutes);
+  app.use('/api/banks', banksRoutes);
   app.use('/api/support', portalSupportRoutes);
   app.use('/api/users', userAddressRoutes);
   app.use('/api', userAddressRoutes); // exposes /api/addresses
   app.use('/api', catalogRoutes);
   app.use('/api', b2cOrderRoutes);
   app.use('/api/shopkeeper', shopkeeperRoutes);
+  app.use('/api/retailer/dashboard', authenticate, createRetailerDashboardRouter());
+  app.use('/api/retailer/store', authenticate, createRetailerStoreRouter());
+  app.use('/api/retailer/catalogue', authenticate, createRetailerCatalogueRouter());
+  app.use('/api/retailer/inventory', authenticate, createRetailerInventoryRouter());
+  app.use('/api/retailer/b2c-orders', authenticate, createRetailerB2cOrdersRouter());
+  app.use('/api/retailer/customers', authenticate, createRetailerCustomersRouter());
+  app.use('/api/retailer/credit', authenticate, createRetailerCreditRouter());
+  const retailerB2bMarketplaceRouter = createRetailerB2bMarketplaceRouter();
+  app.use('/api/retailer/marketplace', authenticate, retailerB2bMarketplaceRouter);
+  app.use('/api/retailer/b2b', authenticate, retailerB2bMarketplaceRouter);
+  app.use('/api/retailer/wholesaler-credit', authenticate, createRetailerWholesalerCreditRouter());
+  app.use('/api/retailer/finance', authenticate, createRetailerFinanceRouter());
+  app.use('/api/retailer/delivery', authenticate, createRetailerDeliveryRouter());
+  app.use('/api/retailer/reports', authenticate, createRetailerReportsRouter());
+  app.use('/api/retailer/staff-invitations', createRetailerStaffInvitationPublicRouter());
+  app.use('/api/retailer/staff', authenticate, createRetailerStaffRouter());
+  app.use('/api/retailer/settings', authenticate, createRetailerSettingsRouter());
   app.use('/api/business-buyers', businessBuyersRoutes);
   app.use('/api/wholesalers', wholesalersRoutes);
   app.use('/api/wholesaler', wholesalersRoutes);

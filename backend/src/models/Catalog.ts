@@ -412,6 +412,7 @@ export const ProductApprovalRequest = mongoose.model<IProductApprovalRequest>(
 
 export interface IProductVariant {
   variantId: string;
+  masterVariantId?: string;
   label: string;
   sku: string;
   barcode?: string;
@@ -422,6 +423,11 @@ export interface IProductVariant {
   mrpPaise: number;
   sellingPricePaise?: number;
   wholesalePricePaise: number;
+  discountType?: 'none' | 'percentage' | 'fixed';
+  discountValue?: number;
+  discountStartsAt?: Date;
+  discountEndsAt?: Date;
+  isAvailableForOrder?: boolean;
   moq: number;
   maxOrderQty?: number | null;
   stockQty: number;
@@ -430,6 +436,29 @@ export interface IProductVariant {
   expiryDate?: Date;
   imageUrl?: string;
   status: 'active' | 'inactive' | 'out_of_stock';
+}
+
+export interface IRetailerProductImage {
+  id: string;
+  url: string;
+  fileKey?: string;
+  caption?: string;
+  isPrimary?: boolean;
+  sortOrder?: number;
+  uploadedAt?: Date;
+}
+
+export interface IRetailerStoreDiscount {
+  isActive: boolean;
+  name?: string;
+  discountType: 'percentage' | 'fixed';
+  value: number; // percentage (0-90) when percentage, paise when fixed
+  variantId?: string;
+  minPurchaseQty?: number;
+  maxDiscountPaise?: number;
+  startsAt?: Date;
+  endsAt?: Date;
+  updatedAt?: Date;
 }
 
 export interface IProduct extends Document {
@@ -444,11 +473,13 @@ export interface IProduct extends Document {
   nameI18n?: { en?: string; hi?: string };
   slug: string;
   description: string;
+  descriptionOverride?: string;
   descriptionI18n?: { en?: string; hi?: string };
   brand: string;
   sku: string;
   barcode?: string;
   images: string[];
+  retailerImages?: IRetailerProductImage[];
   primaryImageUrl?: string;
   unit: ProductUnit;
   packSize: string;
@@ -467,6 +498,11 @@ export interface IProduct extends Document {
   promotionalPricePaise?: number;
   promotionalStartsAt?: Date;
   promotionalEndsAt?: Date;
+  storeDiscount?: IRetailerStoreDiscount;
+  isAvailableForOrder?: boolean;
+  scheduledAvailableFrom?: Date;
+  scheduledAvailableTo?: Date;
+  availabilityReason?: string;
   status?:
     | 'draft'
     | 'pending'
@@ -524,11 +560,26 @@ const productSchema = new Schema<IProduct>(
     nameI18n: { en: String, hi: String },
     slug: { type: String, required: true, index: true },
     description: { type: String, default: '' },
+    descriptionOverride: { type: String, default: '' },
     descriptionI18n: { en: String, hi: String },
     brand: { type: String, required: true, trim: true, index: true },
     sku: { type: String, required: true, trim: true },
     barcode: { type: String, trim: true, index: true },
     images: { type: [String], default: [] },
+    retailerImages: {
+      type: [
+        {
+          id: { type: String, required: true },
+          url: { type: String, required: true },
+          fileKey: String,
+          caption: String,
+          isPrimary: { type: Boolean, default: false },
+          sortOrder: { type: Number, default: 0 },
+          uploadedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
     primaryImageUrl: String,
     unit: {
       type: String,
@@ -551,6 +602,22 @@ const productSchema = new Schema<IProduct>(
     promotionalPricePaise: { type: Number, min: 0 },
     promotionalStartsAt: Date,
     promotionalEndsAt: Date,
+    storeDiscount: {
+      isActive: { type: Boolean, default: false },
+      name: String,
+      discountType: { type: String, enum: ['percentage', 'fixed'], default: 'percentage' },
+      value: { type: Number, default: 0, min: 0 },
+      variantId: String,
+      minPurchaseQty: { type: Number, default: 1, min: 1 },
+      maxDiscountPaise: { type: Number, min: 0 },
+      startsAt: Date,
+      endsAt: Date,
+      updatedAt: Date,
+    },
+    isAvailableForOrder: { type: Boolean, default: true, index: true },
+    scheduledAvailableFrom: Date,
+    scheduledAvailableTo: Date,
+    availabilityReason: String,
     status: {
       type: String,
       enum: [
@@ -597,6 +664,7 @@ const productSchema = new Schema<IProduct>(
     variants: [
       {
         variantId: { type: String, required: true },
+        masterVariantId: String,
         label: { type: String, required: true },
         sku: { type: String, required: true, trim: true },
         barcode: { type: String, trim: true },
@@ -607,6 +675,11 @@ const productSchema = new Schema<IProduct>(
         mrpPaise: { type: Number, required: true, min: 1 },
         sellingPricePaise: { type: Number, min: 1 },
         wholesalePricePaise: { type: Number, required: true, min: 1 },
+        discountType: { type: String, enum: ['none', 'percentage', 'fixed'], default: 'none' },
+        discountValue: { type: Number, default: 0, min: 0 },
+        discountStartsAt: Date,
+        discountEndsAt: Date,
+        isAvailableForOrder: { type: Boolean, default: true },
         moq: { type: Number, default: 1, min: 1 },
         maxOrderQty: { type: Number, default: null },
         stockQty: { type: Number, default: 0, min: 0 },
@@ -819,8 +892,11 @@ export interface IStockMovement extends Document {
   relatedTransferId?: Types.ObjectId;
   idempotencyKey?: string;
   notes?: string;
+  reason?: string;
   createdBy: Types.ObjectId;
   staffMemberName?: string;
+  approvedBy?: Types.ObjectId;
+  approvedByName?: string;
 }
 
 const stockMovementSchema = new Schema<IStockMovement>(
@@ -831,9 +907,9 @@ const stockMovementSchema = new Schema<IStockMovement>(
     sellerId: { type: Schema.Types.ObjectId, required: true, index: true },
     productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true, index: true },
     variantId: { type: String, index: true },
-    warehouseId: { type: Schema.Types.ObjectId, ref: 'WholesalerWarehouse', index: true },
+    warehouseId: { type: Schema.Types.ObjectId, index: true },
     warehouseName: String,
-    batchId: { type: Schema.Types.ObjectId, ref: 'InventoryBatch', index: true },
+    batchId: { type: Schema.Types.ObjectId, index: true },
     type: {
       type: String,
       enum: ['stock_in', 'stock_out', 'reserve', 'release', 'sale', 'return', 'damaged', 'expired', 'adjustment', 'transfer'],
@@ -854,11 +930,14 @@ const stockMovementSchema = new Schema<IStockMovement>(
     referenceType: String,
     referenceId: { type: String, index: true },
     relatedOrderId: { type: Schema.Types.ObjectId, ref: 'Order', index: true },
-    relatedTransferId: { type: Schema.Types.ObjectId, ref: 'StockTransfer', index: true },
+    relatedTransferId: { type: Schema.Types.ObjectId, index: true },
     idempotencyKey: { type: String, sparse: true },
     notes: String,
+    reason: String,
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     staffMemberName: String,
+    approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    approvedByName: String,
   },
   { timestamps: true }
 );

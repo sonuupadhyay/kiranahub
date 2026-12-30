@@ -32,6 +32,7 @@ import { notificationService } from '../../services/notifications.js';
 import { generateRef } from '../../utils/crypto.js';
 import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.js';
 import { commitReservedStockAtomic, releaseInventoryAtomic } from '../orders/b2c.routes.js';
+import { emitRetailerInventoryEvents, restockRetailerReturn } from '../../services/retailerInventoryService.js';
 import { processOrderDeliveryPromotions, reverseOrderPromotions } from '../../services/promotionEngine.js';
 import {
   evaluateAndRecognizeOrderCommission,
@@ -1390,33 +1391,18 @@ router.put(
           item.restockable = match ? match.restockable : item.conditionVerified === 'sealed_good';
 
           if (item.restockable && ['sealed_good', 'opened_good'].includes(item.conditionVerified)) {
-            const inv = await Inventory.findOneAndUpdate(
-              { sellerId: ret.shopId, productId: item.productId },
-              { $inc: { totalStock: item.quantity, availableStock: item.quantity } },
-              { new: true, session: session ?? undefined }
-            );
-            if (inv) {
-              restockedCount += item.quantity;
-              await StockMovement.create(
-                [
-                  {
-                    inventoryId: inv._id,
-                    sellerId: ret.shopId,
-                    productId: item.productId,
-                    type: 'return',
-                    deltaQty: item.quantity,
-                    previousStock: inv.availableStock - item.quantity,
-                    updatedStock: inv.availableStock,
-                    referenceType: 'OrderReturn',
-                    referenceId: ret.returnRef,
-                    notes: `Verified return receipt (${item.conditionVerified})`,
-                    createdBy: req.user!._id,
-                    staffMemberName: req.user!.fullName,
-                  },
-                ],
-                { session: session ?? undefined }
-              );
-            }
+            await restockRetailerReturn({
+              shopId: ret.shopId,
+              productId: item.productId,
+              qty: item.quantity,
+              returnRef: ret.returnRef,
+              orderNumber: order.orderNumber,
+              conditionVerified: item.conditionVerified,
+              actorId: req.user!._id,
+              actorName: req.user!.fullName,
+              session,
+            });
+            restockedCount += item.quantity;
           }
         }
         ret.pickupStatus = 'received_by_shop';
@@ -1424,6 +1410,14 @@ router.put(
         ret.stockRestored = restockedCount > 0;
         ret.restockReferenceId = restockedCount > 0 ? generateRef('RSTK') : undefined;
       });
+      if (ret.stockRestored) {
+        await emitRetailerInventoryEvents({
+          shopId: ret.shopId,
+          eventTypes: ['inventory:stock-in', 'inventory:stock-updated', 'inventory:history-updated'],
+          payload: { returnRef: ret.returnRef, orderNumber: order.orderNumber },
+          includeCustomers: true,
+        });
+      }
     } else if (action === 'initiate_refund') {
       if (!['approved', 'pickup_scheduled', 'received'].includes(ret.status)) {
         throw new AppError(400, 'Return must be approved/received before initiating refund', 'INVALID_STATE');

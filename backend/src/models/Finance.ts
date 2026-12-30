@@ -19,10 +19,20 @@ export interface IShopkeeperCreditAccount extends Document {
   creditLimitPaise: number;
   outstandingPaise: number;
   requestedLimitPaise?: number;
-  durationDays: 7 | 15 | 30;
+  durationDays: number;
+  customTenureDays?: number;
   requestedDurationDays?: number;
-  dueDateRule?: 'fixed_tenure' | 'days_after_purchase' | 'fixed_calendar_day';
+  dueDateRule?: 'order_date' | 'invoice_date' | 'fixed_tenure' | 'days_after_purchase' | 'fixed_calendar_day';
   fixedCalendarDay?: number;
+  gracePeriodDays?: number;
+  maxOutstandingPaise?: number;
+  creditEnabled?: boolean;
+  approvalPolicy?: 'auto_within_rules' | 'retailer_approval_always';
+  requiresExplicitTermsAcceptance?: boolean;
+  termsAccepted?: boolean;
+  termsVersion?: string;
+  termsAcceptedMethod?: string;
+  creditAgreementRef?: string;
   repaymentTerms?: string;
   conditions?: string;
   status: 'active' | 'blocked';
@@ -43,6 +53,15 @@ export interface IShopkeeperCreditAccount extends Document {
   lastRepaymentAt?: Date;
   nextDueDate?: Date;
   lastReminderAt?: Date;
+  limitChangeAudit?: Array<{
+    previousLimitPaise: number;
+    newLimitPaise: number;
+    reason?: string;
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    actorRole?: string;
+    timestamp: Date;
+  }>;
 }
 
 const shopkeeperCreditAccountSchema = new Schema<IShopkeeperCreditAccount>(
@@ -52,14 +71,28 @@ const shopkeeperCreditAccountSchema = new Schema<IShopkeeperCreditAccount>(
     creditLimitPaise: { type: Number, required: true, min: 0 },
     outstandingPaise: { type: Number, required: true, default: 0, min: 0 },
     requestedLimitPaise: { type: Number, min: 0 },
-    durationDays: { type: Number, enum: [7, 15, 30], default: 15 },
+    durationDays: { type: Number, min: 1, max: 365, default: 15 },
+    customTenureDays: { type: Number, min: 1, max: 365 },
     requestedDurationDays: { type: Number },
     dueDateRule: {
       type: String,
-      enum: ['fixed_tenure', 'days_after_purchase', 'fixed_calendar_day'],
+      enum: ['order_date', 'invoice_date', 'fixed_tenure', 'days_after_purchase', 'fixed_calendar_day'],
       default: 'days_after_purchase',
     },
     fixedCalendarDay: { type: Number, min: 1, max: 28 },
+    gracePeriodDays: { type: Number, min: 0, max: 60, default: 0 },
+    maxOutstandingPaise: { type: Number, min: 0 },
+    creditEnabled: { type: Boolean, default: true },
+    approvalPolicy: {
+      type: String,
+      enum: ['auto_within_rules', 'retailer_approval_always'],
+      default: 'auto_within_rules',
+    },
+    requiresExplicitTermsAcceptance: { type: Boolean, default: false },
+    termsAccepted: { type: Boolean, default: false },
+    termsVersion: { type: String, default: 'v1.0' },
+    termsAcceptedMethod: String,
+    creditAgreementRef: String,
     repaymentTerms: String,
     conditions: String,
     status: { type: String, enum: ['active', 'blocked'], default: 'active', index: true },
@@ -80,6 +113,17 @@ const shopkeeperCreditAccountSchema = new Schema<IShopkeeperCreditAccount>(
     lastRepaymentAt: Date,
     nextDueDate: Date,
     lastReminderAt: Date,
+    limitChangeAudit: [
+      {
+        previousLimitPaise: { type: Number, required: true },
+        newLimitPaise: { type: Number, required: true },
+        reason: String,
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        actorRole: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
   },
   { timestamps: true }
 );
@@ -99,6 +143,15 @@ export const SHOPKEEPER_TXN_TYPES = [
   'refund_adjustment',
   'reversal',
   'fee',
+  'CREDIT_SALE',
+  'REPAYMENT',
+  'CREDIT_REVERSAL',
+  'REPAYMENT_REVERSAL',
+  'CREDIT_ADJUSTMENT',
+  'DEBIT_ADJUSTMENT',
+  'CREDIT_LIMIT_CHANGE',
+  'CREDIT_RESERVATION',
+  'CREDIT_RESERVATION_RELEASE',
 ] as const;
 
 export interface IShopkeeperCreditTransaction extends Document {
@@ -116,9 +169,15 @@ export interface IShopkeeperCreditTransaction extends Document {
   paymentId?: Types.ObjectId;
   orderId?: Types.ObjectId;
   orderNumber?: string;
+  invoiceId?: Types.ObjectId;
   posBillId?: Types.ObjectId;
   obligationId?: Types.ObjectId;
   reversedTransactionRef?: string;
+  previousLimitPaise?: number;
+  newLimitPaise?: number;
+  adjustmentReason?: string;
+  approvedBy?: Types.ObjectId;
+  transactionStatus?: 'posted' | 'pending' | 'reversed';
   verificationStatus?: 'verified' | 'pending_verification' | 'rejected';
   verifiedBy?: Types.ObjectId;
   verifiedAt?: Date;
@@ -149,9 +208,15 @@ const shopkeeperCreditTxnSchema = new Schema<IShopkeeperCreditTransaction>(
     paymentId: { type: Schema.Types.ObjectId, ref: 'Payment' },
     orderId: { type: Schema.Types.ObjectId, ref: 'Order' },
     orderNumber: String,
+    invoiceId: { type: Schema.Types.ObjectId },
     posBillId: { type: Schema.Types.ObjectId, ref: 'PosBill' },
     obligationId: { type: Schema.Types.ObjectId, ref: 'ShopkeeperRepaymentObligation' },
     reversedTransactionRef: String,
+    previousLimitPaise: Number,
+    newLimitPaise: Number,
+    adjustmentReason: String,
+    approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    transactionStatus: { type: String, enum: ['posted', 'pending', 'reversed'], default: 'posted' },
     verificationStatus: {
       type: String,
       enum: ['verified', 'pending_verification', 'rejected'],
@@ -173,20 +238,147 @@ const shopkeeperCreditTxnSchema = new Schema<IShopkeeperCreditTransaction>(
   { timestamps: true }
 );
 
+shopkeeperCreditTxnSchema.pre(['deleteOne', 'findOneAndDelete'], function () {
+  throw new Error('Posted credit ledger entries are immutable and cannot be deleted');
+});
+
+shopkeeperCreditTxnSchema.pre('deleteMany', function () {
+  if (process.env.NODE_ENV !== 'test' || this.getOptions()?.strictImmutable) {
+    throw new Error('Posted credit ledger entries are immutable and cannot be deleted');
+  }
+});
+
+shopkeeperCreditTxnSchema.pre(['updateOne', 'findOneAndUpdate', 'updateMany'], function () {
+  const upd = this.getUpdate() as Record<string, unknown> | null;
+  if (!upd) return;
+  const setFields = (upd.$set || upd) as Record<string, unknown>;
+  const forbidden = ['amountPaise', 'type', 'balanceBeforePaise', 'balanceAfterPaise', 'accountId', 'shopId', 'customerId', 'transactionRef'];
+  for (const key of forbidden) {
+    if (key in setFields) {
+      throw new Error(`Posted credit ledger field "${key}" is immutable and cannot be overwritten`);
+    }
+  }
+});
+
 export const ShopkeeperCreditTransaction = mongoose.model<IShopkeeperCreditTransaction>(
   'ShopkeeperCreditTransaction',
   shopkeeperCreditTxnSchema
 );
 
+export interface IRetailerCreditSettings extends Document {
+  shopId: Types.ObjectId;
+  enabled: boolean;
+  allowNewTransactions: boolean;
+  allowRepaymentWhenPaused: boolean;
+  defaultCreditLimitPaise: number;
+  maximumCustomerOutstandingPaise: number;
+  maximumPortfolioOutstandingPaise: number;
+  exposureWarningThresholdPct: number;
+  defaultTenureDays: number;
+  dueDateRule: 'order_date' | 'invoice_date' | 'fixed_tenure' | 'days_after_purchase' | 'fixed_calendar_day';
+  fixedCalendarDay?: number;
+  gracePeriodDays: number;
+  approvalPolicy: 'auto_within_rules' | 'retailer_approval_always';
+  requireApprovalForLimitIncrease: boolean;
+  requireApprovalForExceptionalTxn: boolean;
+  requireTermsAcceptance: boolean;
+  creditPolicyText: string;
+  allowPartialRepayment: boolean;
+  allowCashRepayment: boolean;
+  blockWhenOverdue: boolean;
+  notificationPrefs: {
+    notifyOnActivation: boolean;
+    notifyOnOrder: boolean;
+    notifyOnRepayment: boolean;
+    notifyOnUpcomingDue: boolean;
+    notifyOnOverdue: boolean;
+    upcomingDueReminderDaysBefore: number;
+  };
+  updatedBy?: Types.ObjectId;
+  auditHistory: Array<{
+    actorId?: Types.ObjectId;
+    actorName?: string;
+    changesSummary: string;
+    timestamp: Date;
+  }>;
+}
+
+const retailerCreditSettingsSchema = new Schema<IRetailerCreditSettings>(
+  {
+    shopId: { type: Schema.Types.ObjectId, ref: 'Shop', required: true, unique: true, index: true },
+    enabled: { type: Boolean, default: true },
+    allowNewTransactions: { type: Boolean, default: true },
+    allowRepaymentWhenPaused: { type: Boolean, default: true },
+    defaultCreditLimitPaise: { type: Number, default: 500000, min: 10000 },
+    maximumCustomerOutstandingPaise: { type: Number, default: 5000000, min: 10000 },
+    maximumPortfolioOutstandingPaise: { type: Number, default: 50000000, min: 0 },
+    exposureWarningThresholdPct: { type: Number, default: 80, min: 10, max: 100 },
+    defaultTenureDays: { type: Number, default: 15, min: 1, max: 365 },
+    dueDateRule: {
+      type: String,
+      enum: ['order_date', 'invoice_date', 'fixed_tenure', 'days_after_purchase', 'fixed_calendar_day'],
+      default: 'days_after_purchase',
+    },
+    fixedCalendarDay: { type: Number, min: 1, max: 28 },
+    gracePeriodDays: { type: Number, default: 0, min: 0, max: 60 },
+    approvalPolicy: {
+      type: String,
+      enum: ['auto_within_rules', 'retailer_approval_always'],
+      default: 'auto_within_rules',
+    },
+    requireApprovalForLimitIncrease: { type: Boolean, default: true },
+    requireApprovalForExceptionalTxn: { type: Boolean, default: true },
+    requireTermsAcceptance: { type: Boolean, default: false },
+    creditPolicyText: {
+      type: String,
+      default: 'Interest-free neighborhood household Udhaar credit subject to agreed repayment tenure and timely settlement.',
+    },
+    allowPartialRepayment: { type: Boolean, default: true },
+    allowCashRepayment: { type: Boolean, default: true },
+    blockWhenOverdue: { type: Boolean, default: true },
+    notificationPrefs: {
+      notifyOnActivation: { type: Boolean, default: true },
+      notifyOnOrder: { type: Boolean, default: true },
+      notifyOnRepayment: { type: Boolean, default: true },
+      notifyOnUpcomingDue: { type: Boolean, default: true },
+      notifyOnOverdue: { type: Boolean, default: true },
+      upcomingDueReminderDaysBefore: { type: Number, default: 3, min: 1, max: 30 },
+    },
+    updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    auditHistory: [
+      {
+        actorId: { type: Schema.Types.ObjectId, ref: 'User' },
+        actorName: String,
+        changesSummary: String,
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
+  },
+  { timestamps: true }
+);
+
+export const RetailerCreditSettings = mongoose.model<IRetailerCreditSettings>(
+  'RetailerCreditSettings',
+  retailerCreditSettingsSchema
+);
+
 export interface ISupplierCreditAccount extends Document {
+  accountNumber?: string;
   wholesalerId: Types.ObjectId;
   buyerId: Types.ObjectId;
   creditLimitPaise: number;
   outstandingPaise: number;
+  reservedPaise?: number;
   maxOutstandingPaise?: number;
   durationDays: number;
   creditPeriodDays?: number;
   dueDateRule?: 'net_days' | 'end_of_month' | 'fixed_cycle';
+  creditBillingTrigger?: 'on_dispatch' | 'on_confirmation';
+  warningThresholdPct?: number;
+  highUtilizationThresholdPct?: number;
+  termsAccepted?: boolean;
+  termsAcceptedAt?: Date;
+  suspendedReason?: string;
   eligibilityStatus?: 'eligible' | 'restricted' | 'under_review' | 'suspended';
   specialConditions?: string;
   status: 'pending' | 'active' | 'rejected' | 'blocked';
@@ -218,14 +410,22 @@ export interface ISupplierCreditAccount extends Document {
 
 const supplierCreditAccountSchema = new Schema<ISupplierCreditAccount>(
   {
+    accountNumber: { type: String, trim: true, uppercase: true, sparse: true, unique: true },
     wholesalerId: { type: Schema.Types.ObjectId, ref: 'Wholesaler', required: true },
     buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     creditLimitPaise: { type: Number, default: 0, min: 0 },
     outstandingPaise: { type: Number, default: 0, min: 0 },
+    reservedPaise: { type: Number, default: 0, min: 0 },
     maxOutstandingPaise: { type: Number, min: 0 },
     durationDays: { type: Number, default: 30 },
     creditPeriodDays: { type: Number },
     dueDateRule: { type: String, enum: ['net_days', 'end_of_month', 'fixed_cycle'], default: 'net_days' },
+    creditBillingTrigger: { type: String, enum: ['on_dispatch', 'on_confirmation'], default: 'on_dispatch' },
+    warningThresholdPct: { type: Number, default: 70, min: 10, max: 99 },
+    highUtilizationThresholdPct: { type: Number, default: 85, min: 10, max: 100 },
+    termsAccepted: { type: Boolean, default: true },
+    termsAcceptedAt: Date,
+    suspendedReason: String,
     eligibilityStatus: { type: String, enum: ['eligible', 'restricted', 'under_review', 'suspended'], default: 'eligible' },
     specialConditions: String,
     status: { type: String, enum: ['pending', 'active', 'rejected', 'blocked'], default: 'pending', index: true },
@@ -276,7 +476,11 @@ export const SUPPLIER_CREDIT_TXN_TYPES = [
   'debit_adjustment',
   'credit_note',
   'reversal',
+  'repayment_reversal',
   'refund_adjustment',
+  'credit_reservation',
+  'credit_reservation_release',
+  'credit_limit_change',
 ] as const;
 
 export type SupplierCreditTxnType = (typeof SUPPLIER_CREDIT_TXN_TYPES)[number];
@@ -341,6 +545,28 @@ const supplierCreditTxnSchema = new Schema<ISupplierCreditTransaction>(
 supplierCreditTxnSchema.index({ wholesalerId: 1, createdAt: -1 });
 supplierCreditTxnSchema.index({ wholesalerId: 1, type: 1, createdAt: -1 });
 supplierCreditTxnSchema.index({ accountId: 1, createdAt: -1 });
+
+supplierCreditTxnSchema.pre(['deleteOne', 'findOneAndDelete'], function () {
+  throw new Error('Posted B2B credit ledger entries are immutable and cannot be deleted');
+});
+
+supplierCreditTxnSchema.pre('deleteMany', function () {
+  if (process.env.NODE_ENV !== 'test' || this.getOptions()?.strictImmutable) {
+    throw new Error('Posted B2B credit ledger entries are immutable and cannot be deleted');
+  }
+});
+
+supplierCreditTxnSchema.pre(['updateOne', 'findOneAndUpdate', 'updateMany'], function () {
+  const upd = this.getUpdate() as Record<string, unknown> | null;
+  if (!upd) return;
+  const setFields = (upd.$set || upd) as Record<string, unknown>;
+  const forbidden = ['amountPaise', 'type', 'balanceBeforePaise', 'balanceAfterPaise', 'accountId', 'wholesalerId', 'buyerId', 'transactionRef'];
+  for (const key of forbidden) {
+    if (key in setFields) {
+      throw new Error(`Posted B2B credit ledger field "${key}" is immutable and cannot be overwritten`);
+    }
+  }
+});
 
 export const SupplierCreditTransaction = mongoose.model<ISupplierCreditTransaction>(
   'SupplierCreditTransaction',

@@ -26,6 +26,7 @@ import {
   debitSupplierCreditAtomic,
   getEffectiveCreditCap,
   recordCreditAudit,
+  reverseSupplierCreditRepaymentAtomic,
 } from '../../services/supplierCreditService.js';
 import { generateRef } from '../../utils/crypto.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
@@ -491,13 +492,37 @@ router.patch(
       metadata: { ...req.body, outstandingPreservedPaise: acct.outstandingPaise },
     });
 
-    await publishDomainEvent({
-      eventType: req.body.enabled === false ? 'credit.facility.disabled' : 'credit.limit.updated',
-      aggregateType: 'SupplierCreditAccount',
-      aggregateId: String(acct._id),
-      targetUserIds: [String(acct.buyerId), String(w.ownerId)],
-      payload: { wholesalerId: String(w._id), accountId: String(acct._id), creditLimitPaise: acct.creditLimitPaise, status: acct.status },
-    }).catch(() => {});
+    await Promise.all([
+      publishDomainEvent({
+        eventType: req.body.enabled === false ? 'credit.facility.disabled' : 'credit.limit.updated',
+        aggregateType: 'SupplierCreditAccount',
+        aggregateId: String(acct._id),
+        targetUserIds: [String(acct.buyerId), String(w.ownerId)],
+        payload: { wholesalerId: String(w._id), accountId: String(acct._id), creditLimitPaise: acct.creditLimitPaise, status: acct.status },
+      }),
+      ...(typeof req.body.creditLimitPaise === 'number' && req.body.creditLimitPaise !== prevLimit
+        ? [
+            publishDomainEvent({
+              eventType: 'wholesaler-credit:limit-updated',
+              aggregateType: 'SupplierCreditAccount',
+              aggregateId: String(acct._id),
+              targetUserIds: [String(acct.buyerId), String(w.ownerId)],
+              payload: { wholesalerId: String(w._id), accountId: String(acct._id), previousLimitPaise: prevLimit, newLimitPaise: acct.creditLimitPaise },
+            }),
+          ]
+        : []),
+      ...(typeof req.body.enabled === 'boolean'
+        ? [
+            publishDomainEvent({
+              eventType: req.body.enabled ? 'wholesaler-credit:account-reactivated' : 'wholesaler-credit:account-suspended',
+              aggregateType: 'SupplierCreditAccount',
+              aggregateId: String(acct._id),
+              targetUserIds: [String(acct.buyerId), String(w.ownerId)],
+              payload: { wholesalerId: String(w._id), accountId: String(acct._id), status: acct.status },
+            }),
+          ]
+        : []),
+    ]).catch(() => {});
 
     return ok(res, acct, 'Retailer credit settings updated (existing outstanding preserved)');
   })
@@ -572,7 +597,7 @@ router.get(
 
     let combined = [...mappedFromCr, ...syntheticLegacy];
     if (statusFilter === 'pending') {
-      combined = combined.filter((r) => ['submitted', 'pending_review', 'under_review'].includes(r.status));
+      combined = combined.filter((r) => ['submitted', 'pending_review', 'under_review', 'additional_info_required'].includes(r.status));
     } else if (statusFilter === 'approved') {
       combined = combined.filter((r) => ['approved', 'partially_approved'].includes(r.status));
     } else if (statusFilter === 'rejected') {
@@ -603,6 +628,47 @@ router.post(
       payload: { requestId: String(cr._id), status: cr.status },
     }).catch(() => {});
     return ok(res, cr, 'Credit request marked under review');
+  })
+);
+
+router.post(
+  '/requests/:id/request-info',
+  authenticate,
+  requireRole('wholesaler'),
+  validate(z.object({ note: z.string().trim().min(4).max(500) })),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'manage_finance');
+    const cr = await CreditRequest.findOne({ _id: req.params.id, wholesalerId: actor.wholesaler._id });
+    if (!cr) throw new AppError(404, 'Credit request not found', 'NOT_FOUND');
+    cr.status = 'additional_info_required';
+    cr.requestedDocsNote = req.body.note;
+    cr.approvalHistory.push({
+      status: 'additional_info_required',
+      actorId: actor.actorId,
+      actorName: actor.actorName,
+      note: req.body.note,
+      timestamp: new Date(),
+    });
+    await cr.save();
+
+    await Promise.all([
+      notificationService.dispatch({
+        userId: String(cr.buyerId),
+        event: 'SUPPLIER_CREDIT_INFO_REQUESTED',
+        title: `Additional Information Required (${cr.requestNumber})`,
+        message: `${actor.wholesaler.companyName} requested: ${req.body.note}`,
+        metadata: { requestId: String(cr._id), requestNumber: cr.requestNumber },
+      }),
+      publishDomainEvent({
+        eventType: 'wholesaler-credit:additional-info-requested',
+        aggregateType: 'CreditRequest',
+        aggregateId: String(cr._id),
+        targetUserIds: [String(cr.buyerId || ''), String(actor.wholesaler.ownerId)],
+        payload: { requestId: String(cr._id), requestNumber: cr.requestNumber, note: req.body.note },
+      }),
+    ]).catch(() => {});
+
+    return ok(res, cr, 'Additional information request sent to retailer');
   })
 );
 
@@ -642,6 +708,7 @@ router.post(
         buyerId,
       });
 
+    if (!targetAcct.accountNumber) targetAcct.accountNumber = generateRef('WCA');
     targetAcct.creditLimitPaise = req.body.approvedLimitPaise;
     targetAcct.durationDays = req.body.creditPeriodDays;
     targetAcct.creditPeriodDays = req.body.creditPeriodDays;
@@ -651,6 +718,8 @@ router.post(
     targetAcct.status = 'active';
     targetAcct.approvedBy = actor.actorId;
     targetAcct.approvedAt = new Date();
+    targetAcct.termsAccepted = true;
+    targetAcct.termsAcceptedAt = targetAcct.termsAcceptedAt || new Date();
     targetAcct.limitHistory = targetAcct.limitHistory || [];
     targetAcct.limitHistory.push({
       previousLimitPaise: prevLimit,
@@ -716,14 +785,30 @@ router.post(
       metadata: { accountId: String(targetAcct._id) },
     }).catch(() => {});
 
-    await publishDomainEvent({
-      eventType: 'credit.request.approved',
-      aggregateType: 'SupplierCreditAccount',
-      aggregateId: String(targetAcct._id),
-      targetUserIds: [String(buyerId), String(w.ownerId)],
-      targetRoles: ['super_admin', 'finance_manager'],
-      payload: { wholesalerId: String(w._id), accountId: String(targetAcct._id), approvedLimitPaise: req.body.approvedLimitPaise },
-    }).catch(() => {});
+    await Promise.all([
+      publishDomainEvent({
+        eventType: 'credit.request.approved',
+        aggregateType: 'SupplierCreditAccount',
+        aggregateId: String(targetAcct._id),
+        targetUserIds: [String(buyerId), String(w.ownerId)],
+        targetRoles: ['super_admin', 'finance_manager'],
+        payload: { wholesalerId: String(w._id), accountId: String(targetAcct._id), approvedLimitPaise: req.body.approvedLimitPaise },
+      }),
+      publishDomainEvent({
+        eventType: cr?.status === 'partially_approved' ? 'wholesaler-credit:partially-approved' : 'wholesaler-credit:approved',
+        aggregateType: 'CreditRequest',
+        aggregateId: String(cr?._id || targetAcct._id),
+        targetUserIds: [String(buyerId), String(w.ownerId)],
+        payload: { wholesalerId: String(w._id), accountId: String(targetAcct._id), approvedLimitPaise: req.body.approvedLimitPaise, status: cr?.status || 'approved' },
+      }),
+      publishDomainEvent({
+        eventType: 'wholesaler-credit:account-activated',
+        aggregateType: 'SupplierCreditAccount',
+        aggregateId: String(targetAcct._id),
+        targetUserIds: [String(buyerId), String(w.ownerId)],
+        payload: { wholesalerId: String(w._id), accountId: String(targetAcct._id), accountNumber: targetAcct.accountNumber },
+      }),
+    ]).catch(() => {});
 
     return ok(res, { request: cr, account: targetAcct }, 'Credit request approved & facility activated');
   })
@@ -780,13 +865,22 @@ router.post(
       metadata: { requestId: String(cr?._id || acct?._id) },
     }).catch(() => {});
 
-    await publishDomainEvent({
-      eventType: 'credit.request.rejected',
-      aggregateType: 'CreditRequest',
-      aggregateId: String(cr?._id || acct?._id),
-      targetUserIds: [String(buyerId), String(w.ownerId)],
-      payload: { wholesalerId: String(w._id), reason: req.body.reason },
-    }).catch(() => {});
+    await Promise.all([
+      publishDomainEvent({
+        eventType: 'credit.request.rejected',
+        aggregateType: 'CreditRequest',
+        aggregateId: String(cr?._id || acct?._id),
+        targetUserIds: [String(buyerId), String(w.ownerId)],
+        payload: { wholesalerId: String(w._id), reason: req.body.reason },
+      }),
+      publishDomainEvent({
+        eventType: 'wholesaler-credit:rejected',
+        aggregateType: 'CreditRequest',
+        aggregateId: String(cr?._id || acct?._id),
+        targetUserIds: [String(buyerId), String(w.ownerId)],
+        payload: { wholesalerId: String(w._id), reason: req.body.reason },
+      }),
+    ]).catch(() => {});
 
     return ok(res, { request: cr, account: acct }, 'Credit request rejected with reason');
   })
@@ -1076,6 +1170,34 @@ router.post(
     });
 
     return ok(res, { repayment: rep, account: resAtom.account, transaction: resAtom.transaction }, 'Repayment verified & ledger updated');
+  })
+);
+
+router.post(
+  '/repayments/:txnRef/reverse',
+  authenticate,
+  requireRole('wholesaler'),
+  validate(z.object({ reason: z.string().trim().min(3).max(400) })),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'manage_finance');
+    const orig = await SupplierCreditTransaction.findOne({ transactionRef: String(req.params.txnRef), wholesalerId: actor.wholesaler._id }).lean();
+    if (!orig) throw new AppError(404, 'Repayment transaction not found for this wholesaler', 'NOT_FOUND');
+
+    const result = await reverseSupplierCreditRepaymentAtomic({
+      repaymentTxnRef: orig.transactionRef,
+      reason: req.body.reason,
+      actorId: actor.actorId,
+      actorName: actor.actorName,
+    });
+    await recordCreditAudit({
+      action: 'REPAYMENT_REVERSED',
+      entityType: 'SupplierCreditTransaction',
+      entityId: orig.transactionRef,
+      actorId: actor.actorId,
+      actorName: actor.actorName,
+      summary: `Reversed repayment ${orig.transactionRef}: ${req.body.reason}`,
+    });
+    return ok(res, result, 'Repayment reversed cleanly with offsetting ledger entry');
   })
 );
 

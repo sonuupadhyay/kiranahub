@@ -128,6 +128,10 @@ export function AdminRetailerDetailPage({
   const [agreeModal, setAgreeModal] = useState(false);
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
 
+  const [bankVerifyModal, setBankVerifyModal] = useState(false);
+  const [bankDecision, setBankDecision] = useState<'verified' | 'rejected' | 'update_requested'>('verified');
+  const [bankNotes, setBankNotes] = useState('');
+
   const can = useMemo(() => {
     const isSuper = user?.activeRole === 'super_admin';
     const perms = new Set(user?.adminPermissions || []);
@@ -204,6 +208,25 @@ export function AdminRetailerDetailPage({
       onNotify(isHindi ? `दुकान स्थिति ${statusModal} में अपडेट हुई` : `Retailer status updated to ${statusModal}`);
       setStatusModal(null);
       setStatusReason('');
+      refreshAll();
+    } catch (e) {
+      onNotify(getApiError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitBankVerification = async () => {
+    if (!profile) return;
+    setBusy(true);
+    try {
+      await api.put(`/admin/retailers/${profile._id}/bank-verification`, {
+        decision: bankDecision,
+        notes: bankNotes.trim() || undefined,
+      });
+      onNotify(isHindi ? `बैंक सत्यापन स्थिति ${bankDecision} अपडेट की गई` : `Bank verification marked ${bankDecision}`);
+      setBankVerifyModal(false);
+      setBankNotes('');
       refreshAll();
     } catch (e) {
       onNotify(getApiError(e));
@@ -580,10 +603,62 @@ export function AdminRetailerDetailPage({
               <div><span className="text-slate-500">Email:</span> <strong>{profile.ownerEmail || profile.owner?.email || '—'}</strong></div>
               <div><span className="text-slate-500">Owner User Status:</span> <strong>{profile.owner?.status || 'active'}</strong></div>
               <div className="col-span-2"><span className="text-slate-500">Residential Address:</span> <strong>{profile.ownerResidentialAddress || '—'}</strong></div>
-              <div><span className="text-slate-500">Bank Name:</span> <strong>{profile.bankDetails?.bankName || '—'}</strong></div>
-              <div><span className="text-slate-500">Masked Bank A/C:</span> <strong className="font-mono">{profile.bankDetails?.accountNumberMasked || '****'}</strong></div>
-              <div><span className="text-slate-500">IFSC:</span> <strong className="font-mono">{profile.bankDetails?.ifscCode || '—'}</strong></div>
               <div><span className="text-slate-500">Assigned Reviewer:</span> <strong>{profile.assignedReviewerName || 'Unassigned'}</strong></div>
+              <div><span className="text-slate-500">Account Holder:</span> <strong>{profile.bankDetails?.accountHolderName || '—'}</strong></div>
+              <div>
+                <span className="text-slate-500">Bank:</span>{' '}
+                <strong>{profile.bankDetails?.bankName || '—'} {profile.bankDetails?.bankCode ? `(${profile.bankDetails.bankCode})` : ''}</strong>
+              </div>
+              <div><span className="text-slate-500">Masked Bank A/C:</span> <strong className="font-mono">{profile.bankDetails?.accountNumberMasked || '****'}</strong></div>
+              <div>
+                <span className="text-slate-500">IFSC:</span> <strong className="font-mono">{profile.bankDetails?.ifscCode || '—'}</strong>{' '}
+                <Badge tone={profile.bankDetails?.ifscLookupStatus === 'verified' ? 'green' : 'amber'}>
+                  IFSC {profile.bankDetails?.ifscLookupStatus || 'not_checked'}
+                </Badge>
+              </div>
+              <div><span className="text-slate-500">Branch:</span> <strong>{profile.bankDetails?.branchName || '—'}</strong></div>
+              <div>
+                <span className="text-slate-500">City / State:</span>{' '}
+                <strong>{[profile.bankDetails?.bankCity, profile.bankDetails?.bankState].filter(Boolean).join(', ') || '—'}</strong>
+              </div>
+              {profile.bankDetails?.micrCode && (
+                <div><span className="text-slate-500">MICR:</span> <strong className="font-mono">{profile.bankDetails.micrCode}</strong></div>
+              )}
+              {profile.bankDetails?.branchAddress && (
+                <div className="col-span-2"><span className="text-slate-500">Branch Address:</span> <strong>{profile.bankDetails.branchAddress}</strong></div>
+              )}
+              <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-500">Ownership Verification:</span>
+                  <Badge
+                    tone={
+                      profile.bankDetails?.verificationStatus === 'verified'
+                        ? 'green'
+                        : profile.bankDetails?.verificationStatus === 'rejected'
+                        ? 'red'
+                        : 'amber'
+                    }
+                  >
+                    {profile.bankDetails?.verificationStatus || 'pending_verification'}
+                  </Badge>
+                </div>
+                {can.approve && profile.bankDetails?.accountNumberMasked && (
+                  <Button size="sm" variant="outline" onClick={() => setBankVerifyModal(true)}>
+                    Review Bank Ownership
+                  </Button>
+                )}
+              </div>
+              {Array.isArray(profile.bankDetailsHistory) && profile.bankDetailsHistory.length > 0 && (
+                <div className="col-span-2 pt-2 space-y-1">
+                  <div className="text-[11px] font-bold text-slate-600">Bank Change & Review History</div>
+                  {profile.bankDetailsHistory.slice(-4).reverse().map((bh: { action?: string; bankName?: string; ifscCode?: string; verificationStatus?: string; timestamp?: string }, idx: number) => (
+                    <div key={idx} className="p-2 rounded-lg bg-slate-50 border border-slate-100 flex justify-between text-[11px]">
+                      <span>{bh.action} • {bh.bankName} ({bh.ifscCode}) → {bh.verificationStatus}</span>
+                      <span className="text-slate-400">{bh.timestamp ? formatDateIST(bh.timestamp) : ''}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
             <p className="text-[11px] text-slate-500 pt-2 border-t border-slate-100">{t('admin:retailerMgmt.banners.orderPreserved')}</p>
           </Card>
@@ -1138,6 +1213,37 @@ export function AdminRetailerDetailPage({
             <div className="flex justify-end gap-2">
               <Button variant="outline" size="sm" onClick={() => setAgreeModal(false)}>{t('admin:retailerMgmt.modals.cancel')}</Button>
               <Button size="sm" disabled={busy || !selectedTemplateId} onClick={submitAssignAgreement}>{t('admin:retailerMgmt.modals.submit')}</Button>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {bankVerifyModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <Card className="w-full max-w-md p-5 space-y-3">
+            <h3 className="font-extrabold text-slate-900">Review Settlement Bank Account Ownership</h3>
+            <p className="text-[11px] text-slate-600">
+              IFSC lookup confirms bank branch ({profile?.bankDetails?.branchName || profile?.bankDetails?.ifscCode}); verify penny-drop/cheque proof before approving payouts.
+            </p>
+            <select
+              className="w-full rounded-xl border border-slate-200 p-2.5 text-xs font-semibold"
+              value={bankDecision}
+              onChange={(e) => setBankDecision(e.target.value as 'verified' | 'rejected' | 'update_requested')}
+            >
+              <option value="verified">Verify Bank Ownership</option>
+              <option value="update_requested">Request Updated Bank Details</option>
+              <option value="rejected">Reject Bank Details</option>
+            </select>
+            <textarea
+              className="w-full rounded-xl border border-slate-200 p-2.5 text-xs"
+              rows={2}
+              value={bankNotes}
+              onChange={(e) => setBankNotes(e.target.value)}
+              placeholder="Verification reference or rejection/update reason..."
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setBankVerifyModal(false)}>Cancel</Button>
+              <Button size="sm" disabled={busy} onClick={submitBankVerification}>Submit Decision</Button>
             </div>
           </Card>
         </div>

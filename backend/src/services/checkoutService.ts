@@ -6,14 +6,16 @@ import {
   LenderApplication,
   LenderConfig,
   LenderFacility,
+  RetailerCreditSettings,
   ShopkeeperCreditAccount,
   ShopkeeperRepaymentObligation,
 } from '../models/Finance.js';
 import { LenderApiConfiguration, LenderCredentialVault } from '../models/LenderManagement.js';
 import { DeliverySlotReservation, Order } from '../models/Orders.js';
+import { RetailerDeliverySlot } from '../models/RetailerErp.js';
 import { AppError } from '../utils/errors.js';
 import { checkLocationServiceability } from './locationService.js';
-import { getEffectiveAccountFacilityStatus } from './retailerCreditService.js';
+import { computeObligationDueDate, getEffectiveAccountFacilityStatus } from './retailerCreditService.js';
 import { evaluateShopEligibility } from './shopDiscoveryService.js';
 
 export interface CheckoutSlotOption {
@@ -103,7 +105,7 @@ export async function getDynamicDeliverySlots(params: {
     { $set: { status: 'expired' } }
   );
 
-  const [shop, locSvc, platformPartnerCount] = await Promise.all([
+  const [shop, locSvc, platformPartnerCount, customSlots] = await Promise.all([
     Shop.findById(params.shopId).lean(),
     checkLocationServiceability({ pincode: params.pincode, portal: 'b2c', fulfillmentType }),
     fulfillmentType === 'platform_delivery'
@@ -113,6 +115,7 @@ export async function getDynamicDeliverySlots(params: {
           serviceablePincodes: params.pincode,
         })
       : Promise.resolve(1),
+    RetailerDeliverySlot.find({ shopId: params.shopId, isActive: true }).sort({ startTime: 1 }).lean(),
   ]);
 
   if (!shop) {
@@ -124,7 +127,7 @@ export async function getDynamicDeliverySlots(params: {
   const closeMins = parseHhMm(shop.operatingHours?.close, 22 * 60);
   const nowMins = now.getHours() * 60 + now.getMinutes();
   const slotCapacity = Math.max(1, shop.slotCapacityPerWindow ?? 15);
-  const estimatedDeliveryMins = shop.estimatedDeliveryMins || locSvc.estimatedDeliveryMins || 20;
+  const estimatedDeliveryMins = shopEval.effectiveEstimatedMins || shop.estimatedDeliveryMins || locSvc.estimatedDeliveryMins || 20;
 
   const todayDate = toYmd(now);
   const tomorrowObj = new Date(now.getTime() + 86400000);
@@ -162,7 +165,7 @@ export async function getDynamicDeliverySlots(params: {
   const baseOperationalOk =
     shopEval.isApprovedAndActive &&
     (fulfillmentType === 'store_pickup'
-      ? shop.pickupAvailable !== false
+      ? shopEval.pickupEnabled
       : shopEval.isServiceableForPincode && locSvc.isServiceable && shop.deliveryAvailable !== false);
 
   const partnerOk = fulfillmentType !== 'platform_delivery' || platformPartnerCount > 0;
@@ -177,6 +180,8 @@ export async function getDynamicDeliverySlots(params: {
     baseOperationalOk &&
     partnerOk &&
     shopEval.canOrder &&
+    !shopEval.schedule.holidayClosedToday &&
+    !shopEval.schedule.isWeeklyOffToday &&
     !shop.temporarilyClosed &&
     shop.isOpen !== false &&
     expressBooked < slotCapacity;
@@ -184,9 +189,15 @@ export async function getDynamicDeliverySlots(params: {
   let expressReason: string | undefined;
   if (!baseOperationalOk) expressReason = shopEval.unavailableReason || 'Service unavailable for this address';
   else if (!partnerOk) expressReason = 'No delivery partners currently available in this PIN code';
-  else if (!shopEval.canOrder || shop.temporarilyClosed || shop.isOpen === false) {
+  else if (
+    !shopEval.canOrder ||
+    shopEval.schedule.holidayClosedToday ||
+    shopEval.schedule.isWeeklyOffToday ||
+    shop.temporarilyClosed ||
+    shop.isOpen === false
+  ) {
     expressReason = shopEval.unavailableReason || 'Store is currently closed';
-  } else if (!withinHoursNow && env.NODE_ENV === 'production') {
+  } else if (!shopEval.schedule.openNow && !withinHoursNow && env.NODE_ENV === 'production') {
     expressReason = 'Outside current operating hours';
   } else if (expressBooked >= slotCapacity) {
     expressReason = 'Express capacity is full right now';
@@ -209,7 +220,71 @@ export async function getDynamicDeliverySlots(params: {
     reason: expressAvailable ? undefined : expressReason,
   });
 
+  const DAY_SHORT = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
   const buildDaySlots = (dateStr: string, isToday: boolean) => {
+    const dayObj = new Date(`${dateStr}T00:00:00`);
+    const dayKey = DAY_SHORT[dayObj.getDay()];
+
+    if (customSlots.length > 0) {
+      for (const cs of customSlots) {
+        if (cs.slotType !== 'both') {
+          if (fulfillmentType === 'store_pickup' && cs.slotType !== 'pickup') continue;
+          if (fulfillmentType !== 'store_pickup' && cs.slotType !== 'delivery') continue;
+        }
+        if (Array.isArray(cs.applicableDays) && cs.applicableDays.length > 0 && !cs.applicableDays.includes(dayKey)) {
+          continue;
+        }
+        if (Array.isArray(cs.applicablePincodes) && cs.applicablePincodes.length > 0 && !cs.applicablePincodes.includes(params.pincode)) {
+          continue;
+        }
+        const winStart = parseHhMm(cs.startTime);
+        const winEnd = parseHhMm(cs.endTime);
+        const cap = Math.max(1, cs.maxCapacity || cs.maxOrders || slotCapacity);
+        const slotKey = `${dateStr}|${cs.startTime}-${cs.endTime}`;
+        const bookedCount = bookedCountMap.get(slotKey) || 0;
+        const remainingCapacity = Math.max(0, cap - bookedCount);
+        const cutoff = cs.cutoffMinsBeforeStart ?? 30;
+
+        let available = baseOperationalOk && partnerOk && !shop.temporarilyClosed && remainingCapacity > 0;
+        let reason: string | undefined;
+        if (!baseOperationalOk) {
+          available = false;
+          reason = shopEval.unavailableReason || 'Not serviceable';
+        } else if (!partnerOk) {
+          available = false;
+          reason = 'No platform delivery partners available';
+        } else if (shop.temporarilyClosed) {
+          available = false;
+          reason = shop.closureReason || 'Store temporarily closed';
+        } else if (isToday && nowMins >= Math.max(winStart - cutoff, winEnd - cutoff)) {
+          available = false;
+          reason = 'Slot booking cutoff passed';
+        } else if (remainingCapacity <= 0) {
+          available = false;
+          reason = 'Slot capacity full';
+        }
+
+        slots.push({
+          slotKey,
+          date: dateStr,
+          dateLabel: isToday ? 'Today' : 'Tomorrow',
+          dateLabelHi: isToday ? 'आज' : 'कल',
+          windowLabel: `${cs.slotName} (${cs.startTime} – ${cs.endTime})`,
+          windowLabelHi: `${cs.slotName} (${cs.startTime} – ${cs.endTime})`,
+          startTime: cs.startTime,
+          endTime: cs.endTime,
+          isExpress: false,
+          available,
+          capacity: cap,
+          bookedCount,
+          remainingCapacity,
+          reason,
+        });
+      }
+      return;
+    }
+
     for (const win of STANDARD_WINDOWS) {
       const winStart = parseHhMm(win.start);
       const winEnd = parseHhMm(win.end);
@@ -318,14 +393,18 @@ export async function reserveDeliverySlotAtomic(params: {
     expiresAt,
   });
 
-  // Post-write capacity check against overbooking race
-  const activeCount = await DeliverySlotReservation.countDocuments({
+  // Post-write deterministic rank check against concurrent overbooking race
+  const activeReservations = await DeliverySlotReservation.find({
     shopId: params.shopId,
     date: targetSlot.date,
     slotKey: targetSlot.slotKey,
     $or: [{ status: 'confirmed' }, { status: 'reserved', expiresAt: { $gt: now } }],
-  });
-  if (activeCount > targetSlot.capacity) {
+  })
+    .select('_id')
+    .sort({ _id: 1 })
+    .lean();
+  const rankIdx = activeReservations.findIndex((r) => String(r._id) === String(reservation._id));
+  if (rankIdx === -1 || rankIdx >= targetSlot.capacity) {
     await DeliverySlotReservation.updateOne({ _id: reservation._id }, { $set: { status: 'released' } });
     throw new AppError(409, 'Slot was just filled by another order. Please choose another slot.', 'SLOT_UNAVAILABLE');
   }
@@ -437,21 +516,31 @@ export async function evaluateCheckoutPaymentMethods(params: {
     overdueObligationCount > 0 ||
     Boolean(creditAcct?.nextDueDate && new Date(creditAcct.nextDueDate) < now && outstandingPaise > 0);
 
+  const credSettings = shop ? await RetailerCreditSettings.findOne({ shopId: shop._id }).lean() : null;
+  const requiresTerms = Boolean(creditAcct?.requiresExplicitTermsAcceptance || credSettings?.requireTermsAcceptance);
+  const termsAccepted = Boolean(creditAcct?.termsAcceptedAt);
+
   if (isMultiShopSplit) {
     creditOk = false;
     creditReason = 'Retailer Digital Khata can only be used on single-store orders';
   } else if (!shop) {
     creditOk = false;
     creditReason = 'Select a single retailer store to check Digital Khata eligibility';
-  } else if (!shop.creditEnabled || !accepted.includes('shopkeeper_credit')) {
+  } else if (!shop.creditEnabled || (credSettings && (!credSettings.enabled || !credSettings.allowNewTransactions)) || !accepted.includes('shopkeeper_credit')) {
     creditOk = false;
-    creditReason = `${shop.name} does not offer Retailer Digital Khata credit`;
+    creditReason = `${shop.name} does not allow new Digital Khata credit orders`;
   } else if (!creditAcct) {
     creditOk = false;
     creditReason = `You do not have an active Digital Khata account with ${shop.name}`;
-  } else if (creditAcct.status !== 'active' || !creditAcct.isCustomerVerified || !['active', 'approved'].includes(effFacilityStatus)) {
+  } else if (creditAcct.status !== 'active' || !creditAcct.isCustomerVerified || creditAcct.creditEnabled === false || !['active', 'approved'].includes(effFacilityStatus)) {
     creditOk = false;
     creditReason = `Your Digital Khata facility is currently ${effFacilityStatus.replace('_', ' ')}`;
+  } else if (requiresTerms && !termsAccepted) {
+    creditOk = false;
+    creditReason = `Accept ${shop.name}'s credit terms & conditions before placing a Pay Later / Udhaar order`;
+  } else if ((creditAcct.maxOutstandingPaise ?? credSettings?.maximumCustomerOutstandingPaise) && outstandingPaise + grandTotalPaise > (creditAcct.maxOutstandingPaise ?? credSettings!.maximumCustomerOutstandingPaise)) {
+    creditOk = false;
+    creditReason = `Order would exceed maximum allowed outstanding limit`;
   } else if (shop.creditMinOrderPaise && grandTotalPaise < shop.creditMinOrderPaise) {
     creditOk = false;
     creditReason = `Minimum order for Khata credit is ₹${(shop.creditMinOrderPaise / 100).toFixed(0)}`;
@@ -601,14 +690,27 @@ export async function evaluateCheckoutPaymentMethods(params: {
       feePaise: 0,
       disabledReason: creditReason,
       details: {
+        accountId: creditAcct ? String(creditAcct._id) : null,
         hasAccount: Boolean(creditAcct),
         facilityStatus: effFacilityStatus,
         creditLimitPaise,
         outstandingPaise,
         availableCreditPaise,
-        durationDays: creditAcct?.durationDays || null,
+        durationDays: creditAcct?.durationDays || credSettings?.defaultTenureDays || null,
         dueDateRule: creditAcct?.dueDateRule || shop?.creditDueDateRule || 'days_after_purchase',
         repaymentTerms: creditAcct?.repaymentTerms || `${creditAcct?.durationDays || 15}-day interest-free Khata credit`,
+        creditPolicyText: credSettings?.creditPolicyText || shop?.creditPolicyText,
+        requiresTermsAcceptance: requiresTerms,
+        termsAccepted,
+        termsVersion: creditAcct?.termsVersion || 'v1.0',
+        expectedDueDate: creditAcct
+          ? computeObligationDueDate({
+              durationDays: creditAcct.durationDays || 15,
+              dueDateRule: creditAcct.dueDateRule || shop?.creditDueDateRule || 'days_after_purchase',
+              fixedCalendarDay: creditAcct.fixedCalendarDay,
+              gracePeriodDays: creditAcct.gracePeriodDays || credSettings?.gracePeriodDays || 0,
+            })
+          : null,
         nextDueDate: creditAcct?.nextDueDate || null,
         isOverdue,
       },

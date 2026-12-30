@@ -1762,7 +1762,7 @@ export function CheckoutPage() {
 
                 {/* Retailer Khata Credit details when selected */}
                 {paymentChoice === 'shopkeeper_credit' && selectedMethodInfo?.available && (
-                  <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200 text-xs grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200 text-xs grid grid-cols-2 sm:grid-cols-5 gap-2">
                     <div>
                       <span className="text-slate-500 block">Credit Limit</span>
                       <strong>{formatINR(Number(selectedMethodInfo.details?.creditLimitPaise || 0))}</strong>
@@ -1781,8 +1781,48 @@ export function CheckoutPage() {
                       <span className="text-slate-500 block">Tenure</span>
                       <strong>{String(selectedMethodInfo.details?.durationDays || 15)} days</strong>
                     </div>
+                    <div>
+                      <span className="text-slate-500 block">Expected Due Date</span>
+                      <strong>
+                        {selectedMethodInfo.details?.expectedDueDate
+                          ? new Date(String(selectedMethodInfo.details.expectedDueDate)).toLocaleDateString('en-IN')
+                          : '—'}
+                      </strong>
+                    </div>
                   </div>
                 )}
+
+                {selectedMethodInfo?.mode === 'shopkeeper_credit' &&
+                  Boolean(selectedMethodInfo.details?.requiresTermsAcceptance) &&
+                  !selectedMethodInfo.details?.termsAccepted &&
+                  Boolean(selectedMethodInfo.details?.accountId) && (
+                    <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs space-y-2">
+                      <p className="font-bold text-amber-950">
+                        {isHindi
+                          ? 'Pay Later / उधार विकल्प सक्षम करने के लिए कृपया क्रेडिट शर्तें स्वीकार करें।'
+                          : 'Accept Retailer Credit / Udhaar terms to unlock Pay Later checkout.'}
+                      </p>
+                      <Button
+                        size="sm"
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await api.post(`/khata/my/${String(selectedMethodInfo.details.accountId)}/accept-terms`, {
+                              termsAccepted: true,
+                              termsVersion: String(selectedMethodInfo.details?.termsVersion || 'v1.0'),
+                              acceptanceMethod: 'checkout_modal',
+                            });
+                            await qc.invalidateQueries({ queryKey: ['checkout-session'] });
+                            await qc.invalidateQueries({ queryKey: ['my-khata'] });
+                          } catch {
+                            // handled by global error
+                          }
+                        }}
+                      >
+                        {isHindi ? 'क्रेडिट शर्तें स्वीकार करें' : 'Accept Credit Terms & Continue'}
+                      </Button>
+                    </div>
+                  )}
 
                 {/* Third-Party Lender section */}
                 {paymentChoice === 'lender_financing' && (

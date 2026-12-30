@@ -82,8 +82,11 @@ export const ORDER_STATUSES = [
   'dispatched',
   'out_for_delivery',
   'partially_delivered',
+  'partially_received',
   'delivered',
+  'received',
   'cancelled',
+  'return_requested',
   'refund_requested',
   'refunded',
 ] as const;
@@ -110,6 +113,14 @@ export interface IOrder extends Document {
     variantId?: string;
     warehouseId?: Types.ObjectId;
     batchNo?: string;
+    batchAllocations?: Array<{
+      batchId?: Types.ObjectId;
+      batchNo: string;
+      warehouseId?: Types.ObjectId;
+      qty: number;
+      expiryDate?: Date;
+      unitCostPaise?: number;
+    }>;
     acceptedQty?: number;
     pickedQty?: number;
     packedQty?: number;
@@ -257,7 +268,62 @@ export interface IOrder extends Document {
     reviewNotes?: string;
     stockRestored?: boolean;
   };
-  returnStatus?: 'none' | 'requested' | 'under_review' | 'approved' | 'rejected' | 'pickup_scheduled' | 'received' | 'completed';
+  returnStatus?:
+    | 'none'
+    | 'requested'
+    | 'under_review'
+    | 'approved'
+    | 'rejected'
+    | 'pickup_scheduled'
+    | 'received'
+    | 'inspection_pending'
+    | 'accepted'
+    | 'partially_accepted'
+    | 'rejected_after_inspection'
+    | 'refund_pending'
+    | 'refunded'
+    | 'closed'
+    | 'completed';
+  stockStatus?: 'unreserved' | 'reserved' | 'committed' | 'released';
+  acceptedAt?: Date;
+  acceptedBy?: Types.ObjectId;
+  rejectedAt?: Date;
+  rejectedBy?: Types.ObjectId;
+  packedAt?: Date;
+  dispatchedAt?: Date;
+  deliveredAt?: Date;
+  codCollectedPaise?: number;
+  codCollectedAt?: Date;
+  codCollectedBy?: Types.ObjectId;
+  packingDetails?: {
+    packageCount?: number;
+    packagingType?: string;
+    weightKg?: number;
+    dimensionsCm?: string;
+    packagingNotes?: string;
+    itemChecks?: { productId: Types.ObjectId; verifiedQty: number }[];
+    packedAt?: Date;
+    packedBy?: Types.ObjectId;
+    packedByName?: string;
+  };
+  pickupVerification?: {
+    pickupCode?: string;
+    codeGeneratedAt?: Date;
+    verifiedAt?: Date;
+    verifiedBy?: Types.ObjectId;
+    collectorName?: string;
+    collectorMobile?: string;
+  };
+  deliveryVerification?: {
+    otpCode?: string;
+    otpVerified?: boolean;
+    proofUrl?: string;
+    deliveryPartnerId?: Types.ObjectId;
+    deliveryPartnerName?: string;
+    recipientName?: string;
+    deliveredAt?: Date;
+    notes?: string;
+  };
   b2bFulfillment?: {
     poNumber?: string;
     expectedDispatchAt?: Date;
@@ -392,6 +458,16 @@ const orderSchema = new Schema<IOrder>(
         variantId: String,
         warehouseId: { type: Schema.Types.ObjectId, ref: 'WholesalerWarehouse' },
         batchNo: String,
+        batchAllocations: [
+          {
+            batchId: Schema.Types.ObjectId,
+            batchNo: String,
+            warehouseId: Schema.Types.ObjectId,
+            qty: Number,
+            expiryDate: Date,
+            unitCostPaise: Number,
+          },
+        ],
         acceptedQty: Number,
         pickedQty: Number,
         packedQty: Number,
@@ -559,8 +635,68 @@ const orderSchema = new Schema<IOrder>(
     },
     returnStatus: {
       type: String,
-      enum: ['none', 'requested', 'under_review', 'approved', 'rejected', 'pickup_scheduled', 'received', 'completed'],
+      enum: [
+        'none',
+        'requested',
+        'under_review',
+        'approved',
+        'rejected',
+        'pickup_scheduled',
+        'received',
+        'inspection_pending',
+        'accepted',
+        'partially_accepted',
+        'rejected_after_inspection',
+        'refund_pending',
+        'refunded',
+        'closed',
+        'completed',
+      ],
       default: 'none',
+    },
+    stockStatus: {
+      type: String,
+      enum: ['unreserved', 'reserved', 'committed', 'released'],
+      default: 'reserved',
+    },
+    acceptedAt: Date,
+    acceptedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    rejectedAt: Date,
+    rejectedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    packedAt: Date,
+    dispatchedAt: Date,
+    deliveredAt: Date,
+    codCollectedPaise: { type: Number, default: 0 },
+    codCollectedAt: Date,
+    codCollectedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    packingDetails: {
+      packageCount: Number,
+      packagingType: String,
+      weightKg: Number,
+      dimensionsCm: String,
+      packagingNotes: String,
+      itemChecks: [{ productId: { type: Schema.Types.ObjectId, ref: 'Product' }, verifiedQty: Number }],
+      packedAt: Date,
+      packedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      packedByName: String,
+    },
+    pickupVerification: {
+      pickupCode: String,
+      codeGeneratedAt: Date,
+      verifiedAt: Date,
+      verifiedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      collectorName: String,
+      collectorMobile: String,
+    },
+    deliveryVerification: {
+      otpCode: String,
+      otpVerified: { type: Boolean, default: false },
+      proofUrl: String,
+      deliveryPartnerId: { type: Schema.Types.ObjectId, ref: 'DeliveryPartner' },
+      deliveryPartnerName: String,
+      recipientName: String,
+      deliveredAt: Date,
+      notes: String,
     },
     b2bFulfillment: {
       poNumber: String,
@@ -854,6 +990,19 @@ export interface IDelivery extends Document {
   buyerId: Types.ObjectId;
   deliveryPartnerId?: Types.ObjectId;
   status: 'unassigned' | 'assigned' | 'accepted' | 'picked_up' | 'in_transit' | 'delivered' | 'failed';
+  assignmentStatus?:
+    | 'awaiting_assignment'
+    | 'assigned'
+    | 'accepted'
+    | 'rejected'
+    | 'ready_for_pickup'
+    | 'picked_up'
+    | 'out_for_delivery'
+    | 'arriving_soon'
+    | 'delivered'
+    | 'delivery_failed'
+    | 'returned'
+    | 'reassigned';
   pickupAddress: string;
   dropAddress: string;
   pincode: string;
@@ -863,6 +1012,29 @@ export interface IDelivery extends Document {
   partnerEarningPaise: number;
   proofUrl?: string;
   otpVerified?: boolean;
+  failureReason?: string;
+  failureNotes?: string;
+  returnStatus?: 'none' | 'return_initiated' | 'return_in_transit' | 'returned_to_store' | 'inventory_review' | 'return_completed';
+  latestLocation?: {
+    lat: number;
+    lng: number;
+    accuracyMeters?: number;
+    capturedAt: Date;
+    source: 'device_gps' | 'browser_geolocation';
+    consentGiven: boolean;
+  };
+  locationHistory?: Array<{
+    lat: number;
+    lng: number;
+    accuracyMeters?: number;
+    capturedAt: Date;
+    recordedBy?: Types.ObjectId;
+  }>;
+  assignedAt?: Date;
+  acceptedAt?: Date;
+  pickedUpAt?: Date;
+  deliveredAt?: Date;
+  estimatedArrivalAt?: Date;
   timeline: { status: string; timestamp: Date; note?: string }[];
 }
 
@@ -880,6 +1052,25 @@ const deliverySchema = new Schema<IDelivery>(
       default: 'unassigned',
       index: true,
     },
+    assignmentStatus: {
+      type: String,
+      enum: [
+        'awaiting_assignment',
+        'assigned',
+        'accepted',
+        'rejected',
+        'ready_for_pickup',
+        'picked_up',
+        'out_for_delivery',
+        'arriving_soon',
+        'delivered',
+        'delivery_failed',
+        'returned',
+        'reassigned',
+      ],
+      default: 'awaiting_assignment',
+      index: true,
+    },
     pickupAddress: String,
     dropAddress: String,
     pincode: { type: String, index: true },
@@ -889,10 +1080,40 @@ const deliverySchema = new Schema<IDelivery>(
     partnerEarningPaise: { type: Number, default: 2500 },
     proofUrl: String,
     otpVerified: { type: Boolean, default: false },
+    failureReason: String,
+    failureNotes: String,
+    returnStatus: {
+      type: String,
+      enum: ['none', 'return_initiated', 'return_in_transit', 'returned_to_store', 'inventory_review', 'return_completed'],
+      default: 'none',
+    },
+    latestLocation: {
+      lat: Number,
+      lng: Number,
+      accuracyMeters: Number,
+      capturedAt: Date,
+      source: { type: String, enum: ['device_gps', 'browser_geolocation'] },
+      consentGiven: Boolean,
+    },
+    locationHistory: [
+      {
+        lat: Number,
+        lng: Number,
+        accuracyMeters: Number,
+        capturedAt: Date,
+        recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      },
+    ],
+    assignedAt: Date,
+    acceptedAt: Date,
+    pickedUpAt: Date,
+    deliveredAt: Date,
+    estimatedArrivalAt: Date,
     timeline: [{ status: String, timestamp: { type: Date, default: Date.now }, note: String }],
   },
   { timestamps: true }
 );
+deliverySchema.index({ sellerId: 1, orderType: 1, status: 1, createdAt: -1 });
 
 export const Delivery = mongoose.model<IDelivery>('Delivery', deliverySchema);
 
@@ -1077,6 +1298,13 @@ export const B2C_RETURN_STATUSES = [
   'rejected',
   'pickup_scheduled',
   'received',
+  'inspection_pending',
+  'accepted',
+  'partially_accepted',
+  'rejected_after_inspection',
+  'refund_pending',
+  'refunded',
+  'closed',
   'completed',
 ] as const;
 
@@ -1097,6 +1325,7 @@ export interface IOrderReturn extends Document {
     restockable?: boolean;
   }[];
   requestedAmountPaise: number;
+  refundAmountPaise?: number;
   reason: string;
   evidenceUrls: string[];
   status: (typeof B2C_RETURN_STATUSES)[number];
@@ -1108,6 +1337,14 @@ export interface IOrderReturn extends Document {
   reviewedAt?: Date;
   rejectionReason?: string;
   notes?: string;
+  inspection?: {
+    inspectedAt?: Date;
+    inspectedBy?: Types.ObjectId;
+    inspectedByName?: string;
+    resalableQtyTotal?: number;
+    damagedQtyTotal?: number;
+    notes?: string;
+  };
   history: {
     status: string;
     actorId?: Types.ObjectId;
@@ -1143,6 +1380,7 @@ const orderReturnSchema = new Schema<IOrderReturn>(
       },
     ],
     requestedAmountPaise: { type: Number, required: true, min: 0 },
+    refundAmountPaise: { type: Number, min: 0 },
     reason: { type: String, required: true },
     evidenceUrls: { type: [String], default: [] },
     status: { type: String, enum: B2C_RETURN_STATUSES, default: 'requested', index: true },
@@ -1158,6 +1396,14 @@ const orderReturnSchema = new Schema<IOrderReturn>(
     reviewedAt: Date,
     rejectionReason: String,
     notes: String,
+    inspection: {
+      inspectedAt: Date,
+      inspectedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      inspectedByName: String,
+      resalableQtyTotal: { type: Number, default: 0 },
+      damagedQtyTotal: { type: Number, default: 0 },
+      notes: String,
+    },
     history: [
       {
         status: { type: String, required: true },

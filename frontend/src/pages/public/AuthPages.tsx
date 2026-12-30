@@ -6,6 +6,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { Button, Card, Badge } from '../../components/ui/Primitives';
 import { CURRENT_PORTAL, isAuthorizedForPortalRole, PORTAL_CONFIG, PortalMode } from '../../utils/portal';
 import { WholesalerRegistrationPage } from '../wholesaler/WholesalerRegistrationPage';
+import { RetailerRegistrationPage } from '../shopkeeper/RetailerRegistrationPage';
 import { useLanguage } from '../../hooks/useLanguage';
 import { translateRole } from '../../i18n/helpers';
 
@@ -320,6 +321,11 @@ export function LoginPage() {
         navigate('/registration-status');
         return;
       }
+      if (CURRENT_PORTAL === 'shopkeeper' && apiErr?.response?.data?.code === 'SHOP_ACCOUNT_NOT_APPROVED') {
+        sessionStorage.setItem('rashanhub_shop_pending', JSON.stringify(apiErr.response.data.details || {}));
+        navigate('/registration-status');
+        return;
+      }
       setError(getApiError(err));
     } finally {
       setLoading(false);
@@ -407,7 +413,12 @@ export function LoginPage() {
         return;
       }
 
-      const res = await api.post('/auth/login', { mobile, password, portal: CURRENT_PORTAL });
+      const res = await api.post('/auth/login', {
+        identifier: mobile,
+        ...( /^\d{10}$/.test(mobile.trim()) ? { mobile: mobile.trim() } : {} ),
+        password,
+        portal: CURRENT_PORTAL,
+      });
       const { user, accessToken, refreshToken } = res.data.data;
       if (!isAuthorizedForPortalRole(user, requiredPortalRole)) {
         logout();
@@ -425,6 +436,11 @@ export function LoginPage() {
       const apiErr = err as { response?: { data?: { code?: string; details?: Record<string, unknown> } } };
       if (CURRENT_PORTAL === 'wholesaler' && apiErr?.response?.data?.code === 'WHOLESALER_ACCOUNT_NOT_APPROVED') {
         sessionStorage.setItem('rashanhub_ws_pending', JSON.stringify(apiErr.response.data.details || {}));
+        navigate('/registration-status');
+        return;
+      }
+      if (CURRENT_PORTAL === 'shopkeeper' && apiErr?.response?.data?.code === 'SHOP_ACCOUNT_NOT_APPROVED') {
+        sessionStorage.setItem('rashanhub_shop_pending', JSON.stringify(apiErr.response.data.details || {}));
         navigate('/registration-status');
         return;
       }
@@ -530,28 +546,28 @@ export function LoginPage() {
             <form onSubmit={handleLogin} autoComplete="off" className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  {CURRENT_PORTAL === 'wholesaler' && authTab === 'password'
+                  {(CURRENT_PORTAL === 'wholesaler' || CURRENT_PORTAL === 'shopkeeper') && authTab === 'password'
                     ? isHindi
                       ? 'मोबाइल नंबर या ईमेल पता'
                       : 'Mobile Number or Email Address'
                     : t('customer:auth.mobileLabel')}
                 </label>
                 <div className="flex items-center h-11 border border-slate-300 rounded-xl bg-white overflow-hidden focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-500/20 transition">
-                  {!(CURRENT_PORTAL === 'wholesaler' && authTab === 'password') && (
+                  {!((CURRENT_PORTAL === 'wholesaler' || CURRENT_PORTAL === 'shopkeeper') && authTab === 'password') && (
                     <span className="h-full flex items-center px-3 text-xs font-bold text-slate-500 bg-slate-50 border-r border-slate-200 select-none">
                       +91
                     </span>
                   )}
                   <input
                     name="rashanhub_mobile"
-                    type={CURRENT_PORTAL === 'wholesaler' && authTab === 'password' ? 'text' : 'tel'}
-                    inputMode={CURRENT_PORTAL === 'wholesaler' && authTab === 'password' ? 'email' : 'numeric'}
+                    type={(CURRENT_PORTAL === 'wholesaler' || CURRENT_PORTAL === 'shopkeeper') && authTab === 'password' ? 'text' : 'tel'}
+                    inputMode={(CURRENT_PORTAL === 'wholesaler' || CURRENT_PORTAL === 'shopkeeper') && authTab === 'password' ? 'email' : 'numeric'}
                     autoComplete="off"
-                    maxLength={CURRENT_PORTAL === 'wholesaler' && authTab === 'password' ? 100 : 10}
+                    maxLength={(CURRENT_PORTAL === 'wholesaler' || CURRENT_PORTAL === 'shopkeeper') && authTab === 'password' ? 100 : 10}
                     value={mobile}
                     onChange={(e) =>
                       setMobile(
-                        CURRENT_PORTAL === 'wholesaler' && authTab === 'password'
+                        (CURRENT_PORTAL === 'wholesaler' || CURRENT_PORTAL === 'shopkeeper') && authTab === 'password'
                           ? e.target.value.trimStart()
                           : e.target.value.replace(/\D/g, ''),
                       )
@@ -559,10 +575,10 @@ export function LoginPage() {
                     required
                     className="w-full h-full px-3 text-sm font-semibold outline-none bg-transparent"
                     placeholder={
-                      CURRENT_PORTAL === 'wholesaler' && authTab === 'password'
+                      (CURRENT_PORTAL === 'wholesaler' || CURRENT_PORTAL === 'shopkeeper') && authTab === 'password'
                         ? isHindi
-                          ? '9876543210 या supplier@company.com'
-                          : '9876543210 or supplier@company.com'
+                          ? '9876543210 या owner@store.com'
+                          : '9876543210 or owner@store.com'
                         : t('customer:auth.mobilePlaceholder')
                     }
                   />
@@ -706,6 +722,9 @@ export function LoginPage() {
 export function RegisterPage() {
   if (CURRENT_PORTAL === 'wholesaler') {
     return <WholesalerRegistrationPage />;
+  }
+  if (CURRENT_PORTAL === 'shopkeeper') {
+    return <RetailerRegistrationPage />;
   }
   return <CustomerRegisterView />;
 }

@@ -9,7 +9,16 @@ import { validate } from '../../middleware/security.js';
 import { PincodeServiceArea, Shop } from '../../models/Business.js';
 import { Inventory, Product, StockMovement } from '../../models/Catalog.js';
 import { AdminStaffAssignment, CommissionCalculationLog, CommissionRule } from '../../models/Enterprise.js';
-import { AgreementTemplate, LocationNode, SignedAgreement } from '../../models/EnterpriseGovernance.js';
+import { AgreementTemplate, CatalogueSettings, LocationNode, SignedAgreement } from '../../models/EnterpriseGovernance.js';
+import {
+  RetailerInventoryBatch,
+  RetailerStockAdjustment,
+  RetailerStockTransfer,
+} from '../../models/RetailerInventory.js';
+import {
+  decideRetailerStockAdjustment,
+  emitRetailerInventoryEvents,
+} from '../../services/retailerInventoryService.js';
 import {
   FinancialLedgerEntry,
   LenderApplication,
@@ -789,7 +798,201 @@ router.post(
       req,
     });
 
+    await emitRetailerInventoryEvents({
+      shopId: inv.sellerId,
+      productId: inv.productId,
+      eventTypes: ['inventory:stock-adjusted', 'inventory:stock-updated', 'inventory:history-updated'],
+      payload: { previousStock: prevAvail, updatedStock: nextAvail, deltaQty: req.body.deltaQty, adminAdjusted: true },
+      includeCustomers: true,
+    });
+
     return ok(res, { inventory: inv, movement }, 'Inventory adjusted with ledger record');
+  })
+);
+
+router.get(
+  '/retailers/inventory/oversight',
+  requirePermission('retailers.view_inventory'),
+  asyncHandler(async (req, res) => {
+    const shopId = (req.query.shopId as string)?.trim();
+    const filter: Record<string, unknown> = {};
+    if (shopId && Types.ObjectId.isValid(shopId)) filter.shopId = new Types.ObjectId(shopId);
+    const mvFilter: Record<string, unknown> = {};
+    if (shopId && Types.ObjectId.isValid(shopId)) mvFilter.sellerId = new Types.ObjectId(shopId);
+
+    const [
+      inventories,
+      batches,
+      pendingAdjustments,
+      transfers,
+      recentMovements,
+      settings,
+      shops,
+    ] = await Promise.all([
+      Inventory.find({ sellerType: 'shop', ...(shopId && Types.ObjectId.isValid(shopId) ? { sellerId: new Types.ObjectId(shopId) } : {}) })
+        .populate('productId', 'name sku unit packSize wholesalePricePaise sellingPricePaise')
+        .lean(),
+      RetailerInventoryBatch.find(filter)
+        .populate('productId', 'name sku unit')
+        .sort({ expiryDate: 1 })
+        .limit(200)
+        .lean(),
+      RetailerStockAdjustment.find({ ...filter, status: 'pending_approval' })
+        .populate('productId', 'name sku')
+        .sort({ createdAt: -1 })
+        .limit(100)
+        .lean(),
+      RetailerStockTransfer.find(filter)
+        .populate('productId', 'name sku')
+        .sort({ createdAt: -1 })
+        .limit(100)
+        .lean(),
+      StockMovement.find(mvFilter)
+        .populate('productId', 'name sku')
+        .sort({ createdAt: -1 })
+        .limit(120)
+        .lean(),
+      CatalogueSettings.findOneAndUpdate({ key: 'default' }, { $setOnInsert: { key: 'default' } }, { upsert: true, new: true }).lean(),
+      Shop.find({ approvalStatus: 'approved' }).select('_id name retailerCode city').lean(),
+    ]);
+
+    const shopMap = new Map(shops.map((s) => [String(s._id), s]));
+    const now = new Date();
+    const warnDays = settings?.defaultExpiryWarningDays || 30;
+    const warnCutoff = new Date(now.getTime() + warnDays * 86400000);
+
+    const expiryAlerts = batches
+      .filter((b) => b.expiryDate && new Date(b.expiryDate) <= warnCutoff && (b.remainingQty > 0 || b.status === 'expired'))
+      .map((b) => ({
+        ...b,
+        retailerName: shopMap.get(String(b.shopId))?.name || 'Retailer',
+        daysRemaining: b.expiryDate ? Math.ceil((new Date(b.expiryDate).getTime() - now.getTime()) / 86400000) : null,
+      }));
+
+    const lowStockRetailers = inventories
+      .filter((i) => i.availableStock <= (i.lowStockThreshold || 10))
+      .map((i) => {
+        const p = i.productId as unknown as { name?: string; sku?: string } | null;
+        return {
+          ...i,
+          productName: p?.name || 'Product',
+          sku: p?.sku || '',
+          retailerName: shopMap.get(String(i.sellerId))?.name || 'Retailer',
+        };
+      });
+
+    const suspiciousMovements = recentMovements.filter((m) => Math.abs(m.deltaQty || 0) >= 50 || ['damaged', 'expired', 'adjustment'].includes(m.type));
+
+    if (req.query.export === 'csv') {
+      const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const header = ['Retailer', 'Product', 'SKU', 'Total Stock', 'Reserved', 'Available', 'Threshold'];
+      const rows = inventories.map((i) => {
+        const p = i.productId as unknown as { name?: string; sku?: string } | null;
+        return [
+          shopMap.get(String(i.sellerId))?.name || String(i.sellerId),
+          p?.name || 'Product',
+          p?.sku || '',
+          i.totalStock,
+          i.reservedStock,
+          i.availableStock,
+          i.lowStockThreshold,
+        ].map(esc).join(',');
+      });
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="admin-retailer-inventory-${Date.now()}.csv"`);
+      return res.status(200).send(`\uFEFF${header.map(esc).join(',')}\n${rows.join('\n')}`);
+    }
+
+    return ok(res, {
+      summary: {
+        totalRetailersTracked: new Set(inventories.map((i) => String(i.sellerId))).size,
+        totalSkus: inventories.length,
+        lowStockCount: lowStockRetailers.length,
+        expiryAlertsCount: expiryAlerts.length,
+        pendingAdjustmentsCount: pendingAdjustments.length,
+        activeTransfersCount: transfers.filter((t) => ['pending_approval', 'approved', 'in_transit', 'partially_received'].includes(t.status)).length,
+      },
+      lowStockRetailers: lowStockRetailers.slice(0, 50),
+      expiryAlerts: expiryAlerts.slice(0, 50),
+      pendingAdjustments: pendingAdjustments.map((a) => ({
+        ...a,
+        retailerName: shopMap.get(String(a.shopId))?.name || 'Retailer',
+      })),
+      transfers: transfers.map((t) => ({
+        ...t,
+        retailerName: shopMap.get(String(t.shopId))?.name || 'Retailer',
+      })),
+      suspiciousMovements: suspiciousMovements.slice(0, 50).map((m) => ({
+        ...m,
+        retailerName: shopMap.get(String(m.sellerId))?.name || 'Retailer',
+      })),
+      policy: settings,
+    });
+  })
+);
+
+router.post(
+  '/retailers/inventory/adjustments/:adjustmentId/review',
+  requirePermission('retailers.manage_products'),
+  validate(z.object({ decision: z.enum(['approve', 'reject']), rejectionReason: z.string().max(300).optional() })),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const adj = await decideRetailerStockAdjustment({
+      adjustmentId: String(req.params.adjustmentId),
+      decision: req.body.decision,
+      rejectionReason: req.body.rejectionReason,
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+    });
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: `ADMIN_RETAILER_ADJUSTMENT_${req.body.decision.toUpperCase()}`,
+      resourceType: 'RetailerStockAdjustment',
+      resourceId: adj.adjustmentId,
+      details: { shopId: String(adj.shopId), differenceQty: adj.differenceQty },
+      req,
+    });
+    return ok(res, adj, `Retailer adjustment ${req.body.decision}d`);
+  })
+);
+
+router.get(
+  '/retailers/inventory/policies',
+  requirePermission('retailers.view_inventory'),
+  asyncHandler(async (_req, res) => {
+    const settings = await CatalogueSettings.findOneAndUpdate(
+      { key: 'default' },
+      { $setOnInsert: { key: 'default' } },
+      { upsert: true, new: true }
+    ).lean();
+    return ok(res, settings);
+  })
+);
+
+router.put(
+  '/retailers/inventory/policies',
+  requirePermission('retailers.manage_products'),
+  validate(
+    z.object({
+      defaultExpiryWarningDays: z.number().int().min(1).max(365).optional(),
+      retailerAdjustmentApprovalThresholdUnits: z.number().int().min(1).max(100000).optional(),
+      allowNegativeRetailerStock: z.boolean().optional(),
+      enforceFefoForPerishables: z.boolean().optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const settings = await CatalogueSettings.findOneAndUpdate(
+      { key: 'default' },
+      {
+        $set: {
+          ...req.body,
+          allowNegativeRetailerStock: false,
+          updatedBy: req.user!._id,
+        },
+      },
+      { upsert: true, new: true }
+    );
+    return ok(res, settings, 'Global retailer inventory policy updated');
   })
 );
 
@@ -1350,11 +1553,25 @@ router.get(
           ? {
               accountHolderName: shop.bankDetails.accountHolderName,
               bankName: shop.bankDetails.bankName,
+              bankCode: shop.bankDetails.bankCode,
+              branchName: shop.bankDetails.branchName,
+              branchAddress: shop.bankDetails.branchAddress,
+              bankCity: shop.bankDetails.bankCity,
+              bankDistrict: shop.bankDetails.bankDistrict,
+              bankState: shop.bankDetails.bankState,
+              micrCode: shop.bankDetails.micrCode,
+              bankContact: shop.bankDetails.bankContact,
+              ifscLookupStatus: shop.bankDetails.ifscLookupStatus || 'not_checked',
+              ifscVerifiedAt: shop.bankDetails.ifscVerifiedAt,
               ifscCode: sensitive ? shop.bankDetails.ifscCode : maskSensitiveCode(shop.bankDetails.ifscCode),
               accountNumberMasked: shop.bankDetails.accountNumberMasked || '****',
               upiId: sensitive ? shop.bankDetails.upiId : maskSensitiveCode(shop.bankDetails.upiId),
+              verificationStatus: shop.bankDetails.verificationStatus || 'pending_verification',
+              verificationNotes: shop.bankDetails.verificationNotes,
+              verifiedAt: shop.bankDetails.verifiedAt,
             }
           : null,
+        bankDetailsHistory: shop.bankDetailsHistory || [],
         owner: owner
           ? {
               ...owner,
@@ -1869,5 +2086,94 @@ router.get('/retailers/:id/agreements', requirePermission('retailers.view'), asy
   const shop = await resolveRetailerOrThrow(String(req.params.id));
   return ok(res, await SignedAgreement.find({ partyType: 'shop', partyId: shop._id }).populate('templateId', 'code title titleHi version').sort({ createdAt: -1 }).lean());
 }));
+
+// Admin Bank Account Verification / Rejection / Request Update Workflow
+router.put(
+  '/retailers/:id/bank-verification',
+  requirePermission('retailers.approve'),
+  validate(
+    z.object({
+      decision: z.enum(['verified', 'rejected', 'update_requested']),
+      notes: z.string().max(500).optional(),
+    })
+  ),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const resolved = await resolveRetailerOrThrow(String(req.params.id));
+    const shop = await Shop.findById(resolved._id);
+    if (!shop) throw new AppError(404, 'Retailer shop not found', 'NOT_FOUND');
+    if (!shop.bankDetails || !shop.bankDetails.accountNumberMasked) {
+      throw new AppError(400, 'Retailer has not submitted bank account details yet.', 'BANK_DETAILS_MISSING');
+    }
+    const { decision, notes } = req.body as { decision: 'verified' | 'rejected' | 'update_requested'; notes?: string };
+    if ((decision === 'rejected' || decision === 'update_requested') && !notes?.trim()) {
+      throw new AppError(400, 'Reason / notes required when rejecting or requesting updated bank details.', 'REASON_REQUIRED');
+    }
+
+    const prevStatus = shop.bankDetails.verificationStatus || 'pending_verification';
+    shop.bankDetails.verificationStatus = decision;
+    shop.bankDetails.verificationNotes = notes?.trim() || undefined;
+    if (decision === 'verified') {
+      shop.bankDetails.verifiedBy = req.user!._id;
+      shop.bankDetails.verifiedAt = new Date();
+    }
+
+    shop.bankDetailsHistory = shop.bankDetailsHistory || [];
+    shop.bankDetailsHistory.push({
+      action: `ADMIN_BANK_${decision.toUpperCase()}`,
+      accountHolderName: shop.bankDetails.accountHolderName,
+      accountNumberMasked: shop.bankDetails.accountNumberMasked,
+      bankName: shop.bankDetails.bankName,
+      bankCode: shop.bankDetails.bankCode,
+      ifscCode: shop.bankDetails.ifscCode,
+      branchName: shop.bankDetails.branchName,
+      ifscLookupStatus: shop.bankDetails.ifscLookupStatus,
+      verificationStatus: decision,
+      notes: notes?.trim() || `Admin updated bank verification from ${prevStatus} to ${decision}`,
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+      timestamp: new Date(),
+    });
+    await shop.save();
+
+    await recordAudit({
+      actorId: req.user!._id,
+      actorRole: req.adminStaffRoleCode,
+      action: `RETAILER_BANK_${decision.toUpperCase()}`,
+      resourceType: 'Shop',
+      resourceId: String(shop._id),
+      details: { previousStatus: prevStatus, newStatus: decision, notes, ifscCode: shop.bankDetails.ifscCode },
+      req,
+    });
+
+    await notificationService.dispatch({
+      userId: shop.ownerId,
+      event: `RETAILER_BANK_${decision.toUpperCase()}`,
+      title: `Settlement Bank Account ${decision.replace(/_/g, ' ').toUpperCase()}`,
+      titleHi: `बैंक खाता सत्यापन: ${decision}`,
+      message: `Settlement bank (${shop.bankDetails.accountNumberMasked}) status updated to ${decision}. ${notes || ''}`,
+      messageHi: `आपका बैंक खाता (${shop.bankDetails.accountNumberMasked}) अब ${decision} है। ${notes || ''}`,
+    });
+
+    return ok(
+      res,
+      {
+        bankDetails: {
+          accountHolderName: shop.bankDetails.accountHolderName,
+          accountNumberMasked: shop.bankDetails.accountNumberMasked,
+          bankName: shop.bankDetails.bankName,
+          bankCode: shop.bankDetails.bankCode,
+          ifscCode: shop.bankDetails.ifscCode,
+          branchName: shop.bankDetails.branchName,
+          ifscLookupStatus: shop.bankDetails.ifscLookupStatus,
+          verificationStatus: shop.bankDetails.verificationStatus,
+          verificationNotes: shop.bankDetails.verificationNotes,
+          verifiedAt: shop.bankDetails.verifiedAt,
+        },
+        bankDetailsHistory: shop.bankDetailsHistory,
+      },
+      `Retailer bank details marked ${decision}`
+    );
+  })
+);
 
 export default router;
