@@ -52,7 +52,6 @@ import {
   isRetailerProductCustomerEligible,
   resolveProductDisplayImages,
 } from '../../services/retailerCataloguePricing.js';
-} from '../../services/retailerCataloguePricing.js';
 import { User } from '../../models/User.js';
 
 const router = Router();
@@ -540,6 +539,7 @@ async function buildStoreCatalogSummary(params: {
       { status: { $in: ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval', 'suspended', 'archived'] } },
     ],
   });
+  const now = new Date();
   const baseProdFilter = buildCustomerVisibleProductFilter({
     sellerType: 'shop',
     sellerId: params.shopId,
