@@ -236,6 +236,9 @@ export function RetailerStoreModule({
               <p className="text-[11px] text-slate-500 truncate">
                 {store.retailerCode} • PIN {store.pincode} ({store.city}) • {liveStatus.activeProductsCount || 0}{' '}
                 {isHindi ? 'सक्रिय उत्पाद' : 'active SKUs'}
+                {Number(liveStatus.pendingApprovalProductsCount || 0) > 0
+                  ? ` • ${liveStatus.pendingApprovalProductsCount} ${isHindi ? 'स्वीकृति लंबित' : 'pending approval'}`
+                  : ''}
               </p>
             </div>
           </div>

@@ -459,6 +459,20 @@ describe('Visit Store Dedicated Storefront E2E (Tests A-E)', () => {
       expect(storeAAfterDirect.body.data.storeStats.availableProducts).toBe(29);
       expect(storeAAfterDirect.body.data.products.some((p: { _id: string }) => p._id === directProdId)).toBe(true);
 
+      // Verify Store Profile activeProductsCount matches Customer Storefront totalPublishedProducts (29)
+      const retailerProfileBeforeDeact = await request(app)
+        .get('/api/retailer/store')
+        .set('Authorization', `Bearer ${retA.token}`);
+      expect(retailerProfileBeforeDeact.status).toBe(200);
+      expect(retailerProfileBeforeDeact.body.data.liveStatus.activeProductsCount).toBe(29);
+      expect(retailerProfileBeforeDeact.body.data.liveStatus.publishedProductsCount).toBe(29);
+
+      // Verify whitespace-padded PIN lookup normalizes cleanly across discovery & storefront
+      const paddedPinRes = await request(app).get(`/api/customer/stores/${retA.shop._id}?pincode=%20${pinTarget}%20`);
+      expect(paddedPinRes.status).toBe(200);
+      expect(paddedPinRes.body.data.shop.canOrder).toBe(true);
+      expect(paddedPinRes.body.data.storeStats.totalPublishedProducts).toBe(29);
+
       // Verify Shop Owner can deactivate & reactivate direct product cleanly
       await request(app)
         .patch(`/api/retailer/catalogue/my-products/${directProdId}/status`)
@@ -466,12 +480,20 @@ describe('Visit Store Dedicated Storefront E2E (Tests A-E)', () => {
         .send({ isActive: false, status: 'inactive' });
       const storeHidden = await request(app).get(`/api/customer/stores/${retA.shop._id}?pincode=${pinTarget}`);
       expect(storeHidden.body.data.storeStats.totalPublishedProducts).toBe(28);
+      const retailerProfileHidden = await request(app)
+        .get('/api/retailer/store')
+        .set('Authorization', `Bearer ${retA.token}`);
+      expect(retailerProfileHidden.body.data.liveStatus.activeProductsCount).toBe(28);
       await request(app)
         .patch(`/api/retailer/catalogue/my-products/${directProdId}/status`)
         .set('Authorization', `Bearer ${retA.token}`)
         .send({ isActive: true, status: 'active' });
       const storeReactivated = await request(app).get(`/api/customer/stores/${retA.shop._id}?pincode=${pinTarget}`);
       expect(storeReactivated.body.data.storeStats.totalPublishedProducts).toBe(29);
+      const retailerProfileReactivated = await request(app)
+        .get('/api/retailer/store')
+        .set('Authorization', `Bearer ${retA.token}`);
+      expect(retailerProfileReactivated.body.data.liveStatus.activeProductsCount).toBe(29);
 
       // Verify real-time WS delivery on both guest & customer sockets
       await new Promise((r) => setTimeout(r, 250));

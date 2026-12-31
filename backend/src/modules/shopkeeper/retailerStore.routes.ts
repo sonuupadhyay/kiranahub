@@ -18,8 +18,10 @@ import { DomainEventType, publishDomainEvent } from '../../services/events.js';
 import {
   evaluateShopEligibility,
   evaluateStoreOperatingStatus,
+  getEligibleProductCountsByShop,
   sanitizePublicShop,
 } from '../../services/shopDiscoveryService.js';
+import { buildCustomerVisibleProductFilter } from '../../services/retailerCataloguePricing.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { resolveRetailerShopAccess } from './shopkeeperErp.routes.js';
 import { Types } from 'mongoose';
@@ -194,12 +196,24 @@ export function createRetailerStoreRouter() {
       const { shop, isOwner, roleCode, permissions } = await resolveRetailerShopAccess(req.user!._id);
       const canManageStore = isOwner || permissions.includes('store.manage') || permissions.includes('settings.manage');
 
-      const [operatingEval, adminLimits, auditLogs, prodCount] = await Promise.all([
-        Promise.resolve(evaluateStoreOperatingStatus(shop)),
-        getAdminDeliveryCapForShop(shop),
-        RetailerStaffAuditLog.find({ shopId: shop._id, module: 'store' }).sort({ createdAt: -1 }).limit(30).lean(),
-        Product.countDocuments({ sellerType: 'shop', sellerId: shop._id, isActive: true }),
-      ]);
+      const [operatingEval, adminLimits, auditLogs, eligibleCountsMap, publishedProdCount, pendingProdCount] =
+        await Promise.all([
+          Promise.resolve(evaluateStoreOperatingStatus(shop)),
+          getAdminDeliveryCapForShop(shop),
+          RetailerStaffAuditLog.find({ shopId: shop._id, module: 'store' }).sort({ createdAt: -1 }).limit(30).lean(),
+          getEligibleProductCountsByShop([shop._id]),
+          Product.countDocuments(buildCustomerVisibleProductFilter({ sellerType: 'shop', sellerId: shop._id })),
+          Product.countDocuments({
+            sellerType: 'shop',
+            sellerId: shop._id,
+            $or: [
+              { status: 'pending_approval' },
+              { approvalStatus: 'pending_approval' },
+              { moderationStatus: 'pending' },
+            ],
+          }),
+        ]);
+      const prodCount = eligibleCountsMap.get(String(shop._id)) ?? 0;
 
       const elig = evaluateShopEligibility(shop, shop.pincode);
 
@@ -279,6 +293,8 @@ export function createRetailerStoreRouter() {
           canOrder: elig.canOrder,
           unavailableReason: elig.unavailableReason || null,
           activeProductsCount: prodCount,
+          publishedProductsCount: publishedProdCount,
+          pendingApprovalProductsCount: pendingProdCount,
           adminRestricted: shop.approvalStatus !== 'approved' || (shop.accountStatus || 'active') !== 'active',
         },
         adminLimits,

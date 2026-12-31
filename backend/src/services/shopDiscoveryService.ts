@@ -337,16 +337,24 @@ export interface ShopEligibilityEvaluation {
   unavailableReason?: string;
 }
 
-export function doesShopServePincode(shop: PublicShopSource | Partial<IShop>, pincode?: string): boolean {
-  if (!pincode) return true;
-  const cleanPin = pincode.trim();
+export function normalizePincodeValue(pincode?: string | number | null): string {
+  if (pincode === null || pincode === undefined) return '';
+  return String(pincode).trim();
+}
+
+export function doesShopServePincode(shop: PublicShopSource | Partial<IShop>, pincode?: string | number): boolean {
+  const cleanPin = normalizePincodeValue(pincode);
+  if (!cleanPin) return true;
   const pinConfigs = Array.isArray(shop.serviceAreaConfigs) ? shop.serviceAreaConfigs : [];
-  const pinCfg = pinConfigs.find((c) => c.pincode === cleanPin);
+  const pinCfg = pinConfigs.find((c) => normalizePincodeValue(c.pincode) === cleanPin);
   if (pinCfg) {
     return pinCfg.isActive !== false && pinCfg.deliveryAvailable !== false;
   }
   const pincodes = Array.isArray(shop.serviceablePincodes) ? shop.serviceablePincodes : [];
-  return pincodes.includes(cleanPin) || String(shop.pincode || '').trim() === cleanPin;
+  return (
+    pincodes.some((p) => normalizePincodeValue(p) === cleanPin) ||
+    normalizePincodeValue(shop.pincode) === cleanPin
+  );
 }
 
 export function buildEligibleShopFilter(params: {
@@ -362,16 +370,19 @@ export function buildEligibleShopFilter(params: {
     { $or: [{ accountStatus: 'active' }, { accountStatus: { $exists: false } }] },
   ];
 
-  if (params.pincode) {
-    const cleanPin = params.pincode.trim();
+  const cleanPin = normalizePincodeValue(params.pincode);
+  if (cleanPin) {
+    const pinMatchValues: Array<string | number> = /^\d+$/.test(cleanPin)
+      ? [cleanPin, Number(cleanPin)]
+      : [cleanPin];
     andClauses.push({
       $or: [
-        { serviceablePincodes: cleanPin },
-        { pincode: cleanPin },
+        { serviceablePincodes: { $in: pinMatchValues } },
+        { pincode: { $in: pinMatchValues } },
         {
           serviceAreaConfigs: {
             $elemMatch: {
-              pincode: cleanPin,
+              pincode: { $in: pinMatchValues },
               isActive: { $ne: false },
               deliveryAvailable: { $ne: false },
             },
@@ -383,7 +394,7 @@ export function buildEligibleShopFilter(params: {
       serviceAreaConfigs: {
         $not: {
           $elemMatch: {
-            pincode: cleanPin,
+            pincode: { $in: pinMatchValues },
             $or: [{ isActive: false }, { deliveryAvailable: false }],
           },
         },
@@ -427,6 +438,7 @@ export function evaluateShopEligibility(
   shop: PublicShopSource | Partial<IShop>,
   pincode?: string
 ): ShopEligibilityEvaluation {
+  const cleanPin = normalizePincodeValue(pincode);
   const isApproved = shop.approvalStatus === 'approved';
   const isActive = (shop.accountStatus || 'active') === 'active';
   const isVerified = shop.verificationStatus !== 'rejected';
@@ -434,8 +446,8 @@ export function evaluateShopEligibility(
   const isApprovedAndActive = isApproved && isActive && isVerified && isDiscoverable;
 
   const pinConfigs = Array.isArray(shop.serviceAreaConfigs) ? shop.serviceAreaConfigs : [];
-  const pinCfg = pincode ? pinConfigs.find((c) => c.pincode === pincode) : undefined;
-  const isServiceableForPincode = doesShopServePincode(shop, pincode);
+  const pinCfg = cleanPin ? pinConfigs.find((c) => normalizePincodeValue(c.pincode) === cleanPin) : undefined;
+  const isServiceableForPincode = doesShopServePincode(shop, cleanPin || undefined);
 
   const effectiveDeliveryFeePaise = pinCfg?.deliveryChargePaise ?? shop.deliveryFeePaise ?? 0;
   const effectiveMinOrderPaise = pinCfg?.minOrderPaise ?? shop.minOrderPaise ?? 0;

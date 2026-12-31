@@ -96,15 +96,16 @@ export async function checkLocationServiceability({
     };
   }
 
+  const pinMatchValues: Array<string | number> = /^\d+$/.test(cleanPin) ? [cleanPin, Number(cleanPin)] : [cleanPin];
   const [pinDoc, areaNode, matchingZones, shopsCount, wholesalersCount, warehousesCount, deliveryPartnersCount] =
     await Promise.all([
-      PincodeServiceArea.findOne({ pincode: cleanPin }).lean(),
-      LocationNode.findOne({ level: 'area', pincodes: cleanPin }).lean(),
-      LocationNode.find({ level: 'zone', pincodes: cleanPin }).sort({ priority: 1, deliveryChargePaise: 1 }).lean(),
+      PincodeServiceArea.findOne({ pincode: { $in: pinMatchValues } }).lean(),
+      LocationNode.findOne({ level: 'area', pincodes: { $in: pinMatchValues } }).lean(),
+      LocationNode.find({ level: 'zone', pincodes: { $in: pinMatchValues } }).sort({ priority: 1, deliveryChargePaise: 1 }).lean(),
       Shop.countDocuments(buildEligibleShopFilter({ pincode: cleanPin })),
-      Wholesaler.countDocuments({ approvalStatus: 'approved', serviceablePincodes: cleanPin }),
-      WholesalerWarehouse.countDocuments({ isActive: true, $or: [{ pincode: cleanPin }, { serviceablePincodes: cleanPin }] }),
-      DeliveryPartner.countDocuments({ verificationStatus: 'approved', isAvailable: true, serviceablePincodes: cleanPin }),
+      Wholesaler.countDocuments({ approvalStatus: 'approved', serviceablePincodes: { $in: pinMatchValues } }),
+      WholesalerWarehouse.countDocuments({ isActive: true, $or: [{ pincode: { $in: pinMatchValues } }, { serviceablePincodes: { $in: pinMatchValues } }] }),
+      DeliveryPartner.countDocuments({ verificationStatus: 'approved', isAvailable: true, serviceablePincodes: { $in: pinMatchValues } }),
     ]);
 
   const countryName = pinDoc?.country || areaNode?.country || 'India';
