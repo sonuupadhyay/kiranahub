@@ -990,7 +990,7 @@ export function HomePage() {
                       type="button"
                       onClick={() => {
                         trackEvent('shop_click', { sectionKey: 'nearby_shops', entityType: 'shop', entityId: shop._id });
-                        navigate(`/stores/${shop.slug}`);
+                        navigate(`/store/${shop._id}`);
                       }}
                       className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold shrink-0"
                     >

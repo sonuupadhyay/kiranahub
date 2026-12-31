@@ -531,10 +531,13 @@ export function StoresPage() {
                             </p>
                           </div>
                         </div>
-                        <span className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full shrink-0">
-                          <Star className="w-3 h-3 fill-amber-400" /> {Number(shop.ratingAvg || 4.5).toFixed(1)}
-                          {shop.ratingCount > 0 ? ` (${shop.ratingCount})` : ''}
-                        </span>
+                        {(shop.ratingCount || 0) > 0 && shop.ratingAvg ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full shrink-0">
+                            <Star className="w-3 h-3 fill-amber-400" /> {Number(shop.ratingAvg).toFixed(1)} ({shop.ratingCount})
+                          </span>
+                        ) : (
+                          <Badge tone="blue">{isHindi ? 'सत्यापित' : 'Verified'}</Badge>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap gap-1.5">
@@ -589,7 +592,7 @@ export function StoresPage() {
 
                   <div className="px-5 pb-5 pt-2 flex gap-2">
                     <Link
-                      to={`/stores/${shop.slug}`}
+                      to={`/store/${shop._id}`}
                       className="flex-1 text-center py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-extrabold text-slate-800"
                     >
                       {t('customer:stores.viewStore')}

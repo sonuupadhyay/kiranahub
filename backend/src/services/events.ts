@@ -525,7 +525,16 @@ export type DomainEventType =
   | 'staff:status-changed'
   | 'staff:session-revoked'
   | 'staff:activity-created'
-  | 'staff:login-event';
+  | 'staff:login-event'
+  | 'store:updated'
+  | 'store:statusChanged'
+  | 'product:created'
+  | 'product:approved'
+  | 'product:updated'
+  | 'product:deleted'
+  | 'product:availabilityChanged'
+  | 'inventory:updated'
+  | 'price:updated';
 
 interface AuthedSocket {
   ws: WebSocket;
@@ -581,6 +590,15 @@ const PUBLIC_STOREFRONT_EVENTS = new Set<string>([
   'retailer-product:approval-updated',
   'inventory:stock-updated',
   'inventory:out-of-stock',
+  'store:updated',
+  'store:statusChanged',
+  'product:created',
+  'product:approved',
+  'product:updated',
+  'product:deleted',
+  'product:availabilityChanged',
+  'inventory:updated',
+  'price:updated',
 ]);
 
 const clients = new Set<AuthedSocket>();

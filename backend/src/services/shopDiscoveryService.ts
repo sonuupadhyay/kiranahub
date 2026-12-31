@@ -82,6 +82,16 @@ export interface PublicShopSource {
   accountStatus?: string;
   verificationStatus?: string;
   isFeatured?: boolean;
+  weeklyOffDays?: string[];
+  yearsInOperation?: number;
+  gstRegistered?: boolean;
+  fssaiNumber?: string;
+  deliveryConfig?: {
+    modes?: string[];
+    baseFeePaise?: number;
+    freeAbovePaise?: number;
+    maxRadiusKm?: number;
+  };
   distanceMeters?: number;
 }
 
@@ -576,8 +586,32 @@ export function sanitizePublicShop(
     freeDeliveryAbovePaise: evalRes.effectiveFreeDeliveryAbovePaise,
     creditEnabled: Boolean(shop.creditEnabled),
     acceptedPaymentModes: shop.acceptedPaymentModes || [],
-    ratingAvg: Number(shop.ratingAvg ?? 0),
+    ratingAvg: Number(shop.ratingCount ?? 0) > 0 ? Number(shop.ratingAvg ?? 0) : 0,
     ratingCount: Number(shop.ratingCount ?? 0),
+    approvalStatus: shop.approvalStatus || 'approved',
+    verificationStatus: shop.verificationStatus || 'pending',
+    weeklyOffDays: shop.weeklyOffDays || [],
+    yearsInOperation: shop.yearsInOperation,
+    gstRegistered: Boolean(shop.gstRegistered),
+    fssaiNumber: shop.fssaiNumber || undefined,
+    deliveryConfig: shop.deliveryConfig
+      ? {
+          modes: shop.deliveryConfig.modes || [],
+          baseFeePaise: shop.deliveryConfig.baseFeePaise,
+          freeAbovePaise: shop.deliveryConfig.freeAbovePaise,
+          maxRadiusKm: shop.deliveryConfig.maxRadiusKm,
+        }
+      : null,
+    serviceAreas: (Array.isArray(shop.serviceAreaConfigs) ? shop.serviceAreaConfigs : [])
+      .filter((a) => a.isActive !== false && a.deliveryAvailable !== false)
+      .map((a) => ({
+        pincode: a.pincode,
+        locality: a.locality || '',
+        estimatedDeliveryMins: a.estimatedDeliveryMins,
+        minOrderPaise: a.minOrderPaise,
+        deliveryChargePaise: a.deliveryChargePaise,
+        freeDeliveryAbovePaise: a.freeDeliveryAbovePaise,
+      })),
     isFeatured: Boolean(shop.isFeatured),
     distanceKm,
     eligibleProductCount: opts.eligibleProductCount ?? 0,

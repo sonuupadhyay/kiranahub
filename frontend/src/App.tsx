@@ -1364,6 +1364,8 @@ function AppPortalRouter() {
                   <Route path="/categories" element={<CategoriesPage />} />
                   <Route path="/marketplace" element={<MarketplacePage />} />
                   <Route path="/stores" element={<StoresPage />} />
+                  <Route path="/store/:slug" element={<ShopDetailPage />} />
+                  <Route path="/stores/:slug" element={<ShopDetailPage />} />
                   <Route path="/shops/:slug" element={<ShopDetailPage />} />
                   <Route path="/product/:id" element={<ProductDetailPage />} />
                   <Route path="/login" element={<LoginPage />} />

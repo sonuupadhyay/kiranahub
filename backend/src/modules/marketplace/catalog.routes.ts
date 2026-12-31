@@ -513,154 +513,308 @@ router.get(
   })
 );
 
+async function assertDiscoverablePublicShop(key: string) {
+  const shop = await findShopByIdOrSlug(key);
+  if (!shop) throw new AppError(404, 'Shop not found', 'NOT_FOUND');
+  if (
+    shop.approvalStatus !== 'approved' ||
+    ['blocked', 'suspended', 'inactive'].includes(String(shop.accountStatus || 'active')) ||
+    shop.verificationStatus === 'rejected'
+  ) {
+    throw new AppError(404, 'This store is currently unavailable', 'SHOP_UNAVAILABLE');
+  }
+  return shop;
+}
+
+async function buildStoreCatalogSummary(params: {
+  shopId: mongoose.Types.ObjectId;
+  pincode?: string;
+}) {
+  const inactiveMasterIds = await MasterProduct.distinct('_id', {
+    $or: [
+      { isActive: false },
+      { status: { $in: ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval', 'suspended', 'archived'] } },
+    ],
+  });
+  const now = new Date();
+  const baseProdFilter: Record<string, unknown> = {
+    sellerType: 'shop',
+    sellerId: params.shopId,
+    isActive: true,
+    moderationStatus: 'approved',
+    approvalStatus: { $nin: ['rejected', 'draft', 'pending', 'pending_approval', 'submitted'] },
+    isAvailableForOrder: { $ne: false },
+    status: { $nin: ['inactive', 'suspended', 'archived', 'discontinued', 'draft', 'pending', 'pending_approval', 'rejected'] },
+    $and: [
+      { $or: [{ scheduledAvailableFrom: { $exists: false } }, { scheduledAvailableFrom: null }, { scheduledAvailableFrom: { $lte: now } }] },
+      { $or: [{ scheduledAvailableTo: { $exists: false } }, { scheduledAvailableTo: null }, { scheduledAvailableTo: { $gte: now } }] },
+    ],
+    ...(inactiveMasterIds.length > 0 ? { masterProductId: { $nin: inactiveMasterIds } } : {}),
+  };
+
+  const offerPinClause = params.pincode
+    ? { $or: [{ targetPincodes: { $size: 0 } }, { targetPincodes: params.pincode }] }
+    : {};
+
+  const [allStoreProds, invRows, couponsRaw, rulesRaw] = await Promise.all([
+    Product.find(baseProdFilter)
+      .populate('categoryId', 'name nameI18n slug')
+      .select('_id categoryId brand subcategory unit sellingPricePaise mrpPaise')
+      .lean(),
+    Inventory.find({ sellerType: 'shop', sellerId: params.shopId }).select('productId availableStock').lean(),
+    Coupon.find({
+      isActive: true,
+      targetChannel: { $in: ['b2c', 'both'] },
+      validFrom: { $lte: now },
+      validUntil: { $gte: now },
+      $expr: { $lt: ['$usedCount', '$usageLimit'] },
+      $or: [{ scope: 'platform' }, { scope: 'shop', sellerId: params.shopId }],
+      ...offerPinClause,
+    })
+      .select('code title titleHi description descriptionHi discountType discountValue maxDiscountPaise minOrderPaise validUntil scope')
+      .sort({ priority: 1, createdAt: -1 })
+      .limit(10)
+      .lean(),
+    DiscountRule.find({
+      isActive: true,
+      lifecycleStatus: 'active',
+      startsAt: { $lte: now },
+      endsAt: { $gt: now },
+      $or: [{ sellerId: { $exists: false } }, { sellerId: null }, { sellerId: params.shopId }],
+      ...offerPinClause,
+    })
+      .select('code name nameHi description discountType discountValue maxDiscountPaise minCartPaise endsAt')
+      .sort({ priority: 1, createdAt: -1 })
+      .limit(10)
+      .lean(),
+  ]);
+
+  const invByProd = new Map(invRows.map((i) => [String(i.productId), Number(i.availableStock || 0)]));
+  const catBuckets = new Map<
+    string,
+    { _id: string; name: string; nameI18n?: { en?: string; hi?: string }; slug: string; count: number; inStockCount: number }
+  >();
+  const brandSet = new Set<string>();
+  const subSet = new Set<string>();
+  const unitSet = new Set<string>();
+  let minPaise = Number.POSITIVE_INFINITY;
+  let maxPaise = 0;
+  let availableProducts = 0;
+
+  for (const p of allStoreProds) {
+    const stock = invByProd.get(String(p._id)) ?? 0;
+    if (stock > 0) availableProducts += 1;
+    if (p.brand) brandSet.add(p.brand);
+    if (p.subcategory) subSet.add(p.subcategory);
+    if (p.unit) unitSet.add(p.unit);
+    const price = Number(p.sellingPricePaise || 0);
+    if (price > 0) {
+      if (price < minPaise) minPaise = price;
+      if (price > maxPaise) maxPaise = price;
+    }
+    const cObj = p.categoryId as unknown as {
+      _id?: mongoose.Types.ObjectId;
+      name?: string;
+      nameI18n?: { en?: string; hi?: string };
+      slug?: string;
+    } | null;
+    if (cObj?._id && cObj?.name && cObj?.slug) {
+      const ck = String(cObj._id);
+      const cur = catBuckets.get(ck);
+      if (cur) {
+        cur.count += 1;
+        if (stock > 0) cur.inStockCount += 1;
+      } else {
+        catBuckets.set(ck, {
+          _id: ck,
+          name: cObj.name,
+          nameI18n: cObj.nameI18n,
+          slug: cObj.slug,
+          count: 1,
+          inStockCount: stock > 0 ? 1 : 0,
+        });
+      }
+    }
+  }
+
+  const offers = [
+    ...couponsRaw.map((c) => ({
+      id: String(c._id),
+      source: 'coupon' as const,
+      code: c.code,
+      title: c.title,
+      titleHi: c.titleHi || c.title,
+      description: c.description || '',
+      descriptionHi: c.descriptionHi || c.description || '',
+      discountType: c.discountType,
+      discountValue: c.discountValue,
+      maxDiscountPaise: c.maxDiscountPaise,
+      minOrderPaise: c.minOrderPaise || 0,
+      endsAt: c.validUntil,
+    })),
+    ...rulesRaw.map((r) => ({
+      id: String(r._id),
+      source: 'discount_rule' as const,
+      code: r.code || '',
+      title: r.name,
+      titleHi: r.nameHi || r.name,
+      description: r.description || '',
+      descriptionHi: r.description || '',
+      discountType: r.discountType,
+      discountValue: r.discountValue,
+      maxDiscountPaise: r.maxDiscountPaise,
+      minOrderPaise: r.minCartPaise || 0,
+      endsAt: r.endsAt,
+    })),
+  ];
+
+  const categories = Array.from(catBuckets.values()).sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    categories,
+    facets: {
+      brands: Array.from(brandSet).sort((a, b) => a.localeCompare(b)),
+      subcategories: Array.from(subSet).sort((a, b) => a.localeCompare(b)),
+      units: Array.from(unitSet),
+      priceBounds: {
+        minPaise: Number.isFinite(minPaise) ? minPaise : 0,
+        maxPaise,
+      },
+    },
+    offers,
+    storeStats: {
+      totalPublishedProducts: allStoreProds.length,
+      availableProducts,
+      totalCategories: categories.length,
+      activeOffersCount: offers.length,
+    },
+  };
+}
+
+async function buildStoreDetailPayload(params: {
+  req: AuthenticatedRequest;
+  key: string;
+}) {
+  const { req, key } = params;
+  const shop = await assertDiscoverablePublicShop(key);
+
+  const rawPin = req.query.pincode ?? req.query.pinCode;
+  const pincode = rawPin ? String(rawPin).trim() : undefined;
+  if (pincode && !/^\d{6}$/.test(pincode)) {
+    throw new AppError(400, 'Enter a valid 6-digit Indian pincode', 'INVALID_PINCODE');
+  }
+  const lat = req.query.lat !== undefined && req.query.lat !== '' ? Number(req.query.lat) : undefined;
+  const lng = req.query.lng !== undefined && req.query.lng !== '' ? Number(req.query.lng) : undefined;
+
+  if (req.user) {
+    await User.updateOne(
+      { _id: req.user._id },
+      [
+        {
+          $set: {
+            recentlyVisitedShopIds: {
+              $slice: [
+                {
+                  $concatArrays: [
+                    [shop._id],
+                    {
+                      $filter: {
+                        input: { $ifNull: ['$recentlyVisitedShopIds', []] },
+                        as: 'sid',
+                        cond: { $ne: ['$$sid', shop._id] },
+                      },
+                    },
+                  ],
+                },
+                8,
+              ],
+            },
+          },
+        },
+      ]
+    ).catch(() => undefined);
+  }
+
+  const evalInfo = evaluateShopEligibility(shop, pincode);
+  const [summary, prodRes, reviews, creditFacility] = await Promise.all([
+    buildStoreCatalogSummary({ shopId: shop._id, pincode }),
+    queryProductsByLocation(
+      {
+        query: {
+          ...req.query,
+          ...(pincode ? { pincode } : {}),
+          shopId: String(shop._id),
+          mode: 'b2c',
+        },
+      },
+      {
+        ignoreSellerPincodeCheck: true,
+        deliveryEligibleOverride: evalInfo.isServiceableForPincode,
+      }
+    ),
+    Review.find({ targetType: 'shop', targetId: shop._id })
+      .populate('authorId', 'fullName')
+      .sort({ createdAt: -1 })
+      .limit(15)
+      .lean(),
+    req.user
+      ? Promise.all([
+          ShopkeeperCreditAccount.findOne({ shopId: shop._id, customerId: req.user._id }).lean(),
+          ShopkeeperCreditRequest.findOne({
+            shopId: shop._id,
+            customerId: req.user._id,
+            status: { $in: ['pending', 'under_review', 'more_info_required'] },
+          })
+            .sort({ createdAt: -1 })
+            .lean(),
+        ]).then(([acct, openReq]) => ({ account: acct, openRequest: openReq }))
+      : Promise.resolve(null),
+  ]);
+
+  const sanitizedShop = sanitizePublicShop(shop as Parameters<typeof sanitizePublicShop>[0], {
+    pincode,
+    lat,
+    lng,
+    eligibleProductCount: summary.storeStats.availableProducts,
+  });
+
+  return {
+    shop: {
+      ...sanitizedShop,
+      isServiceableForPincode: evalInfo.isServiceableForPincode,
+      creditPolicy: {
+        creditEnabled: Boolean(shop.creditEnabled),
+        creditPolicyText: shop.creditPolicyText || 'Interest-free monthly household Khata credit for verified shoppers.',
+        creditMaxLimitPaise: shop.creditMaxLimitPaise ?? 5000000,
+        creditMinOrderPaise: shop.creditMinOrderPaise ?? 0,
+        creditMaxOrderPaise: shop.creditMaxOrderPaise ?? 2500000,
+        creditDefaultTenureDays: shop.creditDefaultTenureDays ?? 15,
+        creditDueDateRule: shop.creditDueDateRule || 'days_after_purchase',
+        creditAllowPartialRepayment: shop.creditAllowPartialRepayment !== false,
+        creditAllowCashRepayment: shop.creditAllowCashRepayment !== false,
+        creditRequireDocs: Boolean(shop.creditRequireDocs),
+      },
+    },
+    storeStats: {
+      ...summary.storeStats,
+      ratingAvg: sanitizedShop.ratingAvg,
+      ratingCount: sanitizedShop.ratingCount,
+    },
+    customerCreditFacility: creditFacility,
+    products: prodRes.items,
+    pagination: prodRes.pagination,
+    categories: summary.categories,
+    facets: summary.facets,
+    offers: summary.offers,
+    reviews,
+  };
+}
+
 router.get(
   '/shops/:idOrSlug',
   optionalAuth,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    const key = String(req.params.idOrSlug);
-    const shop = await findShopByIdOrSlug(key);
-    if (!shop) throw new AppError(404, 'Shop not found', 'NOT_FOUND');
-    if (
-      shop.approvalStatus !== 'approved' ||
-      ['blocked', 'suspended'].includes(String(shop.accountStatus || 'active')) ||
-      shop.verificationStatus === 'rejected'
-    ) {
-      throw new AppError(404, 'This store is currently unavailable', 'SHOP_UNAVAILABLE');
-    }
-
-    const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
-    if (pincode && !/^\d{6}$/.test(pincode)) {
-      throw new AppError(400, 'Enter a valid 6-digit Indian pincode', 'INVALID_PINCODE');
-    }
-    const lat = req.query.lat !== undefined && req.query.lat !== '' ? Number(req.query.lat) : undefined;
-    const lng = req.query.lng !== undefined && req.query.lng !== '' ? Number(req.query.lng) : undefined;
-    const search = req.query.search ? String(req.query.search).trim() : '';
-    const categorySlug = req.query.categorySlug ? String(req.query.categorySlug).trim() : '';
-
-    // Persist recently visited shop for authenticated customers
-    if (req.user) {
-      await User.updateOne(
-        { _id: req.user._id },
-        [
-          {
-            $set: {
-              recentlyVisitedShopIds: {
-                $slice: [
-                  {
-                    $concatArrays: [
-                      [shop._id],
-                      {
-                        $filter: {
-                          input: { $ifNull: ['$recentlyVisitedShopIds', []] },
-                          as: 'sid',
-                          cond: { $ne: ['$$sid', shop._id] },
-                        },
-                      },
-                    ],
-                  },
-                  8,
-                ],
-              },
-            },
-          },
-        ]
-      ).catch(() => undefined);
-    }
-
-    const prodFilter: Record<string, unknown> = {
-      sellerType: 'shop',
-      sellerId: shop._id,
-      isActive: true,
-      moderationStatus: 'approved',
-      approvalStatus: { $nin: ['rejected', 'draft', 'pending', 'pending_approval', 'submitted'] },
-    };
-    if (categorySlug) {
-      const catDoc = await Category.findOne({ slug: categorySlug }).select('_id').lean();
-      if (catDoc) prodFilter.categoryId = catDoc._id;
-      else prodFilter.categoryId = { $in: [] };
-    }
-    if (search) {
-      prodFilter.$or = await buildProductSearchOrClause(search);
-    }
-
-    const [products, invList, reviews, countMap] = await Promise.all([
-      Product.find(prodFilter)
-        .populate('categoryId', 'name nameI18n slug')
-        .sort({ isFeatured: -1, isBestSeller: -1, ratingAvg: -1 })
-        .lean(),
-      Inventory.find({ sellerId: shop._id }).lean(),
-      Review.find({ targetType: 'shop', targetId: shop._id })
-        .populate('authorId', 'fullName')
-        .sort({ createdAt: -1 })
-        .limit(15)
-        .lean(),
-      getEligibleProductCountsByShop([shop._id]),
-    ]);
-    const invMap = new Map(invList.map((i) => [String(i.productId), i]));
-    const sanitizedShop = sanitizePublicShop(shop as Parameters<typeof sanitizePublicShop>[0], {
-      pincode,
-      lat,
-      lng,
-      eligibleProductCount: countMap.get(String(shop._id)) || 0,
-    });
-
-    const catBuckets = new Map<string, { _id: string; name: string; slug: string; count: number }>();
-    const enriched = products.map((p) => {
-      const inv = invMap.get(String(p._id));
-      const cObj = p.categoryId as unknown as { _id?: mongoose.Types.ObjectId; name?: string; slug?: string } | null;
-      if (cObj?._id && cObj?.name && cObj?.slug) {
-        const ck = String(cObj._id);
-        const cur = catBuckets.get(ck);
-        if (cur) cur.count += 1;
-        else catBuckets.set(ck, { _id: ck, name: cObj.name, slug: cObj.slug, count: 1 });
-      }
-      return {
-        ...p,
-        discountPct: calculateDiscountPct(p.mrpPaise, p.sellingPricePaise),
-        availableStock: inv?.availableStock ?? 0,
-        sellerInfo: {
-          name: sanitizedShop.name,
-          estimatedDeliveryMins: sanitizedShop.estimatedDeliveryMins,
-        },
-      };
-    });
-
-    let customerCreditFacility: unknown = null;
-    if (req.user) {
-      const [acct, openReq] = await Promise.all([
-        ShopkeeperCreditAccount.findOne({ shopId: shop._id, customerId: req.user._id }).lean(),
-        ShopkeeperCreditRequest.findOne({
-          shopId: shop._id,
-          customerId: req.user._id,
-          status: { $in: ['pending', 'under_review', 'more_info_required'] },
-        })
-          .sort({ createdAt: -1 })
-          .lean(),
-      ]);
-      customerCreditFacility = { account: acct, openRequest: openReq };
-    }
-
-    return ok(res, {
-      shop: {
-        ...sanitizedShop,
-        creditPolicy: {
-          creditEnabled: Boolean(shop.creditEnabled),
-          creditPolicyText: shop.creditPolicyText || 'Interest-free monthly household Khata credit for verified shoppers.',
-          creditMaxLimitPaise: shop.creditMaxLimitPaise ?? 5000000,
-          creditMinOrderPaise: shop.creditMinOrderPaise ?? 0,
-          creditMaxOrderPaise: shop.creditMaxOrderPaise ?? 2500000,
-          creditDefaultTenureDays: shop.creditDefaultTenureDays ?? 15,
-          creditDueDateRule: shop.creditDueDateRule || 'days_after_purchase',
-          creditAllowPartialRepayment: shop.creditAllowPartialRepayment !== false,
-          creditAllowCashRepayment: shop.creditAllowCashRepayment !== false,
-          creditRequireDocs: Boolean(shop.creditRequireDocs),
-        },
-      },
-      customerCreditFacility,
-      products: enriched.map((ep) => sanitizePublicProductView(ep as unknown as Record<string, any>)),
-      categories: Array.from(catBuckets.values()),
-      reviews,
-    });
+    const payload = await buildStoreDetailPayload({ req, key: String(req.params.idOrSlug) });
+    return ok(res, payload);
   })
 );
 
@@ -668,47 +822,68 @@ router.get(
   '/stores/:idOrSlug',
   optionalAuth,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    const shop = await findShopByIdOrSlug(String(req.params.idOrSlug));
-    if (!shop) throw new AppError(404, 'Shop not found', 'NOT_FOUND');
-    if (
-      shop.approvalStatus !== 'approved' ||
-      ['blocked', 'suspended'].includes(String(shop.accountStatus || 'active')) ||
-      shop.verificationStatus === 'rejected'
-    ) {
-      throw new AppError(404, 'This store is currently unavailable', 'SHOP_UNAVAILABLE');
-    }
-    const rawPin = req.query.pincode ?? req.query.pinCode;
-    const pincode = rawPin ? String(rawPin).trim() : undefined;
-    const countMap = await getEligibleProductCountsByShop([shop._id]);
-    const sanitized = sanitizePublicShop(shop as Parameters<typeof sanitizePublicShop>[0], {
-      pincode,
-      eligibleProductCount: countMap.get(String(shop._id)) || 0,
-    });
-    const prodRes = await queryProductsByLocation({
-      query: { ...req.query, ...(pincode ? { pincode } : {}), shopId: String(shop._id), mode: 'b2c' },
-    });
-    return ok(res, { shop: sanitized, products: prodRes.items, pagination: prodRes.pagination });
+    const payload = await buildStoreDetailPayload({ req, key: String(req.params.idOrSlug) });
+    return ok(res, payload);
   })
 );
 
 router.get(
-  '/stores/:idOrSlug/products',
+  ['/stores/:idOrSlug/categories', '/shops/:idOrSlug/categories'],
   optionalAuth,
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    const shop = await findShopByIdOrSlug(String(req.params.idOrSlug));
-    if (!shop) throw new AppError(404, 'Shop not found', 'NOT_FOUND');
+    const shop = await assertDiscoverablePublicShop(String(req.params.idOrSlug));
     const rawPin = req.query.pincode ?? req.query.pinCode;
-    return ok(
-      res,
-      await queryProductsByLocation({
-        query: {
-          ...req.query,
-          ...(rawPin ? { pincode: rawPin } : {}),
-          shopId: String(shop._id),
-          mode: 'b2c',
+    const pincode = rawPin ? String(rawPin).trim() : undefined;
+    if (pincode && !/^\d{6}$/.test(pincode)) {
+      throw new AppError(400, 'Enter a valid 6-digit Indian pincode', 'INVALID_PINCODE');
+    }
+    const summary = await buildStoreCatalogSummary({ shopId: shop._id, pincode });
+    return ok(res, summary);
+  })
+);
+
+router.get(
+  ['/stores/:idOrSlug/products', '/stores/:idOrSlug/products/search', '/shops/:idOrSlug/products'],
+  optionalAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await assertDiscoverablePublicShop(String(req.params.idOrSlug));
+    const rawPin = req.query.pincode ?? req.query.pinCode;
+    const pincode = rawPin ? String(rawPin).trim() : undefined;
+    if (pincode && !/^\d{6}$/.test(pincode)) {
+      throw new AppError(400, 'Enter a valid 6-digit Indian pincode', 'INVALID_PINCODE');
+    }
+    const evalInfo = evaluateShopEligibility(shop, pincode);
+    const [summary, prodRes] = await Promise.all([
+      buildStoreCatalogSummary({ shopId: shop._id, pincode }),
+      queryProductsByLocation(
+        {
+          query: {
+            ...req.query,
+            ...(pincode ? { pincode } : {}),
+            shopId: String(shop._id),
+            mode: 'b2c',
+          },
         },
-      })
-    );
+        {
+          ignoreSellerPincodeCheck: true,
+          deliveryEligibleOverride: evalInfo.isServiceableForPincode,
+        }
+      ),
+    ]);
+    const sanitizedShop = sanitizePublicShop(shop as Parameters<typeof sanitizePublicShop>[0], {
+      pincode,
+      eligibleProductCount: summary.storeStats.availableProducts,
+    });
+    return ok(res, {
+      ...prodRes,
+      shop: { ...sanitizedShop, isServiceableForPincode: evalInfo.isServiceableForPincode },
+      categories: summary.categories,
+      storeStats: {
+        ...summary.storeStats,
+        ratingAvg: sanitizedShop.ratingAvg,
+        ratingCount: sanitizedShop.ratingCount,
+      },
+    });
   })
 );
 
@@ -998,7 +1173,10 @@ router.get(
   })
 );
 
-async function queryProductsByLocation(req: { query: Record<string, unknown> }) {
+async function queryProductsByLocation(
+  req: { query: Record<string, unknown> },
+  opts?: { ignoreSellerPincodeCheck?: boolean; deliveryEligibleOverride?: boolean }
+) {
   const { page, limit, skip } = parsePagination(req.query);
   const rawMode = String(req.query.mode || 'b2c');
   const sellerType: 'shop' | 'wholesaler' | 'all' =
@@ -1066,7 +1244,8 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
     filter.sellerType = sellerType;
   }
 
-  const { sellerIds } = await resolveEligibleSellerIds(sellerType, pincode, sellerId);
+  const effectiveSellerPin = opts?.ignoreSellerPincodeCheck ? undefined : pincode;
+  const { sellerIds } = await resolveEligibleSellerIds(sellerType, effectiveSellerPin, sellerId);
   if (sellerIds !== null) {
     filter.sellerId = {
       $in: sellerIds.map((id) =>
@@ -1162,12 +1341,12 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
     filter._id = inStockOnly ? { $in: inStockIds } : { $nin: inStockIds };
   }
 
-  let sortObj: Record<string, 1 | -1> = { isBestSeller: -1, ratingAvg: -1, createdAt: -1 };
-  if (sortKey === 'popularity') sortObj = { ratingCount: -1, isBestSeller: -1, ratingAvg: -1 };
-  if (sortKey === 'price_asc') sortObj = { [priceField]: 1, createdAt: -1 };
-  if (sortKey === 'price_desc') sortObj = { [priceField]: -1, createdAt: -1 };
-  if (sortKey === 'rating') sortObj = { ratingAvg: -1, ratingCount: -1 };
-  if (sortKey === 'newest') sortObj = { createdAt: -1 };
+  let sortObj: Record<string, 1 | -1> = { isBestSeller: -1, ratingAvg: -1, createdAt: -1, _id: 1 };
+  if (sortKey === 'popularity') sortObj = { ratingCount: -1, isBestSeller: -1, ratingAvg: -1, _id: 1 };
+  if (sortKey === 'price_asc') sortObj = { [priceField]: 1, createdAt: -1, _id: 1 };
+  if (sortKey === 'price_desc') sortObj = { [priceField]: -1, createdAt: -1, _id: 1 };
+  if (sortKey === 'rating') sortObj = { ratingAvg: -1, ratingCount: -1, _id: 1 };
+  if (sortKey === 'newest') sortObj = { createdAt: -1, _id: 1 };
 
   const fetchTypedPage = () =>
     Product.find(filter)
@@ -1200,7 +1379,7 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
             },
           },
         },
-        { $sort: { computedDiscountPct: -1, isBestSeller: -1, createdAt: -1 } },
+        { $sort: { computedDiscountPct: -1, isBestSeller: -1, createdAt: -1, _id: 1 } },
         { $skip: skip },
         { $limit: limit },
         { $project: { _id: 1 } },
@@ -1309,6 +1488,11 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
           stockQty: v.stockQty && v.stockQty > 0 ? v.stockQty : inv?.availableStock ?? 0,
           imageUrl: v.imageUrl || mergedImages[0],
           status: v.status,
+          unitPriceDisplay: computeUnitPriceDisplay({
+            sellingPricePaise: vSell,
+            packSize: v.packSize || p.packSize,
+            unit: v.unit || p.unit,
+          }),
         };
       });
     return sanitizePublicProductView({
@@ -1316,6 +1500,16 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
       sellingPricePaise: p.sellerType === 'wholesaler' ? p.sellingPricePaise : displayPrice,
       baseSellingPricePaise: retailEff?.baseSellingPricePaise ?? p.sellingPricePaise,
       appliedDiscountName: retailEff?.appliedDiscountName || null,
+      unitPriceDisplay: computeUnitPriceDisplay({
+        sellingPricePaise: displayPrice,
+        netQuantityValue: Number((p as unknown as Record<string, unknown>).netQuantityValue || 0) || undefined,
+        netQuantityUnit: (p as unknown as Record<string, unknown>).netQuantityUnit as string | undefined,
+        packSize: p.packSize,
+        unit: p.unit,
+      }),
+      ...(opts?.deliveryEligibleOverride !== undefined
+        ? { deliveryEligible: opts.deliveryEligibleOverride }
+        : {}),
       images: mergedImages,
       description: p.description || mp?.description || '',
       attributes: (p.attributes && Object.keys(p.attributes).length > 0 ? p.attributes : mp?.attributes) || {},

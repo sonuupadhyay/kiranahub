@@ -19,12 +19,14 @@ export interface ProductVariantSummary {
   stockQty?: number;
   imageUrl?: string;
   status?: string;
+  unitPriceDisplay?: { unitPricePaise?: number; formattedLabel?: string } | null;
 }
 
 export interface ProductItem {
   _id: string;
   name: string;
   nameI18n?: { en?: string; hi?: string };
+  shortDescription?: string;
   brand: string;
   packSize: string;
   unit: string;
@@ -33,7 +35,9 @@ export interface ProductItem {
   wholesalePricePaise?: number;
   bulkPricePaise?: number;
   discountPct?: number;
-  unitPriceDisplay?: { formattedLabel?: string };
+  appliedDiscountName?: string | null;
+  deliveryEligible?: boolean;
+  unitPriceDisplay?: { unitPricePaise?: number; formattedLabel?: string } | null;
   availableStock?: number;
   moq?: number;
   ratingAvg?: number;
@@ -97,6 +101,9 @@ export const ProductCard = React.memo(function ProductCard({
 
   const outOfStock = availableStock <= 0;
   const lowStock = availableStock > 0 && availableStock <= 5;
+  const undeliverable = product.deliveryEligible === false;
+  const activeUnitLabel =
+    selectedVariant?.unitPriceDisplay?.formattedLabel || product.unitPriceDisplay?.formattedLabel;
   const minStep = mode === 'b2b' ? product.moq || 1 : 1;
 
   const activeCartQty = cartQtyByVariant
@@ -183,6 +190,14 @@ export const ProductCard = React.memo(function ProductCard({
             {localizeField(product.name, product.nameI18n, language)}
           </h3>
         </Link>
+        {product.shortDescription && (
+          <p className="text-[11px] text-slate-500 truncate mt-0.5">{product.shortDescription}</p>
+        )}
+        {product.appliedDiscountName && (
+          <span className="inline-block mt-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 truncate max-w-full">
+            {product.appliedDiscountName}
+          </span>
+        )}
 
         {activeVariants.length > 0 ? (
           <div className="mt-1">
@@ -234,8 +249,8 @@ export const ProductCard = React.memo(function ProductCard({
         <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
           <div className="min-w-0">
             <div className="text-sm font-black text-slate-900">{formatINR(displayPrice)}</div>
-            {product.unitPriceDisplay?.formattedLabel && (
-              <div className="text-[10px] text-slate-500 truncate">{product.unitPriceDisplay.formattedLabel}</div>
+            {activeUnitLabel && (
+              <div className="text-[10px] text-slate-500 truncate">{activeUnitLabel}</div>
             )}
             {displayMrp > displayPrice && (
               <div className="flex flex-wrap items-center gap-1">
@@ -247,7 +262,11 @@ export const ProductCard = React.memo(function ProductCard({
             )}
           </div>
 
-          {outOfStock ? (
+          {undeliverable ? (
+            <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-1 rounded-lg">
+              {isHindi ? 'पिन अनुपलब्ध' : 'PIN Unavailable'}
+            </span>
+          ) : outOfStock ? (
             <span className="text-[10px] sm:text-[11px] font-bold text-rose-600 bg-rose-50 px-2 py-1 rounded-lg">{t('common:status.out_of_stock')}</span>
           ) : activeCartQty > 0 ? (
             <div className="flex items-center bg-blue-600 text-white rounded-xl overflow-hidden shadow-sm shrink-0">
