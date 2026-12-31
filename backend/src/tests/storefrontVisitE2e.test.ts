@@ -421,9 +421,61 @@ describe('Visit Store Dedicated Storefront E2E (Tests A-E)', () => {
         });
       expect(coRes.status).toBe(201);
 
+      // Direct Publish Flow (when CatalogueSettings.requireApprovalForNewRetailerListing=false):
+      // Shop Owner adds & publishes custom product -> immediately visible in Customer Storefront without manual DB hacks
+      const directPubRes = await request(app)
+        .post('/api/retailer/catalogue/direct-products')
+        .set('Authorization', `Bearer ${retA.token}`)
+        .send({
+          name: `Direct Organic Masoor Dal ${uniq}`,
+          brand: 'Bhopal Kirana Select',
+          sku: `DIR-DAL-${uniq}`,
+          categoryId,
+          unit: 'kg',
+          packSize: '1 kg',
+          mrpPaise: 14000,
+          sellingPricePaise: 11800,
+          initialStock: 18,
+          shortDescription: 'Unpolished organic red lentils',
+          variants: [
+            {
+              variantId: 'DIRV1',
+              label: '1 kg Pack',
+              unit: 'kg',
+              packSize: '1 kg',
+              mrpPaise: 14000,
+              sellingPricePaise: 11800,
+              stockQty: 18,
+              status: 'active',
+            },
+          ],
+          submitForApproval: true,
+        });
+      expect(directPubRes.status).toBe(201);
+      const directProdId = String(directPubRes.body.data._id);
+      const storeAAfterDirect = await request(app).get(`/api/customer/stores/${retA.shop._id}?pincode=${pinTarget}`);
+      expect(storeAAfterDirect.status).toBe(200);
+      expect(storeAAfterDirect.body.data.storeStats.totalPublishedProducts).toBe(29);
+      expect(storeAAfterDirect.body.data.storeStats.availableProducts).toBe(29);
+      expect(storeAAfterDirect.body.data.products.some((p: { _id: string }) => p._id === directProdId)).toBe(true);
+
+      // Verify Shop Owner can deactivate & reactivate direct product cleanly
+      await request(app)
+        .patch(`/api/retailer/catalogue/my-products/${directProdId}/status`)
+        .set('Authorization', `Bearer ${retA.token}`)
+        .send({ isActive: false, status: 'inactive' });
+      const storeHidden = await request(app).get(`/api/customer/stores/${retA.shop._id}?pincode=${pinTarget}`);
+      expect(storeHidden.body.data.storeStats.totalPublishedProducts).toBe(28);
+      await request(app)
+        .patch(`/api/retailer/catalogue/my-products/${directProdId}/status`)
+        .set('Authorization', `Bearer ${retA.token}`)
+        .send({ isActive: true, status: 'active' });
+      const storeReactivated = await request(app).get(`/api/customer/stores/${retA.shop._id}?pincode=${pinTarget}`);
+      expect(storeReactivated.body.data.storeStats.totalPublishedProducts).toBe(29);
+
       // Verify real-time WS delivery on both guest & customer sockets
       await new Promise((r) => setTimeout(r, 250));
-      const expectedTypes = ['retailer-product:activated', 'retailer-product:updated', 'retailer-product:deactivated', 'SELLER_APPROVED'];
+      const expectedTypes = ['retailer-product:activated', 'retailer-product:updated', 'retailer-product:deactivated', 'product:published', 'SELLER_APPROVED'];
       expect(guestSock.events.some((e) => expectedTypes.includes(String(e.eventType)))).toBe(true);
       expect(custSock.events.some((e) => expectedTypes.includes(String(e.eventType)))).toBe(true);
     } finally {

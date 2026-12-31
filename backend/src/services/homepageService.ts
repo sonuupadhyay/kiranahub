@@ -21,6 +21,7 @@ import { checkLocationServiceability } from './locationService.js';
 import { syncPromotionLifecycles } from './promotionEngine.js';
 import { calculateDiscountPct } from '../utils/money.js';
 import { buildEligibleShopFilter } from './shopDiscoveryService.js';
+import { buildCustomerVisibleProductFilter } from './retailerCataloguePricing.js';
 
 const DEFAULT_SECTIONS: Array<{
   key: HomepageSectionKey;
@@ -281,14 +282,13 @@ export async function buildPublicCustomerHomepagePayload(params: {
   // 2. Eligible B2C products in customer's serviceable shops
   const productsRaw =
     eligibleShopIds.length > 0
-      ? await Product.find({
-          sellerType: 'shop',
-          sellerId: { $in: eligibleShopIds },
-          isActive: true,
-          moderationStatus: 'approved',
-          approvalStatus: { $nin: ['rejected', 'draft', 'pending', 'pending_approval', 'submitted'] },
-          status: { $nin: ['rejected', 'inactive', 'discontinued', 'suspended', 'archived', 'draft', 'pending', 'pending_approval'] },
-        })
+      ? await Product.find(
+          buildCustomerVisibleProductFilter({
+            sellerType: 'shop',
+            sellerIds: eligibleShopIds,
+            now,
+          })
+        )
           .populate('categoryId', 'name nameI18n slug imageUrl icon')
           .sort({ isFeatured: -1, ratingAvg: -1, createdAt: -1 })
           .limit(120)

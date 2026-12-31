@@ -1145,6 +1145,275 @@ export function createRetailerCatalogueRouter() {
     })
   );
 
+  // 5B. Direct Publish Custom Store Product (respects CatalogueSettings.requireApprovalForNewRetailerListing)
+  r.post(
+    '/direct-products',
+    validate(
+      z.object({
+        name: z.string().min(2).max(240),
+        nameHi: z.string().max(240).optional(),
+        brand: z.string().min(1).max(120),
+        sku: z.string().min(2).max(80),
+        barcode: z.string().max(40).optional(),
+        description: z.string().max(5000).default(''),
+        categoryId: z.string(),
+        subcategoryId: z.string().optional(),
+        unit: z.enum(VALID_UNITS).default('pack'),
+        packSize: z.string().min(1).max(60).default('1 Pack'),
+        packagingType: z.string().max(60).default('Pouch'),
+        taxClass: z.string().max(80).default('GST 5%'),
+        gstBps: z.number().int().min(0).max(2800).default(500),
+        mrpPaise: z.number().int().positive('Valid MRP is required'),
+        sellingPricePaise: z.number().int().positive('Selling price must be greater than zero'),
+        wholesalePricePaise: z.number().int().positive().optional(),
+        initialStock: z.number().int().min(0).default(0),
+        lowStockThreshold: z.number().int().min(0).default(5),
+        moq: z.number().int().min(1).max(100).default(1),
+        maxOrderQty: z.number().int().min(1).max(1000).default(100),
+        isAvailableForOrder: z.boolean().default(true),
+        isFeatured: z.boolean().default(false),
+        submitForApproval: z.boolean().default(true),
+        attributes: z.record(z.string()).default({}),
+        images: z.array(z.string()).default([]),
+        variants: z.array(z.record(z.any())).optional(),
+        hasExpiry: z.boolean().optional(),
+        manufacturingDate: z.string().optional().or(z.literal('')),
+        expiryDate: z.string().optional().or(z.literal('')),
+        shelfLifeDays: z.number().int().min(1).optional(),
+        batchNo: z.string().max(60).optional(),
+        ...expandedListingFieldsSchema,
+      })
+    ),
+    asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const { shop, roleCode } = await resolveRetailerShopAccess(req.user!._id, 'products.manage');
+      if (!Types.ObjectId.isValid(req.body.categoryId)) {
+        throw new AppError(400, 'Invalid categoryId', 'INVALID_CATEGORY');
+      }
+      if (req.body.sellingPricePaise > req.body.mrpPaise) {
+        throw new AppError(400, 'Selling price cannot exceed MRP', 'PRICE_EXCEEDS_MRP');
+      }
+      const policy = await getCataloguePolicy();
+      const normalizedSku = req.body.sku.trim().toUpperCase();
+      const existing = await Product.findOne({ sellerType: 'shop', sellerId: shop._id, sku: normalizedSku }).lean();
+      if (existing) {
+        throw new AppError(409, `SKU ${normalizedSku} already exists in your store catalogue`, 'DUPLICATE_SKU');
+      }
+
+      const mfgDate = req.body.manufacturingDate ? new Date(req.body.manufacturingDate) : undefined;
+      const expDate = req.body.expiryDate ? new Date(req.body.expiryDate) : undefined;
+      if (mfgDate && expDate && expDate.getTime() <= mfgDate.getTime()) {
+        throw new AppError(400, 'Expiry date must be later than manufacturing date', 'EXPIRY_BEFORE_MFG');
+      }
+
+      const isPublishIntent = req.body.submitForApproval !== false;
+      const needsApproval = !isPublishIntent || Boolean(policy?.requireApprovalForNewRetailerListing);
+      const isDraft = !isPublishIntent;
+
+      const expandedFields = extractExpandedListingFields(req.body);
+      const mediaSlotsInput = Array.isArray(expandedFields.mediaSlots) ? expandedFields.mediaSlots : [];
+      if (expandedFields.mediaSlots) delete expandedFields.mediaSlots;
+      const sellerImages = policy?.allowSellerCustomImages !== false ? mediaSlotsInput : [];
+      const primaryFromSlots =
+        sellerImages.find((m: { isPrimary?: boolean }) => m.isPrimary)?.url ||
+        sellerImages[0]?.url ||
+        req.body.images?.[0];
+      const mergedImgs = Array.from(
+        new Set([...(req.body.images || []), ...sellerImages.map((m: { url: string }) => m.url)].filter(Boolean))
+      );
+
+      const builtVariants: IProductVariant[] = ((req.body.variants as Array<Record<string, any>>) || []).map((v, idx) => {
+        const vSell = Number(v.sellingPricePaise ?? req.body.sellingPricePaise);
+        const vMrp = Number(v.mrpPaise ?? req.body.mrpPaise ?? vSell);
+        if (vSell > vMrp) {
+          throw new AppError(400, `Variant "${v.label || idx + 1}" selling price cannot exceed MRP`, 'PRICE_EXCEEDS_MRP');
+        }
+        return {
+          ...v,
+          variantId: v.variantId || generateRef('VAR'),
+          label: String(v.label || v.packSize || req.body.packSize).trim(),
+          sku: String(v.sku || `${normalizedSku}-V${idx + 1}`).trim().toUpperCase(),
+          barcode: v.barcode || req.body.barcode,
+          unit: (v.unit || req.body.unit) as ProductUnit,
+          packSize: String(v.packSize || req.body.packSize),
+          packagingType: v.packagingType || req.body.packagingType,
+          mrpPaise: vMrp,
+          sellingPricePaise: vSell,
+          wholesalePricePaise: Number(v.wholesalePricePaise ?? vSell),
+          moq: Number(v.moq || req.body.moq || 1),
+          maxOrderQty: v.maxOrderQty ?? null,
+          stockQty: v.stockQty ?? req.body.initialStock ?? 0,
+          isAvailableForOrder: v.isAvailableForOrder !== false,
+          status: v.status === 'inactive' ? 'inactive' : 'active',
+        };
+      });
+
+      const slug = `${req.body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60)}-${String(shop._id).slice(-4)}-${Date.now().toString(36)}`;
+      const product = await Product.create({
+        ...expandedFields,
+        sellerType: 'shop',
+        sellerId: shop._id,
+        categoryId: req.body.categoryId,
+        subcategoryId: req.body.subcategoryId || undefined,
+        name: req.body.name.trim(),
+        nameI18n: { en: req.body.name.trim(), hi: req.body.nameHi?.trim() || '' },
+        slug,
+        description: req.body.description || '',
+        brand: req.body.brand.trim(),
+        sku: normalizedSku,
+        barcode: req.body.barcode?.trim() || undefined,
+        images: mergedImgs,
+        retailerImages: sellerImages,
+        primaryImageUrl: primaryFromSlots,
+        unit: req.body.unit,
+        packSize: req.body.packSize,
+        packagingType: req.body.packagingType,
+        taxClass: req.body.taxClass,
+        gstBps: req.body.gstBps,
+        attributes: req.body.attributes || {},
+        variants: builtVariants,
+        mrpPaise: req.body.mrpPaise,
+        sellingPricePaise: req.body.sellingPricePaise,
+        wholesalePricePaise: req.body.wholesalePricePaise ?? req.body.sellingPricePaise,
+        moq: req.body.moq || 1,
+        maxOrderQty: req.body.maxOrderQty ?? 100,
+        isAvailableForOrder: req.body.isAvailableForOrder !== false,
+        isFeatured: Boolean(req.body.isFeatured),
+        hasExpiry: Boolean(req.body.hasExpiry || expDate),
+        manufacturingDate: mfgDate,
+        expiryDate: expDate,
+        shelfLifeDays: req.body.shelfLifeDays,
+        batchNo: req.body.batchNo,
+        status: isDraft ? 'draft' : needsApproval ? 'pending_approval' : 'active',
+        approvalStatus: isDraft ? 'draft' : needsApproval ? 'pending_approval' : 'approved',
+        moderationStatus: isDraft || needsApproval ? 'pending' : 'approved',
+        isActive: !needsApproval,
+      });
+
+      const openingStock = Math.max(0, Number(req.body.initialStock || 0));
+      const inv = await Inventory.create({
+        sellerType: 'shop',
+        sellerId: shop._id,
+        productId: product._id,
+        totalStock: openingStock,
+        reservedStock: 0,
+        availableStock: openingStock,
+        lowStockThreshold: Math.max(0, Number(req.body.lowStockThreshold ?? 5)),
+        batches: openingStock > 0 ? [{ batchNo: req.body.batchNo || generateRef('INIT'), qty: openingStock }] : [],
+      });
+
+      if (openingStock > 0) {
+        await StockMovement.create({
+          inventoryId: inv._id,
+          sellerId: shop._id,
+          productId: product._id,
+          type: 'stock_in',
+          deltaQty: openingStock,
+          unit: product.unit,
+          previousStock: 0,
+          updatedStock: openingStock,
+          referenceType: 'DirectStoreListing',
+          referenceId: product.sku,
+          notes: 'Opening stock declared on direct store product creation',
+          createdBy: req.user!._id,
+          staffMemberName: req.user!.fullName,
+        });
+      }
+
+      if (isPublishIntent && needsApproval) {
+        const aprReq = await ProductApprovalRequest.create({
+          requestNumber: generateRef('PRQ'),
+          requestedBy: req.user!._id,
+          requesterRole: 'retail_shopkeeper',
+          sellerType: 'shop',
+          sellerId: shop._id,
+          sellerName: shop.name,
+          name: product.name,
+          sku: product.sku,
+          barcode: product.barcode,
+          description: product.description,
+          categoryId: product.categoryId,
+          subcategoryId: product.subcategoryId,
+          brand: product.brand,
+          unit: product.unit,
+          packSize: product.packSize,
+          suggestedMrpPaise: product.mrpPaise,
+          sellerPricePaise: product.sellingPricePaise,
+          initialStock: openingStock,
+          images: product.images,
+          status: 'pending',
+          history: [
+            {
+              action: 'SUBMITTED',
+              notes: 'New custom store product awaiting Admin approval per CatalogueSettings',
+              actorId: req.user!._id,
+              timestamp: new Date(),
+            },
+          ],
+        });
+        product.approvalRequestId = aprReq._id;
+        await product.save();
+      }
+
+      await Promise.all([
+        RetailerPriceHistory.create({
+          shopId: shop._id,
+          productId: product._id,
+          sku: product.sku,
+          productName: product.name,
+          previousMrpPaise: product.mrpPaise,
+          newMrpPaise: product.mrpPaise,
+          previousSellingPaise: product.sellingPricePaise,
+          newSellingPaise: product.sellingPricePaise,
+          changeReason: isDraft ? 'Saved draft store product' : needsApproval ? 'Submitted for Admin approval' : 'Published directly to store catalogue',
+          effectiveFrom: new Date(),
+          changedBy: req.user!._id,
+          changedByName: req.user!.fullName,
+        }),
+        ProductStatusHistory.create({
+          productId: product._id,
+          newStatus: product.status || 'active',
+          newApprovalStatus: product.approvalStatus,
+          reason: isDraft ? 'Draft saved' : needsApproval ? 'Awaiting Admin approval' : 'Published directly by Retailer',
+          actorId: req.user!._id,
+          actorName: req.user!.fullName,
+        }),
+        logCatalogueActivity({
+          shopId: shop._id,
+          req,
+          roleCode,
+          action: isDraft ? 'RETAILER_PRODUCT_DRAFT_SAVED' : needsApproval ? 'RETAILER_PRODUCT_SUBMITTED' : 'RETAILER_PRODUCT_PUBLISHED',
+          targetId: String(product._id),
+          details: { sku: product.sku, sellingPricePaise: product.sellingPricePaise, directPublish: !needsApproval },
+        }),
+        emitCatalogueSyncEvents({
+          shopId: shop._id,
+          ownerId: shop.ownerId,
+          productId: product._id,
+          events: !needsApproval
+            ? ['retailer-product:added', 'retailer-product:activated', 'product:created', 'product:published']
+            : ['retailer-product:added', 'retailer-product:approval-updated'],
+          payload: { name: product.name, sku: product.sku, approvalStatus: product.approvalStatus, status: product.status },
+          publicFacing: !needsApproval,
+        }),
+      ]);
+
+      return ok(
+        res,
+        enrichRetailerProduct({
+          product: product.toObject() as unknown as Record<string, any>,
+          inventory: inv.toObject() as unknown as Record<string, any>,
+          policy,
+        }),
+        isDraft
+          ? 'Product saved as draft in your store'
+          : needsApproval
+            ? 'Product submitted for Admin approval'
+            : 'Product published live to your storefront!',
+        201
+      );
+    })
+  );
+
   // 6. Update Store-Specific Settings (never mutates global MasterProduct fields)
   r.put(
     '/my-products/:id',
@@ -1262,7 +1531,7 @@ export function createRetailerCatalogueRouter() {
         shopId: shop._id,
         ownerId: shop.ownerId,
         productId: product._id,
-        events: ['retailer-product:updated'],
+        events: ['retailer-product:updated', 'product:updated', 'price:updated'],
         payload: { sku: product.sku },
         publicFacing: true,
       });
@@ -1282,12 +1551,35 @@ export function createRetailerCatalogueRouter() {
     ),
     asyncHandler(async (req: AuthenticatedRequest, res) => {
       const { shop, roleCode } = await resolveRetailerShopAccess(req.user!._id, 'products.manage');
-      const product = await Product.findOne({ _id: req.params.id, sellerType: 'shop', sellerId: shop._id });
+      const [product, policy] = await Promise.all([
+        Product.findOne({ _id: req.params.id, sellerType: 'shop', sellerId: shop._id }),
+        getCataloguePolicy(),
+      ]);
       if (!product) throw new AppError(404, 'Store product not found', 'NOT_FOUND');
 
       if (req.body.isActive) {
+        if (product.approvalStatus === 'rejected' || product.status === 'rejected') {
+          throw new AppError(403, 'Rejected product cannot be activated until updated and resubmitted', 'APPROVAL_REQUIRED');
+        }
+        const approvalMandatory = Boolean(policy?.requireApprovalForNewRetailerListing);
         if (product.approvalStatus && product.approvalStatus !== 'approved') {
-          throw new AppError(403, 'Cannot activate a product before Admin approval', 'APPROVAL_REQUIRED');
+          if (approvalMandatory) {
+            throw new AppError(403, 'Cannot activate a product before Admin approval', 'APPROVAL_REQUIRED');
+          }
+          product.approvalStatus = 'approved';
+          product.moderationStatus = 'approved';
+          if (product.approvalRequestId) {
+            await ProductApprovalRequest.updateOne(
+              { _id: product.approvalRequestId, status: { $in: ['pending', 'draft', 'submitted'] } },
+              {
+                $set: {
+                  status: 'approved',
+                  adminNotes: 'Published by Retailer under CatalogueSettings (requireApprovalForNewRetailerListing=false)',
+                  reviewedAt: new Date(),
+                },
+              }
+            );
+          }
         }
         if (product.masterProductId) {
           const mp = await MasterProduct.findById(product.masterProductId).select('isActive status').lean();
@@ -1324,7 +1616,9 @@ export function createRetailerCatalogueRouter() {
           shopId: shop._id,
           ownerId: shop.ownerId,
           productId: product._id,
-          events: [product.isActive ? 'retailer-product:activated' : 'retailer-product:deactivated'],
+          events: product.isActive
+            ? ['retailer-product:activated', 'product:published']
+            : ['retailer-product:deactivated', 'product:deleted'],
           payload: { isActive: product.isActive, status: product.status },
           publicFacing: true,
         }),

@@ -26,6 +26,7 @@ import {
 import { Order } from '../../models/Orders.js';
 import { ShopkeeperCreditAccount, ShopkeeperCreditRequest } from '../../models/Finance.js';
 import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.js';
+import { logger } from '../../config/logger.js';
 import { calculateDiscountPct } from '../../utils/money.js';
 import { authenticate, AuthenticatedRequest, optionalAuth } from '../../middleware/auth.js';
 import { otpLimiter, validate } from '../../middleware/security.js';
@@ -45,9 +46,12 @@ import {
   sanitizePublicShop,
 } from '../../services/shopDiscoveryService.js';
 import {
+  buildCustomerVisibleProductFilter,
   computeRetailerProductEffectivePrice,
+  hasPurchasableVariantAndStock,
   isRetailerProductCustomerEligible,
   resolveProductDisplayImages,
+} from '../../services/retailerCataloguePricing.js';
 } from '../../services/retailerCataloguePricing.js';
 import { User } from '../../models/User.js';
 
@@ -536,30 +540,24 @@ async function buildStoreCatalogSummary(params: {
       { status: { $in: ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval', 'suspended', 'archived'] } },
     ],
   });
-  const now = new Date();
-  const baseProdFilter: Record<string, unknown> = {
+  const baseProdFilter = buildCustomerVisibleProductFilter({
     sellerType: 'shop',
     sellerId: params.shopId,
-    isActive: true,
-    moderationStatus: 'approved',
-    approvalStatus: { $nin: ['rejected', 'draft', 'pending', 'pending_approval', 'submitted'] },
-    isAvailableForOrder: { $ne: false },
-    status: { $nin: ['inactive', 'suspended', 'archived', 'discontinued', 'draft', 'pending', 'pending_approval', 'rejected'] },
-    $and: [
-      { $or: [{ scheduledAvailableFrom: { $exists: false } }, { scheduledAvailableFrom: null }, { scheduledAvailableFrom: { $lte: now } }] },
-      { $or: [{ scheduledAvailableTo: { $exists: false } }, { scheduledAvailableTo: null }, { scheduledAvailableTo: { $gte: now } }] },
-    ],
-    ...(inactiveMasterIds.length > 0 ? { masterProductId: { $nin: inactiveMasterIds } } : {}),
-  };
+    inactiveMasterIds,
+    now,
+  });
 
   const offerPinClause = params.pincode
     ? { $or: [{ targetPincodes: { $size: 0 } }, { targetPincodes: params.pincode }] }
     : {};
 
-  const [allStoreProds, invRows, couponsRaw, rulesRaw] = await Promise.all([
+  const [rawStoreDocs, allStoreProds, invRows, couponsRaw, rulesRaw] = await Promise.all([
+    Product.find({ sellerType: 'shop', sellerId: params.shopId })
+      .select('_id isActive isAvailableForOrder moderationStatus approvalStatus status masterProductId')
+      .lean(),
     Product.find(baseProdFilter)
       .populate('categoryId', 'name nameI18n slug')
-      .select('_id categoryId brand subcategory unit sellingPricePaise mrpPaise')
+      .select('_id categoryId brand subcategory unit sellingPricePaise mrpPaise variants')
       .lean(),
     Inventory.find({ sellerType: 'shop', sellerId: params.shopId }).select('productId availableStock').lean(),
     Coupon.find({
@@ -601,9 +599,24 @@ async function buildStoreCatalogSummary(params: {
   let maxPaise = 0;
   let availableProducts = 0;
 
+  const inactiveMasterSet = new Set(inactiveMasterIds.map(String));
+  const eligibleIdSet = new Set(allStoreProds.map((p) => String(p._id)));
+  const excludedReasons: Record<string, number> = {};
+  for (const doc of rawStoreDocs) {
+    if (eligibleIdSet.has(String(doc._id))) continue;
+    let reason = 'other_ineligible';
+    if (doc.status === 'rejected' || doc.approvalStatus === 'rejected') reason = 'rejected';
+    else if (['pending', 'pending_approval', 'submitted', 'draft'].includes(String(doc.approvalStatus || doc.status || '')) || !['approved', 'published'].includes(String(doc.moderationStatus || ''))) reason = 'pending_approval_or_draft';
+    else if (!doc.isActive || ['inactive', 'suspended', 'archived', 'discontinued'].includes(String(doc.status || ''))) reason = 'inactive_or_archived';
+    else if (doc.isAvailableForOrder === false) reason = 'unavailable_for_order';
+    else if (doc.masterProductId && inactiveMasterSet.has(String(doc.masterProductId))) reason = 'master_deactivated';
+    excludedReasons[reason] = (excludedReasons[reason] || 0) + 1;
+  }
+
   for (const p of allStoreProds) {
     const stock = invByProd.get(String(p._id)) ?? 0;
-    if (stock > 0) availableProducts += 1;
+    const isInStock = hasPurchasableVariantAndStock(p as { variants?: Record<string, any>[] }, stock);
+    if (isInStock) availableProducts += 1;
     if (p.brand) brandSet.add(p.brand);
     if (p.subcategory) subSet.add(p.subcategory);
     if (p.unit) unitSet.add(p.unit);
@@ -623,7 +636,7 @@ async function buildStoreCatalogSummary(params: {
       const cur = catBuckets.get(ck);
       if (cur) {
         cur.count += 1;
-        if (stock > 0) cur.inStockCount += 1;
+        if (isInStock) cur.inStockCount += 1;
       } else {
         catBuckets.set(ck, {
           _id: ck,
@@ -631,7 +644,7 @@ async function buildStoreCatalogSummary(params: {
           nameI18n: cObj.nameI18n,
           slug: cObj.slug,
           count: 1,
-          inStockCount: stock > 0 ? 1 : 0,
+          inStockCount: isInStock ? 1 : 0,
         });
       }
     }
@@ -686,6 +699,10 @@ async function buildStoreCatalogSummary(params: {
       availableProducts,
       totalCategories: categories.length,
       activeOffersCount: offers.length,
+    },
+    diagnostics: {
+      totalStoreRecords: rawStoreDocs.length,
+      excludedReasons,
     },
   };
 }
@@ -776,6 +793,21 @@ async function buildStoreDetailPayload(params: {
     lng,
     eligibleProductCount: summary.storeStats.availableProducts,
   });
+
+  logger.debug(
+    {
+      requestedStoreKey: key,
+      resolvedShopId: String(shop._id),
+      resolvedRetailerOwnerId: shop.ownerId ? String(shop.ownerId) : undefined,
+      collectionQueried: 'products',
+      totalStoreRecords: summary.diagnostics.totalStoreRecords,
+      eligiblePublishedCount: summary.storeStats.totalPublishedProducts,
+      availableProductsCount: summary.storeStats.availableProducts,
+      excludedReasons: summary.diagnostics.excludedReasons,
+      finalReturnedCount: prodRes.items.length,
+    },
+    'Customer storefront store-detail product query diagnostics'
+  );
 
   return {
     shop: {
@@ -874,6 +906,19 @@ router.get(
       pincode,
       eligibleProductCount: summary.storeStats.availableProducts,
     });
+    logger.debug(
+      {
+        requestedStoreKey: String(req.params.idOrSlug),
+        resolvedShopId: String(shop._id),
+        resolvedRetailerOwnerId: shop.ownerId ? String(shop.ownerId) : undefined,
+        collectionQueried: 'products',
+        totalStoreRecords: summary.diagnostics.totalStoreRecords,
+        eligiblePublishedCount: summary.storeStats.totalPublishedProducts,
+        excludedReasons: summary.diagnostics.excludedReasons,
+        finalReturnedCount: prodRes.items.length,
+      },
+      'Customer storefront /products query diagnostics'
+    );
     return ok(res, {
       ...prodRes,
       shop: { ...sanitizedShop, isServiceableForPincode: evalInfo.isServiceableForPincode },
@@ -1227,22 +1272,10 @@ async function queryProductsByLocation(
       { status: { $in: ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval'] } },
     ],
   });
-  const nowFilter = new Date();
-  const filter: Record<string, unknown> = {
-    isActive: true,
-    moderationStatus: 'approved',
-    approvalStatus: { $nin: ['rejected', 'draft', 'pending', 'pending_approval', 'submitted'] },
-    isAvailableForOrder: { $ne: false },
-    status: { $nin: ['inactive', 'suspended', 'archived', 'discontinued', 'draft', 'pending', 'pending_approval', 'rejected'] },
-    $and: [
-      { $or: [{ scheduledAvailableFrom: { $exists: false } }, { scheduledAvailableFrom: null }, { scheduledAvailableFrom: { $lte: nowFilter } }] },
-      { $or: [{ scheduledAvailableTo: { $exists: false } }, { scheduledAvailableTo: null }, { scheduledAvailableTo: { $gte: nowFilter } }] },
-    ],
-    ...(inactiveMasterIds.length > 0 ? { masterProductId: { $nin: inactiveMasterIds } } : {}),
-  };
-  if (sellerType !== 'all') {
-    filter.sellerType = sellerType;
-  }
+  const filter = buildCustomerVisibleProductFilter({
+    sellerType,
+    inactiveMasterIds,
+  });
 
   const effectiveSellerPin = opts?.ignoreSellerPincodeCheck ? undefined : pincode;
   const { sellerIds } = await resolveEligibleSellerIds(sellerType, effectiveSellerPin, sellerId);

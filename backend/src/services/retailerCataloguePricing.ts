@@ -126,16 +126,80 @@ export function computeRetailerProductEffectivePrice(params: {
   };
 }
 
+export function buildCustomerVisibleProductFilter(params: {
+  sellerType?: 'shop' | 'wholesaler' | 'all';
+  sellerIds?: unknown[] | null;
+  sellerId?: unknown;
+  inactiveMasterIds?: unknown[];
+  now?: Date;
+} = {}): Record<string, unknown> {
+  const now = params.now || new Date();
+  const andClauses: Record<string, unknown>[] = [
+    {
+      $or: [
+        { approvalStatus: { $exists: false } },
+        { approvalStatus: null },
+        { approvalStatus: { $in: ['approved', 'published'] } },
+      ],
+    },
+    { $or: [{ scheduledAvailableFrom: { $exists: false } }, { scheduledAvailableFrom: null }, { scheduledAvailableFrom: { $lte: now } }] },
+    { $or: [{ scheduledAvailableTo: { $exists: false } }, { scheduledAvailableTo: null }, { scheduledAvailableTo: { $gte: now } }] },
+  ];
+  const filter: Record<string, unknown> = {
+    isActive: true,
+    moderationStatus: { $in: ['approved', 'published'] },
+    isAvailableForOrder: { $ne: false },
+    status: { $nin: ['inactive', 'suspended', 'archived', 'discontinued', 'draft', 'pending', 'pending_approval', 'rejected', 'submitted'] },
+    $and: andClauses,
+    ...(params.inactiveMasterIds && params.inactiveMasterIds.length > 0
+      ? { masterProductId: { $nin: params.inactiveMasterIds } }
+      : {}),
+  };
+  if (params.sellerType && params.sellerType !== 'all') {
+    filter.sellerType = params.sellerType;
+  }
+  if (params.sellerId !== undefined) {
+    filter.sellerId = params.sellerId;
+  } else if (params.sellerIds !== undefined && params.sellerIds !== null) {
+    filter.sellerId = { $in: params.sellerIds };
+  }
+  return filter;
+}
+
+export function hasPurchasableVariantAndStock(
+  product: { variants?: Partial<IProductVariant>[] },
+  inventoryAvailableStock: number
+): boolean {
+  const stock = Math.max(0, Number(inventoryAvailableStock || 0));
+  if (stock <= 0) return false;
+  const variants = Array.isArray(product.variants) ? product.variants : [];
+  if (variants.length === 0) return true;
+  return variants.some(
+    (v) =>
+      v.status !== 'inactive' &&
+      v.isAvailableForOrder !== false &&
+      (typeof v.stockQty === 'number' ? v.stockQty > 0 : true)
+  );
+}
+
 export function isRetailerProductCustomerEligible(params: {
   product: Partial<IProduct>;
   masterProduct?: Partial<IMasterProduct> | null;
   now?: Date;
 }): { eligible: boolean; reason?: string } {
   const { product, masterProduct, now = new Date() } = params;
-  if (!product.isActive || ['inactive', 'draft', 'pending', 'pending_approval', 'rejected', 'suspended', 'archived', 'discontinued'].includes(String(product.status || 'active'))) {
+  if (
+    !product.isActive ||
+    ['inactive', 'draft', 'pending', 'pending_approval', 'rejected', 'suspended', 'archived', 'discontinued', 'submitted'].includes(
+      String(product.status || 'active')
+    )
+  ) {
     return { eligible: false, reason: 'Product is inactive or unavailable in store' };
   }
-  if (product.moderationStatus !== 'approved' || (product.approvalStatus && product.approvalStatus !== 'approved')) {
+  if (
+    !['approved', 'published'].includes(String(product.moderationStatus || '')) ||
+    (product.approvalStatus && !['approved', 'published'].includes(String(product.approvalStatus)))
+  ) {
     return { eligible: false, reason: 'Product is awaiting Admin approval' };
   }
   if (product.isAvailableForOrder === false) {

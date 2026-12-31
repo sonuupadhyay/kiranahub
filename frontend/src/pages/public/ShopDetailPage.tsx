@@ -240,6 +240,15 @@ export function ShopDetailPage() {
       return (await api.get(`/customer/stores/${storeKey}/products?${qs.toString()}`)).data.data as {
         items: ProductItem[];
         pagination: { page: number; limit: number; total: number; pages: number };
+        categories?: StoreCategorySummary[];
+        storeStats?: {
+          totalPublishedProducts: number;
+          availableProducts: number;
+          totalCategories: number;
+          activeOffersCount: number;
+          ratingAvg: number;
+          ratingCount: number;
+        };
       };
     },
     enabled: Boolean(slug && shop?._id),
@@ -539,13 +548,16 @@ export function ShopDetailPage() {
     );
   }
 
-  const categories: StoreCategorySummary[] = storeData?.categories || [];
+  const categories: StoreCategorySummary[] =
+    (productsData as { categories?: StoreCategorySummary[] } | undefined)?.categories || storeData?.categories || [];
   const facets: { brands?: string[]; subcategories?: string[]; units?: string[]; priceBounds?: { minPaise: number; maxPaise: number } } =
     storeData?.facets || {};
   const offers: StoreOfferSummary[] = storeData?.offers || [];
-  const storeStats = storeData?.storeStats || {
-    totalPublishedProducts: 0,
-    availableProducts: 0,
+  const rawStats = (productsData as { storeStats?: typeof storeData.storeStats } | undefined)?.storeStats || storeData?.storeStats;
+  const fallbackTotal = productsData?.pagination?.total ?? storeData?.pagination?.total ?? 0;
+  const storeStats = rawStats || {
+    totalPublishedProducts: fallbackTotal,
+    availableProducts: fallbackTotal,
     totalCategories: categories.length,
     activeOffersCount: offers.length,
     ratingAvg: shop.ratingAvg || 0,

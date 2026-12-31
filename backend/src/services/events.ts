@@ -529,6 +529,7 @@ export type DomainEventType =
   | 'store:updated'
   | 'store:statusChanged'
   | 'product:created'
+  | 'product:published'
   | 'product:approved'
   | 'product:updated'
   | 'product:deleted'
@@ -593,6 +594,7 @@ const PUBLIC_STOREFRONT_EVENTS = new Set<string>([
   'store:updated',
   'store:statusChanged',
   'product:created',
+  'product:published',
   'product:approved',
   'product:updated',
   'product:deleted',

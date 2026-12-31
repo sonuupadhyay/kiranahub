@@ -151,6 +151,12 @@ export function RetailerCatalogueModule({
       qc.invalidateQueries({ queryKey: ['shopkeeper-master-catalogue'] }),
       qc.invalidateQueries({ queryKey: ['shopkeeper-product-requests'] }),
       qc.invalidateQueries({ queryKey: ['marketplace-products'] }),
+      qc.invalidateQueries({ queryKey: ['shop-detail'] }),
+      qc.invalidateQueries({ queryKey: ['shop-products'] }),
+      qc.invalidateQueries({ queryKey: ['shop-categories'] }),
+      qc.invalidateQueries({ queryKey: ['stores-directory'] }),
+      qc.invalidateQueries({ queryKey: ['homepage-feed'] }),
+      qc.invalidateQueries({ queryKey: ['product-detail'] }),
       qc.refetchQueries({ queryKey: ['retailer-catalogue-overview'] }),
       qc.refetchQueries({ queryKey: ['retailer-catalogue-my-products'] }),
       qc.refetchQueries({ queryKey: ['retailer-catalogue-all-lite'] }),
@@ -422,9 +428,16 @@ export function RetailerCatalogueModule({
 
       {activeSection === 'pending_product_approvals' && (
         <PendingApprovalsSection
+          policy={policy}
+          canManage={perms.canManageCatalogue}
           isHindi={isHindi}
           onBrowseMaster={() => onNavigateSection('browse_master_products')}
           onAddNew={() => onNavigateSection('add_new_product')}
+          onSaved={async (msg) => {
+            await invalidateCatalogue();
+            onNotifySuccess(msg);
+          }}
+          onError={onNotifyError}
         />
       )}
 
@@ -1435,6 +1448,25 @@ function AddNewProductSection({
                 await onSaved(res.data?.message || (isHindi ? 'उत्पाद स्टोर में जोड़ा गया' : 'Product added to store'));
                 return;
               }
+              if (!policy?.requireApprovalForNewRetailerListing) {
+                const res = await api.post('/retailer/catalogue/direct-products', {
+                  ...payload,
+                  sku: payload.sku || `PRD-${Date.now().toString(36).toUpperCase()}`,
+                  categoryId: payload.categoryId || metadata.categories[0]?._id,
+                  submitForApproval,
+                });
+                await onSaved(
+                  res.data?.message ||
+                    (submitForApproval
+                      ? isHindi
+                        ? 'उत्पाद आपके स्टोरफ्रंट पर सफलतापूर्वक प्रकाशित हो गया!'
+                        : 'Product published live to your storefront!'
+                      : isHindi
+                        ? 'उत्पाद ड्राफ्ट के रूप में सहेजा गया!'
+                        : 'Product saved as draft!')
+                );
+                return;
+              }
               const res = await api.post('/shopkeeper/product-requests', {
                 name: payload.name,
                 nameHi: payload.nameHi,
@@ -2238,13 +2270,21 @@ function ProductImagesSection({
 
 /* 10. Pending Product Approvals & Requests */
 function PendingApprovalsSection({
+  policy,
+  canManage,
   isHindi,
   onBrowseMaster,
   onAddNew,
+  onSaved,
+  onError,
 }: {
+  policy?: Record<string, any>;
+  canManage?: boolean;
   isHindi: boolean;
   onBrowseMaster: () => void;
   onAddNew: () => void;
+  onSaved?: (msg: string) => Promise<void> | void;
+  onError?: (msg: string) => void;
 }) {
   const { data: pendingListingsData } = useQuery({
     queryKey: ['retailer-catalogue-my-products', 'pending_approvals_tab'],
@@ -2280,7 +2320,26 @@ function PendingApprovalsSection({
                   <div className="font-bold text-slate-900">{p.name} ({p.sku})</div>
                   <div className="text-slate-500">Selling {formatINR(p.sellingPricePaise)} • MRP {formatINR(p.mrpPaise)}</div>
                 </div>
-                <Badge tone="amber">{p.approvalStatus || 'pending'}</Badge>
+                <div className="flex items-center gap-2">
+                  <Badge tone="amber">{p.approvalStatus || 'pending'}</Badge>
+                  {canManage && !policy?.requireApprovalForNewRetailerListing && p.approvalStatus !== 'rejected' && (
+                    <Button
+                      size="sm"
+                      onClick={async () => {
+                        try {
+                          await api.patch(`/retailer/catalogue/my-products/${p._id}/status`, { isActive: true });
+                          if (onSaved) {
+                            await onSaved(isHindi ? `${p.name} स्टोर पर प्रकाशित हो गया!` : `${p.name} published live to your storefront!`);
+                          }
+                        } catch (err) {
+                          if (onError) onError(getApiError(err));
+                        }
+                      }}
+                    >
+                      {isHindi ? 'स्टोर पर प्रकाशित करें' : 'Publish to Store'}
+                    </Button>
+                  )}
+                </div>
               </div>
             ))}
           </div>

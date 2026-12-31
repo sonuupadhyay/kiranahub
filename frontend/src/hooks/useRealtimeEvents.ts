@@ -368,6 +368,7 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   'store:updated': ['stores-directory', 'shops', 'shop-detail', 'shop-products', 'shop-categories', 'selected-store', 'homepage-feed', 'cart', 'checkout-session'],
   'store:statusChanged': ['stores-directory', 'shops', 'shop-detail', 'shop-products', 'shop-categories', 'selected-store', 'homepage-feed', 'cart', 'checkout-session'],
   'product:created': ['marketplace-products', 'stores-directory', 'shop-detail', 'shop-products', 'shop-categories', 'categories', 'brands', 'homepage-feed'],
+  'product:published': ['marketplace-products', 'stores-directory', 'shop-detail', 'shop-products', 'shop-categories', 'categories', 'brands', 'homepage-feed'],
   'product:approved': ['marketplace-products', 'stores-directory', 'shop-detail', 'shop-products', 'shop-categories', 'categories', 'brands', 'homepage-feed'],
   'product:updated': ['marketplace-products', 'product-detail', 'stores-directory', 'shop-detail', 'shop-products', 'shop-categories', 'homepage-feed', 'cart', 'checkout-session'],
   'product:deleted': ['marketplace-products', 'product-detail', 'stores-directory', 'shop-detail', 'shop-products', 'shop-categories', 'homepage-feed', 'cart', 'checkout-session'],

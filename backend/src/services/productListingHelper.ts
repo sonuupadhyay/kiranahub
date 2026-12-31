@@ -409,6 +409,7 @@ export async function getUnifiedProductFormMetadata(params: {
     catalogueSettings: {
       allowSellerCustomImages: catSettings?.allowSellerCustomImages ?? true,
       allowRetailerMrpOverride: catSettings?.allowRetailerMrpOverride ?? true,
+      requireApprovalForNewRetailerListing: Boolean(catSettings?.requireApprovalForNewRetailerListing),
       requireHsnForB2B: catSettings?.requireHsnForB2B ?? true,
       requireBarcodeForMaster: catSettings?.requireBarcodeForMaster ?? false,
       maxVariantsPerProduct: catSettings?.maxVariantsPerProduct ?? 25,

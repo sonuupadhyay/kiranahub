@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 import { IShop, IShopHoliday, IShopWeeklyDaySchedule, Shop } from '../models/Business.js';
-import { Inventory, Product } from '../models/Catalog.js';
+import { Inventory, MasterProduct, Product } from '../models/Catalog.js';
+import { buildCustomerVisibleProductFilter, hasPurchasableVariantAndStock } from './retailerCataloguePricing.js';
 
 export type ShopAvailabilityStatus =
   | 'open'
@@ -494,14 +495,19 @@ export function evaluateShopEligibility(
 
 export async function getEligibleProductCountsByShop(shopIds: Types.ObjectId[]): Promise<Map<string, number>> {
   if (shopIds.length === 0) return new Map();
-  const prods = await Product.find({
+  const inactiveMasterIds = await MasterProduct.distinct('_id', {
+    $or: [
+      { isActive: false },
+      { status: { $in: ['rejected', 'inactive', 'discontinued', 'draft', 'pending_approval', 'suspended', 'archived'] } },
+    ],
+  });
+  const prodFilter = buildCustomerVisibleProductFilter({
     sellerType: 'shop',
-    sellerId: { $in: shopIds },
-    isActive: true,
-    moderationStatus: 'approved',
-    approvalStatus: { $nin: ['rejected', 'draft', 'pending', 'pending_approval', 'submitted'] },
-  })
-    .select('_id sellerId')
+    sellerIds: shopIds,
+    inactiveMasterIds,
+  });
+  const prods = await Product.find(prodFilter)
+    .select('_id sellerId variants')
     .lean();
 
   if (prods.length === 0) return new Map();
@@ -511,14 +517,15 @@ export async function getEligibleProductCountsByShop(shopIds: Types.ObjectId[]):
     productId: { $in: prods.map((p) => p._id) },
     availableStock: { $gt: 0 },
   })
-    .select('sellerId productId')
+    .select('sellerId productId availableStock')
     .lean();
 
-  const inStockSet = new Set(invRows.map((i) => `${i.sellerId}:${i.productId}`));
+  const stockMap = new Map(invRows.map((i) => [`${i.sellerId}:${i.productId}`, Number(i.availableStock || 0)]));
   const counts = new Map<string, number>();
   for (const p of prods) {
     const sid = String(p.sellerId);
-    if (inStockSet.has(`${sid}:${p._id}`)) {
+    const stock = stockMap.get(`${sid}:${p._id}`) ?? 0;
+    if (hasPurchasableVariantAndStock(p, stock)) {
       counts.set(sid, (counts.get(sid) || 0) + 1);
     }
   }
