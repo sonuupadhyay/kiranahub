@@ -8,6 +8,7 @@ import {
 } from '../models/Business.js';
 import { Product } from '../models/Catalog.js';
 import { LocationNode } from '../models/EnterpriseGovernance.js';
+import { buildEligibleShopFilter } from './shopDiscoveryService.js';
 import { Refund, Settlement } from '../models/Finance.js';
 import { Delivery, Order } from '../models/Orders.js';
 import { AuditLog } from '../models/Platform.js';
@@ -100,7 +101,7 @@ export async function checkLocationServiceability({
       PincodeServiceArea.findOne({ pincode: cleanPin }).lean(),
       LocationNode.findOne({ level: 'area', pincodes: cleanPin }).lean(),
       LocationNode.find({ level: 'zone', pincodes: cleanPin }).sort({ priority: 1, deliveryChargePaise: 1 }).lean(),
-      Shop.countDocuments({ approvalStatus: 'approved', isOpen: true, serviceablePincodes: cleanPin }),
+      Shop.countDocuments(buildEligibleShopFilter({ pincode: cleanPin })),
       Wholesaler.countDocuments({ approvalStatus: 'approved', serviceablePincodes: cleanPin }),
       WholesalerWarehouse.countDocuments({ isActive: true, $or: [{ pincode: cleanPin }, { serviceablePincodes: cleanPin }] }),
       DeliveryPartner.countDocuments({ verificationStatus: 'approved', isAvailable: true, serviceablePincodes: cleanPin }),
@@ -195,15 +196,19 @@ export async function checkLocationServiceability({
   const hasOperationalCoverage =
     portal === 'b2b'
       ? wholesalersCount > 0 || Boolean(pinDoc?.isServiceable)
-      : shopsCount > 0 || wholesalersCount > 0 || Boolean(pinDoc?.isServiceable);
+      : portal === 'b2c'
+        ? shopsCount > 0 || Boolean(pinDoc?.isServiceable)
+        : shopsCount > 0 || wholesalersCount > 0 || Boolean(pinDoc?.isServiceable);
 
   const isServiceable = hierarchyOk && hasOperationalCoverage;
 
   const estimatedDeliveryMins =
-    serviceabilityRule?.estimatedDeliveryMins ??
-    pinDoc?.estimatedDeliveryMins ??
-    primaryZone?.estimatedDeliveryMins ??
-    20;
+    hasOperationalCoverage
+      ? serviceabilityRule?.estimatedDeliveryMins ??
+        pinDoc?.estimatedDeliveryMins ??
+        primaryZone?.estimatedDeliveryMins ??
+        20
+      : 0;
   const deliveryChargePaise =
     serviceabilityRule?.deliveryChargePaise ??
     pinDoc?.deliveryChargePaise ??

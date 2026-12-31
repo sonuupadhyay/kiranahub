@@ -1785,6 +1785,14 @@ async function reviewApprovalRequest(
         actorId: req.user!._id,
         actorName: req.user!.fullName,
       });
+      await publishDomainEvent({
+        eventType: 'retailer-product:activated',
+        aggregateType: 'Product',
+        aggregateId: String(existingSellerProd._id),
+        payload: { shopId: String(reqDoc.sellerId), productId: String(existingSellerProd._id), status: existingSellerProd.status },
+        targetRoles: ['super_admin', 'admin', 'customer', 'retail_shopkeeper'],
+        targetUserIds: [String(reqDoc.requestedBy)],
+      });
     } else {
       const sellerReqMeta = (reqDoc.listingMetadata && typeof reqDoc.listingMetadata === 'object' ? { ...reqDoc.listingMetadata } : {}) as Record<string, any>;
       delete sellerReqMeta._id;

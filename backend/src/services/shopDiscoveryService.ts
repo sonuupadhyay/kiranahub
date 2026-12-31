@@ -326,6 +326,92 @@ export interface ShopEligibilityEvaluation {
   unavailableReason?: string;
 }
 
+export function doesShopServePincode(shop: PublicShopSource | Partial<IShop>, pincode?: string): boolean {
+  if (!pincode) return true;
+  const cleanPin = pincode.trim();
+  const pinConfigs = Array.isArray(shop.serviceAreaConfigs) ? shop.serviceAreaConfigs : [];
+  const pinCfg = pinConfigs.find((c) => c.pincode === cleanPin);
+  if (pinCfg) {
+    return pinCfg.isActive !== false && pinCfg.deliveryAvailable !== false;
+  }
+  const pincodes = Array.isArray(shop.serviceablePincodes) ? shop.serviceablePincodes : [];
+  return pincodes.includes(cleanPin) || String(shop.pincode || '').trim() === cleanPin;
+}
+
+export function buildEligibleShopFilter(params: {
+  pincode?: string;
+  openNow?: boolean;
+  deliverable?: boolean;
+  khataOnly?: boolean;
+  minRating?: number;
+  maxDeliveryFeePaise?: number;
+  maxMinOrderPaise?: number;
+} = {}): Record<string, unknown> {
+  const andClauses: Record<string, unknown>[] = [
+    { $or: [{ accountStatus: 'active' }, { accountStatus: { $exists: false } }] },
+  ];
+
+  if (params.pincode) {
+    const cleanPin = params.pincode.trim();
+    andClauses.push({
+      $or: [
+        { serviceablePincodes: cleanPin },
+        { pincode: cleanPin },
+        {
+          serviceAreaConfigs: {
+            $elemMatch: {
+              pincode: cleanPin,
+              isActive: { $ne: false },
+              deliveryAvailable: { $ne: false },
+            },
+          },
+        },
+      ],
+    });
+    andClauses.push({
+      serviceAreaConfigs: {
+        $not: {
+          $elemMatch: {
+            pincode: cleanPin,
+            $or: [{ isActive: false }, { deliveryAvailable: false }],
+          },
+        },
+      },
+    });
+  }
+
+  const filter: Record<string, unknown> = {
+    approvalStatus: 'approved',
+    discoveryVisible: { $ne: false },
+    verificationStatus: { $ne: 'rejected' },
+    $and: andClauses,
+  };
+
+  if (params.openNow) {
+    filter.isOpen = { $ne: false };
+    filter.temporarilyClosed = { $ne: true };
+    filter.acceptingOrders = { $ne: false };
+  }
+  if (params.deliverable) {
+    filter.deliveryAvailable = { $ne: false };
+    filter.temporarilyClosed = { $ne: true };
+    filter.isOpen = { $ne: false };
+  }
+  if (params.khataOnly) {
+    filter.creditEnabled = true;
+  }
+  if (params.minRating && !Number.isNaN(params.minRating) && params.minRating > 0) {
+    filter.ratingAvg = { $gte: params.minRating };
+  }
+  if (params.maxDeliveryFeePaise !== undefined && !Number.isNaN(params.maxDeliveryFeePaise)) {
+    filter.deliveryFeePaise = { $lte: params.maxDeliveryFeePaise };
+  }
+  if (params.maxMinOrderPaise !== undefined && !Number.isNaN(params.maxMinOrderPaise)) {
+    filter.minOrderPaise = { $lte: params.maxMinOrderPaise };
+  }
+  return filter;
+}
+
 export function evaluateShopEligibility(
   shop: PublicShopSource | Partial<IShop>,
   pincode?: string
@@ -338,9 +424,7 @@ export function evaluateShopEligibility(
 
   const pinConfigs = Array.isArray(shop.serviceAreaConfigs) ? shop.serviceAreaConfigs : [];
   const pinCfg = pincode ? pinConfigs.find((c) => c.pincode === pincode) : undefined;
-  const pincodes = Array.isArray(shop.serviceablePincodes) ? shop.serviceablePincodes : [];
-  const isServiceableForPincode =
-    !pincode || (pincodes.includes(pincode) && (!pinCfg || (pinCfg.isActive !== false && pinCfg.deliveryAvailable !== false)));
+  const isServiceableForPincode = doesShopServePincode(shop, pincode);
 
   const effectiveDeliveryFeePaise = pinCfg?.deliveryChargePaise ?? shop.deliveryFeePaise ?? 0;
   const effectiveMinOrderPaise = pinCfg?.minOrderPaise ?? shop.minOrderPaise ?? 0;
@@ -405,7 +489,7 @@ export async function getEligibleProductCountsByShop(shopIds: Types.ObjectId[]):
     sellerId: { $in: shopIds },
     isActive: true,
     moderationStatus: 'approved',
-    approvalStatus: { $nin: ['rejected', 'draft'] },
+    approvalStatus: { $nin: ['rejected', 'draft', 'pending', 'pending_approval', 'submitted'] },
   })
     .select('_id sellerId')
     .lean();

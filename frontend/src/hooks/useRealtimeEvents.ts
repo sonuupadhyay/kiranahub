@@ -46,11 +46,11 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   PAYMENT_VERIFIED: ['admin-', 'admin-rep', 'customer-', 'business-', 'buyer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'wholesaler-', 'ws-', 'analytics-'],
   PAYMENT_FAILED: ['admin-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'analytics-'],
   REFUND_COMPLETED: ['admin-', 'admin-rep', 'customer-', 'business-', 'buyer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'wholesaler-', 'ws-', 'analytics-'],
-  SELLER_APPROVED: ['admin-', 'marketplace', 'home-', 'homepage-feed', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'b2b-', 'verifications', 'ws-'],
+  SELLER_APPROVED: ['admin-', 'marketplace', 'home-', 'homepage-feed', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'categories', 'brands', 'pincodes', 'b2b-', 'verifications', 'ws-'],
   SELLER_REJECTED: ['admin-', 'verifications', 'ws-'],
-  SELLER_SUSPENDED: ['admin-', 'marketplace', 'home-', 'homepage-feed', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'b2b-', 'cart', 'ws-'],
-  RETAILER_STATUS_UPDATED: ['admin-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'shopkeeper-shop', 'marketplace-products', 'homepage-feed', 'cart'],
-  RETAILER_STORE_UPDATED: ['admin-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'shopkeeper-shop', 'marketplace-products', 'homepage-feed', 'cart'],
+  SELLER_SUSPENDED: ['admin-', 'marketplace', 'home-', 'homepage-feed', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'categories', 'brands', 'pincodes', 'b2b-', 'cart', 'ws-'],
+  RETAILER_STATUS_UPDATED: ['admin-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'shopkeeper-shop', 'marketplace-products', 'homepage-feed', 'categories', 'brands', 'pincodes', 'cart'],
+  RETAILER_STORE_UPDATED: ['admin-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'shopkeeper-shop', 'marketplace-products', 'homepage-feed', 'categories', 'brands', 'pincodes', 'cart'],
   CREDIT_GRANTED: ['admin-', 'customer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'khata', 'supplier-credit', 'buyer-', 'ws-'],
   CREDIT_REPAID: ['admin-', 'customer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'wholesaler-', 'ws-', 'khata', 'supplier-credit', 'buyer-'],
   RFQ_CREATED: ['admin-', 'wholesaler-', 'ws-', 'business-', 'buyer-', 'rfqs'],
@@ -139,8 +139,8 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   SYSTEM_SETTING_UPDATED: ['admin-sys-settings', 'admin-settings'],
   NOTIFICATION_DISPATCHED: ['notifications', 'notifications-unread', 'notif-center', 'admin-notif', 'ws-notifications'],
   USER_REGISTERED: ['admin-', 'analytics-'],
-  PRODUCT_MODERATED: ['admin-', 'marketplace', 'home-', 'homepage-feed', 'products', 'ws-', 'ws-live-dashboard', 'ws-products', 'retailer-catalogue-', 'shopkeeper-products'],
-  PRODUCT_APPROVED: ['admin-', 'marketplace', 'home-', 'homepage-feed', 'products', 'ws-', 'ws-live-dashboard', 'ws-products', 'ws-notifications', 'retailer-catalogue-', 'shopkeeper-products', 'shopkeeper-product-requests'],
+  PRODUCT_MODERATED: ['admin-', 'marketplace', 'home-', 'homepage-feed', 'stores-directory', 'shop-detail', 'product-detail', 'categories', 'brands', 'products', 'ws-', 'ws-live-dashboard', 'ws-products', 'retailer-catalogue-', 'shopkeeper-products'],
+  PRODUCT_APPROVED: ['admin-', 'marketplace', 'home-', 'homepage-feed', 'stores-directory', 'shop-detail', 'product-detail', 'categories', 'brands', 'products', 'ws-', 'ws-live-dashboard', 'ws-products', 'ws-notifications', 'retailer-catalogue-', 'shopkeeper-products', 'shopkeeper-product-requests'],
   PRODUCT_REJECTED: ['admin-', 'ws-', 'ws-live-dashboard', 'ws-products', 'ws-notifications', 'retailer-catalogue-', 'shopkeeper-products', 'shopkeeper-product-requests'],
   WHOLESALER_PRODUCT_CREATED: ['ws-', 'ws-live-dashboard', 'ws-products', 'admin-'],
   WHOLESALER_PRODUCT_UPDATED: ['ws-', 'ws-live-dashboard', 'ws-products', 'b2b-', 'admin-'],
@@ -354,10 +354,10 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   'master-product:updated': ['retailer-catalogue-', 'shopkeeper-products', 'shopkeeper-master-catalogue', 'marketplace-products', 'product-detail', 'homepage-feed', 'admin-catalogue'],
   'master-product:approved': ['retailer-catalogue-', 'shopkeeper-master-catalogue', 'shopkeeper-products', 'marketplace-products', 'homepage-feed', 'admin-catalogue'],
   'master-product:deactivated': ['retailer-catalogue-', 'shopkeeper-products', 'shopkeeper-master-catalogue', 'marketplace-products', 'product-detail', 'shop-detail', 'cart', 'checkout-session', 'homepage-feed', 'admin-catalogue'],
-  'retailer-product:added': ['retailer-catalogue-', 'retailer-dash-', 'shopkeeper-products', 'shopkeeper-master-catalogue', 'marketplace-products', 'shop-detail', 'homepage-feed', 'admin-catalogue'],
-  'retailer-product:updated': ['retailer-catalogue-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'shop-detail', 'cart', 'checkout-session'],
-  'retailer-product:activated': ['retailer-catalogue-', 'retailer-dash-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'shop-detail', 'homepage-feed'],
-  'retailer-product:deactivated': ['retailer-catalogue-', 'retailer-dash-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'shop-detail', 'cart', 'checkout-session'],
+  'retailer-product:added': ['retailer-catalogue-', 'retailer-dash-', 'shopkeeper-products', 'shopkeeper-master-catalogue', 'marketplace-products', 'stores-directory', 'shop-detail', 'categories', 'brands', 'homepage-feed', 'admin-catalogue'],
+  'retailer-product:updated': ['retailer-catalogue-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'stores-directory', 'shop-detail', 'homepage-feed', 'categories', 'brands', 'cart', 'checkout-session'],
+  'retailer-product:activated': ['retailer-catalogue-', 'retailer-dash-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'stores-directory', 'shop-detail', 'categories', 'brands', 'homepage-feed'],
+  'retailer-product:deactivated': ['retailer-catalogue-', 'retailer-dash-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'stores-directory', 'shop-detail', 'categories', 'brands', 'homepage-feed', 'cart', 'checkout-session'],
   'retailer-product:availability-updated': ['retailer-catalogue-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'shop-detail', 'cart', 'checkout-session'],
   'retailer-product:price-updated': ['retailer-catalogue-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'shop-detail', 'cart', 'checkout-session'],
   'retailer-product:variant-updated': ['retailer-catalogue-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'shop-detail', 'cart'],
@@ -533,10 +533,7 @@ export function useRealtimeEvents() {
   const [recentEvents, setRecentEvents] = useState<RealtimeDomainEvent[]>([]);
 
   useEffect(() => {
-    if (!accessToken) {
-      setStatus((prev) => (prev === 'disconnected' ? prev : 'disconnected'));
-      return;
-    }
+    const wsAuthToken = accessToken || 'public';
 
     let ws: WebSocket | null = null;
     let closedByUser = false;
@@ -572,7 +569,7 @@ export function useRealtimeEvents() {
         const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         wsBase = `${proto}//${window.location.host}`;
       }
-      const url = `${wsBase}/ws?token=${encodeURIComponent(accessToken)}`;
+      const url = `${wsBase}/ws?token=${encodeURIComponent(wsAuthToken)}`;
       const socket = new WebSocket(url);
       ws = socket;
 
@@ -584,17 +581,29 @@ export function useRealtimeEvents() {
         const wasReconnect = attempt > 0;
         attempt = 0;
         setStatus((prev) => (prev === 'connected' ? prev : 'connected'));
-        try {
-          socket.send(JSON.stringify({ action: 'subscribe_retailer_dashboard' }));
-        } catch {
-          // ignore
+        if (accessToken) {
+          try {
+            socket.send(JSON.stringify({ action: 'subscribe_retailer_dashboard' }));
+          } catch {
+            // ignore
+          }
         }
         if (wasReconnect) {
-          // Reconcile active retailer dashboard, B2C order & CRM queries on WS reconnection
+          // Reconcile active storefront, retailer dashboard, B2C order & CRM queries on WS reconnection
           queryClient.invalidateQueries({
             predicate: (q) => {
               const k = String(q.queryKey[0] ?? '');
-              return k.startsWith(RETAILER_DASH_PREFIX) || k.startsWith('retailer-b2c-') || k.startsWith('retailer-crm-') || k.startsWith('retailer-cred-');
+              return (
+                k.startsWith(RETAILER_DASH_PREFIX) ||
+                k.startsWith('retailer-b2c-') ||
+                k.startsWith('retailer-crm-') ||
+                k.startsWith('retailer-cred-') ||
+                k.startsWith('homepage-feed') ||
+                k.startsWith('stores-directory') ||
+                k.startsWith('marketplace-products') ||
+                k.startsWith('shop-detail') ||
+                k.startsWith('product-detail')
+              );
             },
             refetchType: 'active',
           });

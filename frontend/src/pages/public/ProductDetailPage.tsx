@@ -90,6 +90,20 @@ export function ProductDetailPage() {
 
   const product = data?.product;
   const embeddedVariants: ProductVariantSummary[] = data?.productVariants || product?.variants || [];
+  const otherRetailerOffers: Array<{
+    productId: string;
+    sellerId: string;
+    sellerName: string;
+    sellerSlug?: string;
+    estimatedDeliveryMins?: number;
+    mrpPaise: number;
+    sellingPricePaise: number;
+    discountPct: number;
+    packSize: string;
+    unit?: string;
+    availableStock: number;
+    isCurrent?: boolean;
+  }> = data?.otherRetailerOffers || [];
   const siblingVariants: Array<{ _id: string; name: string; packSize: string; unit?: string; sellingPricePaise: number; wholesalePricePaise?: number; mrpPaise: number; images?: string[] }> =
     data?.variants || [];
 
@@ -806,6 +820,59 @@ export function ProductDetailPage() {
                     {product.policyDetails.warrantyProvider ? ` (${product.policyDetails.warrantyProvider})` : ''}
                   </span>
                 )}
+              </div>
+            </Card>
+          )}
+
+          {/* Other Stores Selling Same Product (Compare Prices & Stock) */}
+          {otherRetailerOffers.length > 1 && (
+            <Card className="p-4 space-y-2.5 border-blue-200/80 bg-blue-50/40">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-blue-900">
+                {isHindi
+                  ? `अन्य नज़दीकी स्टोर (${otherRetailerOffers.length} ऑफ़र)`
+                  : `Compare Same Product Across Nearby Stores (${otherRetailerOffers.length} offers)`}
+              </div>
+              <div className="space-y-1.5">
+                {otherRetailerOffers.map((offer) => (
+                  <div
+                    key={offer.productId}
+                    className={`flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border text-xs ${
+                      offer.isCurrent ? 'bg-white border-blue-500 ring-1 ring-blue-300' : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900 truncate">
+                        {offer.sellerName}{' '}
+                        {offer.isCurrent && (
+                          <span className="text-[10px] text-blue-700 font-extrabold">
+                            ({isHindi ? 'चयनित' : 'Selected'})
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {offer.packSize} •{' '}
+                        {offer.availableStock > 0
+                          ? `${isHindi ? 'स्टॉक' : 'In Stock'}: ${offer.availableStock}`
+                          : isHindi
+                            ? 'स्टॉक समाप्त'
+                            : 'Out of stock'}{' '}
+                        • {offer.estimatedDeliveryMins || 25}m
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-black text-slate-900">{formatINR(offer.sellingPricePaise)}</span>
+                      {!offer.isCurrent && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => navigate(`/product/${offer.productId}`)}
+                        >
+                          {isHindi ? 'चुनें' : 'Select Store'}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
             </Card>
           )}

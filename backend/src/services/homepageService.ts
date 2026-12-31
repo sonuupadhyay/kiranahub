@@ -20,6 +20,7 @@ import { Coupon } from '../models/Platform.js';
 import { checkLocationServiceability } from './locationService.js';
 import { syncPromotionLifecycles } from './promotionEngine.js';
 import { calculateDiscountPct } from '../utils/money.js';
+import { buildEligibleShopFilter } from './shopDiscoveryService.js';
 
 const DEFAULT_SECTIONS: Array<{
   key: HomepageSectionKey;
@@ -150,48 +151,54 @@ function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): nu
 }
 
 export async function ensureDefaultHomepageConfigAndSections() {
-  let config = await HomepageConfig.findOne({ configKey: 'default' });
-  if (!config) {
-    config = await HomepageConfig.create({
-      configKey: 'default',
-      sectionLayoutOrder: [...HOMEPAGE_SECTION_KEYS],
-      draftLayoutOrder: [...HOMEPAGE_SECTION_KEYS],
-      hasUnpublishedChanges: false,
-      lastPublishedAt: new Date(),
-    });
-  }
+  let config = await HomepageConfig.findOneAndUpdate(
+    { configKey: 'default' },
+    {
+      $setOnInsert: {
+        configKey: 'default',
+        sectionLayoutOrder: [...HOMEPAGE_SECTION_KEYS],
+        draftLayoutOrder: [...HOMEPAGE_SECTION_KEYS],
+        hasUnpublishedChanges: false,
+        lastPublishedAt: new Date(),
+      },
+    },
+    { upsert: true, new: true }
+  );
 
   for (const s of DEFAULT_SECTIONS) {
-    const exists = await HomepageSectionConfig.exists({ key: s.key });
-    if (!exists) {
-      const snap: IHomepageSectionSnapshot = {
-        isEnabled: true,
-        title: s.title,
-        titleHi: s.titleHi,
-        subtitle: s.subtitle,
-        subtitleHi: s.subtitleHi,
-        itemLimit: s.itemLimit,
-        rankingMethod: s.rankingMethod || 'featured',
-        bestSellerDays: 30,
-        visibilityRule: s.visibilityRule,
-        targetPincodes: [],
-        targetCities: [],
-        startsAt: null,
-        endsAt: null,
-        customConfig: {},
-      };
-      await HomepageSectionConfig.create({
-        key: s.key,
-        displayOrder: s.order,
-        draftOrder: s.order,
-        isPublished: true,
-        ...snap,
-        draft: snap,
-      });
-    }
+    const snap: IHomepageSectionSnapshot = {
+      isEnabled: true,
+      title: s.title,
+      titleHi: s.titleHi,
+      subtitle: s.subtitle,
+      subtitleHi: s.subtitleHi,
+      itemLimit: s.itemLimit,
+      rankingMethod: s.rankingMethod || 'featured',
+      bestSellerDays: 30,
+      visibilityRule: s.visibilityRule,
+      targetPincodes: [],
+      targetCities: [],
+      startsAt: null,
+      endsAt: null,
+      customConfig: {},
+    };
+    await HomepageSectionConfig.findOneAndUpdate(
+      { key: s.key },
+      {
+        $setOnInsert: {
+          key: s.key,
+          displayOrder: s.order,
+          draftOrder: s.order,
+          isPublished: true,
+          ...snap,
+          draft: snap,
+        },
+      },
+      { upsert: true, new: true }
+    );
   }
 
-  return config;
+  return config!;
 }
 
 export async function buildPublicCustomerHomepagePayload(params: {
@@ -214,17 +221,16 @@ export async function buildPublicCustomerHomepagePayload(params: {
     : {};
 
   // 1. Serviceability & Shops in pincode
+  const shopQueryFilter = buildEligibleShopFilter({ pincode: validPin });
+  if (params.shopId && /^[0-9a-fA-F]{24}$/.test(params.shopId)) {
+    shopQueryFilter._id = new Types.ObjectId(params.shopId);
+  }
   const [serviceability, allSectionDocs, shopsRaw] = await Promise.all([
     validPin
       ? checkLocationServiceability({ pincode: validPin, portal: 'b2c' }).catch(() => null)
       : Promise.resolve(null),
     HomepageSectionConfig.find().sort({ displayOrder: 1 }).lean(),
-    Shop.find({
-      approvalStatus: 'approved',
-      accountStatus: { $nin: ['blocked', 'suspended', 'inactive'] },
-      ...(validPin ? { serviceablePincodes: validPin } : {}),
-      ...(params.shopId && /^[0-9a-fA-F]{24}$/.test(params.shopId) ? { _id: new Types.ObjectId(params.shopId) } : {}),
-    })
+    Shop.find(shopQueryFilter)
       .sort({ isFeatured: -1, ratingAvg: -1 })
       .limit(30)
       .lean(),
@@ -255,7 +261,7 @@ export async function buildPublicCustomerHomepagePayload(params: {
       pincode: s.pincode,
       shopPhotoUrl: s.shopPhotoUrl || '',
       bannerImage: s.bannerImage || '',
-      ratingAvg: Number(s.ratingAvg || 4.5),
+      ratingAvg: Number(s.ratingCount || 0) > 0 ? Number(s.ratingAvg || 0) : 0,
       ratingCount: Number(s.ratingCount || 0),
       isFeatured: Boolean(s.isFeatured),
       isOpen: s.isOpen !== false,
@@ -280,7 +286,8 @@ export async function buildPublicCustomerHomepagePayload(params: {
           sellerId: { $in: eligibleShopIds },
           isActive: true,
           moderationStatus: 'approved',
-          status: { $nin: ['rejected', 'inactive', 'discontinued', 'suspended', 'archived'] },
+          approvalStatus: { $nin: ['rejected', 'draft', 'pending', 'pending_approval', 'submitted'] },
+          status: { $nin: ['rejected', 'inactive', 'discontinued', 'suspended', 'archived', 'draft', 'pending', 'pending_approval'] },
         })
           .populate('categoryId', 'name nameI18n slug imageUrl icon')
           .sort({ isFeatured: -1, ratingAvg: -1, createdAt: -1 })
@@ -721,6 +728,9 @@ export async function buildPublicCustomerHomepagePayload(params: {
   }));
 
   const shopLimit = secMap.get('nearby_shops')?.itemLimit ?? 6;
+  const openShopsCount = nearbyShops.filter((s) => s.isOpen !== false).length;
+  const etaValues = nearbyShops.map((s) => Number(s.estimatedDeliveryMins || 0)).filter((m) => m > 0);
+  const avgEtaMins = etaValues.length > 0 ? Math.round(etaValues.reduce((a, b) => a + b, 0) / etaValues.length) : null;
 
   return {
     preview,
@@ -728,6 +738,12 @@ export async function buildPublicCustomerHomepagePayload(params: {
     pincode: validPin || config.defaultGuestPincode,
     serviceable: Boolean(serviceability?.isServiceable && nearbyShops.length > 0),
     serviceability,
+    storeStats: {
+      totalStores: nearbyShops.length,
+      activeStores: nearbyShops.length,
+      openStores: openShopsCount,
+      avgEtaMins,
+    },
     settings: {
       enableGuestCart: config.enableGuestCart,
       enableAnalyticsTracking: config.enableAnalyticsTracking,

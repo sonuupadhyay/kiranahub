@@ -33,6 +33,7 @@ export interface ProductItem {
   wholesalePricePaise?: number;
   bulkPricePaise?: number;
   discountPct?: number;
+  unitPriceDisplay?: { formattedLabel?: string };
   availableStock?: number;
   moq?: number;
   ratingAvg?: number;
@@ -233,6 +234,9 @@ export const ProductCard = React.memo(function ProductCard({
         <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
           <div className="min-w-0">
             <div className="text-sm font-black text-slate-900">{formatINR(displayPrice)}</div>
+            {product.unitPriceDisplay?.formattedLabel && (
+              <div className="text-[10px] text-slate-500 truncate">{product.unitPriceDisplay.formattedLabel}</div>
+            )}
             {displayMrp > displayPrice && (
               <div className="flex flex-wrap items-center gap-1">
                 <span className="text-[11px] text-slate-400 line-through">{formatINR(displayMrp)}</span>

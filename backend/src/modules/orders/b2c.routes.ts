@@ -30,6 +30,7 @@ import {
 } from '../../models/CustomerPromotions.js';
 import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.js';
 import { applyBps, calculateGstPaise } from '../../utils/money.js';
+import { doesShopServePincode } from '../../services/shopDiscoveryService.js';
 import { generateRef, signHmac } from '../../utils/crypto.js';
 import { notificationAdapter, paymentGatewayAdapter } from '../../integrations/adapters.js';
 import { notificationService } from '../../services/notifications.js';
@@ -1874,8 +1875,10 @@ router.post(
         continue;
       }
       if (pincode) {
-        const shop = await Shop.findById(product.sellerId).select('serviceablePincodes approvalStatus accountStatus').lean();
-        if (!shop || shop.approvalStatus !== 'approved' || shop.accountStatus === 'blocked' || !(shop.serviceablePincodes || []).includes(pincode)) {
+        const shop = await Shop.findById(product.sellerId)
+          .select('pincode serviceablePincodes serviceAreaConfigs approvalStatus accountStatus')
+          .lean();
+        if (!shop || shop.approvalStatus !== 'approved' || shop.accountStatus === 'blocked' || !doesShopServePincode(shop as any, pincode)) {
           skipped.push({ name: product.name, reason: 'Shop unavailable for selected pincode' });
           continue;
         }

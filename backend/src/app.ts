@@ -182,6 +182,7 @@ export function createApp() {
   app.use('/api/users', userAddressRoutes);
   app.use('/api', userAddressRoutes); // exposes /api/addresses
   app.use('/api', catalogRoutes);
+  app.use('/api/customer', catalogRoutes); // customer storefront aliases (/api/customer/stores, /api/customer/products, ...)
   app.use('/api', b2cOrderRoutes);
   app.use('/api/shopkeeper', shopkeeperRoutes);
   app.use('/api/retailer/dashboard', authenticate, createRetailerDashboardRouter());

@@ -531,10 +531,57 @@ interface AuthedSocket {
   ws: WebSocket;
   userId: string;
   roles: RoleName[];
+  isPublicGuest?: boolean;
   subscribedOrderIds: Set<string>;
   subscribedTicketIds: Set<string>;
   subscribedShopId?: string;
 }
+
+const PUBLIC_STOREFRONT_EVENTS = new Set<string>([
+  'SELLER_APPROVED',
+  'SELLER_REJECTED',
+  'SELLER_SUSPENDED',
+  'RETAILER_STATUS_UPDATED',
+  'RETAILER_STORE_UPDATED',
+  'PRODUCT_APPROVED',
+  'PRODUCT_REJECTED',
+  'PRODUCT_MODERATED',
+  'PRODUCT_PRICE_UPDATED',
+  'STOCK_UPDATED',
+  'HOMEPAGE_UPDATED',
+  'PROMOTION_UPDATED',
+  'FLASH_SALE_UPDATED',
+  'BANNER_UPDATED',
+  'retailer:store-profile-updated',
+  'retailer:store-logo-updated',
+  'retailer:store-photos-updated',
+  'retailer:store-address-updated',
+  'retailer:operating-hours-updated',
+  'retailer:holiday-updated',
+  'retailer:delivery-settings-updated',
+  'retailer:serviceable-pincodes-updated',
+  'retailer:minimum-order-updated',
+  'retailer:delivery-charges-updated',
+  'retailer:pickup-settings-updated',
+  'retailer:online-ordering-updated',
+  'retailer:store-status-updated',
+  'master-product:created',
+  'master-product:updated',
+  'master-product:approved',
+  'master-product:deactivated',
+  'retailer-product:added',
+  'retailer-product:updated',
+  'retailer-product:activated',
+  'retailer-product:deactivated',
+  'retailer-product:availability-updated',
+  'retailer-product:price-updated',
+  'retailer-product:variant-updated',
+  'retailer-product:discount-updated',
+  'retailer-product:image-updated',
+  'retailer-product:approval-updated',
+  'inventory:stock-updated',
+  'inventory:out-of-stock',
+]);
 
 const clients = new Set<AuthedSocket>();
 export const internalEventBus = new EventEmitter();
@@ -555,8 +602,20 @@ export function attachWebSocketServer(server: http.Server) {
     try {
       const url = new URL(req.url || '/ws', `http://${req.headers.host || 'localhost'}`);
       const token = url.searchParams.get('token') || '';
-      if (!token) {
-        ws.close(4001, 'Authentication token required');
+      if (!token || token === 'public') {
+        const guestClient: AuthedSocket = {
+          ws,
+          userId: `guest-${generateRef('WS')}`,
+          roles: ['customer'],
+          isPublicGuest: true,
+          subscribedOrderIds: new Set<string>(),
+          subscribedTicketIds: new Set<string>(),
+        };
+        clients.add(guestClient);
+        ws.send(JSON.stringify({ eventType: 'CONNECTED', type: 'CONNECTED', guest: true, timestamp: new Date().toISOString() }));
+        ws.on('close', () => {
+          clients.delete(guestClient);
+        });
         return;
       }
       const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET) as { sub: string; roles: RoleName[] };
@@ -652,11 +711,19 @@ export function attachWebSocketServer(server: http.Server) {
 
 function isAuthorizedRecipient(
   client: AuthedSocket,
+  eventType: string,
   targetUserIds: string[],
   targetRoles: string[],
   payloadShopId?: string
 ): boolean {
+  const isPublicStorefrontEvent = PUBLIC_STOREFRONT_EVENTS.has(eventType) && targetRoles.includes('customer');
+  if (client.isPublicGuest) {
+    return isPublicStorefrontEvent;
+  }
   if (client.roles.includes('super_admin')) return true;
+  if (isPublicStorefrontEvent && client.roles.includes('customer')) {
+    return true;
+  }
   if (payloadShopId) {
     if (targetUserIds.includes(client.userId)) return true;
     if (client.subscribedShopId && client.subscribedShopId === payloadShopId) return true;
@@ -711,7 +778,10 @@ export async function publishDomainEvent(params: {
   try {
     let delivered = 0;
     for (const c of clients) {
-      if (c.ws.readyState === WebSocket.OPEN && isAuthorizedRecipient(c, targetUserIds, targetRoles, payloadShopId)) {
+      if (
+        c.ws.readyState === WebSocket.OPEN &&
+        isAuthorizedRecipient(c, params.eventType, targetUserIds, targetRoles, payloadShopId)
+      ) {
         c.ws.send(envelope);
         delivered++;
       }

@@ -37,6 +37,8 @@ import { computeUnitPriceDisplay, sanitizePublicProductView } from '../../servic
 import { buildPublicCustomerHomepagePayload } from '../../services/homepageService.js';
 import { checkLocationServiceability } from '../../services/locationService.js';
 import {
+  buildEligibleShopFilter,
+  doesShopServePincode,
   evaluateShopEligibility,
   findShopByIdOrSlug,
   getEligibleProductCountsByShop,
@@ -294,37 +296,15 @@ async function discoverEligibleShops(params: {
     throw new AppError(400, 'Enter a valid 6-digit Indian pincode', 'INVALID_PINCODE');
   }
 
-  const filter: Record<string, unknown> = {
-    approvalStatus: 'approved',
-    $or: [{ accountStatus: 'active' }, { accountStatus: { $exists: false } }],
-    discoveryVisible: { $ne: false },
-    verificationStatus: { $ne: 'rejected' },
-  };
-  if (params.pincode) {
-    filter.serviceablePincodes = params.pincode;
-  }
-  if (params.openNow) {
-    filter.isOpen = { $ne: false };
-    filter.temporarilyClosed = { $ne: true };
-    filter.acceptingOrders = { $ne: false };
-  }
-  if (params.deliverable) {
-    filter.deliveryAvailable = { $ne: false };
-    filter.temporarilyClosed = { $ne: true };
-    filter.isOpen = { $ne: false };
-  }
-  if (params.khataOnly) {
-    filter.creditEnabled = true;
-  }
-  if (params.minRating && !Number.isNaN(params.minRating) && params.minRating > 0) {
-    filter.ratingAvg = { $gte: params.minRating };
-  }
-  if (params.maxDeliveryFeePaise !== undefined && !Number.isNaN(params.maxDeliveryFeePaise)) {
-    filter.deliveryFeePaise = { $lte: params.maxDeliveryFeePaise };
-  }
-  if (params.maxMinOrderPaise !== undefined && !Number.isNaN(params.maxMinOrderPaise)) {
-    filter.minOrderPaise = { $lte: params.maxMinOrderPaise };
-  }
+  const filter = buildEligibleShopFilter({
+    pincode: params.pincode,
+    openNow: params.openNow,
+    deliverable: params.deliverable,
+    khataOnly: params.khataOnly,
+    minRating: params.minRating,
+    maxDeliveryFeePaise: params.maxDeliveryFeePaise,
+    maxMinOrderPaise: params.maxMinOrderPaise,
+  });
   if (params.search?.trim()) {
     const rx = { $regex: escapeRegex(params.search.trim()), $options: 'i' };
     filter.$and = [
@@ -420,70 +400,72 @@ async function discoverEligibleShops(params: {
   };
 }
 
-router.get(
-  '/shops/discover',
-  optionalAuth,
-  asyncHandler(async (req: AuthenticatedRequest, res) => {
-    const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
-    const lat = req.query.lat !== undefined && req.query.lat !== '' ? Number(req.query.lat) : undefined;
-    const lng = req.query.lng !== undefined && req.query.lng !== '' ? Number(req.query.lng) : undefined;
-    const result = await discoverEligibleShops({
-      pincode,
-      search: req.query.search ? String(req.query.search) : undefined,
-      lat,
-      lng,
-      openNow: req.query.openNow === 'true',
-      deliverable: req.query.deliverable === 'true',
-      khataOnly: req.query.khataOnly === 'true',
-      minRating: req.query.minRating ? Number(req.query.minRating) : undefined,
-      maxDeliveryFeePaise: req.query.maxDeliveryFeePaise ? Number(req.query.maxDeliveryFeePaise) : undefined,
-      maxMinOrderPaise: req.query.maxMinOrderPaise ? Number(req.query.maxMinOrderPaise) : undefined,
-      sort: req.query.sort ? String(req.query.sort) : 'featured',
-      page: req.query.page ? Number(req.query.page) : 1,
-      limit: req.query.limit ? Number(req.query.limit) : 24,
-    });
+async function listPublicStoresHandler(req: AuthenticatedRequest, res: any) {
+  const rawPin = req.query.pincode ?? req.query.pinCode;
+  const pincode = rawPin ? String(rawPin).trim() : undefined;
+  const lat = req.query.lat !== undefined && req.query.lat !== '' ? Number(req.query.lat) : undefined;
+  const lng = req.query.lng !== undefined && req.query.lng !== '' ? Number(req.query.lng) : undefined;
+  const result = await discoverEligibleShops({
+    pincode,
+    search: req.query.search ? String(req.query.search) : undefined,
+    lat,
+    lng,
+    openNow: req.query.openNow === 'true',
+    deliverable: req.query.deliverable === 'true',
+    khataOnly: req.query.khataOnly === 'true',
+    minRating: req.query.minRating ? Number(req.query.minRating) : undefined,
+    maxDeliveryFeePaise: req.query.maxDeliveryFeePaise ? Number(req.query.maxDeliveryFeePaise) : undefined,
+    maxMinOrderPaise: req.query.maxMinOrderPaise ? Number(req.query.maxMinOrderPaise) : undefined,
+    sort: req.query.sort ? String(req.query.sort) : 'featured',
+    page: req.query.page ? Number(req.query.page) : 1,
+    limit: req.query.limit ? Number(req.query.limit) : 24,
+  });
 
-    let recentlyVisitedStores: unknown[] = [];
-    if (req.user) {
-      const userDoc = await User.findById(req.user._id).select('recentlyVisitedShopIds').lean();
-      const recentIds = (userDoc?.recentlyVisitedShopIds || []).slice(0, 8);
-      if (recentIds.length > 0) {
-        const recentRaw = await Shop.find({
-          _id: { $in: recentIds },
-          approvalStatus: 'approved',
-          $or: [{ accountStatus: 'active' }, { accountStatus: { $exists: false } }],
-          discoveryVisible: { $ne: false },
-        }).lean();
-        const cntMap = await getEligibleProductCountsByShop(recentRaw.map((s) => s._id));
-        const byId = new Map(recentRaw.map((s) => [String(s._id), s]));
-        recentlyVisitedStores = recentIds
-          .map((rid) => byId.get(String(rid)))
-          .filter((x): x is NonNullable<typeof x> => Boolean(x))
-          .map((s) =>
-            sanitizePublicShop(s as Parameters<typeof sanitizePublicShop>[0], {
-              pincode,
-              lat,
-              lng,
-              eligibleProductCount: cntMap.get(String(s._id)) || 0,
-            })
-          );
-      }
+  let recentlyVisitedStores: unknown[] = [];
+  if (req.user) {
+    const userDoc = await User.findById(req.user._id).select('recentlyVisitedShopIds').lean();
+    const recentIds = (userDoc?.recentlyVisitedShopIds || []).slice(0, 8);
+    if (recentIds.length > 0) {
+      const recentRaw = await Shop.find({
+        _id: { $in: recentIds },
+        approvalStatus: 'approved',
+        $or: [{ accountStatus: 'active' }, { accountStatus: { $exists: false } }],
+        discoveryVisible: { $ne: false },
+      }).lean();
+      const cntMap = await getEligibleProductCountsByShop(recentRaw.map((s) => s._id));
+      const byId = new Map(recentRaw.map((s) => [String(s._id), s]));
+      recentlyVisitedStores = recentIds
+        .map((rid) => byId.get(String(rid)))
+        .filter((x): x is NonNullable<typeof x> => Boolean(x))
+        .map((s) =>
+          sanitizePublicShop(s as Parameters<typeof sanitizePublicShop>[0], {
+            pincode,
+            lat,
+            lng,
+            eligibleProductCount: cntMap.get(String(s._id)) || 0,
+          })
+        );
     }
+  }
 
-    return ok(res, {
-      pincode: pincode || null,
-      totalEligible: result.total,
-      items: result.items,
-      recentlyVisitedStores,
-      pagination: result.pagination,
-    });
-  })
-);
+  return ok(res, {
+    pincode: pincode || null,
+    totalEligible: result.total,
+    items: result.items,
+    recentlyVisitedStores,
+    pagination: result.pagination,
+  });
+}
+
+router.get('/shops/discover', optionalAuth, asyncHandler(listPublicStoresHandler));
+router.get('/stores/nearby', optionalAuth, asyncHandler(listPublicStoresHandler));
+router.get('/stores', optionalAuth, asyncHandler(listPublicStoresHandler));
 
 router.get(
   '/shops',
   asyncHandler(async (req, res) => {
-    const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
+    const rawPin = req.query.pincode ?? req.query.pinCode;
+    const pincode = rawPin ? String(rawPin).trim() : undefined;
     const lat = req.query.lat !== undefined && req.query.lat !== '' ? Number(req.query.lat) : undefined;
     const lng = req.query.lng !== undefined && req.query.lng !== '' ? Number(req.query.lng) : undefined;
     const result = await discoverEligibleShops({
@@ -590,7 +572,7 @@ router.get(
       sellerId: shop._id,
       isActive: true,
       moderationStatus: 'approved',
-      approvalStatus: { $nin: ['rejected', 'draft'] },
+      approvalStatus: { $nin: ['rejected', 'draft', 'pending', 'pending_approval', 'submitted'] },
     };
     if (categorySlug) {
       const catDoc = await Category.findOne({ slug: categorySlug }).select('_id').lean();
@@ -675,10 +657,58 @@ router.get(
         },
       },
       customerCreditFacility,
-      products: enriched,
+      products: enriched.map((ep) => sanitizePublicProductView(ep as unknown as Record<string, any>)),
       categories: Array.from(catBuckets.values()),
       reviews,
     });
+  })
+);
+
+router.get(
+  '/stores/:idOrSlug',
+  optionalAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await findShopByIdOrSlug(String(req.params.idOrSlug));
+    if (!shop) throw new AppError(404, 'Shop not found', 'NOT_FOUND');
+    if (
+      shop.approvalStatus !== 'approved' ||
+      ['blocked', 'suspended'].includes(String(shop.accountStatus || 'active')) ||
+      shop.verificationStatus === 'rejected'
+    ) {
+      throw new AppError(404, 'This store is currently unavailable', 'SHOP_UNAVAILABLE');
+    }
+    const rawPin = req.query.pincode ?? req.query.pinCode;
+    const pincode = rawPin ? String(rawPin).trim() : undefined;
+    const countMap = await getEligibleProductCountsByShop([shop._id]);
+    const sanitized = sanitizePublicShop(shop as Parameters<typeof sanitizePublicShop>[0], {
+      pincode,
+      eligibleProductCount: countMap.get(String(shop._id)) || 0,
+    });
+    const prodRes = await queryProductsByLocation({
+      query: { ...req.query, ...(pincode ? { pincode } : {}), shopId: String(shop._id), mode: 'b2c' },
+    });
+    return ok(res, { shop: sanitized, products: prodRes.items, pagination: prodRes.pagination });
+  })
+);
+
+router.get(
+  '/stores/:idOrSlug/products',
+  optionalAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const shop = await findShopByIdOrSlug(String(req.params.idOrSlug));
+    if (!shop) throw new AppError(404, 'Shop not found', 'NOT_FOUND');
+    const rawPin = req.query.pincode ?? req.query.pinCode;
+    return ok(
+      res,
+      await queryProductsByLocation({
+        query: {
+          ...req.query,
+          ...(rawPin ? { pincode: rawPin } : {}),
+          shopId: String(shop._id),
+          mode: 'b2c',
+        },
+      })
+    );
   })
 );
 
@@ -696,11 +726,7 @@ async function resolveEligibleSellerIds(
 
   const eligibleIds: unknown[] = [];
   if (sellerType === 'shop' || sellerType === 'all') {
-    const shops = await Shop.find({
-      approvalStatus: 'approved',
-      accountStatus: { $nin: ['blocked', 'suspended', 'inactive'] },
-      serviceablePincodes: pincode,
-    })
+    const shops = await Shop.find(buildEligibleShopFilter({ pincode }))
       .select('_id')
       .lean();
     eligibleIds.push(...shops.map((s) => s._id));
@@ -977,7 +1003,8 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
   const rawMode = String(req.query.mode || 'b2c');
   const sellerType: 'shop' | 'wholesaler' | 'all' =
     rawMode === 'b2b' ? 'wholesaler' : rawMode === 'all' ? 'all' : 'shop';
-  const pincode = req.query.pincode ? String(req.query.pincode).trim() : undefined;
+  const rawPin = req.query.pincode ?? req.query.pinCode;
+  const pincode = rawPin ? String(rawPin).trim() : undefined;
   const categoryId = req.query.categoryId ? String(req.query.categoryId) : undefined;
   const categorySlug = req.query.categorySlug ? String(req.query.categorySlug).trim() : undefined;
   const categorySlugs = req.query.categorySlugs
@@ -1337,6 +1364,24 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
 }
 
 router.get(
+  '/products/featured',
+  optionalAuth,
+  asyncHandler(async (req, res) => {
+    const rawPin = req.query.pincode ?? req.query.pinCode;
+    return ok(
+      res,
+      await queryProductsByLocation({
+        query: {
+          ...req.query,
+          ...(rawPin ? { pincode: rawPin } : {}),
+          featured: 'true',
+        },
+      })
+    );
+  })
+);
+
+router.get(
   '/products/search',
   optionalAuth,
   asyncHandler(async (req, res) => {
@@ -1371,6 +1416,7 @@ router.get(
     if (!product) throw new AppError(404, 'Product not found', 'NOT_FOUND');
 
     const masterPop = product.masterProductId as unknown as {
+      _id?: mongoose.Types.ObjectId | string;
       images?: string[];
       gallery?: string[];
       description?: string;
@@ -1431,7 +1477,12 @@ router.get(
       masterProduct: masterPop as unknown as Parameters<typeof isRetailerProductCustomerEligible>[0]['masterProduct'],
     });
     const isAvailable =
-      prodEligibility.eligible && Boolean(seller && sellerApproved) && (!pincode || sellerPins.includes(pincode));
+      prodEligibility.eligible &&
+      Boolean(seller && sellerApproved) &&
+      (!pincode ||
+        (product.sellerType === 'shop'
+          ? doesShopServePincode(seller as any, pincode)
+          : sellerPins.includes(pincode)));
 
     const deliveryAvailability = {
       pincode: pincode || null,
@@ -1548,6 +1599,57 @@ router.get(
         ? product.wholesalePricePaise ?? product.sellingPricePaise
         : retailDetailEff?.effectivePricePaise ?? product.sellingPricePaise;
 
+    let otherRetailerOffers: Array<Record<string, unknown>> = [];
+    if (product.masterProductId && product.sellerType === 'shop') {
+      const offerShopFilter = buildEligibleShopFilter({ pincode });
+      const eligibleOtherShops = await Shop.find(offerShopFilter)
+        .select('_id name slug estimatedDeliveryMins minOrderPaise serviceablePincodes pincode serviceAreaConfigs')
+        .lean();
+      const eligibleShopMap = new Map(eligibleOtherShops.map((s) => [String(s._id), s]));
+      if (eligibleShopMap.size > 0) {
+        const siblingSellerProds = await Product.find({
+          masterProductId: masterPop?._id || product.masterProductId,
+          sellerType: 'shop',
+          sellerId: { $in: Array.from(eligibleShopMap.keys()) },
+          isActive: true,
+          moderationStatus: 'approved',
+          approvalStatus: { $nin: ['rejected', 'draft', 'pending', 'pending_approval', 'submitted'] },
+        })
+          .select('sellerId mrpPaise sellingPricePaise packSize unit variants storeDiscount')
+          .lean();
+        const offerInv = siblingSellerProds.length
+          ? await Inventory.find({ productId: { $in: siblingSellerProds.map((sp) => sp._id) } })
+              .select('productId availableStock')
+              .lean()
+          : [];
+        const offerInvMap = new Map(offerInv.map((i) => [String(i.productId), i.availableStock]));
+        otherRetailerOffers = siblingSellerProds
+          .map((sp) => {
+            const st = eligibleShopMap.get(String(sp.sellerId));
+            if (!st) return null;
+            const eff = computeRetailerProductEffectivePrice({
+              product: sp as unknown as Parameters<typeof computeRetailerProductEffectivePrice>[0]['product'],
+            });
+            return {
+              productId: String(sp._id),
+              sellerId: String(sp.sellerId),
+              sellerName: st.name,
+              sellerSlug: st.slug,
+              estimatedDeliveryMins: st.estimatedDeliveryMins || 25,
+              mrpPaise: sp.mrpPaise,
+              sellingPricePaise: eff.effectivePricePaise,
+              discountPct: calculateDiscountPct(sp.mrpPaise, eff.effectivePricePaise),
+              packSize: sp.packSize,
+              unit: sp.unit,
+              availableStock: offerInvMap.get(String(sp._id)) ?? 0,
+              isCurrent: String(sp._id) === String(product._id),
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => Boolean(x))
+          .sort((a, b) => Number(a.sellingPricePaise) - Number(b.sellingPricePaise));
+      }
+    }
+
     return ok(res, {
       product: sanitizePublicProductView({
         ...product,
@@ -1571,6 +1673,7 @@ router.get(
       }),
       variants: siblingVariants,
       productVariants: embeddedVariants,
+      otherRetailerOffers,
       slabs,
       seller,
       reviews,
