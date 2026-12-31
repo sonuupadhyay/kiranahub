@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -84,6 +84,7 @@ interface CartShopGroup {
 export function CartPage() {
   const { isHindi, t } = useLanguage();
   const navigate = useNavigate();
+  const location = useLocation();
   const qc = useQueryClient();
   const {
     user,
@@ -101,9 +102,17 @@ export function CartPage() {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [proceedBusy, setProceedBusy] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmRemoveKey, setConfirmRemoveKey] = useState<string | null>(null);
   const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const st = location.state as { checkoutValidationError?: string } | null;
+    if (st?.checkoutValidationError) {
+      setErr(st.checkoutValidationError);
+    }
+  }, [location.state]);
 
   const { data: cart, isLoading, isFetching, refetch } = useQuery({
     queryKey: ['cart', 'b2c', Boolean(user), pincode],
@@ -144,7 +153,7 @@ export function CartPage() {
 
         <div className="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 text-xs text-blue-950 flex flex-wrap items-center justify-between gap-3">
           <span className="font-semibold">{t('customer:cart.guestNotice')}</span>
-          <Button size="sm" onClick={() => navigate('/login')}>
+          <Button size="sm" onClick={() => navigate('/login?redirect=/checkout')}>
             {t('common:nav.login')}
           </Button>
         </div>
@@ -223,7 +232,7 @@ export function CartPage() {
                   <span>{t('customer:cart.subtotal')}</span>
                   <span>{formatINR(guestSubtotalPaise)}</span>
                 </div>
-                <Button className="w-full" size="lg" onClick={() => navigate('/login')}>
+                <Button className="w-full" size="lg" onClick={() => navigate('/login?redirect=/checkout')}>
                   {isHindi ? 'चेकआउट के लिए लॉगिन करें' : 'Sign In & Sync Cart'}
                 </Button>
               </Card>
@@ -233,6 +242,54 @@ export function CartPage() {
       </div>
     );
   }
+
+  const handleProceedToCheckout = async () => {
+    setErr('');
+    setMsg('');
+    if (!user) {
+      navigate('/login?redirect=/checkout');
+      return;
+    }
+    if (proceedBusy) return;
+    setProceedBusy(true);
+    try {
+      await api.post('/carts/recalculate', { mode: 'b2c', pincode });
+      const valRes = await api.post('/carts/validate', { mode: 'b2c', pincode });
+      const vData = valRes.data?.data;
+      if (vData?.cart) {
+        qc.setQueryData(['cart', 'b2c', true, pincode], vData.cart);
+      }
+      const nextCart = vData?.cart || cart;
+      if (!nextCart || (nextCart.shopGroups || []).length === 0) {
+        setErr(t('customer:cart.empty'));
+        return;
+      }
+      if (vData?.hasPriceChanges) {
+        setErr(
+          isHindi
+            ? 'आपके कार्ट में कुछ उत्पादों की कीमतें बदल गई हैं। कृपया नीचे नई कीमतों की समीक्षा करके "नई कीमत स्वीकार करें" पर क्लिक करें।'
+            : 'Some item prices in your cart have changed. Please review and accept the updated prices above before proceeding.'
+        );
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      if (!vData?.canCheckout || (vData?.blockingIssues?.length || 0) > 0) {
+        const firstIssue = vData?.blockingIssues?.[0]?.message;
+        setErr(
+          firstIssue ||
+            (isHindi
+              ? 'चेकआउट से पहले कृपया कार्ट की समस्याओं को ठीक करें।'
+              : 'Please resolve the highlighted item or store availability issues before proceeding.')
+        );
+        return;
+      }
+      navigate('/checkout');
+    } catch (e) {
+      setErr(getApiError(e));
+    } finally {
+      setProceedBusy(false);
+    }
+  };
 
   const refreshCart = async () => {
     setErr('');
@@ -936,20 +993,29 @@ export function CartPage() {
                 </div>
               )}
 
-              <div className="space-y-2 text-xs border-t border-slate-100 pt-3">
+              <div className="space-y-2.5 text-xs border-t border-slate-100 pt-3">
                 <div className="flex justify-between">
-                  <span className="text-slate-600">{t('customer:cart.subtotal')}</span>
-                  <span className="font-bold">{formatINR(cart?.subtotalPaise)}</span>
+                  <span className="text-slate-600">{t('customer:checkout.totalMrp')}</span>
+                  <span className="font-bold text-slate-900">
+                    {formatINR(
+                      cart?.totalMrpPaise ??
+                        ((cart?.subtotalPaise || 0) + (cart?.productDiscountPaise || 0))
+                    )}
+                  </span>
                 </div>
-                {(cart?.productDiscountPaise || 0) > 0 && (
-                  <div className="flex justify-between text-emerald-700">
-                    <span>{isHindi ? 'उत्पाद बचत (MRP से)' : 'Product Discount'}</span>
-                    <span className="font-bold">-{formatINR(cart.productDiscountPaise)}</span>
-                  </div>
-                )}
+                <div className="flex justify-between text-emerald-700">
+                  <span>{t('customer:checkout.discountLabel')}</span>
+                  <span className="font-bold">
+                    {(cart?.productDiscountPaise || 0) > 0 ? `-${formatINR(cart.productDiscountPaise)}` : formatINR(0)}
+                  </span>
+                </div>
+                <div className="flex justify-between border-t border-dashed border-slate-200 pt-2">
+                  <span className="text-slate-700 font-semibold">{t('customer:cart.subtotal')}</span>
+                  <span className="font-extrabold text-slate-900">{formatINR(cart?.subtotalPaise || 0)}</span>
+                </div>
                 {(cart?.flashSaleDiscountPaise || 0) > 0 && (
                   <div className="flex justify-between text-amber-700">
-                    <span>{isHindi ? 'फ़्लैश सेल बचत' : 'Flash Sale Savings'}</span>
+                    <span>{isHindi ? 'फ़्लैश सेल छूट' : 'Flash Sale Discount'}</span>
                     <span className="font-bold">-{formatINR(cart.flashSaleDiscountPaise)}</span>
                   </div>
                 )}
@@ -980,19 +1046,40 @@ export function CartPage() {
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span className="text-slate-600">{isHindi ? 'डिलीवरी शुल्क' : 'Delivery Charges'}</span>
-                  <span className="font-bold">
-                    {cart?.deliveryFeePaise ? formatINR(cart.deliveryFeePaise) : isHindi ? 'मुफ़्त' : 'FREE'}
+                  <span className="text-slate-600">{t('customer:checkout.deliveryChargesLabel')}</span>
+                  <span className={`font-bold ${cart?.deliveryFeePaise ? 'text-slate-900' : 'text-emerald-700'}`}>
+                    {cart?.deliveryFeePaise ? formatINR(cart.deliveryFeePaise) : t('customer:cart.free')}
                   </span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-600">{isHindi ? 'अनुमानित कर (GST)' : 'Applicable Taxes (GST)'}</span>
-                  <span className="font-bold">{formatINR(cart?.taxPaise || 0)}</span>
-                </div>
+                {(cart?.taxPaise || 0) > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">{t('customer:checkout.taxGst')}</span>
+                    <span className="font-bold text-slate-900">{formatINR(cart.taxPaise)}</span>
+                  </div>
+                )}
+                {(cart?.otherChargesPaise || 0) > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">{t('customer:checkout.otherCharges')}</span>
+                    <span className="font-bold text-slate-900">{formatINR(cart.otherChargesPaise)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between border-t border-slate-200 pt-2.5 text-base font-black text-slate-900">
-                  <span>{isHindi ? 'कुल देय राशि' : 'Final Payable'}</span>
-                  <span>{formatINR(cart?.grandTotalPaise || cart?.subtotalPaise || 0)}</span>
+                  <span>{t('customer:checkout.finalPayableLabel')}</span>
+                  <span>{formatINR(cart?.grandTotalPaise || 0)}</span>
                 </div>
+                {(cart?.totalSavingsPaise ?? cart?.productDiscountPaise ?? 0) > 0 && (
+                  <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold flex items-center justify-between">
+                    <span>{t('customer:checkout.youSaveLabel')}</span>
+                    <span>{formatINR(cart?.totalSavingsPaise ?? cart?.productDiscountPaise ?? 0)}</span>
+                  </div>
+                )}
+                {(cart?.taxPaise || 0) === 0 && (cart?.includedTaxPaise || 0) > 0 && (
+                  <p className="text-[10px] text-slate-400">
+                    {isHindi
+                      ? `कीमतों में ${formatINR(cart.includedTaxPaise)} GST पहले से शामिल है`
+                      : `Prices inclusive of ${formatINR(cart.includedTaxPaise)} GST`}
+                  </p>
+                )}
               </div>
 
               {(cart?.blockingIssues?.length || 0) > 0 && (
@@ -1006,10 +1093,15 @@ export function CartPage() {
               <Button
                 className="w-full"
                 size="lg"
-                disabled={Boolean(cart?.hasUnavailableItems) || cart?.canCheckout === false}
-                onClick={() => navigate('/checkout')}
+                loading={proceedBusy}
+                disabled={proceedBusy || groups.length === 0}
+                onClick={() => void handleProceedToCheckout()}
               >
-                {t('customer:cart.proceedCheckout')}
+                {proceedBusy
+                  ? isHindi
+                    ? 'कार्ट सत्यापित हो रहा है...'
+                    : 'Validating Cart...'
+                  : t('customer:cart.proceedCheckout')}
               </Button>
             </Card>
           </div>

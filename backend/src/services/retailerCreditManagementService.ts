@@ -14,7 +14,7 @@ import { RetailerCustomerRelation, RetailerStaffAuditLog, RetailerStaffRole } fr
 import { User } from '../models/User.js';
 import { generateRef } from '../utils/crypto.js';
 import { AppError } from '../utils/errors.js';
-import { DomainEventType, publishDomainEvent } from './events.js';
+import { DomainEventType, getShopCreditRecipientUserIds, publishDomainEvent } from './events.js';
 import { notificationService } from './notifications.js';
 import {
   applyVerifiedCreditRepayment,
@@ -88,18 +88,18 @@ async function emitCreditEvents(params: {
   events: DomainEventType[];
   payload?: Record<string, unknown>;
 }) {
-  const shop = await Shop.findById(params.shopId).select('ownerId').lean();
-  const targetUserIds = new Set<string>();
-  if (shop?.ownerId) targetUserIds.add(String(shop.ownerId));
-  if (params.customerId) targetUserIds.add(String(params.customerId));
+  const targetUserIds = await getShopCreditRecipientUserIds(
+    params.shopId,
+    params.customerId ? [params.customerId] : []
+  );
 
   for (const evt of params.events) {
     await publishDomainEvent({
       eventType: evt,
       aggregateType: 'ShopkeeperCreditAccount',
       aggregateId: String(params.accountId || params.customerId || params.shopId),
-      targetUserIds: Array.from(targetUserIds),
-      targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
+      targetUserIds,
+      targetRoles: ['admin', 'super_admin', 'finance_manager'],
       payload: {
         shopId: String(params.shopId),
         customerId: params.customerId ? String(params.customerId) : undefined,
@@ -193,6 +193,13 @@ export async function updateCreditSettings(
     events.push(nowEnabled ? 'credit:enabled' : 'credit:disabled');
   }
   await emitCreditEvents({ shopId: actor.shopId, events, payload: { creditEnabled: nowEnabled } });
+  await publishDomainEvent({
+    eventType: 'RETAILER_STORE_UPDATED',
+    aggregateType: 'Shop',
+    aggregateId: String(actor.shopId),
+    payload: { shopId: String(actor.shopId), creditEnabled: nowEnabled },
+    targetRoles: ['super_admin', 'admin', 'customer'],
+  });
   await recordCreditAudit(actor, 'CREDIT_SETTINGS_UPDATED', String(actor.shopId), updates);
   return settings;
 }
@@ -461,6 +468,8 @@ export async function listCreditCustomers(
         ledgerReconciledPaise,
         isLedgerReconciled: ledgerReconciledPaise === a.outstandingPaise,
         availableCreditPaise: Math.max(0, a.creditLimitPaise - a.outstandingPaise),
+        isOverLimit: a.outstandingPaise > a.creditLimitPaise,
+        overLimitPaise: Math.max(0, a.outstandingPaise - a.creditLimitPaise),
         utilizationPct: a.creditLimitPaise > 0 ? Math.min(100, Math.round((a.outstandingPaise / a.creditLimitPaise) * 100)) : 0,
         overdueAmountPaise: overduePaise,
         nextDueDate: a.nextDueDate,
@@ -597,6 +606,8 @@ export async function getCreditCustomerDetail(actor: CreditActorContext, custome
       ? {
           ...account,
           availableCreditPaise: Math.max(0, account.creditLimitPaise - account.outstandingPaise),
+          isOverLimit: account.outstandingPaise > account.creditLimitPaise,
+          overLimitPaise: Math.max(0, account.outstandingPaise - account.creditLimitPaise),
           overdueAmountPaise,
           utilizationPct: account.creditLimitPaise > 0 ? Math.min(100, Math.round((account.outstandingPaise / account.creditLimitPaise) * 100)) : 0,
         }
@@ -631,13 +642,15 @@ export async function enableOrConfigureCustomerCredit(params: {
   const settings = await getOrCreateCreditSettings(params.actor.shopId);
   if (params.creditLimitPaise < 1000) throw new AppError(400, 'Credit limit must be at least ₹10', 'INVALID_LIMIT');
 
-  let acct = await ShopkeeperCreditAccount.findOne({ shopId: params.actor.shopId, customerId: custObjId });
+  const acct = await ShopkeeperCreditAccount.findOne({ shopId: params.actor.shopId, customerId: custObjId });
   const isNew = !acct;
+  const wasUnverified = Boolean(acct && (!acct.isCustomerVerified || acct.facilityStatus !== 'active'));
   const previousLimit = acct?.creditLimitPaise || 0;
   const tenure = params.durationDays || acct?.durationDays || settings.defaultTenureDays || 15;
+  let resolvedAcct: NonNullable<typeof acct>;
 
   if (!acct) {
-    acct = await ShopkeeperCreditAccount.create({
+    resolvedAcct = await ShopkeeperCreditAccount.create({
       shopId: params.actor.shopId,
       customerId: custObjId,
       creditLimitPaise: params.creditLimitPaise,
@@ -701,19 +714,50 @@ export async function enableOrConfigureCustomerCredit(params: {
       timestamp: new Date(),
     });
     await acct.save();
+    resolvedAcct = acct;
   }
+
+  // Auto-resolve any open customer credit requests for this shop+customer
+  await ShopkeeperCreditRequest.updateMany(
+    {
+      shopId: params.actor.shopId,
+      customerId: custObjId,
+      status: { $in: ['pending', 'under_review', 'more_info_required'] },
+    },
+    {
+      $set: {
+        status: 'approved',
+        accountId: resolvedAcct._id,
+        approvedLimitPaise: params.creditLimitPaise,
+        approvedTenureDays: tenure,
+        retailerResponseNotes: params.reason || 'Approved by retailer',
+        decidedBy: params.actor.actorId,
+        decidedAt: new Date(),
+      },
+      $push: {
+        auditHistory: {
+          action: 'APPROVED',
+          actorId: params.actor.actorId,
+          actorName: params.actor.actorName,
+          actorRole: params.actor.actorRole,
+          notes: params.reason || `Approved ₹${(params.creditLimitPaise / 100).toFixed(0)}`,
+          timestamp: new Date(),
+        },
+      },
+    }
+  );
 
   // Also record an immutable CREDIT_LIMIT_CHANGE entry on ledger when limit changed
   if (previousLimit !== params.creditLimitPaise) {
     await ShopkeeperCreditTransaction.create({
       transactionRef: generateRef('KHT-LIM'),
-      accountId: acct._id,
+      accountId: resolvedAcct._id,
       shopId: params.actor.shopId,
       customerId: custObjId,
       type: 'CREDIT_LIMIT_CHANGE',
       amountPaise: Math.max(1, Math.abs(params.creditLimitPaise - previousLimit)),
-      balanceBeforePaise: acct.outstandingPaise,
-      balanceAfterPaise: acct.outstandingPaise,
+      balanceBeforePaise: resolvedAcct.outstandingPaise,
+      balanceAfterPaise: resolvedAcct.outstandingPaise,
       previousLimitPaise: previousLimit,
       newLimitPaise: params.creditLimitPaise,
       adjustmentReason: params.reason || 'Credit limit updated',
@@ -726,28 +770,57 @@ export async function enableOrConfigureCustomerCredit(params: {
 
   await RetailerCustomerRelation.findOneAndUpdate(
     { shopId: params.actor.shopId, customerId: custObjId },
-    { $setOnInsert: { shopId: params.actor.shopId, customerId: custObjId, associationSource: 'khata_credit', status: 'active' } },
+    {
+      $set: { 'manualCreditRestriction.restricted': false },
+      $setOnInsert: { shopId: params.actor.shopId, customerId: custObjId, associationSource: 'khata_credit', status: 'active' },
+    },
     { upsert: true }
   );
 
+  const isReduction = !isNew && !wasUnverified && params.creditLimitPaise < previousLimit;
+  const isOverLimit = resolvedAcct.outstandingPaise > resolvedAcct.creditLimitPaise;
+  const shopDoc = await Shop.findById(params.actor.shopId).select('name').lean();
+  const shopLabel = shopDoc?.name || 'Store';
+
   await notificationService.dispatch({
     userId: custObjId,
-    event: 'KHATA_CREDIT_UPDATED',
+    event: isNew || wasUnverified ? 'KHATA_CREDIT_APPROVED' : 'KHATA_CREDIT_UPDATED',
     category: 'payments',
-    title: isNew ? 'Store Khata Credit Enabled' : 'Store Khata Limit Updated',
-    message: `Your approved store credit limit is ₹${(params.creditLimitPaise / 100).toFixed(2)} (${tenure} days).`,
+    title:
+      isNew || wasUnverified
+        ? `Store Khata Credit Approved (${shopLabel})`
+        : isReduction
+          ? `Store Khata Limit Reduced (${shopLabel})`
+          : `Store Khata Limit Increased (${shopLabel})`,
+    message: isOverLimit
+      ? `Your credit limit at ${shopLabel} is now ₹${(params.creditLimitPaise / 100).toFixed(2)}. Outstanding ₹${(resolvedAcct.outstandingPaise / 100).toFixed(2)} currently exceeds the limit; repay excess to unlock credit checkout.`
+      : `Your approved credit limit at ${shopLabel} is ₹${(params.creditLimitPaise / 100).toFixed(2)} (${tenure} days). Available: ₹${(Math.max(0, resolvedAcct.creditLimitPaise - resolvedAcct.outstandingPaise) / 100).toFixed(2)}.`,
+    metadata: { accountId: resolvedAcct._id, shopId: params.actor.shopId },
   }).catch(() => undefined);
+
+  const eventsToEmit: DomainEventType[] = [
+    isNew ? 'credit:account-created' : 'credit:account-updated',
+    ...(isNew || wasUnverified ? (['credit:account-approved', 'customer:credit-approved'] as DomainEventType[]) : []),
+    'credit:enabled',
+    'credit:facility_activated',
+    'credit:limit-updated',
+    ...(isReduction ? (['credit:limit-reduced'] as DomainEventType[]) : []),
+    'credit:balance-updated',
+    'credit:outstanding-updated',
+  ];
 
   await emitCreditEvents({
     shopId: params.actor.shopId,
     customerId: custObjId,
-    accountId: acct._id,
-    events: [
-      isNew ? 'credit:account-created' : 'credit:account-updated',
-      'credit:enabled',
-      'credit:limit-updated',
-    ],
-    payload: { creditLimitPaise: acct.creditLimitPaise, outstandingPaise: acct.outstandingPaise },
+    accountId: resolvedAcct._id,
+    events: eventsToEmit,
+    payload: {
+      creditLimitPaise: resolvedAcct.creditLimitPaise,
+      previousLimitPaise: previousLimit,
+      outstandingPaise: resolvedAcct.outstandingPaise,
+      availableCreditPaise: Math.max(0, resolvedAcct.creditLimitPaise - resolvedAcct.outstandingPaise),
+      isOverLimit,
+    },
   });
   await recordCreditAudit(params.actor, 'CREDIT_LIMIT_CONFIGURED', `${params.customerId}`, {
     previousLimit,
@@ -755,7 +828,217 @@ export async function enableOrConfigureCustomerCredit(params: {
     reason: params.reason,
   });
 
-  return acct;
+  return resolvedAcct;
+}
+
+export async function grantCustomerCreditByLookup(params: {
+  actor: CreditActorContext;
+  customerId?: string;
+  customerMobile?: string;
+  customerEmail?: string;
+  creditLimitPaise: number;
+  durationDays?: number;
+  dueDateRule?: 'order_date' | 'invoice_date' | 'fixed_tenure' | 'days_after_purchase' | 'fixed_calendar_day';
+  fixedCalendarDay?: number;
+  gracePeriodDays?: number;
+  maxOutstandingPaise?: number;
+  approvalPolicy?: 'auto_within_rules' | 'retailer_approval_always';
+  requireTermsAcceptance?: boolean;
+  repaymentTerms?: string;
+  conditions?: string;
+  reason?: string;
+}) {
+  let targetId = params.customerId;
+  if (!targetId) {
+    const query: Record<string, unknown> = {};
+    if (params.customerMobile) {
+      query.mobile = params.customerMobile.trim();
+    } else if (params.customerEmail) {
+      query.email = params.customerEmail.trim().toLowerCase();
+    } else {
+      throw new AppError(400, 'Customer ID, mobile number, or email is required', 'CUSTOMER_LOOKUP_REQUIRED');
+    }
+    const found = await User.findOne(query).select('_id').lean();
+    if (!found) {
+      throw new AppError(404, 'No registered customer found with those details', 'CUSTOMER_NOT_FOUND');
+    }
+    targetId = String(found._id);
+  }
+  return enableOrConfigureCustomerCredit({
+    actor: params.actor,
+    customerId: targetId,
+    creditLimitPaise: params.creditLimitPaise,
+    durationDays: params.durationDays,
+    dueDateRule: params.dueDateRule,
+    fixedCalendarDay: params.fixedCalendarDay,
+    gracePeriodDays: params.gracePeriodDays,
+    maxOutstandingPaise: params.maxOutstandingPaise,
+    approvalPolicy: params.approvalPolicy,
+    requireTermsAcceptance: params.requireTermsAcceptance,
+    repaymentTerms: params.repaymentTerms,
+    conditions: params.conditions,
+    reason: params.reason || 'Granted directly by retailer',
+  });
+}
+
+export async function listRetailerCreditRequests(actor: CreditActorContext, status?: string) {
+  const filter: Record<string, unknown> = { shopId: actor.shopId };
+  if (status && status !== 'all') {
+    if (status === 'open') {
+      filter.status = { $in: ['pending', 'under_review', 'more_info_required'] };
+    } else {
+      filter.status = status;
+    }
+  }
+  const requests = await ShopkeeperCreditRequest.find(filter)
+    .populate('customerId', 'fullName mobile email')
+    .sort({ createdAt: -1 })
+    .limit(100)
+    .lean();
+
+  const custIds = requests.map((r) => (r.customerId as { _id?: Types.ObjectId })?._id || r.customerId);
+  const existingAccounts = custIds.length
+    ? await ShopkeeperCreditAccount.find({ shopId: actor.shopId, customerId: { $in: custIds } }).lean()
+    : [];
+  const acctMap = new Map(existingAccounts.map((a) => [String(a.customerId), a]));
+
+  return requests.map((r) => {
+    const cid = String((r.customerId as { _id?: Types.ObjectId })?._id || r.customerId);
+    const existing = acctMap.get(cid);
+    return {
+      ...r,
+      customerId: cid,
+      customerName: (r.customerId as { fullName?: string })?.fullName || 'Customer',
+      customerMobile: (r.customerId as { mobile?: string })?.mobile || '—',
+      existingAccount: existing
+        ? {
+            accountId: String(existing._id),
+            creditLimitPaise: existing.creditLimitPaise,
+            outstandingPaise: existing.outstandingPaise,
+            status: existing.facilityStatus || existing.status,
+          }
+        : null,
+    };
+  });
+}
+
+export async function decideRetailerCreditRequest(params: {
+  actor: CreditActorContext;
+  requestId: string;
+  decision: 'approve' | 'reject' | 'request_info';
+  approvedLimitPaise?: number;
+  durationDays?: number;
+  repaymentTerms?: string;
+  conditions?: string;
+  rejectionReason?: string;
+  notes?: string;
+}) {
+  if (!Types.ObjectId.isValid(params.requestId)) {
+    throw new AppError(404, 'Credit request not found', 'NOT_FOUND');
+  }
+  const reqDoc = await ShopkeeperCreditRequest.findOne({ _id: params.requestId, shopId: params.actor.shopId });
+  if (!reqDoc) throw new AppError(404, 'Credit request not found', 'NOT_FOUND');
+
+  const now = new Date();
+  if (params.decision === 'approve') {
+    const finalLimit = params.approvedLimitPaise ?? reqDoc.requestedLimitPaise;
+    const finalDays = params.durationDays ?? reqDoc.preferredTenureDays;
+    const acct = await enableOrConfigureCustomerCredit({
+      actor: params.actor,
+      customerId: String(reqDoc.customerId),
+      creditLimitPaise: finalLimit,
+      durationDays: finalDays,
+      repaymentTerms: params.repaymentTerms,
+      conditions: params.conditions,
+      reason: params.notes || 'Approved customer Khata request',
+    });
+    const refreshedReq = await ShopkeeperCreditRequest.findById(reqDoc._id).lean();
+    await emitCreditEvents({
+      shopId: params.actor.shopId,
+      customerId: reqDoc.customerId,
+      accountId: acct._id,
+      events: ['credit:request_approved'],
+      payload: { requestId: String(reqDoc._id), approvedLimitPaise: finalLimit },
+    });
+    return { request: refreshedReq, account: acct };
+  }
+
+  if (params.decision === 'reject') {
+    const reason = (params.rejectionReason || params.notes || '').trim();
+    if (reason.length < 3) {
+      throw new AppError(400, 'Rejection reason is required (min 3 characters)', 'REJECTION_REASON_REQUIRED');
+    }
+    reqDoc.status = 'rejected';
+    reqDoc.rejectionReason = reason;
+    reqDoc.retailerResponseNotes = params.notes || reason;
+    reqDoc.decidedBy = params.actor.actorId;
+    reqDoc.decidedAt = now;
+    reqDoc.auditHistory.push({
+      action: 'REJECTED',
+      actorId: params.actor.actorId,
+      actorName: params.actor.actorName,
+      actorRole: params.actor.actorRole,
+      notes: reason,
+      timestamp: now,
+    });
+    await reqDoc.save();
+    await ShopkeeperCreditAccount.updateOne(
+      { shopId: params.actor.shopId, customerId: reqDoc.customerId },
+      { $set: { facilityStatus: 'rejected', isCustomerVerified: false, rejectedAt: now, rejectionReason: reason } }
+    );
+    await notificationService.dispatch({
+      userId: reqDoc.customerId,
+      event: 'KHATA_CREDIT_REJECTED',
+      category: 'payments',
+      title: 'Store Khata Request Declined',
+      message: `Reason: ${reason}`,
+      metadata: { requestId: reqDoc._id, shopId: params.actor.shopId },
+    }).catch(() => undefined);
+    await emitCreditEvents({
+      shopId: params.actor.shopId,
+      customerId: reqDoc.customerId,
+      accountId: reqDoc.accountId,
+      events: ['credit:request_rejected', 'credit:account-updated'],
+      payload: { requestId: String(reqDoc._id), rejectionReason: reason },
+    });
+    return { request: reqDoc };
+  }
+
+  const infoNote = (params.notes || '').trim();
+  if (infoNote.length < 3) {
+    throw new AppError(400, 'Information request note is required', 'INFO_NOTES_REQUIRED');
+  }
+  reqDoc.status = 'more_info_required';
+  reqDoc.retailerResponseNotes = infoNote;
+  reqDoc.auditHistory.push({
+    action: 'REQUESTED_MORE_INFO',
+    actorId: params.actor.actorId,
+    actorName: params.actor.actorName,
+    actorRole: params.actor.actorRole,
+    notes: infoNote,
+    timestamp: now,
+  });
+  await reqDoc.save();
+  await ShopkeeperCreditAccount.updateOne(
+    { shopId: params.actor.shopId, customerId: reqDoc.customerId },
+    { $set: { facilityStatus: 'under_review' } }
+  );
+  await notificationService.dispatch({
+    userId: reqDoc.customerId,
+    event: 'KHATA_INFO_REQUESTED',
+    category: 'payments',
+    title: 'Additional Information Requested for Credit',
+    message: infoNote,
+    metadata: { requestId: reqDoc._id, shopId: params.actor.shopId },
+  }).catch(() => undefined);
+  await emitCreditEvents({
+    shopId: params.actor.shopId,
+    customerId: reqDoc.customerId,
+    accountId: reqDoc.accountId,
+    events: ['credit:request_updated'],
+    payload: { requestId: String(reqDoc._id), status: 'more_info_required', notes: infoNote },
+  });
+  return { request: reqDoc };
 }
 
 export async function disableOrUpdateCreditStatus(params: {
@@ -771,11 +1054,19 @@ export async function disableOrUpdateCreditStatus(params: {
     // Disabling new credit NEVER erases existing balances or blocks repayments
     acct.creditEnabled = false;
     await acct.save();
+    await notificationService.dispatch({
+      userId: acct.customerId,
+      event: 'KHATA_DISABLED',
+      category: 'payments',
+      title: 'New Store Credit Paused',
+      message: `New credit purchases are paused (${params.reason || 'by retailer'}). Existing balance ₹${(acct.outstandingPaise / 100).toFixed(2)} remains payable.`,
+      metadata: { accountId: acct._id, shopId: params.actor.shopId },
+    }).catch(() => undefined);
     await emitCreditEvents({
       shopId: params.actor.shopId,
       customerId: acct.customerId,
       accountId: acct._id,
-      events: ['credit:disabled', 'credit:account-updated'],
+      events: ['credit:disabled', 'credit:account-updated', 'credit:balance-updated'],
     });
   } else if (params.action === 'suspend') {
     acct.status = 'blocked';
@@ -784,24 +1075,49 @@ export async function disableOrUpdateCreditStatus(params: {
     acct.suspendedAt = new Date();
     acct.suspensionReason = params.reason || 'Suspended by retailer';
     await acct.save();
+    await RetailerCustomerRelation.updateOne(
+      { shopId: params.actor.shopId, customerId: acct.customerId },
+      { manualCreditRestriction: { restricted: true, reason: acct.suspensionReason, updatedBy: params.actor.actorId, updatedAt: new Date() } }
+    );
+    await notificationService.dispatch({
+      userId: acct.customerId,
+      event: 'KHATA_SUSPENDED',
+      category: 'payments',
+      title: 'Store Khata Facility Suspended',
+      message: `Your store Khata facility was suspended${params.reason ? `: ${params.reason}` : '.'}`,
+      metadata: { accountId: acct._id, shopId: params.actor.shopId },
+    }).catch(() => undefined);
     await emitCreditEvents({
       shopId: params.actor.shopId,
       customerId: acct.customerId,
       accountId: acct._id,
-      events: ['credit:account-suspended', 'credit:account-updated'],
+      events: ['credit:account-suspended', 'credit:facility_suspended', 'credit:account-updated', 'credit:balance-updated'],
     });
   } else if (params.action === 'reactivate') {
     acct.status = 'active';
     acct.facilityStatus = 'active';
     acct.creditEnabled = true;
+    acct.isCustomerVerified = true;
     acct.suspendedAt = undefined;
     acct.suspensionReason = undefined;
     await acct.save();
+    await RetailerCustomerRelation.updateOne(
+      { shopId: params.actor.shopId, customerId: acct.customerId },
+      { manualCreditRestriction: { restricted: false, updatedBy: params.actor.actorId, updatedAt: new Date() } }
+    );
+    await notificationService.dispatch({
+      userId: acct.customerId,
+      event: 'KHATA_REACTIVATED',
+      category: 'payments',
+      title: 'Store Khata Facility Reactivated',
+      message: `Your store Khata limit of ₹${(acct.creditLimitPaise / 100).toFixed(2)} is active again.`,
+      metadata: { accountId: acct._id, shopId: params.actor.shopId },
+    }).catch(() => undefined);
     await emitCreditEvents({
       shopId: params.actor.shopId,
       customerId: acct.customerId,
       accountId: acct._id,
-      events: ['credit:account-reactivated', 'credit:enabled', 'credit:account-updated'],
+      events: ['credit:account-reactivated', 'credit:facility_activated', 'credit:enabled', 'credit:account-updated', 'credit:balance-updated'],
     });
   }
 
@@ -929,6 +1245,7 @@ export async function reverseCreditLedgerTransaction(params: {
     accountId: acct._id,
     events: [
       isRepaymentOrig ? 'credit:repayment-reversed' : 'credit:transaction-reversed',
+      'credit:balance-updated',
       'credit:outstanding-updated',
     ],
     payload: { revRef, origRef: orig.transactionRef, outstandingPaise: acct.outstandingPaise },
@@ -986,7 +1303,7 @@ export async function postAuthorizedCreditAdjustment(params: {
     shopId: acct.shopId,
     customerId: acct.customerId,
     accountId: acct._id,
-    events: ['credit:adjustment-created', 'credit:outstanding-updated'],
+    events: ['credit:adjustment-created', 'credit:balance-updated', 'credit:outstanding-updated'],
     payload: { txnRef, type: params.adjustmentType, amountPaise: params.amountPaise, outstandingPaise: acct.outstandingPaise },
   });
   await recordCreditAudit(params.actor, params.adjustmentType, txnRef, { reason: params.reason, amountPaise: params.amountPaise });

@@ -19,6 +19,11 @@ import { User } from '../models/User.js';
 import { generateRef } from '../utils/crypto.js';
 import { AppError } from '../utils/errors.js';
 import { applyVerifiedCreditRepayment } from './retailerCreditService.js';
+import {
+  decideRetailerCreditRequest,
+  disableOrUpdateCreditStatus,
+  enableOrConfigureCustomerCredit,
+} from './retailerCreditManagementService.js';
 import { DomainEventType, publishDomainEvent } from './events.js';
 
 function readCreatedAt(doc: unknown, fallback = new Date()): Date {
@@ -1562,111 +1567,60 @@ export async function decideCustomerCreditAction(
   const shop = await Shop.findById(actor.shopId);
   if (!shop) throw new AppError(404, 'Store not found', 'SHOP_NOT_FOUND');
 
+  const creditActor = {
+    actorId: actor.actorId,
+    actorName: actor.actorName,
+    actorRole: actor.actorRole,
+    shopId: actor.shopId,
+    permissions: ['khata.manage', 'credit.approve', 'credit.limit.manage', 'credit.repayment.record'],
+    isOwner: true,
+  };
+
   if (body.action === 'approve_request') {
     const reqDoc = body.requestId
-      ? await ShopkeeperCreditRequest.findOne({ _id: body.requestId, shopId: actor.shopId, customerId: custObjId })
-      : await ShopkeeperCreditRequest.findOne({ shopId: actor.shopId, customerId: custObjId, status: { $in: ['pending', 'under_review', 'more_info_required'] } });
+      ? await ShopkeeperCreditRequest.findOne({ _id: body.requestId, shopId: actor.shopId, customerId: custObjId }).select('_id').lean()
+      : await ShopkeeperCreditRequest.findOne({ shopId: actor.shopId, customerId: custObjId, status: { $in: ['pending', 'under_review', 'more_info_required'] } }).select('_id').lean();
     if (!reqDoc) throw new AppError(404, 'Pending credit request not found', 'CREDIT_REQUEST_NOT_FOUND');
 
-    const finalLimit = body.creditLimitPaise ?? reqDoc.requestedLimitPaise;
-    const finalDays = body.durationDays ?? reqDoc.preferredTenureDays;
-    reqDoc.status = 'approved';
-    reqDoc.approvedLimitPaise = finalLimit;
-    reqDoc.approvedTenureDays = finalDays;
-    reqDoc.decidedBy = actor.actorId;
-    reqDoc.decidedAt = new Date();
-    reqDoc.auditHistory.push({
-      action: 'approved',
-      actorId: actor.actorId,
-      actorName: actor.actorName,
-      actorRole: actor.actorRole,
-      notes: body.reason || `Approved ₹${(finalLimit / 100).toFixed(2)}`,
-      timestamp: new Date(),
+    const result = await decideRetailerCreditRequest({
+      actor: creditActor,
+      requestId: String(reqDoc._id),
+      decision: 'approve',
+      approvedLimitPaise: body.creditLimitPaise,
+      durationDays: body.durationDays,
+      notes: body.reason,
     });
-    await reqDoc.save();
-
-    const acct = await ShopkeeperCreditAccount.findOneAndUpdate(
-      { shopId: actor.shopId, customerId: custObjId },
-      {
-        shopId: actor.shopId,
-        customerId: custObjId,
-        creditLimitPaise: finalLimit,
-        durationDays: finalDays,
-        status: 'active',
-        facilityStatus: 'active',
-        isCustomerVerified: true,
-        approvedBy: actor.actorId,
-        approvedAt: new Date(),
-        activatedAt: new Date(),
-      },
-      { upsert: true, new: true }
-    );
-    await publishDomainEvent({
-      eventType: 'customer:credit-approved',
-      aggregateType: 'ShopkeeperCreditAccount',
-      aggregateId: String(acct._id),
-      payload: { shopId: String(actor.shopId), customerId, creditLimitPaise: finalLimit },
-      targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
-      targetUserIds: [String(shop.ownerId), customerId],
-    }).catch(() => undefined);
-    await recordCrmAudit(actor, 'CRM_CREDIT_APPROVED', customerId, { limitPaise: finalLimit });
-    return acct;
+    await recordCrmAudit(actor, 'CRM_CREDIT_APPROVED', customerId, { limitPaise: result.account?.creditLimitPaise });
+    return result.account;
   }
 
   if (body.action === 'reject_request') {
     if (!body.reason?.trim()) throw new AppError(400, 'Rejection reason is required', 'REASON_REQUIRED');
     const reqDoc = body.requestId
-      ? await ShopkeeperCreditRequest.findOne({ _id: body.requestId, shopId: actor.shopId, customerId: custObjId })
-      : await ShopkeeperCreditRequest.findOne({ shopId: actor.shopId, customerId: custObjId, status: { $in: ['pending', 'under_review', 'more_info_required'] } });
+      ? await ShopkeeperCreditRequest.findOne({ _id: body.requestId, shopId: actor.shopId, customerId: custObjId }).select('_id').lean()
+      : await ShopkeeperCreditRequest.findOne({ shopId: actor.shopId, customerId: custObjId, status: { $in: ['pending', 'under_review', 'more_info_required'] } }).select('_id').lean();
     if (!reqDoc) throw new AppError(404, 'Credit request not found', 'CREDIT_REQUEST_NOT_FOUND');
-    reqDoc.status = 'rejected';
-    reqDoc.rejectionReason = body.reason.trim();
-    reqDoc.decidedBy = actor.actorId;
-    reqDoc.decidedAt = new Date();
-    reqDoc.auditHistory.push({
-      action: 'rejected',
-      actorId: actor.actorId,
-      actorName: actor.actorName,
-      actorRole: actor.actorRole,
-      notes: body.reason.trim(),
-      timestamp: new Date(),
+    const result = await decideRetailerCreditRequest({
+      actor: creditActor,
+      requestId: String(reqDoc._id),
+      decision: 'reject',
+      rejectionReason: body.reason.trim(),
     });
-    await reqDoc.save();
     await recordCrmAudit(actor, 'CRM_CREDIT_REJECTED', customerId, { reason: body.reason.trim() });
-    return reqDoc;
+    return result.request;
   }
 
   if (body.action === 'configure_limit') {
     if (!body.creditLimitPaise || body.creditLimitPaise < 10000) {
       throw new AppError(400, 'Approved credit limit must be at least ₹100', 'INVALID_LIMIT');
     }
-    const acct = await ShopkeeperCreditAccount.findOneAndUpdate(
-      { shopId: actor.shopId, customerId: custObjId },
-      {
-        shopId: actor.shopId,
-        customerId: custObjId,
-        creditLimitPaise: body.creditLimitPaise,
-        durationDays: body.durationDays || 15,
-        status: 'active',
-        facilityStatus: 'active',
-        isCustomerVerified: true,
-        approvedBy: actor.actorId,
-        approvedAt: new Date(),
-      },
-      { upsert: true, new: true }
-    );
-    await RetailerCustomerRelation.updateOne(
-      { shopId: actor.shopId, customerId: custObjId },
-      { 'manualCreditRestriction.restricted': false }
-    );
-    await publishDomainEvent({
-      eventType: 'customer:credit-approved',
-      aggregateType: 'ShopkeeperCreditAccount',
-      aggregateId: String(acct._id),
-      payload: { shopId: String(actor.shopId), customerId, creditLimitPaise: acct.creditLimitPaise },
-      targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
-      targetUserIds: [String(shop.ownerId), customerId],
-    }).catch(() => undefined);
+    const acct = await enableOrConfigureCustomerCredit({
+      actor: creditActor,
+      customerId,
+      creditLimitPaise: body.creditLimitPaise,
+      durationDays: body.durationDays || 15,
+      reason: body.reason || 'Configured via Retailer CRM',
+    });
     await recordCrmAudit(actor, 'CRM_CREDIT_LIMIT_CONFIGURED', customerId, { limitPaise: body.creditLimitPaise });
     return acct;
   }
@@ -1675,29 +1629,25 @@ export async function decideCustomerCreditAction(
   if (!acct) throw new AppError(404, 'Customer credit account not found for this store', 'CREDIT_ACCOUNT_NOT_FOUND');
 
   if (body.action === 'suspend') {
-    acct.status = 'blocked';
-    acct.facilityStatus = 'suspended';
-    acct.suspendedAt = new Date();
-    acct.suspensionReason = body.reason || 'Suspended by retailer';
-    await acct.save();
-    await RetailerCustomerRelation.updateOne(
-      { shopId: actor.shopId, customerId: custObjId },
-      { manualCreditRestriction: { restricted: true, reason: acct.suspensionReason, updatedBy: actor.actorId, updatedAt: new Date() } }
-    );
-    await recordCrmAudit(actor, 'CRM_CREDIT_SUSPENDED', customerId, { reason: acct.suspensionReason });
-    return acct;
+    const updated = await disableOrUpdateCreditStatus({
+      actor: creditActor,
+      customerId,
+      action: 'suspend',
+      reason: body.reason || 'Suspended by retailer',
+    });
+    await recordCrmAudit(actor, 'CRM_CREDIT_SUSPENDED', customerId, { reason: updated.suspensionReason });
+    return updated;
   }
 
   if (body.action === 'reactivate') {
-    acct.status = 'active';
-    acct.facilityStatus = 'active';
-    await acct.save();
-    await RetailerCustomerRelation.updateOne(
-      { shopId: actor.shopId, customerId: custObjId },
-      { manualCreditRestriction: { restricted: false, updatedBy: actor.actorId, updatedAt: new Date() } }
-    );
+    const updated = await disableOrUpdateCreditStatus({
+      actor: creditActor,
+      customerId,
+      action: 'reactivate',
+      reason: body.reason || 'Reactivated via Retailer CRM',
+    });
     await recordCrmAudit(actor, 'CRM_CREDIT_REACTIVATED', customerId);
-    return acct;
+    return updated;
   }
 
   if (body.action === 'record_repayment') {

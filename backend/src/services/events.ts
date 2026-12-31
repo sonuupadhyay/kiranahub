@@ -417,14 +417,19 @@ export type DomainEventType =
   | 'customer:refund-updated'
   | 'customer:activity-updated'
   | 'credit:account-created'
+  | 'credit:account-approved'
   | 'credit:account-updated'
+  | 'credit:request-submitted'
   | 'credit:enabled'
   | 'credit:disabled'
   | 'credit:limit-updated'
+  | 'credit:limit-reduced'
   | 'credit:terms-accepted'
   | 'credit:order-created'
   | 'credit:transaction-created'
+  | 'credit:balance-updated'
   | 'credit:repayment-created'
+  | 'credit:repayment-recorded'
   | 'credit:repayment-verified'
   | 'credit:repayment-reversed'
   | 'credit:transaction-reversed'
@@ -744,6 +749,22 @@ function isAuthorizedRecipient(
   if (isPublicStorefrontEvent && client.roles.includes('customer')) {
     return true;
   }
+
+  // Strictly isolate private credit / Khata events to explicit targets, subscribed shop, or privileged admins
+  const isPrivateCreditEvent =
+    eventType.startsWith('credit:') ||
+    eventType.startsWith('credit.') ||
+    eventType.startsWith('customer:credit-') ||
+    eventType.startsWith('CREDIT_') ||
+    eventType.startsWith('KHATA_');
+  if (isPrivateCreditEvent) {
+    if (targetUserIds.includes(client.userId)) return true;
+    if (payloadShopId && client.subscribedShopId && client.subscribedShopId === payloadShopId) return true;
+    return ['admin', 'finance_manager'].some(
+      (r) => targetRoles.includes(r) && client.roles.includes(r as RoleName)
+    );
+  }
+
   if (payloadShopId) {
     if (targetUserIds.includes(client.userId)) return true;
     if (client.subscribedShopId && client.subscribedShopId === payloadShopId) return true;
@@ -752,6 +773,31 @@ function isAuthorizedRecipient(
   if (targetUserIds.includes(client.userId)) return true;
   if (targetRoles.some((r) => client.roles.includes(r as RoleName))) return true;
   return false;
+}
+
+export async function getShopCreditRecipientUserIds(
+  shopId: string | { toString(): string },
+  extraUserIds: Array<string | { toString(): string } | undefined | null> = []
+): Promise<string[]> {
+  const ids = new Set<string>();
+  for (const id of extraUserIds) {
+    if (id) ids.add(String(id));
+  }
+  const sid = String(shopId);
+  try {
+    const [shop, { RetailerStaffMember }] = await Promise.all([
+      Shop.findById(sid).select('ownerId').lean(),
+      import('../models/RetailerErp.js'),
+    ]);
+    if (shop?.ownerId) ids.add(String(shop.ownerId));
+    const staff = await RetailerStaffMember.find({ shopId: sid, status: 'active' }).select('userId').lean();
+    for (const s of staff) {
+      if (s.userId) ids.add(String(s.userId));
+    }
+  } catch {
+    // Fallback gracefully to provided extraUserIds if lookup fails
+  }
+  return Array.from(ids);
 }
 
 export async function publishDomainEvent(params: {

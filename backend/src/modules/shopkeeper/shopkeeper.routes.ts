@@ -40,6 +40,12 @@ import {
   postAtomicCreditPurchase,
 } from '../../services/retailerCreditService.js';
 import {
+  decideRetailerCreditRequest,
+  disableOrUpdateCreditStatus,
+  enableOrConfigureCustomerCredit,
+  reverseCreditLedgerTransaction,
+} from '../../services/retailerCreditManagementService.js';
+import {
   evaluateAndRecognizeOrderCommission,
   reverseOrderCommissionForEvent,
 } from '../../services/commissions.js';
@@ -1291,45 +1297,27 @@ router.post(
   ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const shop = await getMyApprovedShop(req.user!._id);
-    const customer = await User.findOne({ mobile: req.body.customerMobile });
+    const customer = await User.findOne({ mobile: req.body.customerMobile }).select('_id').lean();
     if (!customer) throw new AppError(404, 'Customer with this mobile is not registered yet', 'CUSTOMER_NOT_FOUND');
 
-    const acct = await ShopkeeperCreditAccount.findOneAndUpdate(
-      { shopId: shop._id, customerId: customer._id },
-      {
+    const acct = await enableOrConfigureCustomerCredit({
+      actor: {
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
+        actorRole: req.user!.activeRole,
         shopId: shop._id,
-        customerId: customer._id,
-        creditLimitPaise: req.body.creditLimitPaise,
-        durationDays: req.body.durationDays,
-        dueDateRule: req.body.dueDateRule || shop.creditDueDateRule || 'days_after_purchase',
-        fixedCalendarDay: req.body.fixedCalendarDay,
-        repaymentTerms: req.body.repaymentTerms || `${req.body.durationDays}-day interest-free Khata credit`,
-        conditions: req.body.conditions,
-        status: 'active',
-        facilityStatus: 'active',
-        isCustomerVerified: true,
-        approvedBy: req.user!._id,
-        approvedAt: new Date(),
-        activatedAt: new Date(),
+        permissions: ['khata.manage', 'credit.approve', 'credit.limit.manage'],
+        isOwner: true,
       },
-      { upsert: true, new: true }
-    );
-
-    await Promise.all([
-      notificationAdapter.notify({
-        userId: customer._id,
-        event: 'KHATA_CREDIT_APPROVED',
-        title: `Credit Approved by ${shop.name}`,
-        message: `Your Digital Khata limit of ₹${(req.body.creditLimitPaise / 100).toFixed(2)} (${req.body.durationDays} days) is active.`,
-      }),
-      publishDomainEvent({
-        eventType: 'credit:facility_activated',
-        aggregateType: 'ShopkeeperCreditAccount',
-        aggregateId: String(acct._id),
-        targetUserIds: [String(customer._id), String(shop.ownerId)],
-        payload: { accountId: String(acct._id), shopId: String(shop._id), creditLimitPaise: acct.creditLimitPaise },
-      }),
-    ]);
+      customerId: String(customer._id),
+      creditLimitPaise: req.body.creditLimitPaise,
+      durationDays: req.body.durationDays,
+      dueDateRule: req.body.dueDateRule || shop.creditDueDateRule || 'days_after_purchase',
+      fixedCalendarDay: req.body.fixedCalendarDay,
+      repaymentTerms: req.body.repaymentTerms || `${req.body.durationDays}-day interest-free Khata credit`,
+      conditions: req.body.conditions,
+      reason: 'Configured via Retailer Khata panel',
+    });
 
     return ok(res, acct, 'Shopkeeper Khata account configured', 201);
   })
@@ -1352,169 +1340,26 @@ router.post(
   ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const shop = await getMyApprovedShop(req.user!._id);
-    const reqDoc = await ShopkeeperCreditRequest.findOne({ _id: req.params.requestId, shopId: shop._id });
-    if (!reqDoc) throw new AppError(404, 'Credit request not found', 'NOT_FOUND');
-
-    const { decision } = req.body;
-    if (decision === 'reject' && (!req.body.rejectionReason || req.body.rejectionReason.trim().length < 3)) {
-      throw new AppError(400, 'Rejection reason is required', 'REJECTION_REASON_REQUIRED');
-    }
-    if (decision === 'request_info' && (!req.body.notes || req.body.notes.trim().length < 3)) {
-      throw new AppError(400, 'Information request note is required', 'INFO_NOTES_REQUIRED');
-    }
-
-    const now = new Date();
-    if (decision === 'approve') {
-      const finalLimit = req.body.approvedLimitPaise ?? reqDoc.requestedLimitPaise;
-      const finalDays = req.body.durationDays ?? reqDoc.preferredTenureDays;
-      reqDoc.status = 'approved';
-      reqDoc.approvedLimitPaise = finalLimit;
-      reqDoc.approvedTenureDays = finalDays;
-      reqDoc.retailerResponseNotes = req.body.notes || 'Approved by retailer';
-      reqDoc.decidedBy = req.user!._id;
-      reqDoc.decidedAt = now;
-      reqDoc.auditHistory.push({
-        action: 'APPROVED',
+    const result = await decideRetailerCreditRequest({
+      actor: {
         actorId: req.user!._id,
         actorName: req.user!.fullName,
         actorRole: req.user!.activeRole,
-        notes: `Approved ₹${(finalLimit / 100).toFixed(0)} for ${finalDays} days`,
-        timestamp: now,
-      });
-      await reqDoc.save();
-
-      const acct = await ShopkeeperCreditAccount.findOneAndUpdate(
-        { shopId: shop._id, customerId: reqDoc.customerId },
-        {
-          $set: {
-            creditLimitPaise: finalLimit,
-            durationDays: finalDays,
-            dueDateRule: req.body.dueDateRule || shop.creditDueDateRule || 'days_after_purchase',
-            fixedCalendarDay: req.body.fixedCalendarDay,
-            repaymentTerms: req.body.repaymentTerms || `${finalDays}-day interest-free Khata credit`,
-            conditions: req.body.conditions,
-            status: 'active',
-            facilityStatus: 'active',
-            isCustomerVerified: true,
-            approvedBy: req.user!._id,
-            approvedAt: now,
-            activatedAt: now,
-          },
-        },
-        { upsert: true, new: true }
-      );
-
-      await Promise.all([
-        notificationAdapter.notify({
-          userId: reqDoc.customerId,
-          event: 'KHATA_CREDIT_APPROVED',
-          title: `Digital Khata Approved by ${shop.name}`,
-          message: `Your credit limit of ₹${(finalLimit / 100).toFixed(2)} (${finalDays} days) is now active.`,
-          metadata: { accountId: acct._id, requestId: reqDoc._id },
-        }),
-        publishDomainEvent({
-          eventType: 'credit:request_approved',
-          aggregateType: 'ShopkeeperCreditRequest',
-          aggregateId: String(reqDoc._id),
-          targetUserIds: [String(reqDoc.customerId), String(shop.ownerId)],
-          targetRoles: ['admin', 'super_admin'],
-          payload: { requestId: String(reqDoc._id), accountId: String(acct._id), approvedLimitPaise: finalLimit },
-        }),
-        publishDomainEvent({
-          eventType: 'credit:facility_activated',
-          aggregateType: 'ShopkeeperCreditAccount',
-          aggregateId: String(acct._id),
-          targetUserIds: [String(reqDoc.customerId), String(shop.ownerId)],
-          payload: { accountId: String(acct._id), creditLimitPaise: finalLimit },
-        }),
-      ]);
-
-      return ok(res, { request: reqDoc, account: acct }, 'Customer credit request approved & facility activated');
-    }
-
-    if (decision === 'reject') {
-      reqDoc.status = 'rejected';
-      reqDoc.rejectionReason = req.body.rejectionReason;
-      reqDoc.retailerResponseNotes = req.body.notes || req.body.rejectionReason;
-      reqDoc.decidedBy = req.user!._id;
-      reqDoc.decidedAt = now;
-      reqDoc.auditHistory.push({
-        action: 'REJECTED',
-        actorId: req.user!._id,
-        actorName: req.user!.fullName,
-        actorRole: req.user!.activeRole,
-        notes: req.body.rejectionReason,
-        timestamp: now,
-      });
-      await reqDoc.save();
-
-      await ShopkeeperCreditAccount.updateOne(
-        { shopId: shop._id, customerId: reqDoc.customerId },
-        {
-          $set: {
-            facilityStatus: 'rejected',
-            isCustomerVerified: false,
-            rejectedAt: now,
-            rejectionReason: req.body.rejectionReason,
-          },
-        }
-      );
-
-      await Promise.all([
-        notificationAdapter.notify({
-          userId: reqDoc.customerId,
-          event: 'KHATA_CREDIT_REJECTED',
-          title: `Credit Request Declined by ${shop.name}`,
-          message: `Reason: ${req.body.rejectionReason}`,
-          metadata: { requestId: reqDoc._id },
-        }),
-        publishDomainEvent({
-          eventType: 'credit:request_rejected',
-          aggregateType: 'ShopkeeperCreditRequest',
-          aggregateId: String(reqDoc._id),
-          targetUserIds: [String(reqDoc.customerId), String(shop.ownerId)],
-          payload: { requestId: String(reqDoc._id), rejectionReason: req.body.rejectionReason },
-        }),
-      ]);
-
-      return ok(res, { request: reqDoc }, 'Customer credit request rejected');
-    }
-
-    // request_info
-    reqDoc.status = 'more_info_required';
-    reqDoc.retailerResponseNotes = req.body.notes;
-    reqDoc.auditHistory.push({
-      action: 'REQUESTED_MORE_INFO',
-      actorId: req.user!._id,
-      actorName: req.user!.fullName,
-      actorRole: req.user!.activeRole,
-      notes: req.body.notes,
-      timestamp: now,
+        shopId: shop._id,
+        permissions: ['khata.manage', 'credit.approve', 'credit.limit.manage'],
+        isOwner: true,
+      },
+      requestId: String(req.params.requestId),
+      ...req.body,
     });
-    await reqDoc.save();
-    await ShopkeeperCreditAccount.updateOne(
-      { shopId: shop._id, customerId: reqDoc.customerId },
-      { $set: { facilityStatus: 'under_review' } }
-    );
 
-    await Promise.all([
-      notificationAdapter.notify({
-        userId: reqDoc.customerId,
-        event: 'KHATA_INFO_REQUESTED',
-        title: `More Info Needed from ${shop.name}`,
-        message: req.body.notes || 'Please submit additional details for your Khata request.',
-        metadata: { requestId: reqDoc._id },
-      }),
-      publishDomainEvent({
-        eventType: 'credit:request_updated',
-        aggregateType: 'ShopkeeperCreditRequest',
-        aggregateId: String(reqDoc._id),
-        targetUserIds: [String(reqDoc.customerId), String(shop.ownerId)],
-        payload: { requestId: String(reqDoc._id), status: 'more_info_required', notes: req.body.notes },
-      }),
-    ]);
-
-    return ok(res, { request: reqDoc }, 'Additional information requested from customer');
+    if (req.body.decision === 'approve') {
+      return ok(res, { request: result.request, account: result.account }, 'Customer credit request approved & facility activated');
+    }
+    if (req.body.decision === 'reject') {
+      return ok(res, { request: result.request }, 'Customer credit request rejected');
+    }
+    return ok(res, { request: result.request }, 'Additional information requested from customer');
   })
 );
 
@@ -1529,42 +1374,33 @@ router.patch(
   ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const shop = await getMyApprovedShop(req.user!._id);
-    const patch: Record<string, unknown> = {
-      status: req.body.status,
-      facilityStatus: req.body.status === 'blocked' ? 'suspended' : 'active',
+    const existingAcct = await ShopkeeperCreditAccount.findOne({ _id: req.params.id, shopId: shop._id }).lean();
+    if (!existingAcct) throw new AppError(404, 'Khata account not found', 'NOT_FOUND');
+
+    const actor = {
+      actorId: req.user!._id,
+      actorName: req.user!.fullName,
+      actorRole: req.user!.activeRole,
+      shopId: shop._id,
+      permissions: ['khata.manage', 'credit.approve', 'credit.limit.manage'],
+      isOwner: true,
     };
-    if (req.body.status === 'blocked') {
-      patch.suspendedAt = new Date();
-      patch.suspensionReason = req.body.reason || 'Suspended by retailer';
-    } else {
-      patch.suspendedAt = null;
-      patch.suspensionReason = null;
-      patch.isCustomerVerified = true;
+
+    if (typeof req.body.creditLimitPaise === 'number' && req.body.creditLimitPaise >= 1000) {
+      await enableOrConfigureCustomerCredit({
+        actor,
+        customerId: String(existingAcct.customerId),
+        creditLimitPaise: req.body.creditLimitPaise,
+        reason: req.body.reason || 'Updated during status change',
+      });
     }
-    if (req.body.creditLimitPaise !== undefined) patch.creditLimitPaise = req.body.creditLimitPaise;
 
-    const acct = await ShopkeeperCreditAccount.findOneAndUpdate(
-      { _id: req.params.id, shopId: shop._id },
-      { $set: patch },
-      { new: true }
-    );
-    if (!acct) throw new AppError(404, 'Khata account not found', 'NOT_FOUND');
-
-    await Promise.all([
-      notificationAdapter.notify({
-        userId: acct.customerId,
-        event: req.body.status === 'blocked' ? 'KHATA_SUSPENDED' : 'KHATA_REACTIVATED',
-        title: `Khata Facility ${req.body.status === 'blocked' ? 'Suspended' : 'Reactivated'}`,
-        message: `${shop.name} ${req.body.status === 'blocked' ? 'suspended' : 'reactivated'} your Digital Khata facility.${req.body.reason ? ` (${req.body.reason})` : ''}`,
-      }),
-      publishDomainEvent({
-        eventType: req.body.status === 'blocked' ? 'credit:facility_suspended' : 'credit:facility_activated',
-        aggregateType: 'ShopkeeperCreditAccount',
-        aggregateId: String(acct._id),
-        targetUserIds: [String(acct.customerId), String(shop.ownerId)],
-        payload: { accountId: String(acct._id), status: acct.status, creditLimitPaise: acct.creditLimitPaise },
-      }),
-    ]);
+    const acct = await disableOrUpdateCreditStatus({
+      actor,
+      customerId: String(existingAcct.customerId),
+      action: req.body.status === 'blocked' ? 'suspend' : 'reactivate',
+      reason: req.body.reason,
+    });
 
     return ok(res, acct, `Credit account marked ${req.body.status}`);
   })
@@ -1584,32 +1420,27 @@ router.patch(
   ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const shop = await getMyApprovedShop(req.user!._id);
-    const acct = await ShopkeeperCreditAccount.findOne({ _id: req.params.id, shopId: shop._id });
-    if (!acct) throw new AppError(404, 'Khata account not found', 'NOT_FOUND');
+    const existing = await ShopkeeperCreditAccount.findOne({ _id: req.params.id, shopId: shop._id }).lean();
+    if (!existing) throw new AppError(404, 'Khata account not found', 'NOT_FOUND');
 
-    if (req.body.creditLimitPaise !== undefined) acct.creditLimitPaise = req.body.creditLimitPaise;
-    if (req.body.durationDays !== undefined) acct.durationDays = req.body.durationDays;
-    if (req.body.dueDateRule !== undefined) acct.dueDateRule = req.body.dueDateRule;
-    if (req.body.fixedCalendarDay !== undefined) acct.fixedCalendarDay = req.body.fixedCalendarDay;
-    if (req.body.repaymentTerms !== undefined) acct.repaymentTerms = req.body.repaymentTerms;
-    if (req.body.conditions !== undefined) acct.conditions = req.body.conditions;
-    await acct.save();
-
-    await Promise.all([
-      notificationAdapter.notify({
-        userId: acct.customerId,
-        event: 'CREDIT_LIMIT_UPDATED',
-        title: `Khata Credit Terms Updated (${shop.name})`,
-        message: `Limit: ₹${(acct.creditLimitPaise / 100).toFixed(0)} • Tenure: ${acct.durationDays} days`,
-      }),
-      publishDomainEvent({
-        eventType: 'credit:limit_updated',
-        aggregateType: 'ShopkeeperCreditAccount',
-        aggregateId: String(acct._id),
-        targetUserIds: [String(acct.customerId), String(shop.ownerId)],
-        payload: { accountId: String(acct._id), creditLimitPaise: acct.creditLimitPaise, durationDays: acct.durationDays },
-      }),
-    ]);
+    const acct = await enableOrConfigureCustomerCredit({
+      actor: {
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
+        actorRole: req.user!.activeRole,
+        shopId: shop._id,
+        permissions: ['khata.manage', 'credit.approve', 'credit.limit.manage'],
+        isOwner: true,
+      },
+      customerId: String(existing.customerId),
+      creditLimitPaise: req.body.creditLimitPaise ?? existing.creditLimitPaise,
+      durationDays: req.body.durationDays ?? existing.durationDays,
+      dueDateRule: req.body.dueDateRule,
+      fixedCalendarDay: req.body.fixedCalendarDay,
+      repaymentTerms: req.body.repaymentTerms,
+      conditions: req.body.conditions,
+      reason: 'Credit facility terms updated',
+    });
 
     return ok(res, acct, 'Credit facility terms updated');
   })
@@ -1701,8 +1532,14 @@ router.post(
         eventType: 'credit:repayment_failed',
         aggregateType: 'ShopkeeperCreditAccount',
         aggregateId: String(pendingTxn.accountId),
-        targetUserIds: [String(pendingTxn.customerId)],
-        payload: { txnRef: pendingTxn.transactionRef, reason: pendingTxn.notes },
+        targetUserIds: [String(pendingTxn.customerId), String(shop.ownerId)],
+        payload: {
+          shopId: String(shop._id),
+          customerId: String(pendingTxn.customerId),
+          accountId: String(pendingTxn.accountId),
+          txnRef: pendingTxn.transactionRef,
+          reason: pendingTxn.notes,
+        },
       });
       return ok(res, { transaction: pendingTxn }, 'Pending repayment declined');
     }
@@ -1796,40 +1633,19 @@ router.post(
   validate(z.object({ reason: z.string().min(3) })),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const shop = await getMyApprovedShop(req.user!._id);
-    const orig = await ShopkeeperCreditTransaction.findOne({ transactionRef: req.params.txnRef, shopId: shop._id });
-    if (!orig) throw new AppError(404, 'Original transaction not found', 'NOT_FOUND');
-    if (orig.type === 'reversal') throw new AppError(400, 'Cannot reverse a reversal entry', 'INVALID_REVERSAL');
-
-    const alreadyReversed = await ShopkeeperCreditTransaction.findOne({ reversedTransactionRef: orig.transactionRef });
-    if (alreadyReversed) throw new AppError(409, 'Transaction already reversed', 'ALREADY_REVERSED');
-
-    const acct = await ShopkeeperCreditAccount.findById(orig.accountId);
-    if (!acct) throw new AppError(404, 'Account not found');
-
-    const before = acct.outstandingPaise;
-    if (orig.type === 'credit_sale') {
-      acct.outstandingPaise = Math.max(0, acct.outstandingPaise - orig.amountPaise);
-    } else {
-      acct.outstandingPaise += orig.amountPaise;
-    }
-    await acct.save();
-
-    const revRef = generateRef('KHT-REV');
-    const revTxn = await ShopkeeperCreditTransaction.create({
-      transactionRef: revRef,
-      accountId: acct._id,
-      shopId: shop._id,
-      customerId: acct.customerId,
-      type: 'reversal',
-      amountPaise: orig.amountPaise,
-      balanceBeforePaise: before,
-      balanceAfterPaise: acct.outstandingPaise,
-      reversedTransactionRef: orig.transactionRef,
-      notes: `Reversal of ${orig.transactionRef}: ${req.body.reason}`,
-      createdBy: req.user!._id,
+    const result = await reverseCreditLedgerTransaction({
+      actor: {
+        actorId: req.user!._id,
+        actorName: req.user!.fullName,
+        actorRole: req.user!.activeRole,
+        shopId: shop._id,
+        permissions: ['khata.manage', 'credit.reverse'],
+        isOwner: true,
+      },
+      transactionRefOrId: String(req.params.txnRef),
+      reason: req.body.reason,
     });
-
-    return ok(res, { account: acct, reversal: revTxn }, 'Reversal recorded as separate immutable entry');
+    return ok(res, { account: result.account, reversal: result.reversalTransaction }, 'Reversal recorded as separate immutable entry');
   })
 );
 

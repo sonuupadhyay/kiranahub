@@ -101,12 +101,22 @@ export function RetailerCreditManagementModule({
     customerId: string;
     fullName: string;
     limitRupees: string;
+    outstandingPaise: number;
     tenureDays: string;
     dueDateRule: string;
     maxOutstandingRupees: string;
     requireTermsAcceptance: boolean;
     reason: string;
   } | null>(null);
+  const [grantForm, setGrantForm] = useState({
+    customerMobile: '',
+    limitRupees: '5000',
+    durationDays: '15',
+    reason: '',
+  });
+  const [reqEditLimits, setReqEditLimits] = useState<Record<string, string>>({});
+  const [reqEditDays, setReqEditDays] = useState<Record<string, string>>({});
+  const [reqEditNotes, setReqEditNotes] = useState<Record<string, string>>({});
   const [repayForm, setRepayForm] = useState({
     customerId: '',
     amountRupees: '',
@@ -191,6 +201,18 @@ export function RetailerCreditManagementModule({
     refetchInterval: 25_000,
   });
 
+  const { data: requestsData = [] } = useQuery({
+    queryKey: ['retailer-cred-requests'],
+    queryFn: async () => (await api.get('/retailer/credit/requests?status=all')).data.data || [],
+    enabled: ['credit_dashboard', 'credit_customers', 'active_credit_accounts', 'credit_limit_management', 'outstanding_balances'].includes(activeSection),
+    refetchInterval: 20_000,
+  });
+
+  const pendingRequests = useMemo(
+    () => (requestsData as any[]).filter((r) => ['pending', 'under_review', 'more_info_required'].includes(r.status)),
+    [requestsData]
+  );
+
   const effectiveSelectedCustId = selectedCustomerId || customersData?.items?.find((c: any) => c.hasAccount)?.customerId || '';
 
   const { data: customerDetailData } = useQuery({
@@ -268,6 +290,7 @@ export function RetailerCreditManagementModule({
   const invalidateAllCredit = async () => {
     await qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0] ?? '').startsWith('retailer-cred-') });
     await qc.invalidateQueries({ queryKey: ['retailer-dash-overview'] });
+    await qc.invalidateQueries({ queryKey: ['retailer-crm-list'] });
   };
 
   const runAction = async (key: string, fn: () => Promise<void>) => {
@@ -339,6 +362,117 @@ export function RetailerCreditManagementModule({
     </div>
   );
 
+  const renderPendingRequestsPanel = () => {
+    if (pendingRequests.length === 0) return null;
+    return (
+      <Card className="p-4 border-amber-200 bg-amber-50/50 space-y-3">
+        <div className="flex items-center justify-between">
+          <h4 className="text-sm font-black text-amber-950 flex items-center gap-2">
+            <CalendarClock className="w-4 h-4 text-amber-700" />
+            {isHindi
+              ? `लंबित ग्राहक क्रेडिट अनुरोध (${pendingRequests.length})`
+              : `Pending Customer Credit Requests (${pendingRequests.length})`}
+          </h4>
+          <Badge tone="amber">{pendingRequests.length} Action Needed</Badge>
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
+          {pendingRequests.map((r: any) => (
+            <div key={r._id} className="p-3.5 rounded-xl bg-white border border-amber-200 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="font-extrabold text-slate-900 text-sm">{r.customerName}</div>
+                  <div className="text-slate-500">+91 {r.customerMobile} • {r.requestNumber}</div>
+                  <div className="text-slate-700 mt-1">
+                    {isHindi ? 'अनुरोधित सीमा:' : 'Requested:'} <strong>{formatINR(r.requestedLimitPaise)}</strong> ({r.preferredTenureDays} days)
+                  </div>
+                  {r.reason && <div className="text-[11px] text-slate-500 italic mt-0.5">&ldquo;{r.reason}&rdquo;</div>}
+                </div>
+                <StatusPill status={r.status} />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  type="number"
+                  min={100}
+                  value={reqEditLimits[r._id] ?? String(Math.round((r.requestedLimitPaise || 200000) / 100))}
+                  onChange={(e) => setReqEditLimits({ ...reqEditLimits, [r._id]: e.target.value })}
+                  placeholder="Limit ₹"
+                  className="h-8 px-2 rounded border border-slate-200"
+                />
+                <select
+                  value={reqEditDays[r._id] ?? String(r.preferredTenureDays || 15)}
+                  onChange={(e) => setReqEditDays({ ...reqEditDays, [r._id]: e.target.value })}
+                  className="h-8 px-2 rounded border border-slate-200 bg-white"
+                >
+                  <option value="7">7 Days</option>
+                  <option value="15">15 Days</option>
+                  <option value="30">30 Days</option>
+                </select>
+                <input
+                  value={reqEditNotes[r._id] || ''}
+                  onChange={(e) => setReqEditNotes({ ...reqEditNotes, [r._id]: e.target.value })}
+                  placeholder={isHindi ? 'नोट / कारण' : 'Note / reason'}
+                  className="h-8 px-2 rounded border border-slate-200"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  size="sm"
+                  disabled={Boolean(busyKey)}
+                  onClick={() =>
+                    runAction(`req-app-${r._id}`, async () => {
+                      const limitRupees = Number(reqEditLimits[r._id] ?? Math.round((r.requestedLimitPaise || 200000) / 100));
+                      await api.post(`/retailer/credit/requests/${r._id}/decide`, {
+                        decision: 'approve',
+                        approvedLimitPaise: Math.round(limitRupees * 100),
+                        durationDays: Number(reqEditDays[r._id] ?? r.preferredTenureDays ?? 15),
+                        notes: reqEditNotes[r._id] || 'Approved via Retailer Credit panel',
+                      });
+                      onNotifySuccess(`Approved credit of ${formatINR(Math.round(limitRupees * 100))} for ${r.customerName}`);
+                    })
+                  }
+                >
+                  {isHindi ? 'स्वीकृत करें' : 'Approve & Grant'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={Boolean(busyKey)}
+                  onClick={() =>
+                    runAction(`req-info-${r._id}`, async () => {
+                      await api.post(`/retailer/credit/requests/${r._id}/decide`, {
+                        decision: 'request_info',
+                        notes: reqEditNotes[r._id]?.trim() || 'Please share address verification or household reference.',
+                      });
+                      onNotifySuccess(`Requested more details from ${r.customerName}`);
+                    })
+                  }
+                >
+                  {isHindi ? 'जानकारी माँगें' : 'Request Info'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={Boolean(busyKey)}
+                  onClick={() =>
+                    runAction(`req-rej-${r._id}`, async () => {
+                      await api.post(`/retailer/credit/requests/${r._id}/decide`, {
+                        decision: 'reject',
+                        rejectionReason: reqEditNotes[r._id]?.trim() || 'Does not meet store credit policy',
+                      });
+                      onNotifySuccess(`Declined credit request from ${r.customerName}`);
+                    })
+                  }
+                >
+                  {isHindi ? 'अस्वीकार' : 'Reject'}
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+    );
+  };
+
   // 1. CREDIT DASHBOARD (16 KPIs + 9 Charts)
   const renderDashboard = () => {
     const k = dashData?.kpis || {};
@@ -375,6 +509,8 @@ export function RetailerCreditManagementModule({
           </div>
           {renderDatePresets()}
         </Card>
+
+        {renderPendingRequestsPanel()}
 
         {dashLoading ? (
           <Card className="p-8 text-center text-sm text-slate-500">Loading credit dashboard...</Card>
@@ -649,6 +785,71 @@ export function RetailerCreditManagementModule({
 
     return (
       <div className="space-y-4">
+        {renderPendingRequestsPanel()}
+
+        <Card className="p-4 space-y-3 border-blue-200 bg-blue-50/40">
+          <div className="flex items-center justify-between">
+            <h4 className="text-sm font-black text-slate-900 flex items-center gap-2">
+              <Users className="w-4 h-4 text-blue-600" />
+              {isHindi ? 'मोबाइल नंबर से सीधे ग्राहक को क्रेडिट दें' : 'Grant / Update Customer Credit by Mobile'}
+            </h4>
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void runAction('grant-by-mobile', async () => {
+                const limitPaise = Math.round(Number(grantForm.limitRupees || 0) * 100);
+                await api.post('/retailer/credit/grant', {
+                  customerMobile: grantForm.customerMobile.trim(),
+                  creditLimitPaise: limitPaise,
+                  durationDays: Number(grantForm.durationDays || 15),
+                  reason: grantForm.reason.trim() || 'Granted directly by retailer',
+                });
+                onNotifySuccess(`Granted ${formatINR(limitPaise)} credit to +91 ${grantForm.customerMobile.trim()}`);
+                setGrantForm({ customerMobile: '', limitRupees: '5000', durationDays: '15', reason: '' });
+              });
+            }}
+            className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 text-xs"
+          >
+            <input
+              required
+              pattern="^[6-9]\d{9}$"
+              maxLength={10}
+              value={grantForm.customerMobile}
+              onChange={(e) => setGrantForm({ ...grantForm, customerMobile: e.target.value.replace(/\D/g, '').slice(0, 10) })}
+              placeholder={isHindi ? '10-अंकीय मोबाइल नंबर' : 'Customer 10-digit Mobile'}
+              className="h-9 px-3 rounded-lg border border-slate-200 bg-white"
+            />
+            <input
+              required
+              type="number"
+              min={100}
+              value={grantForm.limitRupees}
+              onChange={(e) => setGrantForm({ ...grantForm, limitRupees: e.target.value })}
+              placeholder={isHindi ? 'क्रेडिट सीमा (₹)' : 'Credit Limit (₹)'}
+              className="h-9 px-3 rounded-lg border border-slate-200 bg-white"
+            />
+            <select
+              value={grantForm.durationDays}
+              onChange={(e) => setGrantForm({ ...grantForm, durationDays: e.target.value })}
+              className="h-9 px-3 rounded-lg border border-slate-200 bg-white"
+            >
+              <option value="7">7 Days</option>
+              <option value="15">15 Days</option>
+              <option value="30">30 Days</option>
+            </select>
+            <input
+              value={grantForm.reason}
+              onChange={(e) => setGrantForm({ ...grantForm, reason: e.target.value })}
+              placeholder={isHindi ? 'टिप्पणी (वैकल्पिक)' : 'Audit note (optional)'}
+              className="h-9 px-3 rounded-lg border border-slate-200 bg-white"
+            />
+            <Button type="submit" size="sm" disabled={Boolean(busyKey)}>
+              {isHindi ? 'क्रेडिट स्वीकृत करें' : 'Grant Credit'}
+            </Button>
+          </form>
+        </Card>
+
         <Card className="p-4 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-black text-slate-900">
@@ -706,11 +907,14 @@ export function RetailerCreditManagementModule({
                     <td className="p-3">
                       <div className="font-bold">{formatINR(r.creditLimitPaise)}</div>
                       <div className="text-[11px] text-emerald-700">Avail: {formatINR(r.availableCreditPaise)}</div>
+                      {r.isOverLimit && (
+                        <div className="text-[10px] font-bold text-rose-600">Over-limit (+{formatINR(r.overLimitPaise)})</div>
+                      )}
                     </td>
                     <td className="p-3">
                       <div className="font-black text-slate-900">{formatINR(r.outstandingPaise)}</div>
                       <div className="text-[11px] text-slate-500">
-                        Ledger Sync: {r.isLedgerReconciled ? '✓ Reconciled' : `Ledger ${formatINR(r.ledgerReconciledPaise)}`}
+                        Util: {r.utilizationPct ?? 0}% • {r.isLedgerReconciled ? '✓ Reconciled' : `Ledger ${formatINR(r.ledgerReconciledPaise)}`}
                       </div>
                     </td>
                     <td className="p-3">
@@ -733,6 +937,7 @@ export function RetailerCreditManagementModule({
                               customerId: r.customerId,
                               fullName: r.fullName,
                               limitRupees: String(Math.max(100, Math.round((r.creditLimitPaise || 500000) / 100))),
+                              outstandingPaise: r.outstandingPaise || 0,
                               tenureDays: String(r.durationDays || 15),
                               dueDateRule: r.dueDateRule || 'days_after_purchase',
                               maxOutstandingRupees: String(Math.max(100, Math.round((r.creditLimitPaise || 500000) / 100))),
@@ -830,6 +1035,71 @@ export function RetailerCreditManagementModule({
     const pg = txnsData?.pagination || { page: 1, pages: 1, total: 0 };
     return (
       <div className="space-y-4">
+        {renderPendingRequestsPanel()}
+
+        <Card className="p-4 space-y-3 border-blue-200 bg-blue-50/40">
+          <div className="flex items-center justify-between">
+            <h4 className="text-sm font-black text-slate-900 flex items-center gap-2">
+              <Users className="w-4 h-4 text-blue-600" />
+              {isHindi ? 'मोबाइल नंबर से सीधे ग्राहक को क्रेडिट दें' : 'Grant / Update Customer Credit by Mobile'}
+            </h4>
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void runAction('grant-by-mobile', async () => {
+                const limitPaise = Math.round(Number(grantForm.limitRupees || 0) * 100);
+                await api.post('/retailer/credit/grant', {
+                  customerMobile: grantForm.customerMobile.trim(),
+                  creditLimitPaise: limitPaise,
+                  durationDays: Number(grantForm.durationDays || 15),
+                  reason: grantForm.reason.trim() || 'Granted directly by retailer',
+                });
+                onNotifySuccess(`Granted ${formatINR(limitPaise)} credit to +91 ${grantForm.customerMobile.trim()}`);
+                setGrantForm({ customerMobile: '', limitRupees: '5000', durationDays: '15', reason: '' });
+              });
+            }}
+            className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 text-xs"
+          >
+            <input
+              required
+              pattern="^[6-9]\d{9}$"
+              maxLength={10}
+              value={grantForm.customerMobile}
+              onChange={(e) => setGrantForm({ ...grantForm, customerMobile: e.target.value.replace(/\D/g, '').slice(0, 10) })}
+              placeholder={isHindi ? '10-अंकीय मोबाइल नंबर' : 'Customer 10-digit Mobile'}
+              className="h-9 px-3 rounded-lg border border-slate-200 bg-white"
+            />
+            <input
+              required
+              type="number"
+              min={100}
+              value={grantForm.limitRupees}
+              onChange={(e) => setGrantForm({ ...grantForm, limitRupees: e.target.value })}
+              placeholder={isHindi ? 'क्रेडिट सीमा (₹)' : 'Credit Limit (₹)'}
+              className="h-9 px-3 rounded-lg border border-slate-200 bg-white"
+            />
+            <select
+              value={grantForm.durationDays}
+              onChange={(e) => setGrantForm({ ...grantForm, durationDays: e.target.value })}
+              className="h-9 px-3 rounded-lg border border-slate-200 bg-white"
+            >
+              <option value="7">7 Days</option>
+              <option value="15">15 Days</option>
+              <option value="30">30 Days</option>
+            </select>
+            <input
+              value={grantForm.reason}
+              onChange={(e) => setGrantForm({ ...grantForm, reason: e.target.value })}
+              placeholder={isHindi ? 'टिप्पणी (वैकल्पिक)' : 'Audit note (optional)'}
+              className="h-9 px-3 rounded-lg border border-slate-200 bg-white"
+            />
+            <Button type="submit" size="sm" disabled={Boolean(busyKey)}>
+              {isHindi ? 'क्रेडिट स्वीकृत करें' : 'Grant Credit'}
+            </Button>
+          </form>
+        </Card>
+
         <Card className="p-4 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-black text-slate-900">
@@ -1117,6 +1387,71 @@ export function RetailerCreditManagementModule({
     const items = isOverdue ? overdueData : upcomingData;
     return (
       <div className="space-y-4">
+        {renderPendingRequestsPanel()}
+
+        <Card className="p-4 space-y-3 border-blue-200 bg-blue-50/40">
+          <div className="flex items-center justify-between">
+            <h4 className="text-sm font-black text-slate-900 flex items-center gap-2">
+              <Users className="w-4 h-4 text-blue-600" />
+              {isHindi ? 'मोबाइल नंबर से सीधे ग्राहक को क्रेडिट दें' : 'Grant / Update Customer Credit by Mobile'}
+            </h4>
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void runAction('grant-by-mobile', async () => {
+                const limitPaise = Math.round(Number(grantForm.limitRupees || 0) * 100);
+                await api.post('/retailer/credit/grant', {
+                  customerMobile: grantForm.customerMobile.trim(),
+                  creditLimitPaise: limitPaise,
+                  durationDays: Number(grantForm.durationDays || 15),
+                  reason: grantForm.reason.trim() || 'Granted directly by retailer',
+                });
+                onNotifySuccess(`Granted ${formatINR(limitPaise)} credit to +91 ${grantForm.customerMobile.trim()}`);
+                setGrantForm({ customerMobile: '', limitRupees: '5000', durationDays: '15', reason: '' });
+              });
+            }}
+            className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 text-xs"
+          >
+            <input
+              required
+              pattern="^[6-9]\d{9}$"
+              maxLength={10}
+              value={grantForm.customerMobile}
+              onChange={(e) => setGrantForm({ ...grantForm, customerMobile: e.target.value.replace(/\D/g, '').slice(0, 10) })}
+              placeholder={isHindi ? '10-अंकीय मोबाइल नंबर' : 'Customer 10-digit Mobile'}
+              className="h-9 px-3 rounded-lg border border-slate-200 bg-white"
+            />
+            <input
+              required
+              type="number"
+              min={100}
+              value={grantForm.limitRupees}
+              onChange={(e) => setGrantForm({ ...grantForm, limitRupees: e.target.value })}
+              placeholder={isHindi ? 'क्रेडिट सीमा (₹)' : 'Credit Limit (₹)'}
+              className="h-9 px-3 rounded-lg border border-slate-200 bg-white"
+            />
+            <select
+              value={grantForm.durationDays}
+              onChange={(e) => setGrantForm({ ...grantForm, durationDays: e.target.value })}
+              className="h-9 px-3 rounded-lg border border-slate-200 bg-white"
+            >
+              <option value="7">7 Days</option>
+              <option value="15">15 Days</option>
+              <option value="30">30 Days</option>
+            </select>
+            <input
+              value={grantForm.reason}
+              onChange={(e) => setGrantForm({ ...grantForm, reason: e.target.value })}
+              placeholder={isHindi ? 'टिप्पणी (वैकल्पिक)' : 'Audit note (optional)'}
+              className="h-9 px-3 rounded-lg border border-slate-200 bg-white"
+            />
+            <Button type="submit" size="sm" disabled={Boolean(busyKey)}>
+              {isHindi ? 'क्रेडिट स्वीकृत करें' : 'Grant Credit'}
+            </Button>
+          </form>
+        </Card>
+
         <Card className="p-4 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-black text-slate-900">
             {isOverdue ? 'Overdue Customer Credit Accounts & Aging' : 'Upcoming Due Payments'}
@@ -1368,6 +1703,22 @@ export function RetailerCreditManagementModule({
             <div>
               <label className="font-bold text-slate-600">Credit Limit (INR)</label>
               <input type="number" value={limitModalCust.limitRupees} onChange={(e) => setLimitModalCust({ ...limitModalCust, limitRupees: e.target.value })} className="w-full h-9 px-3 rounded border border-slate-200 mt-1" />
+              <div className="mt-1 flex justify-between text-[11px] text-slate-500">
+                <span>Current Used / Outstanding: <strong>{formatINR(limitModalCust.outstandingPaise)}</strong></span>
+                <span>
+                  New Available:{' '}
+                  <strong className="text-emerald-700">
+                    {formatINR(Math.max(0, Math.round(Number(limitModalCust.limitRupees || 0) * 100) - limitModalCust.outstandingPaise))}
+                  </strong>
+                </span>
+              </div>
+              {Math.round(Number(limitModalCust.limitRupees || 0) * 100) < limitModalCust.outstandingPaise && (
+                <div className="mt-1.5 p-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900">
+                  {isHindi
+                    ? 'नई सीमा वर्तमान बकाया से कम है — बकाया राशि सुरक्षित रहेगी और उपलब्ध क्रेडिट ₹0 हो जाएगा।'
+                    : 'New limit is below current outstanding — existing debt stays intact and available credit becomes ₹0 until repaid.'}
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
-import { api } from '../services/api';
+import { api, getApiError } from '../services/api';
 import { formatINR, getProductArt } from '../utils/format';
 import { Button } from './ui/Primitives';
 import { useLanguage } from '../hooks/useLanguage';
@@ -14,6 +14,7 @@ export function CartDrawer() {
   const qc = useQueryClient();
   const {
     user,
+    pincode,
     shoppingMode,
     isCartDrawerOpen,
     setCartDrawerOpen,
@@ -21,10 +22,12 @@ export function CartDrawer() {
     updateGuestCartQty,
     clearGuestCart,
   } = useAppStore();
+  const [proceedBusy, setProceedBusy] = React.useState(false);
+  const [drawerErr, setDrawerErr] = React.useState('');
 
   const { data: cart } = useQuery({
-    queryKey: ['cart', shoppingMode, Boolean(user)],
-    queryFn: async () => (await api.get(`/carts?mode=${shoppingMode}`)).data.data,
+    queryKey: ['cart', shoppingMode, Boolean(user), pincode],
+    queryFn: async () => (await api.get(`/carts?mode=${shoppingMode}&pincode=${pincode}`)).data.data,
     enabled: Boolean(user) && isCartDrawerOpen,
   });
 
@@ -94,6 +97,52 @@ export function CartDrawer() {
     }
     return Array.from(bySeller.values());
   }, [user, guestCart, isHindi]);
+
+  const handleProceedFromDrawer = async () => {
+    setDrawerErr('');
+    if (!user) {
+      setCartDrawerOpen(false);
+      navigate('/login?redirect=/checkout');
+      return;
+    }
+    if (shoppingMode === 'b2b') {
+      setCartDrawerOpen(false);
+      navigate('/b2b');
+      return;
+    }
+    if (proceedBusy) return;
+    setProceedBusy(true);
+    try {
+      const valRes = await api.post('/carts/validate', { mode: 'b2c', pincode });
+      const vData = valRes.data?.data;
+      if (vData?.cart) {
+        qc.setQueryData(['cart', 'b2c', true, pincode], vData.cart);
+      }
+      if (!vData?.valid || vData?.hasPriceChanges || (vData?.blockingIssues?.length || 0) > 0) {
+        setCartDrawerOpen(false);
+        navigate('/cart', {
+          state: {
+            checkoutValidationError:
+              vData?.blockingIssues?.[0]?.message ||
+              (vData?.hasPriceChanges
+                ? isHindi
+                  ? 'कृपया चेकआउट से पहले अपडेट की गई कीमतों की समीक्षा करें।'
+                  : 'Prices changed in your cart — please review updated prices before checkout.'
+                : isHindi
+                  ? 'चेकआउट आगे बढ़ाने से पहले कार्ट की समस्याओं की समीक्षा करें।'
+                  : 'Please review your cart items before proceeding to checkout.'),
+          },
+        });
+        return;
+      }
+      setCartDrawerOpen(false);
+      navigate('/checkout');
+    } catch (e) {
+      setDrawerErr(getApiError(e));
+    } finally {
+      setProceedBusy(false);
+    }
+  };
 
   if (!isCartDrawerOpen) return null;
 
@@ -264,6 +313,11 @@ export function CartDrawer() {
         {groups.length > 0 && (
           <div className="p-4 sm:px-6 border-t border-slate-200 bg-white">
             <div className="max-w-5xl mx-auto space-y-3">
+            {drawerErr && (
+              <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800">
+                {drawerErr}
+              </div>
+            )}
             <div className="flex items-center justify-between text-sm">
               <span className="text-slate-600 font-medium">{t('customer:cart.subtotal')}</span>
               <span className="text-lg font-extrabold text-slate-900">{formatINR(effectiveSubtotalPaise)}</span>
@@ -281,14 +335,9 @@ export function CartDrawer() {
               </Button>
               <Button
                 size="lg"
-                onClick={() => {
-                  setCartDrawerOpen(false);
-                  if (!user) {
-                    navigate('/login');
-                    return;
-                  }
-                  navigate(shoppingMode === 'b2b' ? '/b2b' : '/checkout');
-                }}
+                loading={proceedBusy}
+                disabled={proceedBusy}
+                onClick={() => void handleProceedFromDrawer()}
               >
                 {user ? t('customer:cart.proceedCheckout') : isHindi ? 'चेकआउट हेतु लॉगिन करें' : 'Sign In to Checkout'}
               </Button>

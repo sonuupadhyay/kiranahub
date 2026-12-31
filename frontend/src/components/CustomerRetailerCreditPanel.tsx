@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -10,6 +10,7 @@ import {
   FileText,
   Info,
   Printer,
+  RefreshCw,
   ShieldCheck,
   Store,
   Wallet,
@@ -26,6 +27,7 @@ interface KhataShopInfo {
   name: string;
   slug?: string;
   mobile?: string;
+  city?: string;
   pincode?: string;
   shopPhotoUrl?: string;
   creditEnabled?: boolean;
@@ -44,6 +46,9 @@ interface KhataAccount {
   outstandingPaise: number;
   usedCreditPaise?: number;
   availableCreditPaise?: number;
+  isOverLimit?: boolean;
+  overLimitPaise?: number;
+  utilizationPct?: number;
   overdueAmountPaise?: number;
   upcomingRepaymentPaise?: number;
   totalRepaidPaise?: number;
@@ -162,6 +167,44 @@ export function CustomerRetailerCreditPanel({
     queryFn: async () => (await api.get('/khata/my')).data.data,
   });
 
+  useEffect(() => {
+    const handler = () => {
+      void qc.invalidateQueries({ queryKey: ['my-khata'] });
+      void qc.invalidateQueries({ queryKey: ['customer-overview'] });
+      void qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0] ?? '').startsWith('khata-detail-') });
+      void qc.invalidateQueries({ queryKey: ['notifications'] });
+      void qc.invalidateQueries({ queryKey: ['notifications-unread'] });
+    };
+    window.addEventListener('rh:retailer-credit-event', handler);
+    return () => window.removeEventListener('rh:retailer-credit-event', handler);
+  }, [qc]);
+
+  const {
+    data: allRetailersData = [],
+    isFetching: retailersFetching,
+    refetch: refetchAllRetailers,
+  } = useQuery({
+    queryKey: ['all-retailer-shops'],
+    queryFn: async () => (await api.get('/shops?limit=200')).data.data || [],
+    refetchInterval: 15_000,
+  });
+
+  const allRetailers: KhataShopInfo[] = useMemo(() => {
+    const merged = new Map<string, KhataShopInfo>();
+    for (const s of shops) {
+      if (s?._id) merged.set(String(s._id), s);
+    }
+    for (const s of allRetailersData as KhataShopInfo[]) {
+      if (s?._id && !merged.has(String(s._id))) {
+        merged.set(String(s._id), s);
+      }
+    }
+    return Array.from(merged.values());
+  }, [shops, allRetailersData]);
+  const nearbyIds = useMemo(() => new Set(shops.map((s) => String(s._id))), [shops]);
+  const nearbyRetailers = useMemo(() => allRetailers.filter((s) => nearbyIds.has(String(s._id))), [allRetailers, nearbyIds]);
+  const otherRetailers = useMemo(() => allRetailers.filter((s) => !nearbyIds.has(String(s._id))), [allRetailers, nearbyIds]);
+
   const summary = khataData?.summary || {
     totalApprovedLimitPaise: 0,
     usedCreditPaise: 0,
@@ -177,7 +220,7 @@ export function CustomerRetailerCreditPanel({
   const transactions: KhataTxn[] = khataData?.transactions || [];
   const obligations: KhataObligation[] = khataData?.obligations || [];
 
-  const selectedShopForReq = shops.find((s) => s._id === reqForm.shopId);
+  const selectedShopForReq = allRetailers.find((s) => s._id === reqForm.shopId);
   const selectedAccount = accounts.find((a) => a._id === selectedAccountId) || null;
 
   const filteredTransactions = useMemo(() => {
@@ -216,6 +259,7 @@ export function CustomerRetailerCreditPanel({
       onNotify(isHindi ? 'दुकानदार को क्रेडिट अनुरोध सफलतापूर्वक भेजा गया।' : 'Credit request submitted for retailer approval.');
       setReqForm((f) => ({ ...f, reason: '' }));
       await qc.invalidateQueries({ queryKey: ['my-khata'] });
+      await qc.invalidateQueries({ queryKey: ['customer-overview'] });
     } catch (err) {
       onError(err);
     } finally {
@@ -240,6 +284,7 @@ export function CustomerRetailerCreditPanel({
             : 'In-person cash repayment submitted. Outstanding updates after retailer confirms receipt.'
         );
         await qc.invalidateQueries({ queryKey: ['my-khata'] });
+        await qc.invalidateQueries({ queryKey: ['customer-overview'] });
       } else {
         setPendingRepaySession({
           accountId,
@@ -272,6 +317,9 @@ export function CustomerRetailerCreditPanel({
         );
         setPendingRepaySession(null);
         await qc.invalidateQueries({ queryKey: ['my-khata'] });
+        await qc.invalidateQueries({ queryKey: ['customer-overview'] });
+        await qc.invalidateQueries({ queryKey: ['notifications'] });
+        await qc.invalidateQueries({ queryKey: ['notifications-unread'] });
       } else {
         await api.post(`/khata/repayments/${pendingRepaySession.paymentRef}/fail`);
         onError(new Error(isHindi ? 'भुगतान रद्द / विफल हुआ। बकाया राशि अपरिवर्तित है।' : 'Payment cancelled or failed. Balance unchanged.'));
@@ -487,6 +535,38 @@ export function CustomerRetailerCreditPanel({
                       </div>
                     </div>
 
+                    {a.creditLimitPaise > 0 && (
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[11px] font-semibold text-slate-600">
+                          <span>{isHindi ? 'क्रेडिट उपयोग' : 'Credit Utilization'}</span>
+                          <span>{a.utilizationPct ?? Math.min(100, Math.round((a.outstandingPaise / a.creditLimitPaise) * 100))}%</span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              a.outstandingPaise > a.creditLimitPaise
+                                ? 'bg-rose-600'
+                                : (a.utilizationPct ?? 0) >= 80
+                                  ? 'bg-amber-500'
+                                  : 'bg-emerald-600'
+                            }`}
+                            style={{ width: `${Math.min(100, a.utilizationPct ?? Math.round((a.outstandingPaise / a.creditLimitPaise) * 100))}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {(a.isOverLimit || a.outstandingPaise > a.creditLimitPaise) && (
+                      <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-[11px] font-bold text-rose-800 flex items-center gap-2">
+                        <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                        <span>
+                          {isHindi
+                            ? `वर्तमान बकाया स्वीकृत सीमा से ${formatINR(a.overLimitPaise ?? Math.max(0, a.outstandingPaise - a.creditLimitPaise))} अधिक है। उपलब्ध क्रेडिट ₹0 है।`
+                            : `Over-limit by ${formatINR(a.overLimitPaise ?? Math.max(0, a.outstandingPaise - a.creditLimitPaise))}. Available credit is ₹0 until repaid.`}
+                        </span>
+                      </div>
+                    )}
+
                     {(a.suspensionReason || a.rejectionReason) && (
                       <p className="text-[11px] text-rose-700 font-semibold">
                         Note: {a.suspensionReason || a.rejectionReason}
@@ -516,6 +596,7 @@ export function CustomerRetailerCreditPanel({
                               });
                               onNotify(isHindi ? 'क्रेडिट शर्तें स्वीकार की गईं।' : 'Credit terms accepted.');
                               await qc.invalidateQueries({ queryKey: ['my-khata'] });
+                              await qc.invalidateQueries({ queryKey: ['customer-overview'] });
                             } catch (err) {
                               onError(err);
                             } finally {
@@ -629,9 +710,24 @@ export function CustomerRetailerCreditPanel({
       {subTab === 'requests' && (
         <div className="space-y-5">
           <Card className="p-5 space-y-3">
-            <h3 className="text-sm font-extrabold text-slate-900">
-              {isHindi ? 'रिटेलर से डिजिटल खाता क्रेडिट के लिए आवेदन करें' : 'Request Retailer Digital Khata Credit'}
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-extrabold text-slate-900">
+                {isHindi ? 'रिटेलर से डिजिटल खाता क्रेडिट के लिए आवेदन करें' : 'Request Retailer Digital Khata Credit'}
+              </h3>
+              <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                <span>
+                  {allRetailers.length} {isHindi ? 'सक्रिय स्टोर उपलब्ध' : 'live stores loaded'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void refetchAllRetailers()}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold"
+                >
+                  <RefreshCw className={`w-3 h-3 ${retailersFetching ? 'animate-spin' : ''}`} />
+                  {isHindi ? 'ताज़ा करें' : 'Refresh'}
+                </button>
+              </div>
+            </div>
             <form onSubmit={handleRequestSubmit} className="space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <select
@@ -641,13 +737,38 @@ export function CustomerRetailerCreditPanel({
                   className="px-3 py-2 border border-slate-200 rounded-xl bg-white"
                 >
                   <option value="">{isHindi ? '-- स्टोर चुनें --' : '-- Select Retailer Store --'}</option>
-                  {shops
-                    .filter((s) => s.creditEnabled)
-                    .map((s) => (
-                      <option key={s._id} value={s._id}>
-                        {s.name}
-                      </option>
-                    ))}
+                  {nearbyRetailers.length > 0 && (
+                    <optgroup label={isHindi ? 'आपके पिनकोड में नज़दीकी स्टोर' : 'Nearby Retailers (Your Pincode)'}>
+                      {nearbyRetailers.map((s) => (
+                        <option key={s._id} value={s._id} disabled={s.creditEnabled === false}>
+                          {s.name}
+                          {s.city || s.pincode ? ` — ${[s.city, s.pincode ? `PIN ${s.pincode}` : ''].filter(Boolean).join(' • ')}` : ''}
+                          {s.creditEnabled === false ? (isHindi ? ' (क्रेडिट बंद)' : ' (Credit Disabled)') : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {(nearbyRetailers.length > 0 ? otherRetailers : allRetailers).length > 0 && (
+                    <optgroup
+                      label={
+                        nearbyRetailers.length > 0
+                          ? isHindi
+                            ? 'सभी स्वीकृत किराना स्टोर'
+                            : 'All Approved Retailers on RashanHub'
+                          : isHindi
+                            ? `सभी उपलब्ध स्टोर (${allRetailers.length})`
+                            : `All Approved Retailers (${allRetailers.length})`
+                      }
+                    >
+                      {(nearbyRetailers.length > 0 ? otherRetailers : allRetailers).map((s) => (
+                        <option key={s._id} value={s._id} disabled={s.creditEnabled === false}>
+                          {s.name}
+                          {s.city || s.pincode ? ` — ${[s.city, s.pincode ? `PIN ${s.pincode}` : ''].filter(Boolean).join(' • ')}` : ''}
+                          {s.creditEnabled === false ? (isHindi ? ' (क्रेडिट बंद)' : ' (Credit Disabled)') : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
                 <input
                   type="number"

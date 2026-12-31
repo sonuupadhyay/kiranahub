@@ -45,7 +45,7 @@ import {
   linkOrderToCommissionRecord,
   reverseOrderCommissionForEvent,
 } from '../../services/commissions.js';
-import { publishDomainEvent } from '../../services/events.js';
+import { getShopCreditRecipientUserIds, publishDomainEvent } from '../../services/events.js';
 import { checkLocationServiceability } from '../../services/locationService.js';
 import {
   evaluateShopEligibility,
@@ -340,6 +340,9 @@ interface VariantAwareProduct {
   wholesalePricePaise?: number;
   mrpPaise: number;
   gstBps?: number;
+  gstApplicable?: boolean;
+  taxInclusive?: boolean;
+  additionalChargesPaise?: number;
   moq?: number;
   maxOrderQty?: number | null;
   isActive?: boolean;
@@ -451,6 +454,27 @@ function resolveProductVariantInfo(
   };
 }
 
+function computeLineTaxAndCharges(params: {
+  lineSubtotalPaise: number;
+  quantity: number;
+  gstBps?: number;
+  gstApplicable?: boolean;
+  taxInclusive?: boolean;
+  additionalChargesPaise?: number;
+}) {
+  const bps = params.gstApplicable === false ? 0 : Math.max(0, Number(params.gstBps || 0));
+  const inclusive = params.taxInclusive !== false;
+  const exclusiveTaxPaise = !inclusive && bps > 0 ? calculateGstPaise(params.lineSubtotalPaise, bps) : 0;
+  const includedTaxPaise =
+    inclusive && bps > 0 ? Math.round((params.lineSubtotalPaise * bps) / (10000 + bps)) : 0;
+  const otherChargesPaise = Math.max(0, Number(params.additionalChargesPaise || 0)) * params.quantity;
+  return { exclusiveTaxPaise, includedTaxPaise, otherChargesPaise, effectiveGstBps: bps };
+}
+
+function escapeRegexSafe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 async function emitCartUpdated(userId: Types.ObjectId | string, action: string, extra?: Record<string, unknown>) {
   await publishDomainEvent({
     eventType: 'CART_UPDATED',
@@ -467,8 +491,10 @@ async function buildEvaluatedCartPayload(params: {
   pincode?: string;
   couponCode?: string;
   loyaltyPoints?: number;
+  fulfillmentType?: 'shop_delivery' | 'platform_delivery' | 'store_pickup';
 }) {
   const { userId, mode } = params;
+  const fulfillmentType = params.fulfillmentType || 'shop_delivery';
   const requestedPincode = params.pincode ? String(params.pincode).trim() : '';
   let activePincode = /^\d{6}$/.test(requestedPincode) ? requestedPincode : '';
   if (!activePincode) {
@@ -506,11 +532,16 @@ async function buildEvaluatedCartPayload(params: {
       shopGroups: [],
       totalItemsCount: 0,
       totalQuantity: 0,
+      totalMrpPaise: 0,
       subtotalPaise: 0,
       productDiscountPaise: 0,
+      totalDiscountPaise: 0,
       couponDiscountPaise: 0,
       deliveryFeePaise: 0,
       taxPaise: 0,
+      includedTaxPaise: 0,
+      otherChargesPaise: 0,
+      totalSavingsPaise: 0,
       grandTotalPaise: 0,
       hasUnavailableItems: false,
       hasPriceChanges: false,
@@ -561,9 +592,12 @@ async function buildEvaluatedCartPayload(params: {
       : [];
   const masterMap = new Map(masterProducts.map((m) => [String(m._id), m]));
 
+  let totalMrpPaise = 0;
   let subtotalPaise = 0;
   let productDiscountPaise = 0;
   let taxPaise = 0;
+  let includedTaxPaise = 0;
+  let otherChargesPaise = 0;
   let totalQuantity = 0;
   let hasUnavailableItems = false;
   const priceChanges: Array<{
@@ -605,8 +639,12 @@ async function buildEvaluatedCartPayload(params: {
       availabilityStatus: string;
       unavailableReason: string | null;
       items: unknown[];
+      totalMrpPaise: number;
+      productDiscountPaise: number;
       subtotalPaise: number;
       taxPaise: number;
+      includedTaxPaise: number;
+      otherChargesPaise: number;
     }
   >();
 
@@ -628,12 +666,24 @@ async function buildEvaluatedCartPayload(params: {
     const prodIsActive = eligCheck.eligible && mpActive;
 
     const unitPrice = vInfo.unitPricePaise;
+    const mrpUnit = Math.max(vInfo.mrpPaise || unitPrice, unitPrice);
+    const lineMrpTotal = mrpUnit * item.quantity;
     const lineTotal = unitPrice * item.quantity;
-    const lineTax = calculateGstPaise(lineTotal, prod.gstBps || 0);
-    const mrpUnit = vInfo.mrpPaise || unitPrice;
     const mrpDiff = Math.max(0, mrpUnit - unitPrice) * item.quantity;
+    const taxCalc = computeLineTaxAndCharges({
+      lineSubtotalPaise: lineTotal,
+      quantity: item.quantity,
+      gstBps: prod.gstBps || 0,
+      gstApplicable: prod.gstApplicable,
+      taxInclusive: prod.taxInclusive,
+      additionalChargesPaise: prod.additionalChargesPaise,
+    });
+    const lineTax = taxCalc.exclusiveTaxPaise;
+    totalMrpPaise += lineMrpTotal;
     subtotalPaise += lineTotal;
     taxPaise += lineTax;
+    includedTaxPaise += taxCalc.includedTaxPaise;
+    otherChargesPaise += taxCalc.otherChargesPaise;
     productDiscountPaise += mrpDiff;
     totalQuantity += item.quantity;
 
@@ -645,9 +695,15 @@ async function buildEvaluatedCartPayload(params: {
     if (!groupsMap.has(sid)) {
       const s = shopMap.get(sid);
       const w = wsMap.get(sid);
-      const shopEval = s ? evaluateShopEligibility(s as Parameters<typeof evaluateShopEligibility>[0], activePincode || undefined) : null;
+      const pinForShopEval = fulfillmentType === 'store_pickup' ? undefined : (activePincode || undefined);
+      const shopEval = s ? evaluateShopEligibility(s as Parameters<typeof evaluateShopEligibility>[0], pinForShopEval) : null;
       const pins = s?.serviceablePincodes || w?.serviceablePincodes || [];
-      const isServiceableForPincode = shopEval ? shopEval.isServiceableForPincode : !activePincode || pins.includes(activePincode);
+      const isServiceableForPincode =
+        fulfillmentType === 'store_pickup'
+          ? Boolean(shopEval?.pickupEnabled ?? true)
+          : shopEval
+            ? shopEval.isServiceableForPincode
+            : !activePincode || pins.includes(activePincode);
       const canOrder = shopEval ? shopEval.canOrder : isServiceableForPincode;
       if (!isServiceableForPincode || (shopEval && !shopEval.isApprovedAndActive)) {
         hasUnavailableItems = true;
@@ -657,7 +713,10 @@ async function buildEvaluatedCartPayload(params: {
           code: 'PINCODE_NOT_SERVICEABLE',
           severity: 'blocking',
           sellerId: sid,
-          message: `${s?.name || w?.companyName || 'Store'} does not deliver to pincode ${activePincode}`,
+          message:
+            fulfillmentType === 'store_pickup'
+              ? `${s?.name || 'Store'} does not support self-pickup`
+              : `${s?.name || w?.companyName || 'Store'} does not deliver to pincode ${activePincode}`,
         });
       } else if (shopEval && !shopEval.canOrder) {
         validationIssues.push({
@@ -688,8 +747,12 @@ async function buildEvaluatedCartPayload(params: {
         availabilityStatus: shopEval?.availabilityStatus || (isServiceableForPincode ? 'open' : 'unserviceable'),
         unavailableReason: shopEval?.unavailableReason || null,
         items: [],
+        totalMrpPaise: 0,
+        productDiscountPaise: 0,
         subtotalPaise: 0,
         taxPaise: 0,
+        includedTaxPaise: 0,
+        otherChargesPaise: 0,
       });
     }
     const grp = groupsMap.get(sid)!;
@@ -723,7 +786,7 @@ async function buildEvaluatedCartPayload(params: {
         productId: String(prod._id),
         variantId: vInfo.variantId || null,
         sellerId: sid,
-        message: `Only ${availableStock} unit(s) of ${prod.name} left in stock`,
+        message: `Only ${availableStock} units are currently available for ${prod.name}.`,
       });
     } else if (availableStock <= 5) {
       stockStatus = 'low_stock';
@@ -802,25 +865,37 @@ async function buildEvaluatedCartPayload(params: {
       priceChanged,
       priceDiffPaise: priceChanged ? unitPrice - previousPricePaise : 0,
       taxPaise: lineTax,
-      gstBps: prod.gstBps || 0,
+      includedTaxPaise: taxCalc.includedTaxPaise,
+      taxInclusive: prod.taxInclusive !== false,
+      otherChargesPaise: taxCalc.otherChargesPaise,
+      gstBps: taxCalc.effectiveGstBps,
       lineTotalPaise: lineTotal,
       isAvailableForPincode: grp.isServiceableForPincode && inStock,
     });
+    grp.totalMrpPaise += lineMrpTotal;
+    grp.productDiscountPaise += mrpDiff;
     grp.subtotalPaise += lineTotal;
     grp.taxPaise += lineTax;
+    grp.includedTaxPaise += taxCalc.includedTaxPaise;
+    grp.otherChargesPaise += taxCalc.otherChargesPaise;
   }
 
   const shopGroups = await Promise.all(
     Array.from(groupsMap.values()).map(async (grp) => {
       const shopDoc = shopMap.get(grp.sellerId);
-      let effectiveDeliveryFee = grp.subtotalPaise >= grp.freeDeliveryAbovePaise ? 0 : grp.deliveryFeePaise;
+      let effectiveDeliveryFee =
+        fulfillmentType === 'store_pickup'
+          ? 0
+          : grp.freeDeliveryAbovePaise > 0 && grp.subtotalPaise >= grp.freeDeliveryAbovePaise
+            ? 0
+            : grp.deliveryFeePaise;
       if (shopDoc) {
         try {
           const dynFee = await calculateDynamicRetailerDeliveryFee({
             shop: shopDoc,
             subtotalPaise: grp.subtotalPaise,
-            pincode: params.pincode,
-            fulfillmentType: 'shop_delivery',
+            pincode: activePincode || undefined,
+            fulfillmentType,
           });
           effectiveDeliveryFee = dynFee.deliveryChargePaise;
         } catch {
@@ -980,12 +1055,17 @@ async function buildEvaluatedCartPayload(params: {
     shopGroups,
     totalItemsCount: cart.items.length,
     totalQuantity,
+    totalMrpPaise,
     subtotalPaise,
     productDiscountPaise,
+    totalDiscountPaise: productDiscountPaise,
     couponDiscountPaise,
     deliveryFeePaise,
     taxPaise,
-    grandTotalPaise: Math.max(0, subtotalPaise - totalPromoSavingsPaise + taxPaise + deliveryFeePaise),
+    includedTaxPaise,
+    otherChargesPaise,
+    totalSavingsPaise: productDiscountPaise + totalPromoSavingsPaise,
+    grandTotalPaise: Math.max(0, subtotalPaise - totalPromoSavingsPaise + taxPaise + deliveryFeePaise + otherChargesPaise),
     hasUnavailableItems,
     hasPriceChanges: priceChanges.length > 0,
     priceChanges,
@@ -1961,34 +2041,34 @@ router.get(
       userDoc?.deliveryLocation?.pincode ||
       '462001';
 
-    const cartPayload = await buildEvaluatedCartPayload({
-      userId: req.user!._id,
-      mode: 'b2c',
-      pincode: activePincode,
-      couponCode: requestedCoupon,
-    });
-
-    const primaryShopId =
-      requestedShopId ||
-      (cartPayload.shopGroups.length === 1 ? cartPayload.shopGroups[0].sellerId : cartPayload.selectedShopId) ||
-      undefined;
-
-    const primaryShop = primaryShopId ? await Shop.findById(primaryShopId).lean() : null;
     const fulfillmentType =
       requestedFulfillment ||
       ((draft?.fulfillmentType === 'platform_delivery' || draft?.fulfillmentType === 'store_pickup'
         ? draft.fulfillmentType
         : 'shop_delivery') as 'shop_delivery' | 'platform_delivery' | 'store_pickup');
 
-    const [locSvc, slotData, activeReservation] = await Promise.all([
+    const cartPayload = await buildEvaluatedCartPayload({
+      userId: req.user!._id,
+      mode: 'b2c',
+      pincode: activePincode,
+      couponCode: requestedCoupon,
+      fulfillmentType,
+    });
+
+    const targetGroups = requestedShopId
+      ? cartPayload.shopGroups.filter((g) => g.sellerId === requestedShopId)
+      : cartPayload.shopGroups;
+
+    const primaryShopId =
+      requestedShopId ||
+      targetGroups[0]?.sellerId ||
+      cartPayload.selectedShopId ||
+      undefined;
+
+    const shopIdsToLoad = [...new Set([primaryShopId, ...cartPayload.shopGroups.map((g) => g.sellerId)].filter(Boolean))];
+    const [loadedShops, locSvc, activeReservation] = await Promise.all([
+      shopIdsToLoad.length > 0 ? Shop.find({ _id: { $in: shopIdsToLoad } }).lean() : Promise.resolve([]),
       checkLocationServiceability({ pincode: activePincode, portal: 'b2c', fulfillmentType }),
-      primaryShop
-        ? getDynamicDeliverySlots({
-            shopId: primaryShop._id,
-            pincode: activePincode,
-            fulfillmentType,
-          })
-        : Promise.resolve(null),
       DeliverySlotReservation.findOne({
         userId: req.user!._id,
         status: 'reserved',
@@ -1997,22 +2077,95 @@ router.get(
         .sort({ createdAt: -1 })
         .lean(),
     ]);
+    const loadedShopMap = new Map(loadedShops.map((s) => [String(s._id), s]));
+    const primaryShop = primaryShopId ? loadedShopMap.get(String(primaryShopId)) || null : null;
+
+    const slotResults = await Promise.all(
+      shopIdsToLoad.map(async (sid) => {
+        try {
+          const sd = await getDynamicDeliverySlots({
+            shopId: String(sid),
+            pincode: activePincode,
+            fulfillmentType,
+          });
+          return [String(sid), sd] as const;
+        } catch {
+          return [String(sid), null] as const;
+        }
+      })
+    );
+    const deliverySlotsByShop: Record<string, unknown> = {};
+    for (const [sid, sd] of slotResults) {
+      if (sd) deliverySlotsByShop[sid] = sd;
+    }
+    const slotData = primaryShopId ? (deliverySlotsByShop[String(primaryShopId)] as Awaited<ReturnType<typeof getDynamicDeliverySlots>> | undefined) || null : null;
+
+    const scopedMrp = targetGroups.reduce((s, g) => s + Number((g as { totalMrpPaise?: number }).totalMrpPaise || 0), 0);
+    const scopedProductDisc = targetGroups.reduce((s, g) => s + Number((g as { productDiscountPaise?: number }).productDiscountPaise || 0), 0);
+    const scopedSubtotal = targetGroups.reduce((s, g) => s + Number(g.subtotalPaise || 0), 0);
+    const scopedDeliveryFee = fulfillmentType === 'store_pickup' ? 0 : targetGroups.reduce((s, g) => s + Number(g.effectiveDeliveryFeePaise || 0), 0);
+    const scopedTax = targetGroups.reduce((s, g) => s + Number(g.taxPaise || 0), 0);
+    const scopedIncludedTax = targetGroups.reduce((s, g) => s + Number((g as { includedTaxPaise?: number }).includedTaxPaise || 0), 0);
+    const scopedOtherCharges = targetGroups.reduce((s, g) => s + Number((g as { otherChargesPaise?: number }).otherChargesPaise || 0), 0);
+    const promoRatio = cartPayload.subtotalPaise > 0 ? Math.min(1, scopedSubtotal / cartPayload.subtotalPaise) : 1;
+    const scopedFlash = requestedShopId ? Math.round((cartPayload.flashSaleDiscountPaise || 0) * promoRatio) : (cartPayload.flashSaleDiscountPaise || 0);
+    const scopedRules = requestedShopId ? Math.round((cartPayload.rulesDiscountPaise || 0) * promoRatio) : (cartPayload.rulesDiscountPaise || 0);
+    const scopedCoupon = requestedShopId ? Math.round((cartPayload.couponDiscountPaise || 0) * promoRatio) : (cartPayload.couponDiscountPaise || 0);
+    const scopedLoyalty = requestedShopId ? Math.round((cartPayload.loyaltyDiscountPaise || 0) * promoRatio) : (cartPayload.loyaltyDiscountPaise || 0);
+    const scopedGrandTotal = Math.max(
+      0,
+      scopedSubtotal - scopedFlash - scopedRules - scopedCoupon - scopedLoyalty + scopedDeliveryFee + scopedTax + scopedOtherCharges
+    );
 
     const isMultiShopSplit = !requestedShopId && cartPayload.shopGroups.length > 1;
     const paymentElig = await evaluateCheckoutPaymentMethods({
       userId: req.user!._id,
       userStatus: userDoc?.status || 'active',
-      shop: primaryShop as Parameters<typeof evaluateCheckoutPaymentMethods>[0]['shop'],
+      shop: (isMultiShopSplit ? null : primaryShop) as Parameters<typeof evaluateCheckoutPaymentMethods>[0]['shop'],
       pincode: activePincode,
       fulfillmentType,
-      subtotalPaise: cartPayload.subtotalPaise,
-      grandTotalPaise: cartPayload.grandTotalPaise,
+      subtotalPaise: scopedSubtotal,
+      grandTotalPaise: scopedGrandTotal,
       isMultiShopSplit,
     });
 
-    const shopEval = primaryShop
-      ? evaluateShopEligibility(primaryShop, fulfillmentType === 'store_pickup' ? undefined : activePincode)
-      : null;
+    const formatRetailerSummary = (sDoc: typeof primaryShop) => {
+      if (!sDoc) return null;
+      const ev = evaluateShopEligibility(sDoc, fulfillmentType === 'store_pickup' ? undefined : activePincode);
+      return {
+        _id: String(sDoc._id),
+        name: sDoc.name,
+        slug: sDoc.slug,
+        shopPhotoUrl: sDoc.shopPhotoUrl || null,
+        address: sDoc.address,
+        city: sDoc.city,
+        pincode: sDoc.pincode,
+        mobile: sDoc.showPublicContact !== false ? sDoc.mobile : null,
+        operatingHours: sDoc.operatingHours,
+        estimatedDeliveryMins: ev.effectiveEstimatedMins ?? sDoc.estimatedDeliveryMins,
+        minOrderPaise: ev.effectiveMinOrderPaise ?? sDoc.minOrderPaise,
+        deliveryFeePaise: ev.effectiveDeliveryFeePaise ?? sDoc.deliveryFeePaise,
+        freeDeliveryAbovePaise: ev.effectiveFreeDeliveryAbovePaise ?? sDoc.freeDeliveryAbovePaise,
+        pickupAvailable: ev.pickupEnabled,
+        pickupSettings: sDoc.pickupSettings || null,
+        openNow: ev.schedule.openNow,
+        opensAt: ev.schedule.opensAt ?? null,
+        closesAt: ev.schedule.closesAt ?? null,
+        nextOpeningTime: ev.schedule.nextOpeningTime ?? null,
+        activeHoliday: ev.schedule.activeHoliday ?? null,
+        availabilityStatus: ev.availabilityStatus,
+        canOrder: ev.canOrder,
+        isServiceableForPincode: ev.isServiceableForPincode,
+        unavailableReason: ev.unavailableReason || null,
+        codEnabled: sDoc.codEnabled !== false,
+        codFeePaise: sDoc.codFeePaise ?? 0,
+        creditEnabled: Boolean(sDoc.creditEnabled),
+      };
+    };
+
+    const retailers = cartPayload.shopGroups
+      .map((g) => formatRetailerSummary(loadedShopMap.get(g.sellerId) || null))
+      .filter(Boolean);
 
     return ok(res, {
       customer: {
@@ -2034,38 +2187,25 @@ router.get(
         freeDeliveryAbovePaise: locSvc.freeDeliveryAbovePaise,
       },
       cart: cartPayload,
-      retailer: primaryShop
-        ? {
-            _id: String(primaryShop._id),
-            name: primaryShop.name,
-            slug: primaryShop.slug,
-            shopPhotoUrl: primaryShop.shopPhotoUrl || null,
-            address: primaryShop.address,
-            city: primaryShop.city,
-            pincode: primaryShop.pincode,
-            mobile: primaryShop.showPublicContact !== false ? primaryShop.mobile : null,
-            operatingHours: primaryShop.operatingHours,
-            estimatedDeliveryMins: shopEval?.effectiveEstimatedMins ?? primaryShop.estimatedDeliveryMins,
-            minOrderPaise: shopEval?.effectiveMinOrderPaise ?? primaryShop.minOrderPaise,
-            deliveryFeePaise: shopEval?.effectiveDeliveryFeePaise ?? primaryShop.deliveryFeePaise,
-            freeDeliveryAbovePaise: shopEval?.effectiveFreeDeliveryAbovePaise ?? primaryShop.freeDeliveryAbovePaise,
-            pickupAvailable: shopEval?.pickupEnabled ?? true,
-            pickupSettings: primaryShop.pickupSettings || null,
-            openNow: shopEval?.schedule.openNow ?? true,
-            opensAt: shopEval?.schedule.opensAt ?? null,
-            closesAt: shopEval?.schedule.closesAt ?? null,
-            nextOpeningTime: shopEval?.schedule.nextOpeningTime ?? null,
-            activeHoliday: shopEval?.schedule.activeHoliday ?? null,
-            availabilityStatus: shopEval?.availabilityStatus || 'open',
-            canOrder: shopEval?.canOrder ?? false,
-            isServiceableForPincode: shopEval?.isServiceableForPincode ?? false,
-            unavailableReason: shopEval?.unavailableReason || null,
-            codEnabled: primaryShop.codEnabled !== false,
-            codFeePaise: primaryShop.codFeePaise ?? 0,
-            creditEnabled: Boolean(primaryShop.creditEnabled),
-          }
-        : null,
+      activeTotals: {
+        totalMrpPaise: scopedMrp,
+        productDiscountPaise: scopedProductDisc,
+        subtotalPaise: scopedSubtotal,
+        flashSaleDiscountPaise: scopedFlash,
+        rulesDiscountPaise: scopedRules,
+        couponDiscountPaise: scopedCoupon,
+        loyaltyDiscountPaise: scopedLoyalty,
+        deliveryFeePaise: scopedDeliveryFee,
+        taxPaise: scopedTax,
+        includedTaxPaise: scopedIncludedTax,
+        otherChargesPaise: scopedOtherCharges,
+        totalSavingsPaise: scopedProductDisc + scopedFlash + scopedRules + scopedCoupon + scopedLoyalty,
+        grandTotalPaise: scopedGrandTotal,
+      },
+      retailer: formatRetailerSummary(primaryShop),
+      retailers,
       deliverySlots: slotData?.slots || [],
+      deliverySlotsByShop,
       expressAvailable: slotData?.expressAvailable ?? false,
       activeReservation,
       paymentMethods: paymentElig.methods,
@@ -2342,14 +2482,29 @@ router.post(
       pincode: address.pincode,
       couponCode: req.body.couponCode,
       loyaltyPoints: req.body.redeemLoyaltyPoints,
+      fulfillmentType: req.body.fulfillmentType,
     });
     const targetGroups = req.body.shopId
       ? cartPayload.shopGroups.filter((g) => g.sellerId === req.body.shopId)
       : cartPayload.shopGroups;
 
     const primaryShopId = req.body.shopId || targetGroups[0]?.sellerId;
-    const primaryShop = primaryShopId ? await Shop.findById(primaryShopId).lean() : null;
+    const isMultiShopSplit = !req.body.shopId && targetGroups.length > 1;
+    const primaryShop = primaryShopId && !isMultiShopSplit ? await Shop.findById(primaryShopId).lean() : null;
     const userDoc = await User.findById(req.user!._id).select('fullName mobile email status').lean();
+
+    const scopedTotalMrp = targetGroups.reduce((s, g) => s + Number((g as { totalMrpPaise?: number }).totalMrpPaise || 0), 0);
+    const scopedProductDisc = targetGroups.reduce((s, g) => s + Number((g as { productDiscountPaise?: number }).productDiscountPaise || 0), 0);
+    const scopedSubtotal = targetGroups.reduce((s, g) => s + Number(g.subtotalPaise || 0), 0);
+    const scopedDeliveryFee = req.body.fulfillmentType === 'store_pickup' ? 0 : targetGroups.reduce((s, g) => s + Number(g.effectiveDeliveryFeePaise || 0), 0);
+    const scopedTax = targetGroups.reduce((s, g) => s + Number(g.taxPaise || 0), 0);
+    const scopedIncludedTax = targetGroups.reduce((s, g) => s + Number((g as { includedTaxPaise?: number }).includedTaxPaise || 0), 0);
+    const scopedProductOtherCharges = targetGroups.reduce((s, g) => s + Number((g as { otherChargesPaise?: number }).otherChargesPaise || 0), 0);
+    const promoRatio = cartPayload.subtotalPaise > 0 ? Math.min(1, scopedSubtotal / cartPayload.subtotalPaise) : 1;
+    const scopedFlash = req.body.shopId ? Math.round((cartPayload.flashSaleDiscountPaise || 0) * promoRatio) : (cartPayload.flashSaleDiscountPaise || 0);
+    const scopedRules = req.body.shopId ? Math.round((cartPayload.rulesDiscountPaise || 0) * promoRatio) : (cartPayload.rulesDiscountPaise || 0);
+    const scopedCoupon = req.body.shopId ? Math.round((cartPayload.couponDiscountPaise || 0) * promoRatio) : (cartPayload.couponDiscountPaise || 0);
+    const scopedLoyalty = req.body.shopId ? Math.round((cartPayload.loyaltyDiscountPaise || 0) * promoRatio) : (cartPayload.loyaltyDiscountPaise || 0);
 
     const paymentElig = await evaluateCheckoutPaymentMethods({
       userId: req.user!._id,
@@ -2357,17 +2512,21 @@ router.post(
       shop: primaryShop as Parameters<typeof evaluateCheckoutPaymentMethods>[0]['shop'],
       pincode: address.pincode,
       fulfillmentType: req.body.fulfillmentType,
-      subtotalPaise: cartPayload.subtotalPaise,
-      grandTotalPaise: cartPayload.grandTotalPaise,
-      isMultiShopSplit: targetGroups.length > 1,
+      subtotalPaise: scopedSubtotal,
+      grandTotalPaise: Math.max(
+        0,
+        scopedSubtotal - scopedFlash - scopedRules - scopedCoupon - scopedLoyalty + scopedDeliveryFee + scopedTax + scopedProductOtherCharges
+      ),
+      isMultiShopSplit,
     });
 
     const chosenMethod = paymentElig.methods.find((m) => m.mode === req.body.paymentMode);
     const codFeePaise = req.body.paymentMode === 'cash' ? chosenMethod?.feePaise || 0 : 0;
-    const deliveryFeePaise = req.body.fulfillmentType === 'store_pickup' ? 0 : cartPayload.deliveryFeePaise;
+    const deliveryFeePaise = scopedDeliveryFee;
+    const otherChargesPaise = scopedProductOtherCharges + codFeePaise;
     const grandTotalWithFees = Math.max(
       0,
-      cartPayload.grandTotalPaise - (req.body.fulfillmentType === 'store_pickup' ? cartPayload.deliveryFeePaise : 0) + codFeePaise
+      scopedSubtotal - scopedFlash - scopedRules - scopedCoupon - scopedLoyalty + deliveryFeePaise + scopedTax + otherChargesPaise
     );
 
     let slotValid = true;
@@ -2383,6 +2542,40 @@ router.post(
       }
     }
 
+    const shopBreakdown = targetGroups.map((g) => {
+      const gAny = g as {
+        totalMrpPaise?: number;
+        productDiscountPaise?: number;
+        includedTaxPaise?: number;
+        otherChargesPaise?: number;
+        minOrderMet?: boolean;
+        remainingForMinOrderPaise?: number;
+      };
+      const gDelivery = req.body.fulfillmentType === 'store_pickup' ? 0 : g.effectiveDeliveryFeePaise;
+      const gOther = Number(gAny.otherChargesPaise || 0);
+      return {
+        sellerId: g.sellerId,
+        sellerName: g.sellerName,
+        totalMrpPaise: Number(gAny.totalMrpPaise || g.subtotalPaise),
+        productDiscountPaise: Number(gAny.productDiscountPaise || 0),
+        subtotalPaise: g.subtotalPaise,
+        deliveryFeePaise: gDelivery,
+        freeDeliveryAbovePaise: g.freeDeliveryAbovePaise,
+        freeDeliveryApplied: gDelivery === 0,
+        minOrderPaise: g.minOrderPaise,
+        minOrderMet: Boolean(gAny.minOrderMet),
+        remainingForMinOrderPaise: Number(gAny.remainingForMinOrderPaise || 0),
+        taxPaise: g.taxPaise,
+        includedTaxPaise: Number(gAny.includedTaxPaise || 0),
+        otherChargesPaise: gOther,
+        finalPayablePaise: g.subtotalPaise + gDelivery + g.taxPaise + gOther,
+      };
+    });
+
+    const targetGroupBlocking = (cartPayload.blockingIssues || []).filter(
+      (iss: { sellerId?: string }) => !req.body.shopId || !iss.sellerId || iss.sellerId === req.body.shopId
+    );
+
     return ok(res, {
       customer: userDoc,
       address,
@@ -2391,20 +2584,26 @@ router.post(
       selectedPaymentMethod: chosenMethod || null,
       slotValid,
       slotError,
+      shopBreakdown,
       financialSummary: {
-        subtotalPaise: cartPayload.subtotalPaise,
-        productDiscountPaise: cartPayload.productDiscountPaise,
-        flashSaleDiscountPaise: cartPayload.flashSaleDiscountPaise,
-        rulesDiscountPaise: cartPayload.rulesDiscountPaise,
-        couponDiscountPaise: cartPayload.couponDiscountPaise,
-        loyaltyDiscountPaise: cartPayload.loyaltyDiscountPaise,
+        totalMrpPaise: scopedTotalMrp,
+        productDiscountPaise: scopedProductDisc,
+        subtotalPaise: scopedSubtotal,
+        flashSaleDiscountPaise: scopedFlash,
+        rulesDiscountPaise: scopedRules,
+        couponDiscountPaise: scopedCoupon,
+        loyaltyDiscountPaise: scopedLoyalty,
         deliveryFeePaise,
         codFeePaise,
-        taxPaise: cartPayload.taxPaise,
+        otherChargesPaise,
+        taxPaise: scopedTax,
+        includedTaxPaise: scopedIncludedTax,
+        totalSavingsPaise: scopedProductDisc + scopedFlash + scopedRules + scopedCoupon + scopedLoyalty,
         finalPayablePaise: grandTotalWithFees,
       },
       canConfirm:
-        cartPayload.canCheckout &&
+        targetGroups.length > 0 &&
+        targetGroupBlocking.length === 0 &&
         slotValid &&
         (!chosenMethod || chosenMethod.available),
     });
@@ -2419,7 +2618,9 @@ const b2cCheckoutSchema = z.object({
   fulfillmentType: z.enum(['shop_delivery', 'platform_delivery', 'store_pickup']).default('shop_delivery'),
   substitutionPreference: z.enum(['accept_similar', 'contact_before_replace', 'cancel_item']).default('contact_before_replace'),
   deliverySlot: z.string().max(60).optional(),
+  deliverySlotsByShop: z.record(z.string(), z.string().max(60)).optional(),
   slotReservationId: z.string().optional(),
+  slotReservationIdsByShop: z.record(z.string(), z.string()).optional(),
   deliveryInstructions: z.string().max(300).optional(),
   couponCode: z.string().optional(),
   redeemLoyaltyPoints: z.number().int().min(0).max(100000).optional(),
@@ -2435,9 +2636,35 @@ router.post(
   validate(b2cCheckoutSchema),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const body = req.body;
-    const existingOrders = await Order.find({ idempotencyKey: body.idempotencyKey, buyerId: req.user!._id });
+    const existingOrders = await Order.find({
+      buyerId: req.user!._id,
+      $or: [
+        { idempotencyKey: body.idempotencyKey },
+        { idempotencyKey: new RegExp(`^${escapeRegexSafe(body.idempotencyKey)}:[0-9a-fA-F]{24}$`) },
+      ],
+    });
     if (existingOrders.length > 0) {
-      return ok(res, { orders: existingOrders, idempotentReplay: true }, 'Order already placed');
+      const existingPayments = await Payment.find({
+        orderId: { $in: existingOrders.map((o) => o._id) },
+        status: 'pending',
+      }).lean();
+      const replayPaymentActions = existingPayments.map((pay) => {
+        const matchOrder = existingOrders.find((o) => String(o._id) === String(pay.orderId));
+        return {
+          orderId: pay.orderId,
+          orderNumber: matchOrder?.orderNumber || '',
+          paymentRef: pay.paymentRef,
+          gateway: {
+            gatewayOrderId: pay.gatewayOrderId || '',
+            isSandbox: Boolean(pay.isSandbox),
+          },
+        };
+      });
+      return ok(
+        res,
+        { orders: existingOrders, splitOrderCount: existingOrders.length, paymentActions: replayPaymentActions, idempotentReplay: true },
+        'Order already placed'
+      );
     }
 
     const address = await Address.findOne({ _id: body.addressId, userId: req.user!._id });
@@ -2572,7 +2799,11 @@ router.post(
             throw new AppError(400, `Maximum order quantity for ${prod.name} is ${vInfo.maxOrderQty}`, 'MAX_ORDER_QTY_EXCEEDED');
           }
           if (!vInfo.variantFound || vInfo.availableStock < ci.quantity) {
-            throw new AppError(409, `Insufficient stock for ${prod.name}`, 'INSUFFICIENT_STOCK');
+            throw new AppError(
+              409,
+              `Only ${vInfo.availableStock} units are currently available for ${prod.name}.`,
+              'INSUFFICIENT_STOCK'
+            );
           }
           if (typeof ci.priceSnapshotPaise === 'number' && ci.priceSnapshotPaise !== vInfo.unitPricePaise) {
             checkoutPriceChanges.push({
@@ -2615,8 +2846,12 @@ router.post(
           strictLoyalty: !loyaltyDeducted && requestedLoyaltyPoints > 0,
         });
 
+        let totalMrpPaise = 0;
+        let productDiscountPaise = 0;
         let subtotalPaise = 0;
         let taxPaise = 0;
+        let includedTaxPaise = 0;
+        let productOtherChargesPaise = 0;
         const orderLines = [];
 
         for (let idx = 0; idx < loadedProducts.length; idx++) {
@@ -2653,10 +2888,30 @@ router.post(
           }
 
           const effectiveUnit = evalItem.effectiveUnitPricePaise;
+          const mrpUnit = Math.max(vInfo.mrpPaise || effectiveUnit, effectiveUnit);
+          const lineMrpTotal = mrpUnit * ci.quantity;
           const lineBase = effectiveUnit * ci.quantity;
-          const lineTax = calculateGstPaise(lineBase, prod.gstBps);
+          const prodDocAny = prod as unknown as {
+            gstBps?: number;
+            gstApplicable?: boolean;
+            taxInclusive?: boolean;
+            additionalChargesPaise?: number;
+          };
+          const taxCalc = computeLineTaxAndCharges({
+            lineSubtotalPaise: lineBase,
+            quantity: ci.quantity,
+            gstBps: prodDocAny.gstBps || 0,
+            gstApplicable: prodDocAny.gstApplicable,
+            taxInclusive: prodDocAny.taxInclusive,
+            additionalChargesPaise: prodDocAny.additionalChargesPaise,
+          });
+          const lineTax = taxCalc.exclusiveTaxPaise;
+          totalMrpPaise += lineMrpTotal;
+          productDiscountPaise += Math.max(0, mrpUnit - vInfo.unitPricePaise) * ci.quantity;
           subtotalPaise += lineBase;
           taxPaise += lineTax;
+          includedTaxPaise += taxCalc.includedTaxPaise;
+          productOtherChargesPaise += taxCalc.otherChargesPaise;
 
           orderLines.push({
             productId: prod._id,
@@ -2670,13 +2925,13 @@ router.post(
             warehouseId: allocationRes.allocations[0]?.warehouseId,
             batchAllocations: allocationRes.allocations,
             quantity: ci.quantity,
+            mrpPaise: mrpUnit,
             unitPricePaise: effectiveUnit,
             discountPaise:
-              Math.max(0, ((vInfo.mrpPaise || effectiveUnit) - effectiveUnit) * ci.quantity) +
-              evalItem.flashSaleDiscountTotalPaise,
-            gstBps: prod.gstBps,
+              Math.max(0, mrpUnit - effectiveUnit) * ci.quantity + evalItem.flashSaleDiscountTotalPaise,
+            gstBps: taxCalc.effectiveGstBps,
             taxPaise: lineTax,
-            lineTotalPaise: lineBase + lineTax,
+            lineTotalPaise: lineBase + lineTax + taxCalc.otherChargesPaise,
             appliedPricingTier: evalItem.flashSaleProductId ? 'flash_sale' : 'retail',
           });
         }
@@ -2732,13 +2987,16 @@ router.post(
           codFeePaise = shop.codFeePaise ?? 0;
         }
 
-        // Validate delivery slot reservation if provided
+        // Validate delivery slot reservation if provided (supports global or per-shop slot reservation)
+        const targetSlotReservationId =
+          body.slotReservationIdsByShop?.[shopId] || body.slotReservationId;
+        const targetSlotKey = body.deliverySlotsByShop?.[shopId] || body.deliverySlot;
         let confirmedSlotReservation: InstanceType<typeof DeliverySlotReservation> | null = null;
         let resolvedSlotDate: string | undefined;
         let resolvedSlotWindow: string | undefined;
-        if (body.slotReservationId) {
+        if (targetSlotReservationId) {
           confirmedSlotReservation = await DeliverySlotReservation.findOne({
-            _id: body.slotReservationId,
+            _id: targetSlotReservationId,
             userId: req.user!._id,
             shopId: shop._id,
           });
@@ -2747,16 +3005,21 @@ router.post(
             confirmedSlotReservation.status !== 'reserved' ||
             new Date(confirmedSlotReservation.expiresAt) <= new Date()
           ) {
-            throw new AppError(
-              409,
-              'Your reserved delivery slot has expired or is no longer available. Please choose another slot.',
-              'SLOT_UNAVAILABLE'
-            );
+            if (!body.slotReservationIdsByShop && itemsByShop.size === 1) {
+              throw new AppError(
+                409,
+                'Your reserved delivery slot has expired or is no longer available. Please choose another slot.',
+                'SLOT_UNAVAILABLE'
+              );
+            }
+            confirmedSlotReservation = null;
+          } else {
+            resolvedSlotDate = confirmedSlotReservation.date;
+            resolvedSlotWindow = confirmedSlotReservation.windowLabel;
           }
-          resolvedSlotDate = confirmedSlotReservation.date;
-          resolvedSlotWindow = confirmedSlotReservation.windowLabel;
         }
 
+        const otherChargesPaise = productOtherChargesPaise + codFeePaise;
         const comm = await calculateOrderCommission({
           channel: 'b2c',
           sellerType: 'shop',
@@ -2775,7 +3038,7 @@ router.post(
           deliveryChargesPaise: deliveryFeePaise,
         });
         const platformFeePaise = comm.platformFeePaise;
-        const totalPaise = Math.max(0, subtotalPaise - discountPaise + taxPaise + deliveryFeePaise + codFeePaise);
+        const totalPaise = Math.max(0, subtotalPaise - discountPaise + taxPaise + deliveryFeePaise + otherChargesPaise);
         const sellerPayablePaise = comm.sellerPayablePaise;
 
         let paymentStatus: 'pending' | 'authorized' | 'paid' = 'pending';
@@ -2903,7 +3166,7 @@ router.post(
                 estimatedDeliveryMins: locSvc.estimatedDeliveryMins,
               },
           substitutionPreference: body.substitutionPreference,
-          deliverySlot: confirmedSlotReservation?.slotKey || body.deliverySlot || 'express_18m',
+          deliverySlot: confirmedSlotReservation?.slotKey || targetSlotKey || 'express_18m',
           deliverySlotDate: resolvedSlotDate,
           deliverySlotWindow: resolvedSlotWindow,
           slotReservationId: confirmedSlotReservation?._id,
@@ -2920,9 +3183,14 @@ router.post(
           flashSaleDiscountPaise: promoEval.flashSaleDiscountPaise,
           loyaltyPointsRedeemed: promoEval.loyaltyPointsRedeemed,
           loyaltyDiscountPaise: promoEval.loyaltyDiscountPaise,
+          sellerName: shop.name,
+          totalMrpPaise,
+          productDiscountPaise,
           subtotalPaise,
           discountPaise,
           taxPaise,
+          includedTaxPaise,
+          otherChargesPaise,
           deliveryFeePaise,
           platformFeePaise,
           sellerPayablePaise,
@@ -3090,8 +3358,11 @@ router.post(
           eventType: 'ORDER_CREATED',
           aggregateType: 'Order',
           aggregateId: String(order._id),
-          payload: { orderNumber, orderType: 'b2c', totalPaise, sellerId: String(shop._id) },
-          targetRoles: ['super_admin', 'operations_manager'],
+          payload: { orderNumber, orderType: 'b2c', totalPaise, sellerId: String(shop._id), sellerName: shop.name },
+          targetRoles:
+            body.fulfillmentType === 'store_pickup'
+              ? ['super_admin', 'admin', 'operations_manager']
+              : ['super_admin', 'admin', 'operations_manager', 'delivery_partner'],
           targetUserIds: [String(req.user!._id), String(shop.ownerId)],
         });
         await publishDomainEvent({
@@ -4021,6 +4292,7 @@ router.post(
       ],
     });
 
+    const requestRecipients = await getShopCreditRecipientUserIds(shop._id, [req.user!._id, shop.ownerId]);
     await Promise.all([
       notificationAdapter.notify({
         userId: shop.ownerId,
@@ -4040,12 +4312,28 @@ router.post(
         eventType: 'credit:request_created',
         aggregateType: 'ShopkeeperCreditRequest',
         aggregateId: String(reqDoc._id),
-        targetUserIds: [String(req.user!._id), String(shop.ownerId)],
+        targetUserIds: requestRecipients,
         targetRoles: ['admin', 'super_admin'],
         payload: {
           requestId: String(reqDoc._id),
           requestNumber: reqDoc.requestNumber,
           shopId: String(shop._id),
+          customerId: String(req.user!._id),
+          accountId: String(acct._id),
+          requestedLimitPaise: req.body.requestedLimitPaise,
+        },
+      }),
+      publishDomainEvent({
+        eventType: 'credit:request-submitted',
+        aggregateType: 'ShopkeeperCreditRequest',
+        aggregateId: String(reqDoc._id),
+        targetUserIds: requestRecipients,
+        targetRoles: ['admin', 'super_admin'],
+        payload: {
+          requestId: String(reqDoc._id),
+          requestNumber: reqDoc.requestNumber,
+          shopId: String(shop._id),
+          customerId: String(req.user!._id),
           accountId: String(acct._id),
           requestedLimitPaise: req.body.requestedLimitPaise,
         },
@@ -4105,12 +4393,18 @@ router.post(
         message: `${req.user!.fullName} replied: ${req.body.customerInfoReply}`,
         metadata: { requestId: reqDoc._id },
       });
+      const replyRecipients = await getShopCreditRecipientUserIds(reqDoc.shopId, [req.user!._id, shop.ownerId]);
       await publishDomainEvent({
         eventType: 'credit:request_updated',
         aggregateType: 'ShopkeeperCreditRequest',
         aggregateId: String(reqDoc._id),
-        targetUserIds: [String(req.user!._id), String(shop.ownerId)],
-        payload: { requestId: String(reqDoc._id), status: 'under_review' },
+        targetUserIds: replyRecipients,
+        payload: {
+          requestId: String(reqDoc._id),
+          shopId: String(reqDoc.shopId),
+          customerId: String(req.user!._id),
+          status: 'under_review',
+        },
       });
     }
 
@@ -4141,12 +4435,13 @@ router.post(
     await acct.save();
 
     const shop = await Shop.findById(acct.shopId).select('ownerId name').lean();
+    const acceptRecipients = await getShopCreditRecipientUserIds(acct.shopId, [req.user!._id, shop?.ownerId]);
     await publishDomainEvent({
       eventType: 'credit:terms-accepted',
       aggregateType: 'ShopkeeperCreditAccount',
       aggregateId: String(acct._id),
-      targetUserIds: [String(req.user!._id), ...(shop?.ownerId ? [String(shop.ownerId)] : [])],
-      targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
+      targetUserIds: acceptRecipients,
+      targetRoles: ['admin', 'super_admin'],
       payload: {
         accountId: String(acct._id),
         shopId: String(acct.shopId),
@@ -4246,13 +4541,31 @@ router.post(
         createdBy: req.user!._id,
       });
       if (shop) {
-        await notificationAdapter.notify({
-          userId: shop.ownerId,
-          event: 'KHATA_CASH_REPAY_PENDING',
-          title: `Cash Repayment Confirmation Requested (${txnRef})`,
-          message: `${req.user!.fullName} initiated in-person cash repayment of ₹${(req.body.amountPaise / 100).toFixed(2)}. Please confirm once received.`,
-          metadata: { accountId: acct._id, txnRef },
-        });
+        const cashRepayRecipients = await getShopCreditRecipientUserIds(acct.shopId, [req.user!._id, shop.ownerId]);
+        await Promise.all([
+          notificationAdapter.notify({
+            userId: shop.ownerId,
+            event: 'KHATA_CASH_REPAY_PENDING',
+            title: `Cash Repayment Confirmation Requested (${txnRef})`,
+            message: `${req.user!.fullName} initiated in-person cash repayment of ₹${(req.body.amountPaise / 100).toFixed(2)}. Please confirm once received.`,
+            metadata: { accountId: acct._id, txnRef },
+          }),
+          publishDomainEvent({
+            eventType: 'credit:repayment-created',
+            aggregateType: 'ShopkeeperCreditAccount',
+            aggregateId: String(acct._id),
+            targetUserIds: cashRepayRecipients,
+            targetRoles: ['admin', 'super_admin'],
+            payload: {
+              accountId: String(acct._id),
+              shopId: String(acct.shopId),
+              customerId: String(acct.customerId),
+              txnRef,
+              amountPaise: req.body.amountPaise,
+              verificationStatus: 'pending_verification',
+            },
+          }),
+        ]);
       }
       return ok(res, { mode: 'cash_pending_confirmation', transaction: pendingTxn }, 'Cash repayment submitted; awaiting retailer confirmation', 201);
     }

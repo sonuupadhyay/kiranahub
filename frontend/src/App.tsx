@@ -1,5 +1,5 @@
 import React, { Component, Suspense, lazy } from 'react';
-import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
@@ -259,10 +259,18 @@ function ProtectedRoute({
 }) {
   const user = useAppStore((s) => s.user);
   const accessToken = useAppStore((s) => s.accessToken);
+  const location = useLocation();
   const meta = PORTAL_CONFIG[CURRENT_PORTAL];
   const effectiveRequiredRole = requiredRole || meta.requiredRole || (CURRENT_PORTAL === 'customer' ? 'customer' : undefined);
 
-  if (!user || !accessToken) return <Navigate to={loginPath || meta.loginPath} replace />;
+  if (!user || !accessToken) {
+    const baseLogin = loginPath || meta.loginPath;
+    if (CURRENT_PORTAL === 'customer' && location.pathname !== '/login') {
+      const returnTo = `${location.pathname}${location.search || ''}`;
+      return <Navigate to={`${baseLogin}?redirect=${encodeURIComponent(returnTo)}`} replace />;
+    }
+    return <Navigate to={baseLogin} replace />;
+  }
   if (effectiveRequiredRole && !isAuthorizedForPortalRole(user, effectiveRequiredRole)) {
     return (
       <div className="min-h-[70vh] flex items-center justify-center p-6 text-slate-900">

@@ -8,6 +8,7 @@ import { generateRef } from '../../utils/crypto.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import {
   CreditActorContext,
+  decideRetailerCreditRequest,
   disableOrUpdateCreditStatus,
   getAndUpdateCreditRolePermissions,
   getCreditCustomerDetail,
@@ -17,8 +18,10 @@ import {
   getCustomerStatementForShop,
   getOrCreateCreditSettings,
   getRetailerCreditDashboard,
+  grantCustomerCreditByLookup,
   listCreditCustomers,
   listOverdueObligations,
+  listRetailerCreditRequests,
   listUpcomingDueObligations,
   postAuthorizedCreditAdjustment,
   recordRetailerManualRepayment,
@@ -109,7 +112,73 @@ export function createRetailerCreditRouter() {
     })
   );
 
-  // 3. Credit Customers & Limit Management
+  // 3. Credit Requests, Customers & Limit Management
+  router.get(
+    '/requests',
+    asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const actor = await resolveCreditActor(req, ['khata.manage', 'finance.view', 'credit.approve']);
+      const items = await listRetailerCreditRequests(
+        actor,
+        typeof req.query.status === 'string' ? req.query.status : 'all'
+      );
+      return ok(res, items);
+    })
+  );
+
+  router.post(
+    '/requests/:requestId/decide',
+    validate(
+      z.object({
+        decision: z.enum(['approve', 'reject', 'request_info']),
+        approvedLimitPaise: z.number().int().min(1000).max(50000000).optional(),
+        durationDays: z.number().int().min(1).max(365).optional(),
+        repaymentTerms: z.string().max(400).optional(),
+        conditions: z.string().max(400).optional(),
+        rejectionReason: z.string().max(400).optional(),
+        notes: z.string().max(400).optional(),
+      })
+    ),
+    asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const actor = await resolveCreditActor(req, ['credit.approve', 'khata.manage']);
+      const result = await decideRetailerCreditRequest({
+        actor,
+        requestId: String(req.params.requestId),
+        ...req.body,
+      });
+      return ok(res, result, `Credit request ${req.body.decision} processed`);
+    })
+  );
+
+  router.post(
+    '/grant',
+    validate(
+      z.object({
+        customerId: z.string().optional(),
+        customerMobile: z.string().regex(/^[6-9]\d{9}$/).optional(),
+        customerEmail: z.string().email().optional(),
+        creditLimitPaise: z.number().int().min(1000).max(50000000),
+        durationDays: z.number().int().min(1).max(365).optional(),
+        dueDateRule: z.enum(['order_date', 'invoice_date', 'fixed_tenure', 'days_after_purchase', 'fixed_calendar_day']).optional(),
+        fixedCalendarDay: z.number().int().min(1).max(28).optional(),
+        gracePeriodDays: z.number().int().min(0).max(60).optional(),
+        maxOutstandingPaise: z.number().int().min(1000).optional(),
+        approvalPolicy: z.enum(['auto_within_rules', 'retailer_approval_always']).optional(),
+        requireTermsAcceptance: z.boolean().optional(),
+        repaymentTerms: z.string().max(400).optional(),
+        conditions: z.string().max(400).optional(),
+        reason: z.string().max(400).optional(),
+      })
+    ),
+    asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const actor = await resolveCreditActor(req, ['credit.approve', 'credit.limit.manage', 'khata.manage']);
+      const acct = await grantCustomerCreditByLookup({
+        actor,
+        ...req.body,
+      });
+      return ok(res, acct, 'Customer credit facility granted', 201);
+    })
+  );
+
   router.get(
     '/customers',
     asyncHandler(async (req: AuthenticatedRequest, res) => {

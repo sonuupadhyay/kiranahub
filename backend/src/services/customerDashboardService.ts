@@ -136,8 +136,25 @@ export async function buildCustomerDashboardOverview(params: {
   // Strictly separated Credit Outstandings
   const retailerOutstandingPaise = khataAccounts.reduce((s, a) => s + Math.max(0, a.outstandingPaise || 0), 0);
   const retailerLimitPaise = khataAccounts
-    .filter((a) => a.status === 'active' && a.isCustomerVerified)
+    .filter(
+      (a) =>
+        a.status === 'active' &&
+        a.isCustomerVerified &&
+        a.creditEnabled !== false &&
+        (!a.facilityStatus || ['active', 'approved'].includes(a.facilityStatus))
+    )
     .reduce((s, a) => s + Math.max(0, a.creditLimitPaise || 0), 0);
+  const retailerAvailablePaise = khataAccounts
+    .filter(
+      (a) =>
+        a.status === 'active' &&
+        a.isCustomerVerified &&
+        a.creditEnabled !== false &&
+        (!a.facilityStatus || ['active', 'approved'].includes(a.facilityStatus))
+    )
+    .reduce((s, a) => s + Math.max(0, (a.creditLimitPaise || 0) - (a.outstandingPaise || 0)), 0);
+  const retailerIsOverLimit = retailerOutstandingPaise > retailerLimitPaise;
+  const retailerOverLimitPaise = Math.max(0, retailerOutstandingPaise - retailerLimitPaise);
 
   const lenderOutstandingPaise = lenderFacilities.reduce((s, f) => s + Math.max(0, f.outstandingPaise || 0), 0);
   const lenderLimitPaise = lenderFacilities
@@ -259,8 +276,11 @@ export async function buildCustomerDashboardOverview(params: {
       retailer: {
         accountsCount: khataAccounts.length,
         limitPaise: retailerLimitPaise,
+        usedPaise: retailerOutstandingPaise,
         outstandingPaise: retailerOutstandingPaise,
-        availablePaise: Math.max(0, retailerLimitPaise - retailerOutstandingPaise),
+        availablePaise: retailerAvailablePaise,
+        isOverLimit: retailerIsOverLimit,
+        overLimitPaise: retailerOverLimitPaise,
         upcomingPaise: retailerUpcomingPaise,
         overdueCount: retailerOverdueObs.length,
       },

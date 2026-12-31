@@ -318,6 +318,12 @@ describe('Customer Storefront Discovery, Multi-Retailer, Real-Time WS, PIN Isola
     expect(storesAfterDeactivate.body.data.items.some((s: { _id: string }) => s._id === String(retA.shop._id))).toBe(false);
     expect(storesAfterDeactivate.body.data.items.some((s: { _id: string }) => s._id === String(retB.shop._id))).toBe(true);
 
+    // All-retailers directory (/api/shops?limit=200) must dynamically return approved stores across ALL PINs (including retB in 802212) while hiding deactivated Store A
+    const allShopsRes = await request(app).get('/api/shops?limit=200');
+    expect(allShopsRes.status).toBe(200);
+    expect(allShopsRes.body.data.some((s: { _id: string }) => s._id === String(retB.shop._id))).toBe(true);
+    expect(allShopsRes.body.data.some((s: { _id: string }) => s._id === String(retA.shop._id))).toBe(false);
+
     // Negative checks: Invalid PIN -> 400; Unauthorized store/admin edits -> 401/403/404
     expect((await request(app).get('/api/customer/stores/nearby?pinCode=123')).status).toBe(400);
     expect([403, 404]).toContain((await request(app).put('/api/retailer/store/address').set('Authorization', `Bearer ${customerToken}`).send({ areaName: 'Karakat', city: 'Rohtas', state: 'Bihar', country: 'India', pincode: '802212' })).status);

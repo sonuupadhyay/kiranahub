@@ -13,7 +13,7 @@ import {
 import { Order } from '../models/Orders.js';
 import { generateRef } from '../utils/crypto.js';
 import { AppError } from '../utils/errors.js';
-import { publishDomainEvent } from './events.js';
+import { getShopCreditRecipientUserIds, publishDomainEvent } from './events.js';
 
 export function computeObligationDueDate(params: {
   baseDate?: Date;
@@ -268,6 +268,7 @@ export async function postAtomicCreditPurchase(params: {
     description: `Shopkeeper credit sale ${orderNumber}`,
   });
 
+  const targetIds = await getShopCreditRecipientUserIds(shop._id, [customerId, shop.ownerId]);
   await Promise.all([
     notificationAdapter.notify({
       userId: customerId,
@@ -287,11 +288,12 @@ export async function postAtomicCreditPurchase(params: {
       eventType: 'credit:purchase_created',
       aggregateType: 'ShopkeeperCreditAccount',
       aggregateId: String(updatedAcct._id),
-      targetUserIds: [String(customerId), String(shop.ownerId)],
+      targetUserIds: targetIds,
       targetRoles: ['admin', 'super_admin', 'finance_manager'],
       payload: {
         accountId: String(updatedAcct._id),
         shopId: String(shop._id),
+        customerId: String(customerId),
         txnRef,
         orderNumber,
         amountPaise: totalPaise,
@@ -304,9 +306,26 @@ export async function postAtomicCreditPurchase(params: {
       eventType: 'credit:balance_updated',
       aggregateType: 'ShopkeeperCreditAccount',
       aggregateId: String(updatedAcct._id),
-      targetUserIds: [String(customerId), String(shop.ownerId)],
+      targetUserIds: targetIds,
+      targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
       payload: {
         accountId: String(updatedAcct._id),
+        shopId: String(shop._id),
+        customerId: String(customerId),
+        outstandingPaise: balanceAfter,
+        availableCreditPaise: Math.max(0, updatedAcct.creditLimitPaise - balanceAfter),
+      },
+    }),
+    publishDomainEvent({
+      eventType: 'credit:balance-updated',
+      aggregateType: 'ShopkeeperCreditAccount',
+      aggregateId: String(updatedAcct._id),
+      targetUserIds: targetIds,
+      targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
+      payload: {
+        accountId: String(updatedAcct._id),
+        shopId: String(shop._id),
+        customerId: String(customerId),
         outstandingPaise: balanceAfter,
         availableCreditPaise: Math.max(0, updatedAcct.creditLimitPaise - balanceAfter),
       },
@@ -315,7 +334,7 @@ export async function postAtomicCreditPurchase(params: {
       eventType: 'customer:credit-utilized',
       aggregateType: 'RetailerCustomer',
       aggregateId: `${String(shop._id)}:${String(customerId)}`,
-      targetUserIds: [String(shop.ownerId), String(customerId)],
+      targetUserIds: targetIds,
       targetRoles: ['retail_shopkeeper', 'admin'],
       payload: { shopId: String(shop._id), customerId: String(customerId), amountPaise: totalPaise, outstandingPaise: balanceAfter },
     }),
@@ -323,7 +342,7 @@ export async function postAtomicCreditPurchase(params: {
       eventType: 'credit:order-created',
       aggregateType: 'ShopkeeperCreditAccount',
       aggregateId: String(updatedAcct._id),
-      targetUserIds: [String(shop.ownerId), String(customerId)],
+      targetUserIds: targetIds,
       targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
       payload: { accountId: String(updatedAcct._id), shopId: String(shop._id), customerId: String(customerId), orderNumber, txnRef, amountPaise: totalPaise, outstandingPaise: balanceAfter },
     }),
@@ -331,17 +350,17 @@ export async function postAtomicCreditPurchase(params: {
       eventType: 'credit:transaction-created',
       aggregateType: 'ShopkeeperCreditAccount',
       aggregateId: String(updatedAcct._id),
-      targetUserIds: [String(shop.ownerId), String(customerId)],
+      targetUserIds: targetIds,
       targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
-      payload: { accountId: String(updatedAcct._id), shopId: String(shop._id), txnRef, type: 'CREDIT_SALE', amountPaise: totalPaise, outstandingPaise: balanceAfter },
+      payload: { accountId: String(updatedAcct._id), shopId: String(shop._id), customerId: String(customerId), txnRef, type: 'CREDIT_SALE', amountPaise: totalPaise, outstandingPaise: balanceAfter },
     }),
     publishDomainEvent({
       eventType: 'credit:outstanding-updated',
       aggregateType: 'ShopkeeperCreditAccount',
       aggregateId: String(updatedAcct._id),
-      targetUserIds: [String(shop.ownerId), String(customerId)],
+      targetUserIds: targetIds,
       targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
-      payload: { accountId: String(updatedAcct._id), shopId: String(shop._id), outstandingPaise: balanceAfter, availableCreditPaise: Math.max(0, updatedAcct.creditLimitPaise - balanceAfter) },
+      payload: { accountId: String(updatedAcct._id), shopId: String(shop._id), customerId: String(customerId), outstandingPaise: balanceAfter, availableCreditPaise: Math.max(0, updatedAcct.creditLimitPaise - balanceAfter) },
     }),
   ]);
 
@@ -508,7 +527,10 @@ export async function applyVerifiedCreditRepayment(params: {
     description: `Verified ${txnType.replace('_', ' ')} ${txnRef}`,
   });
 
-  const targetIds = [String(updatedAcct.customerId), ...(shop ? [String(shop.ownerId)] : [])];
+  const targetIds = await getShopCreditRecipientUserIds(updatedAcct.shopId, [
+    updatedAcct.customerId,
+    shop?.ownerId,
+  ]);
   await Promise.all([
     notificationAdapter.notify({
       userId: updatedAcct.customerId,
@@ -534,7 +556,7 @@ export async function applyVerifiedCreditRepayment(params: {
       aggregateId: String(updatedAcct._id),
       targetUserIds: targetIds,
       targetRoles: ['super_admin', 'admin', 'finance_manager', 'retail_shopkeeper'],
-      payload: { accountId: String(updatedAcct._id), txnRef, amountPaise: params.amountPaise, outstandingPaise: after },
+      payload: { accountId: String(updatedAcct._id), shopId: String(updatedAcct.shopId), customerId: String(updatedAcct.customerId), txnRef, amountPaise: params.amountPaise, outstandingPaise: after },
     }),
     publishDomainEvent({
       eventType: 'credit:repayment_received',
@@ -544,6 +566,8 @@ export async function applyVerifiedCreditRepayment(params: {
       targetRoles: ['super_admin', 'admin', 'finance_manager'],
       payload: {
         accountId: String(updatedAcct._id),
+        shopId: String(updatedAcct.shopId),
+        customerId: String(updatedAcct.customerId),
         txnRef,
         type: txnType,
         amountPaise: params.amountPaise,
@@ -556,8 +580,25 @@ export async function applyVerifiedCreditRepayment(params: {
       aggregateType: 'ShopkeeperCreditAccount',
       aggregateId: String(updatedAcct._id),
       targetUserIds: targetIds,
+      targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
       payload: {
         accountId: String(updatedAcct._id),
+        shopId: String(updatedAcct.shopId),
+        customerId: String(updatedAcct.customerId),
+        outstandingPaise: after,
+        availableCreditPaise: Math.max(0, updatedAcct.creditLimitPaise - after),
+      },
+    }),
+    publishDomainEvent({
+      eventType: 'credit:balance-updated',
+      aggregateType: 'ShopkeeperCreditAccount',
+      aggregateId: String(updatedAcct._id),
+      targetUserIds: targetIds,
+      targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
+      payload: {
+        accountId: String(updatedAcct._id),
+        shopId: String(updatedAcct.shopId),
+        customerId: String(updatedAcct.customerId),
         outstandingPaise: after,
         availableCreditPaise: Math.max(0, updatedAcct.creditLimitPaise - after),
       },
@@ -576,7 +617,15 @@ export async function applyVerifiedCreditRepayment(params: {
       aggregateId: String(updatedAcct._id),
       targetUserIds: targetIds,
       targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
-      payload: { accountId: String(updatedAcct._id), shopId: String(updatedAcct.shopId), txnRef, amountPaise: params.amountPaise, outstandingPaise: after },
+      payload: { accountId: String(updatedAcct._id), shopId: String(updatedAcct.shopId), customerId: String(updatedAcct.customerId), txnRef, amountPaise: params.amountPaise, outstandingPaise: after },
+    }),
+    publishDomainEvent({
+      eventType: 'credit:repayment-recorded',
+      aggregateType: 'ShopkeeperCreditAccount',
+      aggregateId: String(updatedAcct._id),
+      targetUserIds: targetIds,
+      targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
+      payload: { accountId: String(updatedAcct._id), shopId: String(updatedAcct.shopId), customerId: String(updatedAcct.customerId), txnRef, amountPaise: params.amountPaise, outstandingPaise: after },
     }),
     publishDomainEvent({
       eventType: 'credit:repayment-verified',
@@ -584,7 +633,7 @@ export async function applyVerifiedCreditRepayment(params: {
       aggregateId: String(updatedAcct._id),
       targetUserIds: targetIds,
       targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
-      payload: { accountId: String(updatedAcct._id), shopId: String(updatedAcct.shopId), txnRef, amountPaise: params.amountPaise, outstandingPaise: after },
+      payload: { accountId: String(updatedAcct._id), shopId: String(updatedAcct.shopId), customerId: String(updatedAcct.customerId), txnRef, amountPaise: params.amountPaise, outstandingPaise: after },
     }),
     publishDomainEvent({
       eventType: 'credit:outstanding-updated',
@@ -592,7 +641,7 @@ export async function applyVerifiedCreditRepayment(params: {
       aggregateId: String(updatedAcct._id),
       targetUserIds: targetIds,
       targetRoles: ['retail_shopkeeper', 'customer', 'admin'],
-      payload: { accountId: String(updatedAcct._id), shopId: String(updatedAcct.shopId), outstandingPaise: after, availableCreditPaise: Math.max(0, updatedAcct.creditLimitPaise - after) },
+      payload: { accountId: String(updatedAcct._id), shopId: String(updatedAcct.shopId), customerId: String(updatedAcct.customerId), outstandingPaise: after, availableCreditPaise: Math.max(0, updatedAcct.creditLimitPaise - after) },
     }),
   ]);
 
@@ -637,6 +686,7 @@ export async function buildCustomerCreditDashboard(customerId: Types.ObjectId) {
   }
 
   let totalApprovedLimitPaise = 0;
+  let totalAvailableCreditSumPaise = 0;
   let usedCreditPaise = 0;
   let totalOutstandingPaise = 0;
   let overdueAmountPaise = 0;
@@ -666,11 +716,23 @@ export async function buildCustomerCreditDashboard(customerId: Types.ObjectId) {
           : 0;
       const acctUpcomingPaise = obUpcoming || legacyUpcoming;
 
-      const isActiveFacility = ['active', 'approved'].includes(facilityStatus);
+      const isActiveFacility =
+        ['active', 'approved'].includes(facilityStatus) &&
+        a.isCustomerVerified !== false &&
+        a.creditEnabled !== false;
       const availableCreditPaise = isActiveFacility ? Math.max(0, a.creditLimitPaise - a.outstandingPaise) : 0;
+      const overLimitPaise = Math.max(0, a.outstandingPaise - a.creditLimitPaise);
+      const isOverLimit = overLimitPaise > 0;
+      const utilizationPct =
+        a.creditLimitPaise > 0
+          ? Math.min(100, Math.round((a.outstandingPaise / a.creditLimitPaise) * 100))
+          : a.outstandingPaise > 0
+            ? 100
+            : 0;
 
       if (isActiveFacility) {
         totalApprovedLimitPaise += a.creditLimitPaise;
+        totalAvailableCreditSumPaise += availableCreditPaise;
       }
       usedCreditPaise += a.outstandingPaise;
       totalOutstandingPaise += a.outstandingPaise;
@@ -698,6 +760,9 @@ export async function buildCustomerCreditDashboard(customerId: Types.ObjectId) {
         facilityStatus,
         usedCreditPaise: a.outstandingPaise,
         availableCreditPaise,
+        isOverLimit,
+        overLimitPaise,
+        utilizationPct,
         overdueAmountPaise: acctOverduePaise,
         upcomingRepaymentPaise: acctUpcomingPaise,
         totalRepaidPaise: Math.max(acctRepaid, a.totalRepaidPaise || 0),
@@ -706,7 +771,7 @@ export async function buildCustomerCreditDashboard(customerId: Types.ObjectId) {
     })
   );
 
-  const availableCreditPaise = Math.max(0, totalApprovedLimitPaise - usedCreditPaise);
+  const availableCreditPaise = totalAvailableCreditSumPaise;
   const upcomingDue = retailerCards.filter((a) => a.upcomingRepaymentPaise > 0);
   const overdueAccounts = retailerCards.filter((a) => a.overdueAmountPaise > 0);
 
@@ -716,6 +781,8 @@ export async function buildCustomerCreditDashboard(customerId: Types.ObjectId) {
       usedCreditPaise,
       availableCreditPaise,
       totalOutstandingPaise,
+      isOverLimit: retailerCards.some((a) => a.isOverLimit),
+      overLimitPaise: retailerCards.reduce((s, a) => s + a.overLimitPaise, 0),
       overdueAmountPaise,
       upcomingRepaymentPaise,
       nextDueDate: earliestNextDueDate,

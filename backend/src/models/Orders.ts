@@ -128,6 +128,7 @@ export interface IOrder extends Document {
     deliveredQty?: number;
     returnedQty?: number;
     cancelledQty?: number;
+    mrpPaise?: number;
     unitPricePaise: number;
     discountPaise?: number;
     gstBps: number;
@@ -221,13 +222,18 @@ export interface IOrder extends Document {
       discountPaise: number;
     }[];
   };
+  totalMrpPaise?: number;
+  productDiscountPaise?: number;
   subtotalPaise: number;
   discountPaise: number;
   taxPaise: number;
+  includedTaxPaise?: number;
+  otherChargesPaise?: number;
   deliveryFeePaise: number;
   platformFeePaise: number;
   sellerPayablePaise: number;
   totalPaise: number;
+  sellerName?: string;
   idempotencyKey?: string;
   rejectionReason?: string;
   cancellationReason?: string;
@@ -475,6 +481,7 @@ const orderSchema = new Schema<IOrder>(
         deliveredQty: Number,
         returnedQty: Number,
         cancelledQty: Number,
+        mrpPaise: { type: Number, default: 0 },
         unitPricePaise: { type: Number, required: true },
         discountPaise: { type: Number, default: 0 },
         gstBps: { type: Number, default: 0 },
@@ -580,13 +587,18 @@ const orderSchema = new Schema<IOrder>(
         },
       ],
     },
+    totalMrpPaise: { type: Number, default: 0 },
+    productDiscountPaise: { type: Number, default: 0 },
     subtotalPaise: { type: Number, required: true },
     discountPaise: { type: Number, default: 0 },
     taxPaise: { type: Number, default: 0 },
+    includedTaxPaise: { type: Number, default: 0 },
+    otherChargesPaise: { type: Number, default: 0 },
     deliveryFeePaise: { type: Number, default: 0 },
     platformFeePaise: { type: Number, default: 0 },
     sellerPayablePaise: { type: Number, required: true },
     totalPaise: { type: Number, required: true },
+    sellerName: String,
     idempotencyKey: { type: String, sparse: true, unique: true },
     rejectionReason: String,
     cancellationReason: String,

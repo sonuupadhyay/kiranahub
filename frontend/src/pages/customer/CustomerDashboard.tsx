@@ -239,6 +239,19 @@ export function CustomerDashboard() {
     enabled: Boolean(user),
   });
 
+  useEffect(() => {
+    if (!user) return;
+    const handler = () => {
+      void qc.invalidateQueries({ queryKey: ['customer-overview'] });
+      void qc.invalidateQueries({ queryKey: ['my-khata'] });
+      void qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0] ?? '').startsWith('khata-detail-') });
+      void qc.invalidateQueries({ queryKey: ['notifications'] });
+      void qc.invalidateQueries({ queryKey: ['notifications-unread'] });
+    };
+    window.addEventListener('rh:retailer-credit-event', handler);
+    return () => window.removeEventListener('rh:retailer-credit-event', handler);
+  }, [qc, user]);
+
   const { data: lenderDashData } = useQuery({
     queryKey: ['lender-credit-dashboard'],
     queryFn: async () => (await api.get('/lender-credit/dashboard')).data.data,
@@ -329,6 +342,13 @@ export function CustomerDashboard() {
   const { data: shops = [] } = useQuery({
     queryKey: ['shops', pincode],
     queryFn: async () => (await api.get(`/shops?pincode=${pincode}`)).data.data,
+    refetchInterval: 15_000,
+  });
+
+  const { data: allRetailerShops = [] } = useQuery({
+    queryKey: ['all-retailer-shops'],
+    queryFn: async () => (await api.get('/shops?limit=200')).data.data || [],
+    refetchInterval: 15_000,
   });
 
   const invoiceQ = useQuery({
@@ -687,9 +707,17 @@ export function CustomerDashboard() {
                     <span className="font-extrabold text-slate-900">{isHindi ? 'रिटेलर खाता क्रेडिट' : 'Retailer Khata Credit'}</span>
                     <Button size="sm" variant="ghost" onClick={() => { setCreditSubTab('retailer'); setActiveTab('credit'); }}>Open</Button>
                   </div>
-                  <div>Limit: <strong>{formatINR(overviewData?.creditSummary?.retailer?.limitPaise || 0)}</strong></div>
-                  <div>Outstanding: <strong className="text-rose-600">{formatINR(overviewData?.creditSummary?.retailer?.outstandingPaise || 0)}</strong></div>
-                  <div>Upcoming: <strong>{formatINR(overviewData?.creditSummary?.retailer?.upcomingPaise || 0)}</strong></div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div>{isHindi ? 'सीमा:' : 'Limit:'} <strong>{formatINR(overviewData?.creditSummary?.retailer?.limitPaise || 0)}</strong></div>
+                    <div>{isHindi ? 'उपलब्ध:' : 'Available:'} <strong className="text-emerald-700">{formatINR(overviewData?.creditSummary?.retailer?.availablePaise || 0)}</strong></div>
+                    <div>{isHindi ? 'बकाया:' : 'Outstanding:'} <strong className="text-rose-600">{formatINR(overviewData?.creditSummary?.retailer?.outstandingPaise || 0)}</strong></div>
+                    <div>{isHindi ? 'आगामी:' : 'Upcoming:'} <strong>{formatINR(overviewData?.creditSummary?.retailer?.upcomingPaise || 0)}</strong></div>
+                  </div>
+                  {overviewData?.creditSummary?.retailer?.isOverLimit && (
+                    <div className="text-[11px] font-bold text-rose-700 bg-rose-50 px-2 py-1 rounded-lg">
+                      {isHindi ? 'सीमा से अधिक बकाया — उपलब्ध क्रेडिट ₹0' : `Over-limit by ${formatINR(overviewData.creditSummary.retailer.overLimitPaise || 0)}`}
+                    </div>
+                  )}
                 </Card>
                 <Card className="p-4 border-l-4 border-l-amber-500 space-y-2 text-xs">
                   <div className="flex justify-between items-center">
@@ -1827,16 +1855,31 @@ export function CustomerDashboard() {
       )}
 
       {activeTab === 'shops' && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {shops.map((s: { _id: string; slug: string; name: string; address: string; estimatedDeliveryMins: number }) => (
-            <Card key={s._id} className="p-4 flex justify-between items-center">
-              <div>
-                <h3 className="font-bold text-slate-900">{s.name}</h3>
-                <p className="text-xs text-slate-500">{s.address} • {s.estimatedDeliveryMins} mins</p>
-              </div>
-              <Button size="sm" onClick={() => navigate(`/shops/${s.slug}`)}>{t('customer:home.viewStore')}</Button>
+        <div className="space-y-4">
+          {shops.length === 0 && (
+            <Card className="p-4 bg-blue-50/70 border-blue-200 text-xs text-blue-950">
+              {isHindi
+                ? `पिनकोड ${pincode} में कोई स्थानीय स्टोर नहीं मिला — नीचे सभी ${allRetailerShops.length} स्वीकृत स्टोर रीयल-टाइम में दिखाए जा रहे हैं।`
+                : `0 stores directly deliver to PIN ${pincode} — showing all ${allRetailerShops.length} approved retailers live below.`}
             </Card>
-          ))}
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {(shops.length > 0 ? shops : allRetailerShops).map(
+              (s: { _id: string; slug: string; name: string; address: string; city?: string; pincode?: string; estimatedDeliveryMins: number }) => (
+                <Card key={s._id} className="p-4 flex justify-between items-center gap-3">
+                  <div>
+                    <h3 className="font-bold text-slate-900">{s.name}</h3>
+                    <p className="text-xs text-slate-500">
+                      {s.address}
+                      {s.city ? `, ${s.city}` : ''}
+                      {s.pincode ? ` (${s.pincode})` : ''} • {s.estimatedDeliveryMins || 25} mins
+                    </p>
+                  </div>
+                  <Button size="sm" onClick={() => navigate(`/store/${s._id}`)}>{t('customer:home.viewStore')}</Button>
+                </Card>
+              )
+            )}
+          </div>
         </div>
       )}
 

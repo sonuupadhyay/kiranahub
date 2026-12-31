@@ -148,6 +148,14 @@ export function CheckoutPage() {
     Array<{
       _id: string;
       orderNumber: string;
+      sellerName?: string;
+      totalMrpPaise?: number;
+      productDiscountPaise?: number;
+      subtotalPaise?: number;
+      discountPaise?: number;
+      deliveryFeePaise?: number;
+      taxPaise?: number;
+      otherChargesPaise?: number;
       totalPaise: number;
       paymentStatus: string;
       paymentMode: string;
@@ -156,11 +164,14 @@ export function CheckoutPage() {
       deliverySlot?: string;
       deliverySlotWindow?: string;
       deliverySlotDate?: string;
+      deliveryZoneSnapshot?: { estimatedDeliveryMins?: number };
       deliveryAddress?: SavedAddress;
-      items?: Array<{ name: string; quantity: number; lineTotalPaise: number; packSize?: string }>;
+      items?: Array<{ name: string; quantity: number; lineTotalPaise: number; packSize?: string; unitPricePaise?: number }>;
     }>
   >([]);
   const [resultOrders, setResultOrders] = useState<typeof pendingOrdersSnapshot>([]);
+  const [deliverySlotsByShopSelection, setDeliverySlotsByShopSelection] = useState<Record<string, string>>({});
+  const [slotReservationsByShop, setSlotReservationsByShop] = useState<Record<string, string>>({});
 
   // Stable idempotency key per checkout attempt to prevent duplicate orders on double clicks
   const attemptIdempotencyRef = useRef<string>(`b2c_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
@@ -472,9 +483,10 @@ export function CheckoutPage() {
     setError('');
     setBusy(true);
     try {
-      const reqAmt = Math.max(10000, reviewData?.financialSummary?.finalPayablePaise || cart?.grandTotalPaise || 10000);
+      const reqAmt = Math.max(10000, reviewData?.financialSummary?.finalPayablePaise || session?.activeTotals?.grandTotalPaise || cart?.grandTotalPaise || 10000);
+      const currentMethods: PaymentMethodEligibility[] = session?.paymentMethods || [];
       const lenders: Array<{ code: string }> =
-        (paymentMethods.find((m) => m.mode === 'lender_financing')?.details?.availableLenders as Array<{ code: string }>) || [];
+        (currentMethods.find((m) => m.mode === 'lender_financing')?.details?.availableLenders as Array<{ code: string }>) || [];
       const lenderCode = lenders[0]?.code || 'MOCK_NBFC_01';
       const applyRes = await api.post('/lender-applications', {
         lenderCode,
@@ -531,6 +543,8 @@ export function CheckoutPage() {
           qc.invalidateQueries({ queryKey: ['cart'] }),
           qc.invalidateQueries({ queryKey: ['checkout-session'] }),
           qc.invalidateQueries({ queryKey: ['my-orders'] }),
+          qc.invalidateQueries({ queryKey: ['my-orders-track'] }),
+          qc.invalidateQueries({ queryKey: ['customer-overview'] }),
         ]);
       } else {
         for (const pa of actions) {
@@ -538,10 +552,11 @@ export function CheckoutPage() {
             reason: 'Customer cancelled or payment declined at gateway',
           });
         }
+        setPendingOrdersSnapshot((prev) => prev.map((o) => ({ ...o, paymentStatus: 'failed' })));
         setError(
           isHindi
-            ? 'भुगतान विफल रहा। आपका ऑर्डर सहेजा गया है — आप नीचे सुरक्षित रूप से पुनः भुगतान कर सकते हैं (कोई डुप्लिकेट ऑर्डर नहीं बनेगा)।'
-            : 'Payment failed or was cancelled. Your order is saved safely — you can retry payment below without creating a duplicate order.'
+            ? 'भुगतान विफल रहा। आपका ऑर्डर सहेजा गया है — नीचे "भुगतान पुनः प्रयास करें" पर क्लिक करें (कोई डुप्लिकेट ऑर्डर नहीं बनेगा)।'
+            : 'Payment failed or was cancelled. Your order is saved safely without marking it paid — click Retry Payment below to re-open a verified gateway session.'
         );
       }
     } catch (err) {
@@ -572,7 +587,12 @@ export function CheckoutPage() {
         setResultOrders(pendingOrdersSnapshot.map((o) => ({ ...o, paymentStatus: 'paid', status: 'confirmed' })));
       } else {
         setPendingPaymentActions(nextActions);
-        await verifyPendingPayments(nextActions, pendingOrdersSnapshot, true);
+        setPendingOrdersSnapshot((prev) => prev.map((o) => ({ ...o, paymentStatus: 'pending' })));
+        setInfoMsg(
+          isHindi
+            ? 'नया भुगतान सत्र तैयार है — भुगतान पूर्ण करने के लिए नीचे "सत्यापित भुगतान पूर्ण करें" पर क्लिक करें।'
+            : 'Fresh gateway session initiated — click "Complete Verified Payment" below to confirm.'
+        );
       }
     } catch (err) {
       setError(getApiError(err));
@@ -620,7 +640,11 @@ export function CheckoutPage() {
         fulfillmentType,
         substitutionPreference,
         deliverySlot,
+        deliverySlotsByShop:
+          Object.keys(deliverySlotsByShopSelection).length > 0 ? deliverySlotsByShopSelection : undefined,
         slotReservationId: slotReservationId || undefined,
+        slotReservationIdsByShop:
+          Object.keys(slotReservationsByShop).length > 0 ? slotReservationsByShop : undefined,
         deliveryInstructions: deliveryInstructions.trim() || undefined,
         couponCode: effectiveCoupon,
         redeemLoyaltyPoints: cart?.loyaltyPointsRedeemed || undefined,
@@ -646,6 +670,8 @@ export function CheckoutPage() {
         qc.invalidateQueries({ queryKey: ['cart'] }),
         qc.invalidateQueries({ queryKey: ['checkout-session'] }),
         qc.invalidateQueries({ queryKey: ['my-orders'] }),
+        qc.invalidateQueries({ queryKey: ['my-orders-track'] }),
+        qc.invalidateQueries({ queryKey: ['customer-overview'] }),
       ]);
     } catch (err: unknown) {
       const apiErr = err as {
@@ -705,7 +731,7 @@ export function CheckoutPage() {
           <p className="font-bold text-slate-800">
             {isHindi ? 'चेकआउट आगे बढ़ाने के लिए कृपया साइन इन करें' : 'Please sign in to proceed with checkout'}
           </p>
-          <Button className="mt-4" onClick={() => navigate('/login')}>
+          <Button className="mt-4" onClick={() => navigate('/login?redirect=/checkout')}>
             {t('common:nav.login')}
           </Button>
         </Card>
@@ -735,12 +761,20 @@ export function CheckoutPage() {
           </div>
 
           <div className="space-y-4">
-            {resultOrders.map((o) => (
+            {resultOrders.map((o) => {
+              const ordMrp = o.totalMrpPaise || ((o.subtotalPaise || 0) + (o.productDiscountPaise || 0));
+              const ordProdDisc = o.productDiscountPaise || 0;
+              return (
               <div key={o._id} className="p-4 rounded-2xl bg-surface border border-slate-200 space-y-3 text-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 pb-2.5">
                   <div>
                     <span className="text-xs text-slate-500 font-semibold">{t('customer:checkout.orderRef')}</span>
                     <div className="font-black text-slate-900 text-base">{o.orderNumber}</div>
+                    {o.sellerName && (
+                      <div className="text-xs font-bold text-blue-700 flex items-center gap-1 mt-0.5">
+                        <Store className="w-3.5 h-3.5" /> {o.sellerName}
+                      </div>
+                    )}
                     {o.createdAt && (
                       <div className="text-[11px] text-slate-500">{new Date(o.createdAt).toLocaleString()}</div>
                     )}
@@ -759,6 +793,9 @@ export function CheckoutPage() {
                             : 'Pay on Delivery (Unpaid)'
                           : o.paymentStatus}
                     </Badge>
+                    <div className="text-[11px] font-semibold text-slate-500">
+                      {isHindi ? 'ऑर्डर स्थिति:' : 'Order Status:'} <span className="uppercase">{o.status}</span>
+                    </div>
                   </div>
                 </div>
 
@@ -769,8 +806,9 @@ export function CheckoutPage() {
                       {o.deliveryAddress.line1}, {o.deliveryAddress.city} - {o.deliveryAddress.pincode}
                     </div>
                     <div>
-                      <strong>{isHindi ? 'डिलीवरी स्लॉट:' : 'Delivery Slot:'}</strong>{' '}
-                      {o.deliverySlotWindow || o.deliverySlot || 'Express'} {o.deliverySlotDate ? `(${o.deliverySlotDate})` : ''}
+                      <strong>{isHindi ? 'डिलीवरी जानकारी:' : 'Delivery Estimate:'}</strong>{' '}
+                      {o.deliverySlotWindow || o.deliverySlot || 'Express'} {o.deliverySlotDate ? `(${o.deliverySlotDate})` : ''}{' '}
+                      {o.deliveryZoneSnapshot?.estimatedDeliveryMins ? `• ~${o.deliveryZoneSnapshot.estimatedDeliveryMins} mins` : ''}
                     </div>
                   </div>
                 )}
@@ -788,16 +826,67 @@ export function CheckoutPage() {
                   </div>
                 )}
 
+                <div className="pt-2 border-t border-slate-200/70 space-y-1 text-xs text-slate-600">
+                  {ordMrp > 0 && (
+                    <div className="flex justify-between">
+                      <span>{t('customer:checkout.totalMrp')}</span>
+                      <span className="font-semibold text-slate-800">{formatINR(ordMrp)}</span>
+                    </div>
+                  )}
+                  {ordProdDisc > 0 && (
+                    <div className="flex justify-between text-emerald-700">
+                      <span>{t('customer:checkout.discountLabel')}</span>
+                      <span className="font-semibold">-{formatINR(ordProdDisc)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between">
+                    <span>{t('customer:cart.subtotal')}</span>
+                    <span className="font-semibold text-slate-800">{formatINR(o.subtotalPaise ?? o.totalPaise)}</span>
+                  </div>
+                  {(o.discountPaise || 0) > 0 && (
+                    <div className="flex justify-between text-emerald-700">
+                      <span>{isHindi ? 'कूपन / अतिरिक्त छूट' : 'Coupon / Promo Discount'}</span>
+                      <span className="font-semibold">-{formatINR(o.discountPaise || 0)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between">
+                    <span>{t('customer:checkout.deliveryChargesLabel')}</span>
+                    <span className="font-semibold text-slate-800">
+                      {o.deliveryFeePaise ? formatINR(o.deliveryFeePaise) : t('customer:cart.free')}
+                    </span>
+                  </div>
+                  {(o.taxPaise || 0) > 0 && (
+                    <div className="flex justify-between">
+                      <span>{t('customer:checkout.taxGst')}</span>
+                      <span className="font-semibold text-slate-800">{formatINR(o.taxPaise || 0)}</span>
+                    </div>
+                  )}
+                  {(o.otherChargesPaise || 0) > 0 && (
+                    <div className="flex justify-between">
+                      <span>{t('customer:checkout.otherCharges')}</span>
+                      <span className="font-semibold text-slate-800">{formatINR(o.otherChargesPaise || 0)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between font-black text-slate-900 pt-1 border-t border-slate-200/70">
+                    <span>{t('customer:checkout.finalPayableLabel')}</span>
+                    <span>{formatINR(o.totalPaise)}</span>
+                  </div>
+                </div>
+
                 <div className="flex flex-wrap gap-2 pt-2">
                   <Button size="sm" onClick={() => navigate(`/orders/${o._id}`)}>
                     {t('customer:checkout.trackOrder')}
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => navigate(`/orders/${o._id}`)}>
+                    {isHindi ? 'ऑर्डर विवरण देखें' : 'View Order Details'}
                   </Button>
                   <Button size="sm" variant="outline" onClick={() => void handleDownloadInvoice(o._id)}>
                     <FileText className="w-3.5 h-3.5 mr-1" /> {t('customer:checkout.downloadInvoice')}
                   </Button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="flex flex-wrap gap-3 justify-center pt-2">
@@ -816,19 +905,83 @@ export function CheckoutPage() {
   const paymentMethods: PaymentMethodEligibility[] = session?.paymentMethods || [];
   const selectedMethodInfo = paymentMethods.find((m) => m.mode === backendPaymentMode);
   const retailer = session?.retailer;
+  const activeRetailersList: Array<{
+    _id: string;
+    name: string;
+    address: string;
+    city: string;
+    pincode: string;
+    estimatedDeliveryMins?: number;
+    minOrderPaise?: number;
+    deliveryFeePaise?: number;
+    freeDeliveryAbovePaise?: number;
+    pickupAvailable?: boolean;
+    canOrder?: boolean;
+    isServiceableForPincode?: boolean;
+    unavailableReason?: string | null;
+  }> = (session?.retailers || []).filter((r: { _id: string }) => !selectedShopCheckoutId || r._id === selectedShopCheckoutId);
   const locServiceable = session?.locationServiceability?.isServiceable !== false;
   const availableSlots: DynamicSlot[] = slotsResponse?.slots || session?.deliverySlots || [];
   const filteredSlots = availableSlots.filter((s) => s.dateLabel === slotDateTab);
   const selectedSlotObj = availableSlots.find((s) => s.slotKey === deliverySlot);
 
   const codFeePaise = backendPaymentMode === 'cash' ? selectedMethodInfo?.feePaise || 0 : 0;
-  const effDeliveryFeePaise = fulfillmentType === 'store_pickup' ? 0 : cart?.deliveryFeePaise || 0;
-  const grandTotalPayable = Math.max(
-    0,
-    (reviewData?.financialSummary?.finalPayablePaise ??
-      ((cart?.grandTotalPaise || 0) -
-        (fulfillmentType === 'store_pickup' ? cart?.deliveryFeePaise || 0 : 0) +
-        codFeePaise))
+  const activeTotals = session?.activeTotals;
+  const summaryBase = reviewData?.financialSummary || {
+    totalMrpPaise:
+      activeTotals?.totalMrpPaise ??
+      activeGroups.reduce((s: number, g: { totalMrpPaise?: number; subtotalPaise: number }) => s + (g.totalMrpPaise ?? g.subtotalPaise), 0),
+    productDiscountPaise:
+      activeTotals?.productDiscountPaise ??
+      activeGroups.reduce((s: number, g: { productDiscountPaise?: number }) => s + (g.productDiscountPaise ?? 0), 0),
+    subtotalPaise:
+      activeTotals?.subtotalPaise ??
+      activeGroups.reduce((s: number, g: { subtotalPaise: number }) => s + g.subtotalPaise, 0),
+    flashSaleDiscountPaise: activeTotals?.flashSaleDiscountPaise ?? (cart?.flashSaleDiscountPaise || 0),
+    rulesDiscountPaise: activeTotals?.rulesDiscountPaise ?? (cart?.rulesDiscountPaise || 0),
+    couponDiscountPaise: activeTotals?.couponDiscountPaise ?? (cart?.couponDiscountPaise || 0),
+    loyaltyDiscountPaise: activeTotals?.loyaltyDiscountPaise ?? (cart?.loyaltyDiscountPaise || 0),
+    deliveryFeePaise:
+      fulfillmentType === 'store_pickup'
+        ? 0
+        : activeTotals?.deliveryFeePaise ??
+          activeGroups.reduce((s: number, g: { effectiveDeliveryFeePaise?: number }) => s + (g.effectiveDeliveryFeePaise || 0), 0),
+    codFeePaise,
+    otherChargesPaise:
+      (activeTotals?.otherChargesPaise ??
+        activeGroups.reduce((s: number, g: { otherChargesPaise?: number }) => s + (g.otherChargesPaise || 0), 0)) +
+      codFeePaise,
+    taxPaise:
+      activeTotals?.taxPaise ??
+      activeGroups.reduce((s: number, g: { taxPaise?: number }) => s + (g.taxPaise || 0), 0),
+    includedTaxPaise:
+      activeTotals?.includedTaxPaise ??
+      activeGroups.reduce((s: number, g: { includedTaxPaise?: number }) => s + (g.includedTaxPaise || 0), 0),
+    totalSavingsPaise:
+      activeTotals?.totalSavingsPaise ?? (cart?.totalSavingsPaise ?? cart?.productDiscountPaise ?? 0),
+    finalPayablePaise: Math.max(0, (activeTotals?.grandTotalPaise ?? cart?.grandTotalPaise ?? 0) + codFeePaise),
+  };
+  const grandTotalPayable = Math.max(0, summaryBase.finalPayablePaise ?? 0);
+
+  const allGroupsServiceableAndMet =
+    activeGroups.length > 0 &&
+    activeGroups.every(
+      (g: {
+        isServiceableForPincode?: boolean;
+        canOrder?: boolean;
+        minOrderMet?: boolean;
+        subtotalPaise: number;
+        minOrderPaise: number;
+        pickupEnabled?: boolean;
+      }) =>
+        (fulfillmentType === 'store_pickup' ? g.pickupEnabled !== false : Boolean(g.isServiceableForPincode)) &&
+        g.canOrder !== false &&
+        (g.minOrderMet ?? g.subtotalPaise >= (g.minOrderPaise || 0))
+    );
+  const activeGroupIds = new Set(activeGroups.map((g: { sellerId: string }) => g.sellerId));
+  const activeHasItemBlockingIssues = (cart?.blockingIssues || []).some(
+    (iss: { sellerId?: string; productId?: string }) =>
+      Boolean(iss.productId) && (!iss.sellerId || activeGroupIds.has(iss.sellerId))
   );
 
   const stepTitles = [
@@ -843,66 +996,100 @@ export function CheckoutPage() {
   ];
 
   const canAdvanceFromStep = (step: number): boolean => {
-    if (step === 1) return Boolean(activeAddressId && locServiceable && (!retailer || retailer.isServiceableForPincode));
-    if (step === 2) return Boolean(activeGroups.length > 0 && (!retailer || (retailer.canOrder && retailer.isServiceableForPincode)) && !cart?.hasUnavailableItems);
+    if (step === 1) {
+      if (!activeAddressId || !locServiceable) return false;
+      if (fulfillmentType === 'store_pickup') return true;
+      return activeGroups.every((g: { isServiceableForPincode?: boolean }) => Boolean(g.isServiceableForPincode));
+    }
+    if (step === 2) {
+      return Boolean(allGroupsServiceableAndMet && !activeHasItemBlockingIssues);
+    }
     if (step === 3) return Boolean(deliverySlot && (!selectedSlotObj || selectedSlotObj.available));
     return true;
   };
 
   const renderFinancialSummary = () => (
-    <div className="space-y-2 text-xs">
+    <div className="space-y-2.5 text-xs">
       <div className="flex justify-between text-slate-600">
-        <span>{t('customer:cart.subtotal')}</span>
-        <span className="font-bold">{formatINR(cart?.subtotalPaise || 0)}</span>
+        <span>{t('customer:checkout.totalMrp')}</span>
+        <span className="font-bold text-slate-900">{formatINR(summaryBase.totalMrpPaise || 0)}</span>
       </div>
-      {(cart?.productDiscountPaise || 0) > 0 && (
-        <div className="flex justify-between text-emerald-700">
-          <span>{isHindi ? 'उत्पाद बचत (MRP से)' : 'Product Discounts'}</span>
-          <span className="font-bold">-{formatINR(cart.productDiscountPaise)}</span>
-        </div>
-      )}
-      {(cart?.flashSaleDiscountPaise || 0) > 0 && (
+      <div className="flex justify-between text-emerald-700">
+        <span>{t('customer:checkout.discountLabel')}</span>
+        <span className="font-bold">
+          {(summaryBase.productDiscountPaise || 0) > 0 ? `-${formatINR(summaryBase.productDiscountPaise)}` : formatINR(0)}
+        </span>
+      </div>
+      <div className="flex justify-between border-t border-dashed border-slate-200 pt-2 text-slate-700">
+        <span className="font-semibold">{t('customer:cart.subtotal')}</span>
+        <span className="font-extrabold text-slate-900">{formatINR(summaryBase.subtotalPaise || 0)}</span>
+      </div>
+      {(summaryBase.flashSaleDiscountPaise || 0) > 0 && (
         <div className="flex justify-between text-amber-700">
-          <span>{isHindi ? 'फ़्लैश सेल बचत' : 'Flash Sale Savings'}</span>
-          <span className="font-bold">-{formatINR(cart.flashSaleDiscountPaise)}</span>
+          <span>{isHindi ? 'फ़्लैश सेल बचत' : 'Flash Sale Discount'}</span>
+          <span className="font-bold">-{formatINR(summaryBase.flashSaleDiscountPaise)}</span>
         </div>
       )}
-      {(cart?.rulesDiscountPaise || 0) > 0 && (
+      {(summaryBase.rulesDiscountPaise || 0) > 0 && (
         <div className="flex justify-between text-emerald-700">
-          <span>{isHindi ? 'प्रमोशन नियम' : 'Promotion Rules'}</span>
-          <span className="font-bold">-{formatINR(cart.rulesDiscountPaise)}</span>
+          <span>{isHindi ? 'प्रमोशन छूट' : 'Promotion Offer'}</span>
+          <span className="font-bold">-{formatINR(summaryBase.rulesDiscountPaise)}</span>
         </div>
       )}
-      {(cart?.couponDiscountPaise || 0) > 0 && (
+      {(summaryBase.couponDiscountPaise || 0) > 0 && (
         <div className="flex justify-between text-emerald-700">
-          <span>{isHindi ? 'कूपन छूट' : 'Coupon Discount'}</span>
-          <span className="font-bold">-{formatINR(cart.couponDiscountPaise)}</span>
+          <span>
+            {isHindi ? 'कूपन छूट' : 'Coupon Discount'}
+            {cart?.couponCode ? ` (${cart.couponCode})` : ''}
+          </span>
+          <span className="font-bold">-{formatINR(summaryBase.couponDiscountPaise)}</span>
         </div>
       )}
-      {(cart?.loyaltyDiscountPaise || 0) > 0 && (
+      {(summaryBase.loyaltyDiscountPaise || 0) > 0 && (
         <div className="flex justify-between text-blue-700">
           <span>{isHindi ? 'लॉयल्टी पॉइंट्स' : 'Loyalty Points'}</span>
-          <span className="font-bold">-{formatINR(cart.loyaltyDiscountPaise)}</span>
+          <span className="font-bold">-{formatINR(summaryBase.loyaltyDiscountPaise)}</span>
         </div>
       )}
       <div className="flex justify-between text-slate-600">
-        <span>{t('customer:cart.deliveryFee')}</span>
-        <span className="font-bold">{effDeliveryFeePaise === 0 ? t('customer:cart.free') : formatINR(effDeliveryFeePaise)}</span>
+        <span>{t('customer:checkout.deliveryChargesLabel')}</span>
+        <span className={`font-bold ${summaryBase.deliveryFeePaise === 0 ? 'text-emerald-700' : 'text-slate-900'}`}>
+          {summaryBase.deliveryFeePaise === 0 ? t('customer:cart.free') : formatINR(summaryBase.deliveryFeePaise)}
+        </span>
       </div>
-      {codFeePaise > 0 && (
+      {(summaryBase.taxPaise || 0) > 0 && (
         <div className="flex justify-between text-slate-600">
-          <span>{t('customer:checkout.codFee')}</span>
-          <span className="font-bold">{formatINR(codFeePaise)}</span>
+          <span>{t('customer:checkout.taxGst')}</span>
+          <span className="font-bold text-slate-900">{formatINR(summaryBase.taxPaise)}</span>
         </div>
       )}
-      <div className="flex justify-between text-slate-600">
-        <span>{t('customer:checkout.taxGst')}</span>
-        <span className="font-bold">{formatINR(cart?.taxPaise || 0)}</span>
-      </div>
-      <div className="flex justify-between items-center pt-2 border-t border-slate-200">
-        <span className="text-sm font-extrabold text-slate-900">{t('customer:checkout.grandTotal')}</span>
+      {(summaryBase.otherChargesPaise || 0) > 0 && (
+        <div className="flex justify-between text-slate-600">
+          <span>
+            {codFeePaise > 0 && (summaryBase.otherChargesPaise || 0) === codFeePaise
+              ? t('customer:checkout.codFee')
+              : t('customer:checkout.otherCharges')}
+          </span>
+          <span className="font-bold text-slate-900">{formatINR(summaryBase.otherChargesPaise)}</span>
+        </div>
+      )}
+      <div className="flex justify-between items-center pt-2.5 border-t border-slate-200">
+        <span className="text-sm font-black text-slate-900">{t('customer:checkout.finalPayableLabel')}</span>
         <span className="text-xl font-black text-slate-900">{formatINR(grandTotalPayable)}</span>
       </div>
+      {(summaryBase.totalSavingsPaise || 0) > 0 && (
+        <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold flex items-center justify-between">
+          <span>{t('customer:checkout.youSaveLabel')}</span>
+          <span>{formatINR(summaryBase.totalSavingsPaise)}</span>
+        </div>
+      )}
+      {(summaryBase.taxPaise || 0) === 0 && (summaryBase.includedTaxPaise || 0) > 0 && (
+        <p className="text-[10px] text-slate-400">
+          {isHindi
+            ? `कीमतों में ${formatINR(summaryBase.includedTaxPaise)} GST शामिल है`
+            : `Inclusive of ${formatINR(summaryBase.includedTaxPaise)} GST`}
+        </p>
+      )}
     </div>
   );
 
@@ -1201,19 +1388,23 @@ export function CheckoutPage() {
                 {activeAddress && (
                   <div
                     className={`p-3 rounded-xl text-xs font-semibold flex items-center justify-between ${
-                      locServiceable && (!retailer || retailer.isServiceableForPincode)
+                      locServiceable &&
+                      (fulfillmentType === 'store_pickup' ||
+                        activeGroups.every((g: { isServiceableForPincode?: boolean }) => Boolean(g.isServiceableForPincode)))
                         ? 'bg-emerald-50 border border-emerald-200 text-emerald-900'
                         : 'bg-rose-50 border border-rose-200 text-rose-800'
                     }`}
                   >
                     <span>
-                      {locServiceable && (!retailer || retailer.isServiceableForPincode)
+                      {locServiceable &&
+                      (fulfillmentType === 'store_pickup' ||
+                        activeGroups.every((g: { isServiceableForPincode?: boolean }) => Boolean(g.isServiceableForPincode)))
                         ? isHindi
                           ? `पता पिनकोड ${activeAddress.pincode} सेवा योग्य है।`
                           : `Address pincode ${activeAddress.pincode} verified for delivery.`
                         : isHindi
-                          ? `चयनित स्टोर पिनकोड ${activeAddress.pincode} पर डिलीवरी नहीं करता।`
-                          : `Selected retailer does not deliver to ${activeAddress.pincode}. Choose another address or change store.`}
+                          ? `एक या अधिक चयनित स्टोर पिनकोड ${activeAddress.pincode} पर डिलीवरी नहीं करते।`
+                          : `One or more selected retailers do not deliver to ${activeAddress.pincode}. Choose another address or change store.`}
                     </span>
                     <Button size="sm" variant="outline" onClick={() => navigate('/stores')}>
                       {t('customer:checkout.changeStore')}
@@ -1229,16 +1420,29 @@ export function CheckoutPage() {
               </Card>
             )}
 
-            {/* STEP 2: CONFIRM RETAILER */}
+            {/* STEP 2: CONFIRM RETAILER & DELIVERY + ORDER ITEMS */}
             {currentStep === 2 && (
               <Card className="p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
                     <Store className="w-4 h-4 text-blue-600" /> {t('customer:checkout.stepRetailer')}
                   </h2>
-                  <Button size="sm" variant="outline" onClick={() => navigate('/stores')}>
-                    {t('customer:checkout.changeStore')}
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={async () => {
+                        await qc.invalidateQueries({ queryKey: ['checkout-session'] });
+                        await qc.invalidateQueries({ queryKey: ['cart'] });
+                        setInfoMsg(isHindi ? 'ताज़ा कीमतें और स्टॉक अपडेट किए गए।' : 'Latest prices and inventory re-verified.');
+                      }}
+                    >
+                      <RefreshCw className="w-3.5 h-3.5 mr-1" /> {isHindi ? 'रीफ्रेश' : 'Refresh Stock'}
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => navigate('/stores')}>
+                      {t('customer:checkout.changeStore')}
+                    </Button>
+                  </div>
                 </div>
 
                 {groups.length > 1 && (
@@ -1265,61 +1469,137 @@ export function CheckoutPage() {
                   </div>
                 )}
 
-                {retailer && (
-                  <div className="p-4 rounded-2xl bg-surface border border-slate-200 space-y-3">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="flex items-start gap-3">
-                        <div className="w-12 h-12 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0 overflow-hidden">
-                          {retailer.shopPhotoUrl ? (
-                            <img src={retailer.shopPhotoUrl} alt={retailer.name} className="w-full h-full object-cover" />
-                          ) : (
-                            <Store className="w-6 h-6" />
-                          )}
-                        </div>
-                        <div className="space-y-0.5">
-                          <h3 className="text-base font-black text-slate-900">{retailer.name}</h3>
-                          <p className="text-xs text-slate-600">
-                            {retailer.address}, {retailer.city} - {retailer.pincode}
-                          </p>
-                          {retailer.mobile && <p className="text-xs text-slate-500">Contact: {retailer.mobile}</p>}
-                        </div>
-                      </div>
-                      <Badge tone={retailer.canOrder && retailer.isServiceableForPincode ? 'green' : 'red'}>
-                        {retailer.canOrder && retailer.isServiceableForPincode
-                          ? isHindi
-                            ? 'स्वीकृति हेतु उपलब्ध'
-                            : 'Verified & Accepting Orders'
-                          : retailer.unavailableReason || 'Unavailable'}
-                      </Badge>
-                    </div>
+                <div className="space-y-3">
+                  {activeGroups.map(
+                    (grp: {
+                      sellerId: string;
+                      sellerName: string;
+                      estimatedDeliveryMins?: number;
+                      minOrderPaise: number;
+                      minOrderMet?: boolean;
+                      remainingForMinOrderPaise?: number;
+                      subtotalPaise: number;
+                      effectiveDeliveryFeePaise: number;
+                      freeDeliveryAbovePaise?: number;
+                      isServiceableForPincode?: boolean;
+                      canOrder?: boolean;
+                      unavailableReason?: string | null;
+                      pickupEnabled?: boolean;
+                      items: Array<{
+                        productId: string;
+                        name: string;
+                        brand?: string;
+                        packSize: string;
+                        variantLabel?: string;
+                        image?: string;
+                        quantity: number;
+                        availableStock: number;
+                        inStock: boolean;
+                        mrpPaise?: number;
+                        unitPricePaise: number;
+                        discountPct?: number;
+                        lineTotalPaise: number;
+                      }>;
+                    }) => {
+                      const shopMeta = activeRetailersList.find((r) => r._id === grp.sellerId);
+                      const minOk = grp.minOrderMet ?? grp.subtotalPaise >= (grp.minOrderPaise || 0);
+                      const storeFee = fulfillmentType === 'store_pickup' ? 0 : grp.effectiveDeliveryFeePaise || 0;
+                      return (
+                        <div key={grp.sellerId} className="p-4 rounded-2xl bg-surface border border-slate-200 space-y-3">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="space-y-0.5">
+                              <h3 className="text-sm sm:text-base font-black text-slate-900">{grp.sellerName}</h3>
+                              <p className="text-xs text-slate-600">
+                                {shopMeta?.address ? `${shopMeta.address}, ${shopMeta.city} - ${shopMeta.pincode}` : ''}
+                              </p>
+                            </div>
+                            <Badge
+                              tone={
+                                grp.canOrder !== false &&
+                                (fulfillmentType === 'store_pickup' || grp.isServiceableForPincode) &&
+                                minOk
+                                  ? 'green'
+                                  : 'red'
+                              }
+                            >
+                              {!minOk
+                                ? isHindi
+                                  ? `न्यूनतम शेष: ${formatINR(grp.remainingForMinOrderPaise ?? Math.max(0, grp.minOrderPaise - grp.subtotalPaise))}`
+                                  : `Add ${formatINR(grp.remainingForMinOrderPaise ?? Math.max(0, grp.minOrderPaise - grp.subtotalPaise))} more`
+                                : grp.canOrder !== false && (fulfillmentType === 'store_pickup' || grp.isServiceableForPincode)
+                                  ? isHindi
+                                    ? 'उपलब्ध व तैयार'
+                                    : 'Verified & Ready'
+                                  : grp.unavailableReason || 'Unavailable'}
+                            </Badge>
+                          </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-200/70 text-xs">
-                      <div>
-                        <span className="text-slate-400 block">{isHindi ? 'अनुमानित समय' : 'ETA'}</span>
-                        <strong className="text-slate-800">{retailer.estimatedDeliveryMins || 20} mins</strong>
-                      </div>
-                      <div>
-                        <span className="text-slate-400 block">{isHindi ? 'डिलीवरी शुल्क' : 'Delivery Fee'}</span>
-                        <strong className="text-slate-800">
-                          {retailer.deliveryFeePaise ? formatINR(retailer.deliveryFeePaise) : t('customer:cart.free')}
-                        </strong>
-                      </div>
-                      <div>
-                        <span className="text-slate-400 block">{isHindi ? 'न्यूनतम ऑर्डर' : 'Min Order'}</span>
-                        <strong className="text-slate-800">{formatINR(retailer.minOrderPaise || 0)}</strong>
-                      </div>
-                      <div>
-                        <span className="text-slate-400 block">{isHindi ? 'डिलीवरी पिनकोड' : 'Delivery PIN'}</span>
-                        <strong className="text-slate-800">{activeCheckoutPincode}</strong>
-                      </div>
-                    </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-200/70 text-xs">
+                            <div>
+                              <span className="text-slate-400 block">{isHindi ? 'अनुमानित समय' : 'ETA'}</span>
+                              <strong className="text-slate-800">{grp.estimatedDeliveryMins || shopMeta?.estimatedDeliveryMins || 20} mins</strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block">{isHindi ? 'डिलीवरी शुल्क' : 'Delivery Charge'}</span>
+                              <strong className="text-slate-800">
+                                {storeFee ? formatINR(storeFee) : t('customer:cart.free')}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block">{isHindi ? 'न्यूनतम ऑर्डर' : 'Min Order'}</span>
+                              <strong className="text-slate-800">{formatINR(grp.minOrderPaise || 0)}</strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block">{isHindi ? 'स्टोर पिकअप' : 'Store Pickup'}</span>
+                              <strong className="text-slate-800">
+                                {grp.pickupEnabled !== false ? (isHindi ? 'उपलब्ध' : 'Available') : isHindi ? 'बंद' : 'Unavailable'}
+                              </strong>
+                            </div>
+                          </div>
+
+                          <div className="divide-y divide-slate-200/60 border border-slate-200 rounded-xl bg-white">
+                            {grp.items.map((it) => (
+                              <div key={`${it.productId}-${it.variantLabel || 'base'}`} className="p-2.5 flex items-center gap-3 text-xs">
+                                <img
+                                  src={it.image || getProductArt(it.name)}
+                                  alt={it.name}
+                                  className="w-10 h-10 rounded-lg object-cover bg-surface shrink-0"
+                                />
+                                <div className="flex-1 min-w-0">
+                                  <p className="font-bold text-slate-900 truncate">{it.name}</p>
+                                  <p className="text-slate-500">
+                                    {it.brand ? `${it.brand} • ` : ''}
+                                    {it.variantLabel || it.packSize} • {formatINR(it.unitPricePaise)}
+                                    {it.mrpPaise && it.mrpPaise > it.unitPricePaise ? (
+                                      <span className="line-through text-slate-400 ml-1">{formatINR(it.mrpPaise)}</span>
+                                    ) : null}
+                                    {' '}× {it.quantity}
+                                  </p>
+                                  {it.availableStock < it.quantity && (
+                                    <p className="text-[11px] font-bold text-rose-700 mt-0.5">
+                                      Only {it.availableStock} units are currently available.
+                                    </p>
+                                  )}
+                                </div>
+                                <div className="text-right font-extrabold text-slate-900">{formatINR(it.lineTotalPaise)}</div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    }
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                  <div className="flex items-center gap-2">
+                    <Button variant="outline" onClick={() => setCurrentStep(1)}>
+                      <ChevronLeft className="w-4 h-4 mr-1" /> {t('customer:checkout.back')}
+                    </Button>
+                    <Link to="/cart" className="text-xs font-bold text-blue-700 hover:underline px-2">
+                      {isHindi ? 'कार्ट में मात्रा बदलें' : 'Edit Items in Cart'}
+                    </Link>
                   </div>
-                )}
-
-                <div className="flex justify-between pt-2">
-                  <Button variant="outline" onClick={() => setCurrentStep(1)}>
-                    <ChevronLeft className="w-4 h-4 mr-1" /> {t('customer:checkout.back')}
-                  </Button>
                   <Button disabled={!canAdvanceFromStep(2)} onClick={() => setCurrentStep(3)}>
                     {t('customer:checkout.continue')} <ChevronRight className="w-4 h-4 ml-1" />
                   </Button>
@@ -1426,6 +1706,55 @@ export function CheckoutPage() {
                     );
                   })}
                 </div>
+
+                {activeGroups.length > 1 && session?.deliverySlotsByShop && (
+                  <div className="p-3.5 rounded-xl bg-surface border border-slate-200 space-y-2.5 text-xs">
+                    <div className="font-extrabold text-slate-900">
+                      {isHindi ? 'प्रत्येक स्टोर के लिए स्लॉट चुनें (वैकल्पिक):' : 'Per-Store Delivery Slot Selection (Optional):'}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {activeGroups.map((g: { sellerId: string; sellerName: string }) => {
+                        const shopSlotList: DynamicSlot[] = session.deliverySlotsByShop?.[g.sellerId]?.slots || [];
+                        const curKey = deliverySlotsByShopSelection[g.sellerId] || deliverySlot;
+                        return (
+                          <div key={g.sellerId} className="space-y-1">
+                            <span className="font-bold text-slate-700 block truncate">{g.sellerName}</span>
+                            <select
+                              value={curKey}
+                              onChange={async (e) => {
+                                const chosenKey = e.target.value;
+                                setDeliverySlotsByShopSelection((prev) => ({ ...prev, [g.sellerId]: chosenKey }));
+                                try {
+                                  const rsv = await api.post('/checkout/slots/reserve', {
+                                    shopId: g.sellerId,
+                                    pincode: activeCheckoutPincode,
+                                    slotKey: chosenKey,
+                                    fulfillmentType,
+                                  });
+                                  setSlotReservationsByShop((prev) => ({
+                                    ...prev,
+                                    [g.sellerId]: String(rsv.data.data.reservation._id),
+                                  }));
+                                } catch (err) {
+                                  setError(getApiError(err));
+                                }
+                              }}
+                              className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white text-xs font-semibold"
+                            >
+                              {shopSlotList
+                                .filter((s) => s.available)
+                                .map((s) => (
+                                  <option key={s.slotKey} value={s.slotKey}>
+                                    {s.dateLabel} • {isHindi ? s.windowLabelHi : s.windowLabel}
+                                  </option>
+                                ))}
+                            </select>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {slotReservationId && slotReservedUntil && (
                   <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-semibold flex items-center justify-between">
@@ -2002,13 +2331,45 @@ export function CheckoutPage() {
                   </div>
                 </div>
 
+                {/* Per-Retailer Consolidated Financial Breakdown for Multi-Store */}
+                {activeGroups.length > 1 && (
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-extrabold text-slate-700 uppercase">
+                      {isHindi ? 'स्टोर-वार बिल सारांश' : 'Retailer-Wise Order Breakdown'}
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                      {activeGroups.map((g: { sellerId: string; sellerName: string; subtotalPaise: number; effectiveDeliveryFeePaise: number; taxPaise?: number }) => {
+                        const gDel = fulfillmentType === 'store_pickup' ? 0 : g.effectiveDeliveryFeePaise || 0;
+                        const gTax = g.taxPaise || 0;
+                        return (
+                          <div key={g.sellerId} className="p-3 rounded-xl bg-surface border border-slate-200 space-y-1">
+                            <div className="font-extrabold text-slate-900">{g.sellerName}</div>
+                            <div className="flex justify-between text-slate-600">
+                              <span>{t('customer:cart.subtotal')}</span>
+                              <span>{formatINR(g.subtotalPaise)}</span>
+                            </div>
+                            <div className="flex justify-between text-slate-600">
+                              <span>{t('customer:checkout.deliveryChargesLabel')}</span>
+                              <span>{gDel === 0 ? t('customer:cart.free') : formatINR(gDel)}</span>
+                            </div>
+                            <div className="flex justify-between font-bold text-slate-900 pt-1 border-t border-slate-200/70">
+                              <span>{isHindi ? 'स्टोर योग' : 'Store Total'}</span>
+                              <span>{formatINR(g.subtotalPaise + gDel + gTax)}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Items review */}
                 <div className="space-y-2">
                   <h3 className="text-xs font-extrabold text-slate-700 uppercase">
                     {isHindi ? 'ऑर्डर आइटम' : 'Ordered Products'} ({activeGroups.reduce((s: number, g: { items: unknown[] }) => s + g.items.length, 0)})
                   </h3>
                   <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl bg-white">
-                    {activeGroups.flatMap((g: { items: Array<{ productId: string; name: string; brand?: string; packSize: string; variantLabel?: string; image?: string; quantity: number; unitPricePaise: number; discountPaise?: number; lineTotalPaise: number }> }) =>
+                    {activeGroups.flatMap((g: { items: Array<{ productId: string; name: string; brand?: string; packSize: string; variantLabel?: string; image?: string; quantity: number; mrpPaise?: number; unitPricePaise: number; discountPaise?: number; lineTotalPaise: number }> }) =>
                       g.items.map((it) => (
                         <div key={`${it.productId}-${it.variantLabel || 'base'}`} className="p-3 flex items-center gap-3 text-xs">
                           <img
@@ -2020,7 +2381,11 @@ export function CheckoutPage() {
                             <p className="font-bold text-slate-900 truncate">{it.name}</p>
                             <p className="text-slate-500">
                               {it.brand ? `${it.brand} • ` : ''}
-                              {it.variantLabel || it.packSize} • {formatINR(it.unitPricePaise)} × {it.quantity}
+                              {it.variantLabel || it.packSize} • {formatINR(it.unitPricePaise)}
+                              {it.mrpPaise && it.mrpPaise > it.unitPricePaise ? (
+                                <span className="line-through text-slate-400 ml-1">{formatINR(it.mrpPaise)}</span>
+                              ) : null}
+                              {' '}× {it.quantity}
                             </p>
                           </div>
                           <div className="text-right font-extrabold text-slate-900">{formatINR(it.lineTotalPaise)}</div>

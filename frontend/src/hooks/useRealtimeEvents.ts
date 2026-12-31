@@ -46,13 +46,13 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   PAYMENT_VERIFIED: ['admin-', 'admin-rep', 'customer-', 'business-', 'buyer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'wholesaler-', 'ws-', 'analytics-'],
   PAYMENT_FAILED: ['admin-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'customer-', 'analytics-'],
   REFUND_COMPLETED: ['admin-', 'admin-rep', 'customer-', 'business-', 'buyer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'wholesaler-', 'ws-', 'analytics-'],
-  SELLER_APPROVED: ['admin-', 'marketplace', 'home-', 'homepage-feed', 'stores-directory', 'shops', 'shop-detail', 'shop-products', 'shop-categories', 'selected-store', 'categories', 'brands', 'pincodes', 'b2b-', 'verifications', 'ws-'],
+  SELLER_APPROVED: ['admin-', 'marketplace', 'home-', 'homepage-feed', 'stores-directory', 'shops', 'all-retailer-shops', 'shop-detail', 'shop-products', 'shop-categories', 'selected-store', 'categories', 'brands', 'pincodes', 'b2b-', 'verifications', 'ws-'],
   SELLER_REJECTED: ['admin-', 'verifications', 'ws-'],
-  SELLER_SUSPENDED: ['admin-', 'marketplace', 'home-', 'homepage-feed', 'stores-directory', 'shops', 'shop-detail', 'shop-products', 'shop-categories', 'selected-store', 'categories', 'brands', 'pincodes', 'b2b-', 'cart', 'ws-'],
-  RETAILER_STATUS_UPDATED: ['admin-', 'stores-directory', 'shops', 'shop-detail', 'shop-products', 'shop-categories', 'selected-store', 'shopkeeper-shop', 'marketplace-products', 'homepage-feed', 'categories', 'brands', 'pincodes', 'cart'],
-  RETAILER_STORE_UPDATED: ['admin-', 'stores-directory', 'shops', 'shop-detail', 'shop-products', 'shop-categories', 'selected-store', 'shopkeeper-shop', 'marketplace-products', 'homepage-feed', 'categories', 'brands', 'pincodes', 'cart'],
-  CREDIT_GRANTED: ['admin-', 'customer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'khata', 'supplier-credit', 'buyer-', 'ws-'],
-  CREDIT_REPAID: ['admin-', 'customer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'wholesaler-', 'ws-', 'khata', 'supplier-credit', 'buyer-'],
+  SELLER_SUSPENDED: ['admin-', 'marketplace', 'home-', 'homepage-feed', 'stores-directory', 'shops', 'all-retailer-shops', 'shop-detail', 'shop-products', 'shop-categories', 'selected-store', 'categories', 'brands', 'pincodes', 'b2b-', 'cart', 'ws-'],
+  RETAILER_STATUS_UPDATED: ['admin-', 'stores-directory', 'shops', 'all-retailer-shops', 'shop-detail', 'shop-products', 'shop-categories', 'selected-store', 'shopkeeper-shop', 'marketplace-products', 'homepage-feed', 'categories', 'brands', 'pincodes', 'cart'],
+  RETAILER_STORE_UPDATED: ['admin-', 'stores-directory', 'shops', 'all-retailer-shops', 'shop-detail', 'shop-products', 'shop-categories', 'selected-store', 'shopkeeper-shop', 'marketplace-products', 'homepage-feed', 'categories', 'brands', 'pincodes', 'cart'],
+  CREDIT_GRANTED: ['admin-', 'customer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'retailer-cred-', 'khata', 'my-khata', 'khata-detail-', 'customer-overview', 'shopkeeper-khata', 'supplier-credit', 'buyer-', 'ws-', 'notifications', 'notifications-unread'],
+  CREDIT_REPAID: ['admin-', 'customer-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'retailer-cred-', 'wholesaler-', 'ws-', 'khata', 'my-khata', 'khata-detail-', 'customer-overview', 'shopkeeper-khata', 'shopkeeper-ledger', 'supplier-credit', 'buyer-', 'notifications', 'notifications-unread'],
   RFQ_CREATED: ['admin-', 'wholesaler-', 'ws-', 'business-', 'buyer-', 'rfqs'],
   QUOTATION_SUBMITTED: ['admin-', 'business-', 'buyer-', 'wholesaler-', 'ws-', 'rfqs'],
   QUOTATION_ACCEPTED: ['admin-', 'business-', 'buyer-', 'wholesaler-', 'ws-', 'rfqs'],
@@ -71,7 +71,7 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   COD_COLLECTION_UPDATED: ['admin-fin', 'admin-', RETAILER_DASH_PREFIX],
   PAYOUT_UPDATED: ['admin-fin', 'admin-', 'shopkeeper-', RETAILER_DASH_PREFIX, 'ws-'],
   CREDIT_REQUEST_UPDATED: ['admin-cred', 'admin-', 'ws-'],
-  CREDIT_LIMIT_UPDATED: ['admin-cred', 'admin-', 'ws-'],
+  CREDIT_LIMIT_UPDATED: ['admin-cred', 'admin-', 'ws-', 'retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'shopkeeper-khata', 'notifications', 'notifications-unread'],
   CREDIT_RESERVATION_UPDATED: ['admin-cred', 'admin-', 'ws-'],
   CREDIT_OVERDUE_ALERT: ['admin-cred', 'admin-', 'ws-'],
   CREDIT_ADJUSTMENT_UPDATED: ['admin-cred', 'admin-'],
@@ -324,20 +324,20 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   'checkout:stock_changed': ['checkout-session', 'cart'],
   'checkout:validation_required': ['checkout-session', 'cart'],
   'checkout:order_confirmed': ['checkout-session', 'cart', 'my-orders'],
-  'credit:request_created': ['my-khata', 'shopkeeper-khata', 'shop-detail', 'admin-cred'],
-  'credit:request_approved': ['my-khata', 'shopkeeper-khata', 'shop-detail', 'checkout-session', 'admin-cred'],
-  'credit:request_rejected': ['my-khata', 'shopkeeper-khata', 'shop-detail', 'admin-cred'],
-  'credit:request_updated': ['my-khata', 'shopkeeper-khata', 'shop-detail', 'admin-cred'],
-  'credit:facility_activated': ['my-khata', 'shopkeeper-khata', 'shop-detail', 'checkout-session', 'admin-cred'],
-  'credit:facility_suspended': ['my-khata', 'shopkeeper-khata', 'shop-detail', 'checkout-session', 'admin-cred'],
-  'credit:limit_updated': ['my-khata', 'shopkeeper-khata', 'shop-detail', 'checkout-session', 'admin-cred'],
-  'credit:purchase_created': ['my-khata', 'shopkeeper-khata', 'shopkeeper-ledger', RETAILER_DASH_PREFIX, 'admin-cred'],
-  'credit:balance_updated': ['my-khata', 'shopkeeper-khata', 'shopkeeper-ledger', RETAILER_DASH_PREFIX, 'checkout-session', 'admin-cred'],
-  'credit:repayment_received': ['my-khata', 'shopkeeper-khata', 'shopkeeper-ledger', RETAILER_DASH_PREFIX, 'checkout-session', 'admin-cred'],
-  'credit:repayment_failed': ['my-khata', 'shopkeeper-khata', RETAILER_DASH_PREFIX],
-  'credit:due_date_updated': ['my-khata', 'shopkeeper-khata', RETAILER_DASH_PREFIX, 'admin-cred'],
-  'credit:overdue_updated': ['my-khata', 'shopkeeper-khata', RETAILER_DASH_PREFIX, 'admin-cred'],
-  'retailer:store-profile-updated': ['retailer-store-', 'retailer-dash-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'homepage-feed', 'cart', 'checkout-session', 'admin-'],
+  'credit:request_created': ['retailer-cred-', 'my-khata', 'customer-overview', 'shopkeeper-khata', 'retailer-crm-', 'retailer-dash-', 'shop-detail', 'admin-cred', 'notifications', 'notifications-unread'],
+  'credit:request_approved': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'shopkeeper-khata', 'retailer-crm-', 'retailer-dash-', 'shop-detail', 'checkout-session', 'admin-cred', 'notifications', 'notifications-unread', 'shops', 'all-retailer-shops'],
+  'credit:request_rejected': ['retailer-cred-', 'my-khata', 'customer-overview', 'shopkeeper-khata', 'retailer-crm-', 'shop-detail', 'admin-cred', 'notifications', 'notifications-unread'],
+  'credit:request_updated': ['retailer-cred-', 'my-khata', 'customer-overview', 'shopkeeper-khata', 'retailer-crm-', 'shop-detail', 'admin-cred', 'notifications', 'notifications-unread'],
+  'credit:facility_activated': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'shopkeeper-khata', 'retailer-crm-', 'retailer-dash-', 'shop-detail', 'checkout-session', 'admin-cred', 'notifications', 'notifications-unread', 'shops', 'all-retailer-shops'],
+  'credit:facility_suspended': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'shopkeeper-khata', 'retailer-crm-', 'retailer-dash-', 'shop-detail', 'checkout-session', 'admin-cred', 'notifications', 'notifications-unread'],
+  'credit:limit_updated': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'shopkeeper-khata', 'retailer-crm-', 'shop-detail', 'checkout-session', 'admin-cred', 'notifications', 'notifications-unread'],
+  'credit:purchase_created': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'shopkeeper-khata', 'shopkeeper-ledger', 'retailer-crm-', RETAILER_DASH_PREFIX, 'admin-cred', 'notifications', 'notifications-unread'],
+  'credit:balance_updated': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'shopkeeper-khata', 'shopkeeper-ledger', 'retailer-crm-', RETAILER_DASH_PREFIX, 'checkout-session', 'admin-cred'],
+  'credit:repayment_received': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'shopkeeper-khata', 'shopkeeper-ledger', 'retailer-crm-', RETAILER_DASH_PREFIX, 'checkout-session', 'admin-cred', 'notifications', 'notifications-unread'],
+  'credit:repayment_failed': ['retailer-cred-', 'my-khata', 'customer-overview', 'shopkeeper-khata', RETAILER_DASH_PREFIX, 'notifications', 'notifications-unread'],
+  'credit:due_date_updated': ['retailer-cred-', 'my-khata', 'customer-overview', 'shopkeeper-khata', RETAILER_DASH_PREFIX, 'admin-cred'],
+  'credit:overdue_updated': ['retailer-cred-', 'my-khata', 'customer-overview', 'shopkeeper-khata', RETAILER_DASH_PREFIX, 'admin-cred'],
+  'retailer:store-profile-updated': ['retailer-store-', 'retailer-dash-', 'shopkeeper-', 'stores-directory', 'shops', 'all-retailer-shops', 'shop-detail', 'selected-store', 'homepage-feed', 'cart', 'checkout-session', 'admin-'],
   'retailer:store-logo-updated': ['retailer-store-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'homepage-feed', 'admin-'],
   'retailer:store-photos-updated': ['retailer-store-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store'],
   'retailer:store-address-updated': ['retailer-store-', 'retailer-dash-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'cart', 'checkout-session', 'admin-'],
@@ -349,7 +349,7 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   'retailer:delivery-charges-updated': ['retailer-store-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'cart', 'checkout-session'],
   'retailer:pickup-settings-updated': ['retailer-store-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'checkout-session', 'checkout-slots', 'cart'],
   'retailer:online-ordering-updated': ['retailer-store-', 'retailer-dash-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'checkout-session', 'checkout-slots', 'cart', 'homepage-feed', 'admin-'],
-  'retailer:store-status-updated': ['retailer-store-', 'retailer-dash-', 'shopkeeper-', 'stores-directory', 'shops', 'shop-detail', 'selected-store', 'checkout-session', 'checkout-slots', 'cart', 'homepage-feed', 'admin-'],
+  'retailer:store-status-updated': ['retailer-store-', 'retailer-dash-', 'shopkeeper-', 'stores-directory', 'shops', 'all-retailer-shops', 'shop-detail', 'selected-store', 'checkout-session', 'checkout-slots', 'cart', 'homepage-feed', 'admin-'],
   'master-product:created': ['retailer-catalogue-', 'shopkeeper-master-catalogue', 'admin-catalogue', 'admin-'],
   'master-product:updated': ['retailer-catalogue-', 'shopkeeper-products', 'shopkeeper-master-catalogue', 'marketplace-products', 'product-detail', 'homepage-feed', 'admin-catalogue'],
   'master-product:approved': ['retailer-catalogue-', 'shopkeeper-master-catalogue', 'shopkeeper-products', 'marketplace-products', 'homepage-feed', 'admin-catalogue'],
@@ -365,8 +365,8 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   'retailer-product:image-updated': ['retailer-catalogue-', 'retailer-store-', 'shopkeeper-products', 'marketplace-products', 'product-detail', 'shop-detail', 'shop-products', 'homepage-feed'],
   'retailer-product:approval-updated': ['retailer-catalogue-', 'retailer-store-', 'shopkeeper-products', 'shopkeeper-product-requests', 'admin-catalogue', 'shop-detail', 'shop-products', 'shop-categories'],
   'inventory:stock-updated': ['retailer-inv-', 'retailer-catalogue-', 'retailer-store-', 'retailer-dash-', 'shopkeeper-products', 'shopkeeper-alerts', 'marketplace-products', 'product-detail', 'shop-detail', 'shop-products', 'shop-categories', 'cart', 'checkout-session', 'admin-'],
-  'store:updated': ['stores-directory', 'shops', 'shop-detail', 'shop-products', 'shop-categories', 'selected-store', 'homepage-feed', 'cart', 'checkout-session'],
-  'store:statusChanged': ['stores-directory', 'shops', 'shop-detail', 'shop-products', 'shop-categories', 'selected-store', 'homepage-feed', 'cart', 'checkout-session'],
+  'store:updated': ['stores-directory', 'shops', 'all-retailer-shops', 'shop-detail', 'shop-products', 'shop-categories', 'selected-store', 'homepage-feed', 'cart', 'checkout-session'],
+  'store:statusChanged': ['stores-directory', 'shops', 'all-retailer-shops', 'shop-detail', 'shop-products', 'shop-categories', 'selected-store', 'homepage-feed', 'cart', 'checkout-session'],
   'product:created': ['retailer-store-', 'marketplace-products', 'stores-directory', 'shop-detail', 'shop-products', 'shop-categories', 'categories', 'brands', 'homepage-feed'],
   'product:published': ['retailer-store-', 'marketplace-products', 'stores-directory', 'shop-detail', 'shop-products', 'shop-categories', 'categories', 'brands', 'homepage-feed'],
   'product:approved': ['retailer-store-', 'marketplace-products', 'stores-directory', 'shop-detail', 'shop-products', 'shop-categories', 'categories', 'brands', 'homepage-feed'],
@@ -414,31 +414,36 @@ const EVENT_QUERY_PREFIXES: Record<string, string[]> = {
   'customer:order-updated': ['retailer-crm-', 'retailer-b2c-', 'retailer-dash-', 'shopkeeper-erp-customers'],
   'customer:order-delivered': ['retailer-crm-', 'retailer-b2c-', 'retailer-dash-', 'shopkeeper-erp-customers'],
   'customer:payment-updated': ['retailer-crm-', 'retailer-dash-', 'shopkeeper-khata'],
-  'customer:credit-approved': ['retailer-crm-', 'shopkeeper-khata', 'retailer-dash-', 'notifications'],
-  'customer:credit-utilized': ['retailer-crm-', 'shopkeeper-khata', 'retailer-dash-'],
-  'customer:credit-repaid': ['retailer-crm-', 'shopkeeper-khata', 'retailer-dash-'],
-  'customer:credit-overdue': ['retailer-crm-', 'shopkeeper-khata', 'retailer-dash-', 'notifications'],
+  'customer:credit-approved': ['retailer-crm-', 'retailer-cred-', 'my-khata', 'customer-overview', 'shopkeeper-khata', 'retailer-dash-', 'notifications', 'notifications-unread'],
+  'customer:credit-utilized': ['retailer-crm-', 'retailer-cred-', 'my-khata', 'customer-overview', 'shopkeeper-khata', 'retailer-dash-'],
+  'customer:credit-repaid': ['retailer-crm-', 'retailer-cred-', 'my-khata', 'customer-overview', 'shopkeeper-khata', 'retailer-dash-', 'notifications', 'notifications-unread'],
+  'customer:credit-overdue': ['retailer-crm-', 'retailer-cred-', 'my-khata', 'customer-overview', 'shopkeeper-khata', 'retailer-dash-', 'notifications', 'notifications-unread'],
   'customer:return-requested': ['retailer-crm-', 'retailer-b2c-', 'notifications'],
   'customer:refund-updated': ['retailer-crm-', 'retailer-b2c-', 'retailer-dash-'],
   'customer:activity-updated': ['retailer-crm-'],
-  'credit:account-created': ['retailer-cred-', 'my-khata', 'checkout-session', 'retailer-crm-', 'retailer-dash-'],
-  'credit:account-updated': ['retailer-cred-', 'my-khata', 'checkout-session', 'retailer-crm-', 'retailer-dash-'],
-  'credit:enabled': ['retailer-cred-', 'my-khata', 'checkout-session', 'retailer-crm-'],
-  'credit:disabled': ['retailer-cred-', 'my-khata', 'checkout-session', 'retailer-crm-'],
-  'credit:limit-updated': ['retailer-cred-', 'my-khata', 'checkout-session', 'retailer-crm-', 'notifications'],
-  'credit:terms-accepted': ['retailer-cred-', 'my-khata', 'checkout-session', 'notifications'],
-  'credit:order-created': ['retailer-cred-', 'my-khata', 'retailer-crm-', 'retailer-dash-', 'notifications'],
-  'credit:transaction-created': ['retailer-cred-', 'my-khata', 'retailer-crm-', 'retailer-dash-'],
-  'credit:repayment-created': ['retailer-cred-', 'my-khata', 'retailer-crm-', 'retailer-dash-', 'notifications'],
-  'credit:repayment-verified': ['retailer-cred-', 'my-khata', 'retailer-crm-', 'retailer-dash-', 'notifications'],
-  'credit:repayment-reversed': ['retailer-cred-', 'my-khata', 'retailer-crm-', 'retailer-dash-'],
-  'credit:transaction-reversed': ['retailer-cred-', 'my-khata', 'retailer-crm-', 'retailer-dash-'],
-  'credit:adjustment-created': ['retailer-cred-', 'my-khata', 'retailer-crm-', 'retailer-dash-'],
-  'credit:outstanding-updated': ['retailer-cred-', 'my-khata', 'checkout-session', 'retailer-crm-', 'retailer-dash-'],
-  'credit:due-approaching': ['retailer-cred-', 'my-khata', 'notifications'],
-  'credit:overdue': ['retailer-cred-', 'my-khata', 'retailer-crm-', 'notifications'],
-  'credit:account-suspended': ['retailer-cred-', 'my-khata', 'checkout-session', 'notifications'],
-  'credit:account-reactivated': ['retailer-cred-', 'my-khata', 'checkout-session', 'notifications'],
+  'credit:account-created': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'checkout-session', 'retailer-crm-', 'retailer-dash-', 'shopkeeper-khata', 'notifications', 'notifications-unread'],
+  'credit:account-approved': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'checkout-session', 'retailer-crm-', 'retailer-dash-', 'shopkeeper-khata', 'notifications', 'notifications-unread', 'shops', 'all-retailer-shops'],
+  'credit:account-updated': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'checkout-session', 'retailer-crm-', 'retailer-dash-', 'shopkeeper-khata', 'notifications', 'notifications-unread', 'shops', 'all-retailer-shops'],
+  'credit:request-submitted': ['retailer-cred-', 'my-khata', 'customer-overview', 'shopkeeper-khata', 'retailer-crm-', 'retailer-dash-', 'notifications', 'notifications-unread'],
+  'credit:enabled': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'checkout-session', 'retailer-crm-', 'shopkeeper-khata', 'shops', 'all-retailer-shops'],
+  'credit:disabled': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'checkout-session', 'retailer-crm-', 'shopkeeper-khata', 'notifications', 'notifications-unread', 'shops', 'all-retailer-shops'],
+  'credit:limit-updated': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'checkout-session', 'retailer-crm-', 'shopkeeper-khata', 'notifications', 'notifications-unread'],
+  'credit:limit-reduced': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'checkout-session', 'retailer-crm-', 'shopkeeper-khata', 'notifications', 'notifications-unread'],
+  'credit:terms-accepted': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'checkout-session', 'shopkeeper-khata', 'notifications', 'notifications-unread'],
+  'credit:order-created': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'retailer-crm-', 'retailer-dash-', 'shopkeeper-khata', 'notifications', 'notifications-unread'],
+  'credit:transaction-created': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'retailer-crm-', 'retailer-dash-', 'shopkeeper-khata', 'shopkeeper-ledger'],
+  'credit:balance-updated': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'checkout-session', 'retailer-crm-', 'retailer-dash-', 'shopkeeper-khata', 'shopkeeper-ledger'],
+  'credit:repayment-created': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'retailer-crm-', 'retailer-dash-', 'shopkeeper-khata', 'shopkeeper-ledger', 'notifications', 'notifications-unread'],
+  'credit:repayment-recorded': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'retailer-crm-', 'retailer-dash-', 'shopkeeper-khata', 'shopkeeper-ledger', 'notifications', 'notifications-unread'],
+  'credit:repayment-verified': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'retailer-crm-', 'retailer-dash-', 'shopkeeper-khata', 'shopkeeper-ledger', 'notifications', 'notifications-unread'],
+  'credit:repayment-reversed': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'retailer-crm-', 'retailer-dash-', 'shopkeeper-khata', 'shopkeeper-ledger'],
+  'credit:transaction-reversed': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'retailer-crm-', 'retailer-dash-', 'shopkeeper-khata', 'shopkeeper-ledger'],
+  'credit:adjustment-created': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'retailer-crm-', 'retailer-dash-', 'shopkeeper-khata', 'shopkeeper-ledger'],
+  'credit:outstanding-updated': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'checkout-session', 'retailer-crm-', 'retailer-dash-', 'shopkeeper-khata', 'shopkeeper-ledger'],
+  'credit:due-approaching': ['retailer-cred-', 'my-khata', 'customer-overview', 'notifications', 'notifications-unread'],
+  'credit:overdue': ['retailer-cred-', 'my-khata', 'customer-overview', 'retailer-crm-', 'notifications', 'notifications-unread'],
+  'credit:account-suspended': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'checkout-session', 'shopkeeper-khata', 'retailer-crm-', 'notifications', 'notifications-unread'],
+  'credit:account-reactivated': ['retailer-cred-', 'my-khata', 'khata-detail-', 'customer-overview', 'checkout-session', 'shopkeeper-khata', 'retailer-crm-', 'notifications', 'notifications-unread'],
   'credit:statement-generated': ['retailer-cred-'],
   'marketplace:wholesalers_updated': ['retailer-b2b-mkt-', 'retailer-erp-'],
   'marketplace:product_updated': ['retailer-b2b-mkt-', 'retailer-erp-'],
@@ -608,6 +613,13 @@ export function useRealtimeEvents() {
                 k.startsWith('retailer-b2c-') ||
                 k.startsWith('retailer-crm-') ||
                 k.startsWith('retailer-cred-') ||
+                k.startsWith('my-khata') ||
+                k.startsWith('khata-detail-') ||
+                k.startsWith('customer-overview') ||
+                k.startsWith('shopkeeper-khata') ||
+                k.startsWith('shopkeeper-ledger') ||
+                k.startsWith('notifications') ||
+                k.startsWith('checkout-session') ||
                 k.startsWith('homepage-feed') ||
                 k.startsWith('stores-directory') ||
                 k.startsWith('marketplace-products') ||
@@ -637,7 +649,13 @@ export function useRealtimeEvents() {
           if (evt.eventType.startsWith('customer:')) {
             window.dispatchEvent(new CustomEvent('rh:customer-crm-event', { detail: evt }));
           }
-          if (evt.eventType.startsWith('credit:') || evt.eventType.startsWith('credit.')) {
+          if (
+            evt.eventType.startsWith('credit:') ||
+            evt.eventType.startsWith('credit.') ||
+            evt.eventType.startsWith('customer:credit-') ||
+            evt.eventType.startsWith('CREDIT_') ||
+            evt.eventType.startsWith('KHATA_')
+          ) {
             window.dispatchEvent(new CustomEvent('rh:retailer-credit-event', { detail: evt }));
           }
           if (evt.eventType.startsWith('marketplace:') || evt.eventType.startsWith('b2b:')) {

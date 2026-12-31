@@ -325,6 +325,7 @@ async function discoverEligibleShops(params: {
     ];
   }
 
+  const effectiveQueryLimit = Math.min(500, Math.max(120, params.limit || 120));
   let rawShops: Array<Record<string, unknown>> = [];
   if (
     params.lat !== undefined &&
@@ -341,10 +342,10 @@ async function discoverEligibleShops(params: {
           query: filter,
         },
       },
-      { $limit: 120 },
+      { $limit: effectiveQueryLimit },
     ])) as Array<Record<string, unknown>>;
   } else {
-    rawShops = (await Shop.find(filter).sort({ isFeatured: -1, ratingAvg: -1 }).limit(120).lean()) as Array<Record<string, unknown>>;
+    rawShops = (await Shop.find(filter).sort({ isFeatured: -1, ratingAvg: -1 }).limit(effectiveQueryLimit).lean()) as Array<Record<string, unknown>>;
   }
 
   const shopObjectIds = rawShops.map((s) => new mongoose.Types.ObjectId(String(s._id)));
@@ -392,7 +393,7 @@ async function discoverEligibleShops(params: {
 
   const total = sanitized.length;
   const page = Math.max(1, params.page || 1);
-  const limit = Math.min(60, Math.max(1, params.limit || 24));
+  const limit = Math.min(200, Math.max(1, params.limit || 24));
   const skip = (page - 1) * limit;
   const paged = sanitized.slice(skip, skip + limit);
 

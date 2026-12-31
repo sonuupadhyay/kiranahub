@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Eye, EyeOff, KeyRound, ShieldCheck, Smartphone } from 'lucide-react';
 import { api, getApiError } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
@@ -9,6 +9,22 @@ import { WholesalerRegistrationPage } from '../wholesaler/WholesalerRegistration
 import { RetailerRegistrationPage } from '../shopkeeper/RetailerRegistrationPage';
 import { useLanguage } from '../../hooks/useLanguage';
 import { translateRole } from '../../i18n/helpers';
+
+function resolveSafeCustomerRedirect(raw: string | null): string {
+  if (!raw || typeof raw !== 'string') return '/dashboard/customer';
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return '/dashboard/customer';
+  const blockedPrefixes = [
+    '/dashboard/wholesaler',
+    '/dashboard/shopkeeper',
+    '/dashboard/business',
+    '/dashboard/delivery',
+    '/admin',
+    '/b2b',
+  ];
+  if (blockedPrefixes.some((p) => trimmed.startsWith(p))) return '/dashboard/customer';
+  return trimmed;
+}
 
 async function syncGuestCartAfterLogin() {
   const { guestCart, pincode, clearGuestCart } = useAppStore.getState();
@@ -232,6 +248,8 @@ function PortalCoverWrapper({ children }: { children: React.ReactNode }) {
 export function LoginPage() {
   const { t, isHindi } = useLanguage();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const safeCustomerRedirect = resolveSafeCustomerRedirect(searchParams.get('redirect'));
   const { user: storedUser, accessToken: storedToken, setAuth, logout } = useAppStore();
   const portalMeta = PORTAL_CONFIG[CURRENT_PORTAL];
   const requiredPortalRole = portalMeta.requiredRole || (CURRENT_PORTAL === 'customer' ? 'customer' : undefined);
@@ -311,7 +329,7 @@ export function LoginPage() {
       }
       setAuth({ user, accessToken, refreshToken });
       await syncGuestCartAfterLogin();
-      navigate(CURRENT_PORTAL === 'customer' ? '/dashboard/customer' : portalMeta.homePath, { replace: true });
+      navigate(CURRENT_PORTAL === 'customer' ? safeCustomerRedirect : portalMeta.homePath, { replace: true });
     } catch (err: unknown) {
       verifyInFlightRef.current = false;
       setOtpStatusMsg('');
@@ -431,7 +449,7 @@ export function LoginPage() {
       }
       setAuth({ user, accessToken, refreshToken });
       await syncGuestCartAfterLogin();
-      navigate(CURRENT_PORTAL === 'customer' ? '/dashboard/customer' : portalMeta.homePath, { replace: true });
+      navigate(CURRENT_PORTAL === 'customer' ? safeCustomerRedirect : portalMeta.homePath, { replace: true });
     } catch (err: unknown) {
       const apiErr = err as { response?: { data?: { code?: string; details?: Record<string, unknown> } } };
       if (CURRENT_PORTAL === 'wholesaler' && apiErr?.response?.data?.code === 'WHOLESALER_ACCOUNT_NOT_APPROVED') {
@@ -732,6 +750,8 @@ export function RegisterPage() {
 function CustomerRegisterView() {
   const { t, isHindi } = useLanguage();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const safeCustomerRedirect = resolveSafeCustomerRedirect(searchParams.get('redirect'));
   const { setAuth } = useAppStore();
 
   const [form, setForm] = useState({
@@ -761,7 +781,7 @@ function CustomerRegisterView() {
       const { user, accessToken, refreshToken } = res.data.data;
       setAuth({ user, accessToken, refreshToken });
       await syncGuestCartAfterLogin();
-      navigate('/dashboard/customer');
+      navigate(safeCustomerRedirect);
     } catch (err) {
       setError(getApiError(err));
     } finally {

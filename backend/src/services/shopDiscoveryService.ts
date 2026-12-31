@@ -76,6 +76,10 @@ export interface PublicShopSource {
   deliveryFeePaise?: number;
   freeDeliveryAbovePaise?: number;
   creditEnabled?: boolean;
+  creditPolicyText?: string;
+  creditMaxLimitPaise?: number;
+  creditDefaultTenureDays?: number;
+  creditRequireDocs?: boolean;
   acceptedPaymentModes?: string[];
   ratingAvg?: number;
   ratingCount?: number;
@@ -604,6 +608,10 @@ export function sanitizePublicShop(
     deliveryFeePaise: evalRes.effectiveDeliveryFeePaise,
     freeDeliveryAbovePaise: evalRes.effectiveFreeDeliveryAbovePaise,
     creditEnabled: Boolean(shop.creditEnabled),
+    creditPolicyText: shop.creditPolicyText || undefined,
+    creditMaxLimitPaise: shop.creditMaxLimitPaise ?? undefined,
+    creditDefaultTenureDays: shop.creditDefaultTenureDays ?? undefined,
+    creditRequireDocs: Boolean(shop.creditRequireDocs),
     acceptedPaymentModes: shop.acceptedPaymentModes || [],
     ratingAvg: Number(shop.ratingCount ?? 0) > 0 ? Number(shop.ratingAvg ?? 0) : 0,
     ratingCount: Number(shop.ratingCount ?? 0),

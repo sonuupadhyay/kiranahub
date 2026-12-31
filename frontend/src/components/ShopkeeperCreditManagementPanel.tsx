@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -88,6 +88,15 @@ export function ShopkeeperCreditManagementPanel({
     queryKey: ['shopkeeper-khata'],
     queryFn: async () => (await api.get('/shopkeeper/khata/accounts')).data.data,
   });
+
+  useEffect(() => {
+    const handler = () => {
+      void qc.invalidateQueries({ queryKey: ['shopkeeper-khata'] });
+      void qc.invalidateQueries({ queryKey: ['shopkeeper-ledger'] });
+    };
+    window.addEventListener('rh:retailer-credit-event', handler);
+    return () => window.removeEventListener('rh:retailer-credit-event', handler);
+  }, [qc]);
 
   const { data: selectedLedger } = useQuery({
     queryKey: ['shopkeeper-ledger', selectedAccountId],
