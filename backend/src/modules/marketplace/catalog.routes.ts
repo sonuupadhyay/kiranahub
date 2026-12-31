@@ -33,6 +33,7 @@ import { generateRef } from '../../utils/crypto.js';
 import { publishDomainEvent } from '../../services/events.js';
 import { LocationNode } from '../../models/EnterpriseGovernance.js';
 import { HomepageAnalyticsEvent } from '../../models/HomepageManagement.js';
+import { computeUnitPriceDisplay, sanitizePublicProductView } from '../../services/productListingHelper.js';
 import { buildPublicCustomerHomepagePayload } from '../../services/homepageService.js';
 import { checkLocationServiceability } from '../../services/locationService.js';
 import {
@@ -1025,7 +1026,7 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
   const filter: Record<string, unknown> = {
     isActive: true,
     moderationStatus: 'approved',
-    approvalStatus: { $nin: ['rejected', 'draft', 'pending_approval', 'submitted'] },
+    approvalStatus: { $nin: ['rejected', 'draft', 'pending', 'pending_approval', 'submitted'] },
     isAvailableForOrder: { $ne: false },
     status: { $nin: ['inactive', 'suspended', 'archived', 'discontinued', 'draft', 'pending', 'pending_approval', 'rejected'] },
     $and: [
@@ -1283,7 +1284,7 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
           status: v.status,
         };
       });
-    return {
+    return sanitizePublicProductView({
       ...p,
       sellingPricePaise: p.sellerType === 'wholesaler' ? p.sellingPricePaise : displayPrice,
       baseSellingPricePaise: retailEff?.baseSellingPricePaise ?? p.sellingPricePaise,
@@ -1299,7 +1300,7 @@ async function queryProductsByLocation(req: { query: Record<string, unknown> }) 
       availableStock: inv?.availableStock ?? 0,
       sellerInfo: sellerInfo || null,
       slabs: slabs.filter((s) => String(s.productId) === String(p._id)),
-    };
+    });
   });
 
   const facetFilter: Record<string, unknown> = { isActive: true, moderationStatus: 'approved' };
@@ -1548,19 +1549,26 @@ router.get(
         : retailDetailEff?.effectivePricePaise ?? product.sellingPricePaise;
 
     return ok(res, {
-      product: {
+      product: sanitizePublicProductView({
         ...product,
         sellingPricePaise: product.sellerType === 'wholesaler' ? product.sellingPricePaise : effSellPrice,
         baseSellingPricePaise: retailDetailEff?.baseSellingPricePaise ?? product.sellingPricePaise,
         appliedDiscountName: retailDetailEff?.appliedDiscountName || null,
+        unitPriceDisplay: computeUnitPriceDisplay({
+          sellingPricePaise: effSellPrice,
+          netQuantityValue: Number((product as Record<string, any>).netQuantityValue || 0) || undefined,
+          netQuantityUnit: (product as Record<string, any>).netQuantityUnit,
+          packSize: product.packSize,
+          unit: product.unit,
+        }),
         variants: embeddedVariants,
-        manufacturer: masterPop?.manufacturer,
-        countryOfOrigin: masterPop?.countryOfOrigin,
-        shelfLife: masterPop?.shelfLife,
-        storageInstructions: masterPop?.storageInstructions,
+        manufacturer: (product as Record<string, any>).manufacturerName || masterPop?.manufacturer,
+        countryOfOrigin: (product as Record<string, any>).countryOfOrigin || masterPop?.countryOfOrigin,
+        shelfLife: (product as Record<string, any>).shelfLife || masterPop?.shelfLife,
+        storageInstructions: (product as Record<string, any>).storageInstructions || masterPop?.storageInstructions,
         discountPct: calculateDiscountPct(product.mrpPaise, effSellPrice),
         availableStock: baseAvailStock,
-      },
+      }),
       variants: siblingVariants,
       productVariants: embeddedVariants,
       slabs,

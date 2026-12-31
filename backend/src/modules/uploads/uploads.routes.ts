@@ -1,8 +1,18 @@
+import fs from 'fs';
+import path from 'path';
+import { randomUUID } from 'crypto';
 import { Router } from 'express';
 import multer from 'multer';
 import { authenticate, AuthenticatedRequest } from '../../middleware/auth.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
-import { pingCloudinary, savePrivateKycDocument, uploadImageBuffer } from '../../integrations/cloudinary.js';
+import {
+  ensureCloudinaryConfigured,
+  pingCloudinary,
+  resolvePrivateKycPath,
+  savePrivateKycDocument,
+  uploadImageBuffer,
+} from '../../integrations/cloudinary.js';
+import { CMS_MEDIA_STORAGE_DIR } from '../../services/cmsService.js';
 
 const router = Router();
 
@@ -71,6 +81,65 @@ router.post(
       folder: 'kiranasetu/business-docs',
     });
     return ok(res, result, 'Document uploaded securely', 201);
+  })
+);
+
+router.post(
+  '/product-media',
+  authenticate,
+  upload.single('file'),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    if (!req.file) {
+      throw new AppError(400, 'No image file provided (field name: file)', 'MISSING_FILE');
+    }
+    if (process.env.NODE_ENV !== 'test' && ensureCloudinaryConfigured()) {
+      const requestedFolder = String(req.body?.folder || 'kiranasetu/products');
+      const folder = ALLOWED_FOLDERS.has(requestedFolder) ? requestedFolder : 'kiranasetu/products';
+      const result = await uploadImageBuffer(req.file.buffer, folder);
+      return ok(
+        res,
+        {
+          ...result,
+          filename: req.file.originalname,
+          mimeType: req.file.mimetype,
+          sizeBytes: req.file.size,
+        },
+        'Product image uploaded',
+        201
+      );
+    }
+
+    if (!fs.existsSync(CMS_MEDIA_STORAGE_DIR)) {
+      fs.mkdirSync(CMS_MEDIA_STORAGE_DIR, { recursive: true });
+    }
+    const extRaw = path.extname(req.file.originalname || '').toLowerCase();
+    const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(extRaw) ? extRaw : '.png';
+    const fileKey = `prod-${String(req.user!._id)}-${Date.now()}-${randomUUID().slice(0, 6)}${safeExt}`;
+    fs.writeFileSync(path.join(CMS_MEDIA_STORAGE_DIR, fileKey), req.file.buffer);
+    return ok(
+      res,
+      {
+        url: `/api/cms/media/${fileKey}`,
+        fileKey,
+        filename: req.file.originalname,
+        mimeType: req.file.mimetype,
+        sizeBytes: req.file.size,
+      },
+      'Product image stored successfully',
+      201
+    );
+  })
+);
+
+router.get(
+  '/document/:fileKey',
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const filePath = resolvePrivateKycPath(String(req.params.fileKey || ''));
+    if (!fs.existsSync(filePath)) {
+      throw new AppError(404, 'Document not found', 'DOCUMENT_NOT_FOUND');
+    }
+    return res.sendFile(filePath);
   })
 );
 

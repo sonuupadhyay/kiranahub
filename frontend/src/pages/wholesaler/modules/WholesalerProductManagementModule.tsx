@@ -28,6 +28,16 @@ import { api, getApiError } from '../../../services/api';
 import { Badge, Button, Card } from '../../../components/ui/Primitives';
 import { formatDateIST, formatINR, toPaiseInput } from '../../../utils/format';
 import { useLanguage } from '../../../hooks/useLanguage';
+import {
+  AmazonStyleProductWizard,
+  ProductFormMetadata,
+  buildExpandedProductPayload,
+} from '../../../components/products/AmazonStyleProductWizard';
+import {
+  AmazonProductFormState,
+  EMPTY_AMAZON_PRODUCT_FORM,
+  mapProductRecordToFormState,
+} from '../../../components/products/productListingTypes';
 
 export type ProductSubmenuMode =
   | 'products_all'
@@ -132,41 +142,6 @@ const MODE_STATUS_FILTER: Partial<Record<ProductSubmenuMode, string>> = {
   products_out_of_stock: 'out_of_stock',
 };
 
-const EMPTY_FORM = {
-  masterProductId: '',
-  name: '',
-  nameHi: '',
-  sku: '',
-  barcode: '',
-  categoryId: '',
-  subcategoryId: '',
-  brandId: '',
-  brand: '',
-  description: '',
-  unit: '',
-  packagingId: '',
-  packagingType: '',
-  packSize: '',
-  cartonQuantity: '1',
-  packagingDescription: '',
-  hsnCode: '',
-  gstCategoryCode: '',
-  mrpRupees: '',
-  wholesaleRupees: '',
-  bulkRupees: '',
-  moq: '1',
-  maxOrderQty: '',
-  unlimitedMaxOrder: false,
-  initialStock: '0',
-  lowStockThreshold: '20',
-  warehouseId: '',
-  hasExpiry: false,
-  manufacturingDate: '',
-  expiryDate: '',
-  shelfLifeDays: '',
-  batchNo: '',
-};
-
 export function WholesalerProductManagementModule({
   mode,
   initialSearch,
@@ -203,18 +178,14 @@ export function WholesalerProductManagementModule({
   const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
-  // Form & Image upload states
-  const [form, setForm] = useState(EMPTY_FORM);
-  const [images, setImages] = useState<string[]>([]);
-  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  // Form & Wizard states
+  const [wizardSeed, setWizardSeed] = useState<AmazonProductFormState>(EMPTY_AMAZON_PRODUCT_FORM);
+  const [wizardKey, setWizardKey] = useState<string>('new');
   const [masterSearch, setMasterSearch] = useState('');
-  const [brandSearch, setBrandSearch] = useState('');
-  const [catSearch, setCatSearch] = useState('');
   const [brandRequestOpen, setBrandRequestOpen] = useState(false);
   const [newBrandReqName, setNewBrandReqName] = useState('');
   const [newBrandReqMfg, setNewBrandReqMfg] = useState('');
   const [formError, setFormError] = useState('');
-  const [savingProduct, setSavingProduct] = useState(false);
 
   // History modal
   const [historyProductId, setHistoryProductId] = useState<string | null>(null);
@@ -271,39 +242,45 @@ export function WholesalerProductManagementModule({
   const units: Array<{ _id: string; code: string; name: string; symbol?: string; unitType?: string }> = taxOptions?.units || [];
   const packagingTypes: Array<{ _id: string; name: string; material?: string; unitsPerPack?: number }> = taxOptions?.packagingTypes || [];
   const gstCategories: TaxCategoryOption[] = taxOptions?.gstCategories || [];
-  const warehouses: Array<{ _id: string; name: string; code: string; isPrimary?: boolean }> = taxOptions?.warehouses || [];
+  const warehouses: Array<{ _id: string; name: string; code: string; pincode?: string; isPrimary?: boolean }> = taxOptions?.warehouses || [];
   const prodSettings = taxOptions?.productSettings;
 
-  // Set sensible defaults when taxonomy loads on blank form
+  const { data: editingDetailRes, isLoading: loadingEditProduct } = useQuery({
+    queryKey: ['ws-products', 'edit-detail', editingProductId],
+    queryFn: async () => (await api.get(`/wholesaler/products/${editingProductId}`)).data.data,
+    enabled: Boolean(editingProductId),
+  });
+
+  const wizardMetadata: ProductFormMetadata = useMemo(
+    () => ({
+      categories,
+      subcategories: allSubcategories,
+      brands,
+      units,
+      packagingTypes,
+      attributes: taxOptions?.attributes || [],
+      gstCategories: gstCategories.length
+        ? gstCategories
+        : [{ code: 'GST_5', label: 'GST 5%', ratePct: 5, gstBps: 500 }],
+      warehouses,
+      catalogueSettings: taxOptions?.catalogueSettings || prodSettings,
+    }),
+    [categories, allSubcategories, brands, units, packagingTypes, taxOptions, gstCategories, warehouses, prodSettings]
+  );
+
   useEffect(() => {
     if (!taxOptions || editingProductId) return;
-    setForm((prev) => ({
+    setWizardSeed((prev) => ({
       ...prev,
-      gstCategoryCode: prev.gstCategoryCode || gstCategories[1]?.code || gstCategories[0]?.code || '',
-      unit: prev.unit || (units[0]?.code ? units[0].code.toLowerCase() : ''),
+      gstCategoryCode: prev.gstCategoryCode || gstCategories[1]?.code || gstCategories[0]?.code || 'GST_5',
+      gstBps: prev.gstBps || String(gstCategories[1]?.gstBps || gstCategories[0]?.gstBps || 500),
+      unit: prev.unit || (units[0]?.code ? units[0].code.toLowerCase() : 'pack'),
       packagingId: prev.packagingId || packagingTypes[0]?._id || '',
-      packagingType: prev.packagingType || packagingTypes[0]?.name || '',
+      packagingType: prev.packagingType || packagingTypes[0]?.name || 'Pouch',
       warehouseId: prev.warehouseId || warehouses[0]?._id || '',
       lowStockThreshold: prev.lowStockThreshold || String(prodSettings?.defaultLowStockThreshold || 20),
     }));
   }, [taxOptions, editingProductId]);
-
-  const filteredSubcategories = useMemo(
-    () => allSubcategories.filter((s) => !form.categoryId || String(s.parentCategoryId || '') === String(form.categoryId)),
-    [allSubcategories, form.categoryId]
-  );
-
-  const visibleCategories = useMemo(() => {
-    const q = catSearch.trim().toLowerCase();
-    if (!q) return categories;
-    return categories.filter((c) => c.name.toLowerCase().includes(q));
-  }, [categories, catSearch]);
-
-  const visibleBrands = useMemo(() => {
-    const q = brandSearch.trim().toLowerCase();
-    if (!q) return brands;
-    return brands.filter((b) => b.name.toLowerCase().includes(q));
-  }, [brands, brandSearch]);
 
   // Master Product search
   const { data: masterResults = [], isFetching: masterFetching } = useQuery({
@@ -365,239 +342,57 @@ export function WholesalerProductManagementModule({
   );
 
   // Handlers
-  const handleSelectMasterProduct = (mp: {
-    _id: string;
-    name: string;
-    nameI18n?: { hi?: string };
-    sku: string;
-    barcode?: string;
-    description?: string;
-    categoryId?: { _id: string } | string;
-    subcategoryId?: string;
-    brandId?: string;
-    brand: string;
-    unit: string;
-    packSize: string;
-    packagingType?: string;
-    hsnCode?: string;
-    gstBps?: number;
-    suggestedMrpPaise?: number;
-    moq?: number;
-    maxOrderQty?: number;
-    images?: string[];
-  }) => {
-    const catIdStr = typeof mp.categoryId === 'string' ? mp.categoryId : mp.categoryId?._id || '';
-    const gstMatch = gstCategories.find((g) => g.gstBps === (mp.gstBps ?? 500)) || gstCategories[1] || gstCategories[0];
-    const pkgMatch = packagingTypes.find((pk) => pk.name.toLowerCase() === (mp.packagingType || '').toLowerCase());
-    setForm((prev) => ({
-      ...prev,
+  const handleSelectMasterProduct = (mp: Record<string, any>) => {
+    const mMrp = Number(mp.suggestedMrpPaise || 0);
+    const mapped = mapProductRecordToFormState({
+      ...mp,
       masterProductId: mp._id,
-      name: mp.name,
-      nameHi: mp.nameI18n?.hi || '',
-      sku: prev.sku || `${mp.sku}-${Math.floor(100 + Math.random() * 899)}`,
-      barcode: mp.barcode || '',
-      categoryId: catIdStr,
-      subcategoryId: mp.subcategoryId || '',
-      brand: mp.brand,
-      brandId: mp.brandId || '',
-      description: mp.description || `${mp.brand} ${mp.name} (${mp.packSize}) wholesale supply pack`,
-      unit: mp.unit || prev.unit,
-      packagingId: pkgMatch?._id || prev.packagingId,
-      packagingType: pkgMatch?.name || mp.packagingType || prev.packagingType,
-      packSize: mp.packSize || '1 Unit',
-      hsnCode: mp.hsnCode || '',
-      gstCategoryCode: gstMatch?.code || prev.gstCategoryCode,
-      mrpRupees: mp.suggestedMrpPaise ? (mp.suggestedMrpPaise / 100).toFixed(2) : prev.mrpRupees,
-      wholesaleRupees: mp.suggestedMrpPaise ? ((mp.suggestedMrpPaise * 0.85) / 100).toFixed(2) : prev.wholesaleRupees,
-      moq: String(mp.moq || 1),
-      maxOrderQty: mp.maxOrderQty ? String(mp.maxOrderQty) : '',
-    }));
-    if (mp.images?.length) setImages(mp.images.filter((u) => /^(\/uploads\/|\/images\/|https?:\/\/)/i.test(u)));
+      mrpPaise: mMrp,
+      wholesalePricePaise: mMrp ? Math.round(mMrp * 0.85) : 0,
+      sellingPricePaise: mMrp ? Math.round(mMrp * 0.85) : 0,
+    });
+    setWizardSeed({
+      ...mapped,
+      masterProductId: String(mp._id),
+      sku: `${mp.sku}-${Math.floor(100 + Math.random() * 899)}`,
+    });
+    setWizardKey(`master-${mp._id}-${Date.now()}`);
     notify(isHindi ? `मास्टर उत्पाद "${mp.name}" लिंक किया गया।` : `Linked Master Catalogue product "${mp.name}".`);
   };
 
-  const handleUploadImage = async (file: File, replaceIndex?: number) => {
-    const maxMb = prodSettings?.maxImageSizeMb || 5;
-    if (file.size > maxMb * 1024 * 1024) {
-      setFormError(isHindi ? `फ़ाइल का आकार ${maxMb}MB से कम होना चाहिए।` : `Image exceeds configured limit of ${maxMb}MB.`);
-      return;
-    }
-    setFormError('');
-    setUploadProgress(5);
-    try {
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('folder', 'kiranasetu/products');
-      const res = await api.post('/uploads/image', fd, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-        onUploadProgress: (ev) => {
-          if (ev.total) setUploadProgress(Math.round((ev.loaded * 100) / ev.total));
-        },
-      });
-      const url = res.data?.data?.url as string;
-      if (url) {
-        setImages((prev) => {
-          if (typeof replaceIndex === 'number') {
-            return prev.map((item, idx) => (idx === replaceIndex ? url : item));
-          }
-          return [...prev, url];
-        });
-      }
-    } catch (err) {
-      setFormError(getApiError(err, 'Image upload failed'));
-    } finally {
-      setUploadProgress(null);
-    }
-  };
-
   const startEditProduct = (p: WholesalerProductItem) => {
+    setFormError('');
     setEditingProductId(p._id);
-    const gstMatch = gstCategories.find((g) => g.code === p.gstCategoryCode || g.gstBps === p.gstBps) || gstCategories[0];
-    setForm({
-      masterProductId: p.masterProductId?._id || '',
-      name: p.name,
-      nameHi: p.nameI18n?.hi || '',
-      sku: p.sku,
-      barcode: p.barcode || '',
-      categoryId: p.categoryId?._id || '',
-      subcategoryId: p.subcategoryId?._id || '',
-      brandId: p.brandId || '',
-      brand: p.brand,
-      description: p.description || '',
-      unit: p.unit,
-      packagingId: p.packagingId || '',
-      packagingType: p.packagingType || '',
-      packSize: p.packSize,
-      cartonQuantity: String(p.cartonQuantity || 1),
-      packagingDescription: p.packagingDescription || '',
-      hsnCode: p.hsnCode || '',
-      gstCategoryCode: gstMatch?.code || '',
-      mrpRupees: (p.mrpPaise / 100).toFixed(2),
-      wholesaleRupees: ((p.wholesalePricePaise ?? p.sellingPricePaise) / 100).toFixed(2),
-      bulkRupees: p.bulkPricePaise ? (p.bulkPricePaise / 100).toFixed(2) : '',
-      moq: String(p.moq || 1),
-      maxOrderQty: p.maxOrderQty ? String(p.maxOrderQty) : '',
-      unlimitedMaxOrder: !p.maxOrderQty,
-      initialStock: String(p.totalStock ?? 0),
-      lowStockThreshold: String(p.lowStockThreshold ?? 20),
-      warehouseId: '',
-      hasExpiry: Boolean(p.hasExpiry || p.expiryDate),
-      manufacturingDate: p.manufacturingDate ? String(p.manufacturingDate).slice(0, 10) : '',
-      expiryDate: p.expiryDate ? String(p.expiryDate).slice(0, 10) : '',
-      shelfLifeDays: p.shelfLifeDays ? String(p.shelfLifeDays) : '',
-      batchNo: p.batchNo || '',
-    });
-    setImages(p.images || []);
     setViewMode('products_add');
   };
 
-  const handleSaveProduct = async (submitForApproval: boolean) => {
+  const handleWizardSubmit = async (wizForm: AmazonProductFormState, submitForApproval: boolean) => {
     setFormError('');
-    if (!form.name.trim() || form.name.trim().length < 2) {
-      setFormError(isHindi ? 'उत्पाद का नाम (कम से कम 2 अक्षर) आवश्यक है।' : 'Valid Product Name (min 2 chars) is required.');
-      return;
-    }
-    if (!form.categoryId || !form.brand || !form.unit || !form.packagingType || !form.gstCategoryCode) {
-      setFormError(
-        isHindi
-          ? 'कृपया श्रेणी, ब्रांड, इकाई, पैकेजिंग और GST श्रेणी चुनें।'
-          : 'Select Category, Brand, Unit, Packaging Type, and GST Category.'
-      );
-      return;
-    }
-    const mrpPaise = toPaiseInput(Number(form.mrpRupees || 0));
-    const wholesalePaise = form.wholesaleRupees ? toPaiseInput(Number(form.wholesaleRupees)) : mrpPaise;
-    if (!mrpPaise || mrpPaise <= 0) {
-      setFormError(isHindi ? 'सही MRP दर्ज करें।' : 'Enter a valid positive MRP amount.');
-      return;
-    }
-    if (wholesalePaise > mrpPaise) {
-      setFormError(isHindi ? 'थोक मूल्य MRP से अधिक नहीं हो सकता।' : 'Wholesale price cannot exceed MRP.');
-      return;
-    }
-    const moq = Math.max(1, Number(form.moq || 1));
-    const maxOrderQty = form.unlimitedMaxOrder ? null : form.maxOrderQty ? Number(form.maxOrderQty) : null;
-    if (typeof maxOrderQty === 'number' && maxOrderQty < moq) {
-      setFormError(isHindi ? 'अधिकतम ऑर्डर मात्रा MOQ से कम नहीं हो सकती।' : 'Maximum Order Quantity cannot be lower than MOQ.');
-      return;
-    }
-
-    setSavingProduct(true);
-    try {
-      const payload = {
-        masterProductId: form.masterProductId || undefined,
-        name: form.name.trim(),
-        nameHi: form.nameHi.trim() || undefined,
-        sku: form.sku.trim() || undefined,
-        barcode: form.barcode.trim() || undefined,
-        categoryId: form.categoryId,
-        subcategoryId: form.subcategoryId || undefined,
-        brandId: form.brandId || undefined,
-        brand: form.brand,
-        description: form.description.trim(),
-        images,
-        primaryImageIndex: 0,
-        unit: form.unit,
-        packagingId: form.packagingId || undefined,
-        packagingType: form.packagingType,
-        packSize: form.packSize.trim() || '1 Unit',
-        cartonQuantity: Math.max(1, Number(form.cartonQuantity || 1)),
-        packagingDescription: form.packagingDescription.trim() || undefined,
-        hsnCode: form.hsnCode.trim() || undefined,
-        gstCategoryCode: form.gstCategoryCode,
-        mrpPaise,
-        wholesalePricePaise: wholesalePaise,
-        ...(form.bulkRupees ? { bulkPricePaise: toPaiseInput(Number(form.bulkRupees)) } : {}),
-        moq,
-        maxOrderQty,
-        ...(editingProductId
-          ? {
-              totalStock: Math.max(0, Number(form.initialStock || 0)),
-              lowStockThreshold: Math.max(0, Number(form.lowStockThreshold || 20)),
-            }
-          : {
-              initialStock: Math.max(0, Number(form.initialStock || 0)),
-              lowStockThreshold: Math.max(0, Number(form.lowStockThreshold || 20)),
-            }),
-        warehouseId: form.warehouseId || undefined,
-        hasExpiry: form.hasExpiry,
-        manufacturingDate: form.hasExpiry && form.manufacturingDate ? form.manufacturingDate : undefined,
-        expiryDate: form.hasExpiry && form.expiryDate ? form.expiryDate : undefined,
-        shelfLifeDays: form.hasExpiry && form.shelfLifeDays ? Number(form.shelfLifeDays) : undefined,
-        batchNo: form.batchNo.trim() || undefined,
-        submitForApproval,
-        status: submitForApproval ? 'pending_approval' : 'draft',
-      };
-
-      if (editingProductId) {
-        const upd = await api.put(`/wholesaler/products/${editingProductId}`, payload);
-        if (submitForApproval && upd.data?.data?.product?.approvalStatus !== 'approved') {
-          await api.post(`/wholesaler/products/${editingProductId}/submit`, {});
-        }
-        notify(isHindi ? 'उत्पाद सफलतापूर्वक अपडेट किया गया।' : upd.data?.message || 'Product updated cleanly.');
-      } else {
-        await api.post('/wholesaler/products', payload);
-        notify(
-          submitForApproval
-            ? isHindi
-              ? 'उत्पाद एडमिन अनुमोदन के लिए सबमिट किया गया।'
-              : 'Product submitted for Admin approval.'
-            : isHindi
-            ? 'उत्पाद ड्राफ्ट के रूप में सहेजा गया।'
-            : 'Product saved as Draft.'
-        );
+    const payload = buildExpandedProductPayload(wizForm, submitForApproval, 'wholesaler');
+    if (editingProductId) {
+      const upd = await api.put(`/wholesaler/products/${editingProductId}`, payload);
+      if (submitForApproval && upd.data?.data?.product?.approvalStatus !== 'approved') {
+        await api.post(`/wholesaler/products/${editingProductId}/submit`, {});
       }
-      setEditingProductId(null);
-      setForm(EMPTY_FORM);
-      setImages([]);
-      invalidateAll();
-      setViewMode('products_all');
-      onNavigateTab('products_all');
-    } catch (err) {
-      setFormError(getApiError(err, 'Failed to save product'));
-    } finally {
-      setSavingProduct(false);
+      notify(isHindi ? 'उत्पाद सफलतापूर्वक अपडेट किया गया।' : upd.data?.message || 'Product updated cleanly.');
+    } else {
+      await api.post('/wholesaler/products', payload);
+      notify(
+        submitForApproval
+          ? isHindi
+            ? 'उत्पाद एडमिन अनुमोदन के लिए सबमिट किया गया।'
+            : 'Product submitted for Admin approval.'
+          : isHindi
+          ? 'उत्पाद ड्राफ्ट के रूप में सहेजा गया।'
+          : 'Product saved as Draft.'
+      );
     }
+    setEditingProductId(null);
+    setWizardSeed(EMPTY_AMAZON_PRODUCT_FORM);
+    setWizardKey(`new-${Date.now()}`);
+    invalidateAll();
+    setViewMode('products_all');
+    onNavigateTab('products_all');
   };
 
   const handleBrandRequest = async () => {
@@ -606,7 +401,7 @@ export function WholesalerProductManagementModule({
       await api.post('/wholesaler/products/brand-request', {
         name: newBrandReqName.trim(),
         manufacturerName: newBrandReqMfg.trim() || undefined,
-        categoryIds: form.categoryId ? [form.categoryId] : [],
+        categoryIds: wizardSeed.categoryId ? [wizardSeed.categoryId] : [],
       });
       setBrandRequestOpen(false);
       setNewBrandReqName('');
@@ -770,9 +565,23 @@ export function WholesalerProductManagementModule({
             );
           })}
         </div>
-        <Button size="sm" variant="outline" onClick={() => onNavigateTab('bulk_import')}>
-          <FileSpreadsheet className="w-3.5 h-3.5 mr-1" /> {t('wholesaler:erp.modules.bulk_import')}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" onClick={() => onNavigateTab('bulk_import')}>
+            <FileSpreadsheet className="w-3.5 h-3.5 mr-1" /> {t('wholesaler:erp.modules.bulk_import')}
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => {
+              setEditingProductId(null);
+              setWizardSeed(EMPTY_AMAZON_PRODUCT_FORM);
+              setWizardKey(`new-${Date.now()}`);
+              setViewMode('products_add');
+              onNavigateTab('products_add');
+            }}
+          >
+            <Plus className="w-3.5 h-3.5 mr-1" /> {t('wholesaler:erp.modules.products_add')}
+          </Button>
+        </div>
       </Card>
 
       {/* SUBMENU: ADD / EDIT PRODUCT FORM */}
@@ -792,16 +601,48 @@ export function WholesalerProductManagementModule({
                     : 'Search existing Admin-verified Master Products to pre-fill classification & identity while keeping your SKU, wholesale pricing, MOQ & stock separate.'}
                 </p>
               </div>
-              {form.masterProductId && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setForm((p) => ({ ...p, masterProductId: '' }))}
-                >
-                  {isHindi ? 'मास्टर लिंक हटाएँ' : 'Unlink Master Product'}
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setBrandRequestOpen((v) => !v)}
+                  >
+                    + {isHindi ? 'नया ब्रांड अनुरोध' : 'Request Brand'}
+                  </Button>
+                  {wizardSeed.masterProductId && !editingProductId && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setWizardSeed((p) => ({ ...p, masterProductId: '' }));
+                      }}
+                    >
+                      {isHindi ? 'मास्टर लिंक हटाएँ' : 'Unlink Master Product'}
+                    </Button>
+                  )}
+                </div>
+              </div>
+              {brandRequestOpen && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center gap-2 text-xs">
+                  <input
+                    type="text"
+                    value={newBrandReqName}
+                    onChange={(e) => setNewBrandReqName(e.target.value)}
+                    placeholder={isHindi ? 'नए ब्रांड का नाम' : 'New brand name'}
+                    className="h-9 px-3 rounded-lg border border-amber-300 bg-white"
+                  />
+                  <input
+                    type="text"
+                    value={newBrandReqMfg}
+                    onChange={(e) => setNewBrandReqMfg(e.target.value)}
+                    placeholder={isHindi ? 'निर्माता कंपनी (वैकल्पिक)' : 'Manufacturer name (optional)'}
+                    className="h-9 px-3 rounded-lg border border-amber-300 bg-white"
+                  />
+                  <Button type="button" size="sm" onClick={handleBrandRequest}>
+                    {isHindi ? 'एडमिन को भेजें' : 'Submit Brand Request'}
+                  </Button>
+                </div>
               )}
-            </div>
             <div className="relative max-w-lg">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -822,7 +663,7 @@ export function WholesalerProductManagementModule({
                     type="button"
                     onClick={() => handleSelectMasterProduct(mp)}
                     className={`p-2.5 rounded-xl border text-left text-xs transition ${
-                      form.masterProductId === mp._id
+                      wizardSeed.masterProductId === mp._id
                         ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-500'
                         : 'border-slate-200 bg-white hover:border-blue-400'
                     }`}
@@ -847,661 +688,47 @@ export function WholesalerProductManagementModule({
             </div>
           )}
 
-          {/* Multi-Section Add / Edit Product Form */}
-          <Card className="p-5 space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-              <div>
-                <h2 className="text-base font-black text-slate-900">
-                  {editingProductId
-                    ? isHindi
-                      ? 'थोक उत्पाद संपादित करें'
-                      : 'Edit Wholesale Product'
-                    : isHindi
-                    ? 'नया थोक उत्पाद जोड़ें'
-                    : 'Add New Wholesale Product'}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  {isHindi
-                    ? 'सभी अनिवार्य फ़ील्ड भरें। सबमिट करने पर उत्पाद Admin अनुमोदन कतार में जाएगा।'
-                    : 'Complete all product sections. Submitted products enter Admin Approval before becoming publicly active.'}
-                </p>
-              </div>
-              {editingProductId && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setEditingProductId(null);
-                    setForm(EMPTY_FORM);
-                    setImages([]);
-                  }}
-                >
-                  {isHindi ? 'संपादन रद्द करें' : 'Cancel Edit'}
-                </Button>
-              )}
-            </div>
-
-            {/* A. PRODUCT BASIC INFORMATION */}
-            <div className="space-y-3">
-              <h4 className="text-xs font-black uppercase tracking-wider text-blue-700">
-                A. {isHindi ? 'मूल उत्पाद जानकारी' : 'Product Basic Information'}
-              </h4>
-              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-                <div className="sm:col-span-2">
-                  <label className="block font-bold text-slate-700 mb-1">
-                    1. {isHindi ? 'उत्पाद का नाम *' : 'Product Name *'}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={form.name}
-                    onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    placeholder={isHindi ? 'उदा. आशीर्वाद शुद्ध चक्की आटा' : 'e.g. Aashirvaad Shudh Chakki Atta'}
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    2. {isHindi ? 'SKU (रिक्त छोड़ने पर ऑटो)' : 'Seller SKU (Auto if empty)'}
-                  </label>
-                  <div className="flex gap-1.5">
-                    <input
-                      type="text"
-                      value={form.sku}
-                      onChange={(e) => setForm({ ...form, sku: e.target.value.toUpperCase() })}
-                      placeholder="WS-ATTA-25K"
-                      className="flex-1 min-w-0 h-10 px-3 rounded-xl border border-slate-300 font-mono"
-                    />
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        setForm((p) => ({
-                          ...p,
-                          sku: `${prodSettings?.skuPrefix || 'WS'}-${(p.brand || p.name || 'PRD')
-                            .replace(/[^A-Za-z0-9]/g, '')
-                            .slice(0, 4)
-                            .toUpperCase()}-${Date.now().toString(36).toUpperCase().slice(-4)}`,
-                        }))
-                      }
-                    >
-                      Auto
-                    </Button>
-                  </div>
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    3. {isHindi ? 'बारकोड (EAN/UPC/Code128)' : 'Barcode (Scan / Manual)'}
-                  </label>
-                  <div className="relative">
-                    <Barcode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={form.barcode}
-                      onChange={(e) => setForm({ ...form, barcode: e.target.value })}
-                      placeholder="8901725111229"
-                      className="w-full h-10 pl-9 pr-3 rounded-xl border border-slate-300 font-mono"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* B. PRODUCT CLASSIFICATION */}
-            <div className="space-y-3 border-t pt-4">
-              <h4 className="text-xs font-black uppercase tracking-wider text-blue-700">
-                B. {isHindi ? 'उत्पाद वर्गीकरण व विवरण' : 'Product Classification & Description'}
-              </h4>
-              <div className="grid sm:grid-cols-3 gap-3 text-xs">
-                <div className="space-y-1.5">
-                  <label className="block font-bold text-slate-700">
-                    4. {isHindi ? 'श्रेणी *' : 'Category *'}
-                  </label>
-                  <input
-                    type="text"
-                    value={catSearch}
-                    onChange={(e) => setCatSearch(e.target.value)}
-                    placeholder={isHindi ? 'श्रेणी खोजें...' : 'Filter category...'}
-                    className="w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[11px]"
-                  />
-                  <select
-                    required
-                    value={form.categoryId}
-                    onChange={(e) => setForm({ ...form, categoryId: e.target.value, subcategoryId: '' })}
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white"
-                  >
-                    <option value="">{isHindi ? 'श्रेणी चुनें...' : 'Select Category...'}</option>
-                    {visibleCategories.map((c) => (
-                      <option key={c._id} value={c._id}>
-                        {isHindi && c.nameI18n?.hi ? `${c.nameI18n.hi} (${c.name})` : c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="block font-bold text-slate-700">
-                    5. {isHindi ? 'उप-श्रेणी' : 'Subcategory'}
-                  </label>
-                  <div className="h-8 flex items-center text-[11px] text-slate-500">
-                    {filteredSubcategories.length > 0
-                      ? `${filteredSubcategories.length} ${isHindi ? 'उपलब्ध' : 'available for category'}`
-                      : isHindi
-                      ? 'कोई उप-श्रेणी नहीं'
-                      : 'Optional if category has no sub-level'}
-                  </div>
-                  <select
-                    value={form.subcategoryId}
-                    onChange={(e) => setForm({ ...form, subcategoryId: e.target.value })}
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white"
-                  >
-                    <option value="">{isHindi ? 'उप-श्रेणी चुनें...' : 'Select Subcategory...'}</option>
-                    {filteredSubcategories.map((sc) => (
-                      <option key={sc._id} value={sc._id}>
-                        {sc.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <label className="font-bold text-slate-700">
-                      6. {isHindi ? 'ब्रांड *' : 'Brand *'}
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setBrandRequestOpen((v) => !v)}
-                      className="text-[11px] font-bold text-blue-600 hover:underline"
-                    >
-                      + {isHindi ? 'ब्रांड अनुरोध' : 'Request Brand'}
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    value={brandSearch}
-                    onChange={(e) => setBrandSearch(e.target.value)}
-                    placeholder={isHindi ? 'ब्रांड खोजें...' : 'Filter verified brands...'}
-                    className="w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[11px]"
-                  />
-                  <select
-                    required
-                    value={form.brand}
-                    onChange={(e) => {
-                      const bObj = brands.find((b) => b.name === e.target.value);
-                      setForm({ ...form, brand: e.target.value, brandId: bObj?._id || '' });
-                    }}
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white"
-                  >
-                    <option value="">{isHindi ? 'ब्रांड चुनें...' : 'Select Brand...'}</option>
-                    {visibleBrands.map((b) => (
-                      <option key={b._id} value={b.name}>
-                        {b.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {brandRequestOpen && (
-                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center gap-2 text-xs">
-                  <input
-                    type="text"
-                    value={newBrandReqName}
-                    onChange={(e) => setNewBrandReqName(e.target.value)}
-                    placeholder={isHindi ? 'नए ब्रांड का नाम' : 'New brand name'}
-                    className="h-9 px-3 rounded-lg border border-amber-300 bg-white"
-                  />
-                  <input
-                    type="text"
-                    value={newBrandReqMfg}
-                    onChange={(e) => setNewBrandReqMfg(e.target.value)}
-                    placeholder={isHindi ? 'निर्माता कंपनी (वैकल्पिक)' : 'Manufacturer name (optional)'}
-                    className="h-9 px-3 rounded-lg border border-amber-300 bg-white"
-                  />
-                  <Button type="button" size="sm" onClick={handleBrandRequest}>
-                    {isHindi ? 'एडमिन को भेजें' : 'Submit Brand Request'}
-                  </Button>
-                </div>
-              )}
-
-              <div className="text-xs">
-                <label className="block font-bold text-slate-700 mb-1">
-                  7. {isHindi ? 'उत्पाद विवरण * (न्यूनतम 10 अक्षर, सुरक्षित HTML फ़िल्टर सहित)' : 'Product Description * (Min 10 chars, sanitized)'}
-                </label>
-                <textarea
-                  rows={3}
-                  required
-                  value={form.description}
-                  onChange={(e) => setForm({ ...form, description: e.target.value })}
-                  placeholder={isHindi ? 'गुणवत्ता, ग्रेड, पैक विवरण, भंडारण जानकारी...' : 'Enter wholesale pack specifications, quality grade, shelf storage instructions...'}
-                  className="w-full p-3 rounded-xl border border-slate-300 text-xs"
-                />
-              </div>
-            </div>
-
-            {/* C. PRODUCT IMAGES */}
-            <div className="space-y-3 border-t pt-4">
-              <h4 className="text-xs font-black uppercase tracking-wider text-blue-700">
-                8. {isHindi ? 'उत्पाद छवियाँ (मल्टी-इमेज, मुख्य चयन व रीऑर्डर)' : 'Product Images (Multi-Upload, Primary Selection & Reorder)'}
-              </h4>
-              <div className="flex flex-wrap items-center gap-3">
-                <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-blue-300 bg-blue-50 hover:bg-blue-100 text-xs font-bold text-blue-900 cursor-pointer">
-                  <ImagePlus className="w-4 h-4" />
-                  <span>{isHindi ? 'छवियाँ अपलोड करें (JPG/PNG/WEBP)' : 'Upload Product Image(s)'}</span>
-                  <input
-                    type="file"
-                    multiple
-                    accept="image/jpeg,image/png,image/webp"
-                    onChange={async (e) => {
-                      const files = Array.from(e.target.files || []);
-                      for (const f of files) await handleUploadImage(f);
-                      e.target.value = '';
-                    }}
-                    className="hidden"
-                  />
-                </label>
-                {uploadProgress !== null && (
-                  <span className="text-xs font-bold text-blue-700">Uploading... {uploadProgress}%</span>
-                )}
-              </div>
-
-              {images.length > 0 && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3 pt-2">
-                  {images.map((url, idx) => (
-                    <div key={`${url}-${idx}`} className="p-2 rounded-xl border bg-slate-50 space-y-2 relative">
-                      <img src={url} alt={`Product ${idx + 1}`} className="w-full h-24 object-cover rounded-lg border bg-white" />
-                      {idx === 0 && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-bold">
-                          <Star className="w-2.5 h-2.5" /> Primary
-                        </span>
-                      )}
-                      <div className="flex flex-wrap gap-1 justify-between">
-                        {idx > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const picked = images[idx];
-                              setImages([picked, ...images.filter((_, i) => i !== idx)]);
-                            }}
-                            className="text-[10px] font-bold text-blue-700 hover:underline"
-                          >
-                            Set Main
-                          </button>
-                        )}
-                        <div className="flex items-center gap-1">
-                          {idx > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const next = [...images];
-                                [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
-                                setImages(next);
-                              }}
-                              className="p-1 rounded bg-white border text-slate-600"
-                              title="Move Left"
-                            >
-                              <ArrowLeft className="w-3 h-3" />
-                            </button>
-                          )}
-                          {idx < images.length - 1 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const next = [...images];
-                                [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
-                                setImages(next);
-                              }}
-                              className="p-1 rounded bg-white border text-slate-600"
-                              title="Move Right"
-                            >
-                              <ArrowRight className="w-3 h-3" />
-                            </button>
-                          )}
-                          <label className="p-1 rounded bg-white border text-blue-600 cursor-pointer" title="Replace">
-                            <Upload className="w-3 h-3" />
-                            <input
-                              type="file"
-                              accept="image/jpeg,image/png,image/webp"
-                              onChange={(e) => {
-                                const f = e.target.files?.[0];
-                                if (f) void handleUploadImage(f, idx);
-                              }}
-                              className="hidden"
-                            />
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() => setImages(images.filter((_, i) => i !== idx))}
-                            className="p-1 rounded bg-white border text-rose-600"
-                            title="Remove"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* D. UNIT AND PACKAGING */}
-            <div className="space-y-3 border-t pt-4">
-              <h4 className="text-xs font-black uppercase tracking-wider text-blue-700">
-                D. {isHindi ? 'इकाई और पैकेजिंग' : 'Unit & Packaging (Central Taxonomy)'}
-              </h4>
-              <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">9. {isHindi ? 'इकाई *' : 'Unit *'}</label>
-                  <select
-                    required
-                    value={form.unit}
-                    onChange={(e) => setForm({ ...form, unit: e.target.value })}
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white"
-                  >
-                    <option value="">Select Unit...</option>
-                    {units.map((u) => (
-                      <option key={u._id} value={u.code.toLowerCase()}>
-                        {u.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">10. {isHindi ? 'पैकेजिंग प्रकार *' : 'Packaging Type *'}</label>
-                  <select
-                    required
-                    value={form.packagingType}
-                    onChange={(e) => {
-                      const pk = packagingTypes.find((p) => p.name === e.target.value);
-                      setForm({
-                        ...form,
-                        packagingType: e.target.value,
-                        packagingId: pk?._id || '',
-                      });
-                    }}
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white"
-                  >
-                    <option value="">Select Packaging...</option>
-                    {packagingTypes.map((pk) => (
-                      <option key={pk._id} value={pk.name}>
-                        {pk.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'पैक आकार *' : 'Pack Size *'}</label>
-                  <input
-                    type="text"
-                    required
-                    value={form.packSize}
-                    onChange={(e) => setForm({ ...form, packSize: e.target.value })}
-                    placeholder="25 KG Bag / 12x1L Case"
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'प्रति पैक इकाइयाँ' : 'Units Per Package'}</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={form.cartonQuantity}
-                    onChange={(e) => setForm({ ...form, cartonQuantity: e.target.value })}
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'पैकेजिंग विवरण' : 'Packaging Notes'}</label>
-                  <input
-                    type="text"
-                    value={form.packagingDescription}
-                    onChange={(e) => setForm({ ...form, packagingDescription: e.target.value })}
-                    placeholder="PP Woven Sack"
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* E. PRICE AND TAX INFORMATION */}
-            <div className="space-y-3 border-t pt-4">
-              <h4 className="text-xs font-black uppercase tracking-wider text-blue-700">
-                E. {isHindi ? 'MRP, थोक मूल्य व GST श्रेणी' : 'MRP, Wholesale Price & Authorized GST Classification'}
-              </h4>
-              <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">11. {isHindi ? 'MRP (₹) *' : 'MRP (₹) *'}</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    required
-                    value={form.mrpRupees}
-                    onChange={(e) => setForm({ ...form, mrpRupees: e.target.value })}
-                    placeholder="1250.00"
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'थोक बिक्री मूल्य (₹)' : 'Wholesale Price (₹) *'}</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    required
-                    value={form.wholesaleRupees}
-                    onChange={(e) => setForm({ ...form, wholesaleRupees: e.target.value })}
-                    placeholder="1080.00"
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'बल्क टियर मूल्य (₹)' : 'Bulk Tier Price (₹)'}</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    value={form.bulkRupees}
-                    onChange={(e) => setForm({ ...form, bulkRupees: e.target.value })}
-                    placeholder="1020.00"
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">12. {isHindi ? 'GST श्रेणी *' : 'GST Category *'}</label>
-                  <select
-                    required
-                    value={form.gstCategoryCode}
-                    onChange={(e) => setForm({ ...form, gstCategoryCode: e.target.value })}
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white"
-                  >
-                    {gstCategories.map((g) => (
-                      <option key={g.code} value={g.code}>
-                        {g.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">HSN Code</label>
-                  <input
-                    type="text"
-                    value={form.hsnCode}
-                    onChange={(e) => setForm({ ...form, hsnCode: e.target.value })}
-                    placeholder="1101"
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 font-mono"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* F. ORDER QUANTITY AND INVENTORY */}
-            <div className="space-y-3 border-t pt-4">
-              <h4 className="text-xs font-black uppercase tracking-wider text-blue-700">
-                F. {isHindi ? 'ऑर्डर मात्रा (MOQ/अधिकतम) और इन्वेंटरी स्टॉक' : 'Order Quantities (MOQ / Max Qty) & Warehouse Inventory'}
-              </h4>
-              <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">13. {isHindi ? 'न्यूनतम ऑर्डर (MOQ) *' : 'Min Order Qty (MOQ) *'}</label>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={form.moq}
-                    onChange={(e) => setForm({ ...form, moq: e.target.value })}
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="font-bold text-slate-700">14. {isHindi ? 'अधिकतम ऑर्डर' : 'Max Order Qty'}</label>
-                    <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={form.unlimitedMaxOrder}
-                        onChange={(e) => setForm({ ...form, unlimitedMaxOrder: e.target.checked })}
-                      />
-                      {isHindi ? 'असीमित' : 'Unlimited'}
-                    </label>
-                  </div>
-                  <input
-                    type="number"
-                    min={1}
-                    disabled={form.unlimitedMaxOrder}
-                    value={form.unlimitedMaxOrder ? '' : form.maxOrderQty}
-                    onChange={(e) => setForm({ ...form, maxOrderQty: e.target.value })}
-                    placeholder={form.unlimitedMaxOrder ? 'Unlimited' : '500'}
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 disabled:bg-slate-100"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">15. {isHindi ? 'स्टॉक मात्रा *' : 'Stock Quantity *'}</label>
-                  <input
-                    type="number"
-                    min={0}
-                    required
-                    value={form.initialStock}
-                    onChange={(e) => setForm({ ...form, initialStock: e.target.value })}
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'लो-स्टॉक सीमा' : 'Low Stock Alert Threshold'}</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={form.lowStockThreshold}
-                    onChange={(e) => setForm({ ...form, lowStockThreshold: e.target.value })}
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'गोदाम (Warehouse)' : 'Assigned Warehouse'}</label>
-                  <select
-                    value={form.warehouseId}
-                    onChange={(e) => setForm({ ...form, warehouseId: e.target.value })}
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white"
-                  >
-                    {warehouses.map((wh) => (
-                      <option key={wh._id} value={wh._id}>
-                        {wh.name} ({wh.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            {/* G. EXPIRY MANAGEMENT */}
-            <div className="space-y-3 border-t pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="text-xs font-black uppercase tracking-wider text-blue-700">
-                  16. {isHindi ? 'समाप्ति व बैच प्रबंधन (Expiry Tracking)' : 'Expiry & Batch Information'}
-                </h4>
-                <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={form.hasExpiry}
-                    onChange={(e) => setForm({ ...form, hasExpiry: e.target.checked })}
-                  />
-                  <span>{isHindi ? 'इस उत्पाद की समाप्ति तिथि (Expiry Date) है' : 'This product has an Expiry Date'}</span>
-                </label>
-              </div>
-              {form.hasExpiry && (
-                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs p-3.5 rounded-xl bg-amber-50/50 border border-amber-200">
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'निर्माण तिथि (Mfg Date)' : 'Manufacturing Date'}</label>
-                    <input
-                      type="date"
-                      value={form.manufacturingDate}
-                      onChange={(e) => setForm({ ...form, manufacturingDate: e.target.value })}
-                      className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'समाप्ति तिथि (Expiry Date) *' : 'Expiry Date *'}</label>
-                    <input
-                      type="date"
-                      required={form.hasExpiry}
-                      value={form.expiryDate}
-                      onChange={(e) => setForm({ ...form, expiryDate: e.target.value })}
-                      className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'बैच नंबर' : 'Batch Number'}</label>
-                    <input
-                      type="text"
-                      value={form.batchNo}
-                      onChange={(e) => setForm({ ...form, batchNo: e.target.value })}
-                      placeholder="BCH-2026-12A"
-                      className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">{isHindi ? 'शेल्फ लाइफ (दिन)' : 'Shelf Life (Days)'}</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={form.shelfLifeDays}
-                      onChange={(e) => setForm({ ...form, shelfLifeDays: e.target.value })}
-                      placeholder="180"
-                      className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* ACTIONS */}
-            <div className="flex flex-wrap items-center justify-end gap-3 border-t pt-4">
-              <Button
-                type="button"
-                variant="outline"
-                loading={savingProduct}
-                onClick={() => void handleSaveProduct(false)}
-              >
-                {editingProductId
-                  ? isHindi
-                    ? 'बदलाव सहेजें'
-                    : 'Save Changes'
-                  : isHindi
-                  ? 'ड्राफ्ट के रूप में सहेजें'
-                  : 'Save as Draft'}
-              </Button>
-              <Button
-                type="button"
-                loading={savingProduct}
-                onClick={() => void handleSaveProduct(true)}
-              >
-                <Send className="w-3.5 h-3.5 mr-1.5" />
-                {isHindi ? 'एडमिन अनुमोदन हेतु सबमिट करें' : 'Submit for Admin Approval'}
-              </Button>
-            </div>
-          </Card>
+          {editingProductId && loadingEditProduct ? (
+            <Card className="p-8 text-center text-xs text-slate-500">
+              {isHindi ? 'उत्पाद विवरण लोड हो रहा है...' : 'Loading complete product listing...'}
+            </Card>
+          ) : (
+            <AmazonStyleProductWizard
+              key={editingProductId ? `edit-${editingProductId}-${editingDetailRes?.product?._id || 'loading'}` : wizardKey}
+              role="wholesaler"
+              sellerName={isHindi ? 'थोक विक्रेता पोर्टल' : 'Registered Wholesaler'}
+              metadata={wizardMetadata}
+              initialState={
+                editingProductId && editingDetailRes?.product
+                  ? mapProductRecordToFormState(
+                      { ...editingDetailRes.product, inventory: editingDetailRes.inventory },
+                      editingDetailRes.slabs || []
+                    )
+                  : wizardSeed
+              }
+              editingProductId={editingProductId}
+              lockMasterIdentity={false}
+              onCheckIdentity={async ({ title, sku, barcode }) => {
+                const qs = new URLSearchParams({
+                  ...(title ? { title } : {}),
+                  ...(sku ? { sku } : {}),
+                  ...(barcode ? { barcode } : {}),
+                  ...(editingProductId ? { excludeProductId: editingProductId } : {}),
+                }).toString();
+                const res = await api.get(`/wholesaler/products/validate-identity?${qs}`);
+                return res.data.data;
+              }}
+              onSubmitForm={handleWizardSubmit}
+              onCancel={() => {
+                setEditingProductId(null);
+                setWizardSeed(EMPTY_AMAZON_PRODUCT_FORM);
+                setWizardKey(`new-${Date.now()}`);
+                setViewMode('products_all');
+                onNavigateTab('products_all');
+              }}
+              onNotifyError={(msg) => setFormError(msg)}
+            />
+          )}
         </div>
       )}
 
@@ -1934,7 +1161,7 @@ export function WholesalerProductManagementModule({
                     </Button>
                   </>
                 )}
-                <Button size="sm" onClick={() => { setEditingProductId(null); setForm(EMPTY_FORM); setImages([]); setViewMode('products_add'); }}>
+                <Button size="sm" onClick={() => { setEditingProductId(null); setWizardSeed(EMPTY_AMAZON_PRODUCT_FORM); setWizardKey(`new-${Date.now()}`); setViewMode('products_add'); }}>
                   <Plus className="w-3.5 h-3.5 mr-1" /> {t('wholesaler:erp.modules.products_add')}
                 </Button>
               </div>

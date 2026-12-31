@@ -37,6 +37,15 @@ import {
 import { api, getApiError } from '../../../services/api';
 import { Badge, Button, Card } from '../../../components/ui/Primitives';
 import { formatDateIST, formatINR, toPaiseInput } from '../../../utils/format';
+import {
+  AmazonStyleProductWizard,
+  ProductFormMetadata,
+  buildExpandedProductPayload,
+} from '../../../components/products/AmazonStyleProductWizard';
+import {
+  EMPTY_AMAZON_PRODUCT_FORM,
+  mapProductRecordToFormState,
+} from '../../../components/products/productListingTypes';
 
 export type CatalogueSubTab =
   | 'catalogue_overview'
@@ -118,6 +127,7 @@ export function RetailerCatalogueModule({
   const [selectedMasterForAdd, setSelectedMasterForAdd] = useState<Record<string, any> | null>(null);
   const [selectedProductId, setSelectedProductId] = useState<string>('');
   const [detailProductId, setDetailProductId] = useState<string | null>(null);
+  const [editingStoreProductId, setEditingStoreProductId] = useState<string | null>(null);
 
   const {
     data: overview,
@@ -141,6 +151,9 @@ export function RetailerCatalogueModule({
       qc.invalidateQueries({ queryKey: ['shopkeeper-master-catalogue'] }),
       qc.invalidateQueries({ queryKey: ['shopkeeper-product-requests'] }),
       qc.invalidateQueries({ queryKey: ['marketplace-products'] }),
+      qc.refetchQueries({ queryKey: ['retailer-catalogue-overview'] }),
+      qc.refetchQueries({ queryKey: ['retailer-catalogue-my-products'] }),
+      qc.refetchQueries({ queryKey: ['retailer-catalogue-all-lite'] }),
     ]);
   };
 
@@ -211,16 +224,30 @@ export function RetailerCatalogueModule({
               {isHindi ? 'ताज़ा करें' : 'Refresh'}
             </Button>
             {perms.canManageCatalogue && (
-              <Button
-                size="sm"
-                onClick={() => {
-                  setSelectedMasterForAdd(null);
-                  onNavigateSection('browse_master_products');
-                }}
-              >
-                <PackagePlus className="w-3.5 h-3.5 mr-1" />
-                {isHindi ? 'मास्टर से जोड़ें' : 'Browse Master'}
-              </Button>
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setSelectedMasterForAdd(null);
+                    onNavigateSection('browse_master_products');
+                  }}
+                >
+                  <Boxes className="w-3.5 h-3.5 mr-1" />
+                  {isHindi ? 'मास्टर कैटलॉग' : 'Browse Master'}
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setSelectedMasterForAdd(null);
+                    setEditingStoreProductId(null);
+                    onNavigateSection('add_new_product');
+                  }}
+                >
+                  <PackagePlus className="w-3.5 h-3.5 mr-1" />
+                  {isHindi ? 'नया उत्पाद जोड़ें' : 'Add New Product'}
+                </Button>
+              </>
             )}
           </div>
         </div>
@@ -277,6 +304,10 @@ export function RetailerCatalogueModule({
           perms={perms}
           isHindi={isHindi}
           onOpenDetail={(id) => setDetailProductId(id)}
+          onEditFullListing={(id) => {
+            setEditingStoreProductId(id);
+            onNavigateSection('add_new_product');
+          }}
           onJumpToManage={(id, tab) => {
             setSelectedProductId(id);
             onNavigateSection(tab);
@@ -293,6 +324,7 @@ export function RetailerCatalogueModule({
       {activeSection === 'add_new_product' && (
         <AddNewProductSection
           preselectedMaster={selectedMasterForAdd}
+          editingProductId={editingStoreProductId}
           policy={policy}
           facets={facets}
           canManage={perms.canManageCatalogue}
@@ -300,8 +332,15 @@ export function RetailerCatalogueModule({
           onBrowseMaster={() => onNavigateSection('browse_master_products')}
           onSaved={async (msg) => {
             setSelectedMasterForAdd(null);
+            setEditingStoreProductId(null);
+            setFilterState(DEFAULT_FILTER);
             await invalidateCatalogue();
             onNotifySuccess(msg);
+            onNavigateSection('my_store_products');
+          }}
+          onCancelEdit={() => {
+            setEditingStoreProductId(null);
+            setSelectedMasterForAdd(null);
             onNavigateSection('my_store_products');
           }}
           onError={onNotifyError}
@@ -763,6 +802,7 @@ function MyStoreProductsSection({
   perms,
   isHindi,
   onOpenDetail,
+  onEditFullListing,
   onJumpToManage,
   onAddNew,
   onNotifySuccess,
@@ -774,6 +814,7 @@ function MyStoreProductsSection({
   perms: { canManageCatalogue: boolean; canManagePricing: boolean; canManagePromos: boolean };
   isHindi: boolean;
   onOpenDetail: (id: string) => void;
+  onEditFullListing: (id: string) => void;
   onJumpToManage: (id: string, tab: CatalogueSubTab) => void;
   onAddNew: () => void;
   onNotifySuccess: (msg: string) => Promise<void>;
@@ -800,6 +841,8 @@ function MyStoreProductsSection({
 
   const { data, isLoading } = useQuery({
     queryKey: ['retailer-catalogue-my-products', filterState, page],
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
     queryFn: async () => {
       const sp = new URLSearchParams({ page: String(page), limit: '20', sort: filterState.sort });
       if (filterState.search) sp.set('search', filterState.search);
@@ -1015,6 +1058,11 @@ function MyStoreProductsSection({
                   <td className="p-3 text-right">
                     <div className="inline-flex gap-1">
                       <Button size="sm" variant="outline" onClick={() => onOpenDetail(p._id)} title="View Detail"><Eye className="w-3.5 h-3.5" /></Button>
+                      {perms.canManageCatalogue && (
+                        <Button size="sm" variant="outline" onClick={() => onEditFullListing(p._id)} title={isHindi ? 'पूर्ण विवरण संपादित करें' : 'Edit Full Listing'}>
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </Button>
+                      )}
                       <Button size="sm" variant="outline" onClick={() => onJumpToManage(p._id, 'selling_price_mgmt')} title="Price"><Tag className="w-3.5 h-3.5" /></Button>
                       <Button size="sm" variant="outline" onClick={() => onJumpToManage(p._id, 'product_variants')} title="Variants"><Layers className="w-3.5 h-3.5" /></Button>
                       <Button size="sm" variant="outline" onClick={() => onJumpToManage(p._id, 'product_discounts')} title="Discount"><Percent className="w-3.5 h-3.5" /></Button>
@@ -1044,6 +1092,11 @@ function MyStoreProductsSection({
               </div>
               <div className="flex gap-1.5 pt-2 border-t border-slate-100">
                 <Button size="sm" variant="outline" className="flex-1" onClick={() => onOpenDetail(p._id)}>{isHindi ? 'विवरण' : 'Detail'}</Button>
+                {perms.canManageCatalogue && (
+                  <Button size="sm" variant="outline" className="flex-1" onClick={() => onEditFullListing(p._id)}>
+                    {isHindi ? 'संपादित' : 'Edit'}
+                  </Button>
+                )}
                 <Button size="sm" className="flex-1" onClick={() => onJumpToManage(p._id, 'selling_price_mgmt')}>{isHindi ? 'मूल्य' : 'Price'}</Button>
               </div>
             </Card>
@@ -1129,325 +1182,295 @@ function MyStoreProductsSection({
   );
 }
 
-/* 4. Add New Product (Adopt Master OR Request Missing Master Product) */
+/* 4. Add / Edit Product (Amazon-Style 13-Step Studio for Master Adoption, Edit, or Missing Product Request) */
 function AddNewProductSection({
   preselectedMaster,
+  editingProductId,
   policy,
   facets,
   canManage,
   isHindi,
   onBrowseMaster,
   onSaved,
+  onCancelEdit,
   onError,
 }: {
   preselectedMaster: Record<string, any> | null;
+  editingProductId?: string | null;
   policy: Record<string, any>;
   facets: { categories: Array<{ _id: string; name: string }> };
   canManage: boolean;
   isHindi: boolean;
   onBrowseMaster: () => void;
   onSaved: (msg: string) => Promise<void>;
+  onCancelEdit?: () => void;
   onError: (msg: string) => void;
 }) {
-  const [mode, setMode] = useState<'adopt' | 'request'>('adopt');
+  const [mode, setMode] = useState<'adopt' | 'request'>(preselectedMaster ? 'adopt' : 'request');
   const [masterSearch, setMasterSearch] = useState('');
   const [chosenMaster, setChosenMaster] = useState<Record<string, any> | null>(preselectedMaster);
-  const [mrpRupees, setMrpRupees] = useState('');
-  const [sellingRupees, setSellingRupees] = useState('');
-  const [unit, setUnit] = useState('pack');
-  const [packSize, setPackSize] = useState('1 Unit');
-  const [moq, setMoq] = useState('1');
-  const [maxOrderQty, setMaxOrderQty] = useState('50');
-  const [initialStock, setInitialStock] = useState('0');
-  const [isAvailableForOrder, setIsAvailableForOrder] = useState(true);
-  const [descriptionOverride, setDescriptionOverride] = useState('');
-  const [selectedVariantIds, setSelectedVariantIds] = useState<string[]>([]);
-  const [discEnabled, setDiscEnabled] = useState(false);
-  const [discType, setDiscType] = useState<'percentage' | 'fixed'>('percentage');
-  const [discValue, setDiscValue] = useState('5');
-  const [saving, setSaving] = useState(false);
-
-  // Request Missing Product State
-  const [reqForm, setReqForm] = useState({
-    name: '',
-    brand: '',
-    sku: '',
-    barcode: '',
-    categoryId: facets.categories[0]?._id || '',
-    unit: 'pack',
-    packSize: '1 Pack',
-    mrpRupees: '',
-    sellingRupees: '',
-    initialStock: '10',
-    description: '',
-  });
 
   useEffect(() => {
-    if (preselectedMaster) setChosenMaster(preselectedMaster);
+    if (preselectedMaster) {
+      setMode('adopt');
+      setChosenMaster(preselectedMaster);
+    } else {
+      setChosenMaster(null);
+    }
   }, [preselectedMaster]);
 
-  useEffect(() => {
-    if (chosenMaster) {
-      const mMrp = Math.round((chosenMaster.suggestedMrpPaise || 0) / 100);
-      setMrpRupees(String(mMrp));
-      setSellingRupees(String(Math.max(1, Math.round(mMrp * 0.95))));
-      setUnit(chosenMaster.unit || 'pack');
-      setPackSize(chosenMaster.packSize || '1 Unit');
-      setDescriptionOverride('');
-      setSelectedVariantIds((chosenMaster.variants || []).map((v: Record<string, any>) => v.variantId || v.sku));
-    }
-  }, [chosenMaster?._id]);
-
-  const { data: masterSearchRes } = useQuery({
-    queryKey: ['retailer-catalogue-master-quick', masterSearch],
-    queryFn: async () => (await api.get(`/retailer/catalogue/master-products?limit=24&search=${encodeURIComponent(masterSearch)}`)).data.data,
-    enabled: mode === 'adopt' && !chosenMaster,
+  const { data: metadataRes } = useQuery({
+    queryKey: ['retailer-catalogue-form-metadata'],
+    queryFn: async () => (await api.get('/retailer/catalogue/form-metadata')).data.data as ProductFormMetadata,
   });
 
-  const handleAdoptSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!chosenMaster) return;
-    setSaving(true);
-    try {
-      const mrpPaise = toPaiseInput(Number(mrpRupees));
-      const sellingPricePaise = toPaiseInput(Number(sellingRupees));
-      const res = await api.post('/retailer/catalogue/my-products', {
-        masterProductId: chosenMaster._id,
-        mrpPaise,
-        sellingPricePaise,
-        unit,
-        packSize,
-        moq: Math.max(1, Number(moq) || 1),
-        maxOrderQty: Math.max(1, Number(maxOrderQty) || 50),
-        initialStock: Math.max(0, Number(initialStock) || 0),
-        isAvailableForOrder,
-        descriptionOverride: descriptionOverride.trim() || undefined,
-        selectedVariantIds,
-        storeDiscount: discEnabled
-          ? {
-              isActive: true,
-              name: `${discValue}${discType === 'percentage' ? '%' : '₹'} Store Offer`,
-              discountType: discType,
-              value: discType === 'percentage' ? Number(discValue) : toPaiseInput(Number(discValue)),
-              minPurchaseQty: 1,
-            }
-          : undefined,
+  const metadata: ProductFormMetadata = useMemo(
+    () =>
+      metadataRes || {
+        categories: facets.categories || [],
+        subcategories: [],
+        brands: [],
+        units: [],
+        packagingTypes: [],
+        attributes: [],
+        gstCategories: [{ code: 'GST_5', label: 'GST 5%', ratePct: 5, gstBps: 500 }],
+        catalogueSettings: policy,
+      },
+    [metadataRes, facets.categories, policy]
+  );
+
+  const { data: editingDetailRes, isLoading: loadingEditDetail } = useQuery({
+    queryKey: ['retailer-catalogue-edit-detail', editingProductId],
+    queryFn: async () => (await api.get(`/retailer/catalogue/my-products/${editingProductId}`)).data.data,
+    enabled: Boolean(editingProductId),
+  });
+
+  const { data: masterSearchRes, isLoading: masterQuickLoading } = useQuery({
+    queryKey: ['retailer-catalogue-master-quick', masterSearch],
+    queryFn: async () =>
+      (await api.get(`/retailer/catalogue/master-products?limit=24&search=${encodeURIComponent(masterSearch)}`)).data.data,
+    enabled: !editingProductId && mode === 'adopt' && !chosenMaster,
+  });
+
+  const initialFormState = useMemo(() => {
+    if (editingProductId && editingDetailRes?.product) {
+      return mapProductRecordToFormState({
+        ...editingDetailRes.product,
+        inventory: editingDetailRes.inventory,
       });
-      await onSaved(res.data?.message || 'Product added to store');
-    } catch (err) {
-      onError(getApiError(err));
-    } finally {
-      setSaving(false);
     }
+    if (mode === 'adopt' && chosenMaster) {
+      const mMrp = Number(chosenMaster.suggestedMrpPaise || 0);
+      const base = mapProductRecordToFormState({
+        ...chosenMaster,
+        masterProductId: chosenMaster._id,
+        mrpPaise: mMrp,
+        sellingPricePaise: Math.max(100, Math.round(mMrp * 0.95)),
+      });
+      return {
+        ...base,
+        masterProductId: String(chosenMaster._id),
+        sku: chosenMaster.sku ? `${chosenMaster.sku}-ST` : base.sku,
+      };
+    }
+    return {
+      ...EMPTY_AMAZON_PRODUCT_FORM,
+      categoryId: metadata.categories[0]?._id || '',
+    };
+  }, [editingProductId, editingDetailRes, mode, chosenMaster, metadata.categories]);
+
+  const checkIdentity = async ({ title, sku, barcode }: { title: string; sku: string; barcode: string }) => {
+    const qs = new URLSearchParams({
+      ...(title ? { title } : {}),
+      ...(sku ? { sku } : {}),
+      ...(barcode ? { barcode } : {}),
+      ...(editingProductId ? { excludeProductId: editingProductId } : {}),
+    }).toString();
+    const res = await api.get(`/retailer/catalogue/validate-identity?${qs}`);
+    return res.data.data;
   };
+
+  if (editingProductId && loadingEditDetail) {
+    return (
+      <Card className="p-8 text-center text-xs text-slate-500">
+        {isHindi ? 'उत्पाद विवरण लोड हो रहा है...' : 'Loading product listing details...'}
+      </Card>
+    );
+  }
 
   return (
     <div className="space-y-4 text-xs">
-      <Card className="p-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex gap-2">
-          <Button size="sm" variant={mode === 'adopt' ? 'primary' : 'outline'} onClick={() => setMode('adopt')}>
-            {isHindi ? '1. एडमिन मास्टर उत्पाद जोड़ें' : '1. Add Approved Master Product'}
+      {!editingProductId && (
+        <Card className="p-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant={mode === 'request' ? 'primary' : 'outline'}
+              onClick={() => {
+                setMode('request');
+                setChosenMaster(null);
+              }}
+            >
+              <PackagePlus className="w-3.5 h-3.5 mr-1" />
+              {isHindi ? '1. नया उत्पाद जोड़ें (13-चरणीय फॉर्म)' : '1. Add New Product (13-Step Form)'}
+            </Button>
+            <Button
+              size="sm"
+              variant={mode === 'adopt' ? 'primary' : 'outline'}
+              onClick={() => setMode('adopt')}
+            >
+              {isHindi ? '2. एडमिन मास्टर उत्पाद से जोड़ें' : '2. Add from Approved Master Catalogue'}
+            </Button>
+          </div>
+          <Button size="sm" variant="outline" onClick={onBrowseMaster}>
+            {isHindi ? 'मास्टर कैटलॉग ब्राउज़ करें' : 'Browse Full Master Catalogue'}
           </Button>
-          <Button size="sm" variant={mode === 'request' ? 'primary' : 'outline'} onClick={() => setMode('request')}>
-            {isHindi ? '2. नए मास्टर उत्पाद का अनुरोध करें' : '2. Request Missing Product in Master Catalogue'}
-          </Button>
-        </div>
-        <Button size="sm" variant="outline" onClick={onBrowseMaster}>
-          {isHindi ? 'मास्टर कैटलॉग ब्राउज़ करें' : 'Browse Full Master Catalogue'}
-        </Button>
-      </Card>
-
-      {!canManage && (
-        <Card className="p-4 border-amber-300 bg-amber-50 text-amber-900 font-semibold">
-          {isHindi ? 'आपके पास नए उत्पाद जोड़ने की अनुमति नहीं है।' : 'Your role does not have products.manage permission to add store products.'}
         </Card>
       )}
 
-      {mode === 'adopt' ? (
-        !chosenMaster ? (
-          <Card className="p-5 space-y-3">
-            <div className="flex flex-wrap justify-between gap-2 items-center">
-              <h3 className="text-sm font-black text-slate-900">{isHindi ? 'मास्टर उत्पाद चुनें' : 'Select Approved Master Product'}</h3>
-              <input
-                value={masterSearch}
-                onChange={(e) => setMasterSearch(e.target.value)}
-                placeholder={isHindi ? 'नाम, SKU, ब्रांड खोजें...' : 'Search Master SKU, name, brand...'}
-                className="px-3 py-1.5 border border-slate-300 rounded-xl w-64"
-              />
-            </div>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-96 overflow-y-auto">
-              {(masterSearchRes?.items || []).map((mp: Record<string, any>) => (
+      {!canManage && (
+        <Card className="p-4 border-amber-300 bg-amber-50 text-amber-900 font-semibold">
+          {isHindi
+            ? 'आपके पास उत्पाद जोड़ने या संपादित करने की अनुमति नहीं है।'
+            : 'Your role does not have products.manage permission to add or edit store products.'}
+        </Card>
+      )}
+
+      {!editingProductId && mode === 'adopt' && !chosenMaster ? (
+        <Card className="p-5 space-y-3">
+          <div className="flex flex-wrap justify-between gap-2 items-center">
+            <h3 className="text-sm font-black text-slate-900">
+              {isHindi ? 'मास्टर उत्पाद चुनें' : 'Select Approved Master Product'}
+            </h3>
+            <input
+              value={masterSearch}
+              onChange={(e) => setMasterSearch(e.target.value)}
+              placeholder={isHindi ? 'नाम, SKU, ब्रांड खोजें...' : 'Search Master SKU, name, brand...'}
+              className="px-3 py-1.5 border border-slate-300 rounded-xl w-64"
+            />
+          </div>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-96 overflow-y-auto">
+            {masterQuickLoading ? (
+              <div className="col-span-full py-6 text-center text-slate-500">
+                {isHindi ? 'मास्टर उत्पाद लोड हो रहे हैं...' : 'Loading Admin Master Catalogue products...'}
+              </div>
+            ) : (masterSearchRes?.items || []).length === 0 ? (
+              <div className="col-span-full p-5 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center space-y-2">
+                <p className="font-bold text-slate-700">
+                  {isHindi
+                    ? 'कोई उपलब्ध मास्टर उत्पाद नहीं मिला — नया उत्पाद सीधे जोड़ें!'
+                    : 'No matching Master Catalogue products found — you can create a new product directly!'}
+                </p>
+                <Button size="sm" onClick={() => setMode('request')}>
+                  <PackagePlus className="w-3.5 h-3.5 mr-1" />
+                  {isHindi ? 'नया उत्पाद जोड़ें (13-चरणीय फॉर्म खोलें)' : 'Open 13-Step Add Product Form'}
+                </Button>
+              </div>
+            ) : (
+              (masterSearchRes?.items || []).map((mp: Record<string, any>) => (
                 <div key={mp._id} className="p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="font-bold text-slate-900 truncate">{mp.name}</div>
-                    <div className="text-[11px] text-slate-500">{mp.brand} • {mp.sku} • MRP {formatINR(mp.suggestedMrpPaise)}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {mp.brand} • {mp.sku} • MRP {formatINR(mp.suggestedMrpPaise)}
+                    </div>
                   </div>
                   <Button size="sm" disabled={Boolean(mp.alreadyListed)} onClick={() => setChosenMaster(mp)}>
                     {mp.alreadyListed ? (isHindi ? 'सूचीबद्ध' : 'Added') : isHindi ? 'चुनें' : 'Select'}
                   </Button>
                 </div>
-              ))}
-            </div>
-          </Card>
-        ) : (
-          <Card className="p-5">
-            <form onSubmit={handleAdoptSubmit} className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
-                <div>
-                  <div className="text-[11px] font-bold text-blue-700">{chosenMaster.brand} • Master SKU {chosenMaster.sku}</div>
-                  <h3 className="text-base font-black text-slate-900">{chosenMaster.name}</h3>
-                </div>
-                <Button type="button" size="sm" variant="outline" onClick={() => setChosenMaster(null)}>
-                  {isHindi ? 'दूसरा उत्पाद चुनें' : 'Change Master Product'}
-                </Button>
-              </div>
-
-              <div className="grid sm:grid-cols-3 lg:grid-cols-4 gap-3">
-                <div>
-                  <label className="font-bold block mb-1">
-                    MRP (₹) {policy.allowRetailerMrpOverride === false && <span className="text-amber-600">(Locked)</span>}
-                  </label>
-                  <input
-                    required
-                    type="number"
-                    disabled={policy.allowRetailerMrpOverride === false}
-                    value={mrpRupees}
-                    onChange={(e) => setMrpRupees(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="font-bold block mb-1">{isHindi ? 'बिक्री मूल्य (₹) *' : 'Store Selling Price (₹) *'}</label>
-                  <input required type="number" min="1" value={sellingRupees} onChange={(e) => setSellingRupees(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-bold" />
-                </div>
-                <div>
-                  <label className="font-bold block mb-1">{isHindi ? 'अनुमत इकाई' : 'Permitted Unit'}</label>
-                  <select value={unit} onChange={(e) => setUnit(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white">
-                    {(chosenMaster.permittedUnits || [chosenMaster.unit]).map((u: string) => (
-                      <option key={u} value={u}>{u}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="font-bold block mb-1">{isHindi ? 'पैक आकार' : 'Pack Size'}</label>
-                  <input value={packSize} onChange={(e) => setPackSize(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white" />
-                </div>
-                <div>
-                  <label className="font-bold block mb-1">{isHindi ? 'प्रारंभिक स्टॉक (वैकल्पिक)' : 'Opening Stock (Default 0)'}</label>
-                  <input type="number" min="0" value={initialStock} onChange={(e) => setInitialStock(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white" />
-                </div>
-                <div>
-                  <label className="font-bold block mb-1">MOQ</label>
-                  <input type="number" min="1" value={moq} onChange={(e) => setMoq(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white" />
-                </div>
-                <div>
-                  <label className="font-bold block mb-1">Max Order Qty</label>
-                  <input type="number" min="1" value={maxOrderQty} onChange={(e) => setMaxOrderQty(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white" />
-                </div>
-                <div className="flex items-end">
-                  <label className="flex items-center gap-2 font-bold cursor-pointer py-2">
-                    <input type="checkbox" checked={isAvailableForOrder} onChange={(e) => setIsAvailableForOrder(e.target.checked)} />
-                    <span>{isHindi ? 'तुरंत ऑर्डर उपलब्ध' : 'Available for Online Order'}</span>
-                  </label>
-                </div>
-              </div>
-
-              {Array.isArray(chosenMaster.variants) && chosenMaster.variants.length > 0 && (
-                <div className="p-3 rounded-xl bg-slate-50 border space-y-2">
-                  <div className="font-bold">{isHindi ? 'शामिल किए जाने वाले वेरिएंट्स:' : 'Master Variants to Enable in Store:'}</div>
-                  <div className="flex flex-wrap gap-2">
-                    {chosenMaster.variants.map((mv: Record<string, any>) => {
-                      const vid = mv.variantId || mv.sku;
-                      const checked = selectedVariantIds.includes(vid);
-                      return (
-                        <label key={vid} className={`px-3 py-1.5 rounded-lg border cursor-pointer font-semibold ${checked ? 'bg-blue-50 border-blue-400 text-blue-800' : 'bg-white border-slate-200'}`}>
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            className="mr-1.5"
-                            onChange={(e) => setSelectedVariantIds((prev) => e.target.checked ? [...prev, vid] : prev.filter((x) => x !== vid))}
-                          />
-                          {mv.label} ({mv.packSize})
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <div className="grid sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="font-bold block mb-1">{isHindi ? 'स्टोर विवरण (वैकल्पिक ओवरराइड)' : 'Store Description Override (Optional)'}</label>
-                  <input value={descriptionOverride} onChange={(e) => setDescriptionOverride(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl" />
-                </div>
-                <div className="p-3 rounded-xl border border-slate-200 space-y-2">
-                  <label className="flex items-center gap-2 font-bold cursor-pointer">
-                    <input type="checkbox" checked={discEnabled} onChange={(e) => setDiscEnabled(e.target.checked)} />
-                    <span>{isHindi ? 'प्रारंभिक स्टोर छूट लागू करें' : 'Apply Initial Store Discount'}</span>
-                  </label>
-                  {discEnabled && (
-                    <div className="flex gap-2">
-                      <select value={discType} onChange={(e) => setDiscType(e.target.value as 'percentage' | 'fixed')} className="px-2 py-1 border rounded-lg bg-white">
-                        <option value="percentage">% Off</option>
-                        <option value="fixed">₹ Flat Off</option>
-                      </select>
-                      <input type="number" min="1" value={discValue} onChange={(e) => setDiscValue(e.target.value)} className="w-24 px-2 py-1 border rounded-lg" />
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex justify-end">
-                <Button type="submit" disabled={!canManage || saving}>
-                  <Save className="w-3.5 h-3.5 mr-1" />
-                  {saving ? (isHindi ? 'जोड़ा जा रहा है...' : 'Saving...') : isHindi ? 'स्टोर कैटलॉग में जोड़ें' : 'Add Product to My Store'}
-                </Button>
-              </div>
-            </form>
-          </Card>
-        )
+              ))
+            )}
+          </div>
+        </Card>
       ) : (
-        <Card className="p-5">
-          <form
-            className="space-y-3"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                await api.post('/shopkeeper/product-requests', {
-                  name: reqForm.name.trim(),
-                  brand: reqForm.brand.trim(),
-                  sku: reqForm.sku.trim().toUpperCase() || `REQ-${Date.now().toString(36).toUpperCase()}`,
-                  barcode: reqForm.barcode.trim() || undefined,
-                  categoryId: reqForm.categoryId || facets.categories[0]?._id,
-                  unit: reqForm.unit,
-                  packSize: reqForm.packSize,
-                  suggestedMrpPaise: toPaiseInput(Number(reqForm.mrpRupees)),
-                  sellerPricePaise: toPaiseInput(Number(reqForm.sellingRupees)),
-                  initialStock: Number(reqForm.initialStock || 0),
-                  description: reqForm.description.trim(),
-                });
-                await onSaved(isHindi ? 'एडमिन स्वीकृति हेतु अनुरोध भेजा गया!' : 'New master product request submitted to Admin!');
-              } catch (err) {
-                onError(getApiError(err));
+        <div className="space-y-3">
+          {!editingProductId && mode === 'adopt' && chosenMaster && (
+            <Card className="p-3.5 bg-blue-50/60 border-blue-200 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="text-[11px] font-bold text-blue-700">
+                  {chosenMaster.brand} • Master SKU {chosenMaster.sku}
+                </span>
+                <div className="text-sm font-black text-slate-900">{chosenMaster.name}</div>
+              </div>
+              <Button type="button" size="sm" variant="outline" onClick={() => setChosenMaster(null)}>
+                {isHindi ? 'दूसरा उत्पाद चुनें' : 'Change Master Product'}
+              </Button>
+            </Card>
+          )}
+
+          <AmazonStyleProductWizard
+            key={editingProductId || (mode === 'adopt' ? chosenMaster?._id || 'adopt' : 'request')}
+            role="shopkeeper"
+            sellerName={isHindi ? 'आपका किराना स्टोर' : 'My Retail Store'}
+            metadata={metadata}
+            initialState={initialFormState}
+            editingProductId={editingProductId || null}
+            lockMasterIdentity={Boolean(!editingProductId && mode === 'adopt' && policy.allowRetailerMrpOverride === false)}
+            onCheckIdentity={checkIdentity}
+            onNotifyError={onError}
+            onCancel={() => {
+              if (editingProductId && onCancelEdit) {
+                onCancelEdit();
+              } else {
+                setChosenMaster(null);
               }
             }}
-          >
-            <h3 className="text-sm font-black text-slate-900">{isHindi ? 'नया मास्टर उत्पाद अनुरोध भेजें' : 'Submit Missing Product Request to Admin'}</h3>
-            <div className="grid sm:grid-cols-3 gap-3">
-              <input required placeholder={isHindi ? 'उत्पाद का नाम *' : 'Product Name *'} value={reqForm.name} onChange={(e) => setReqForm({ ...reqForm, name: e.target.value })} className="px-3 py-2 border rounded-xl" />
-              <input required placeholder={isHindi ? 'ब्रांड *' : 'Brand *'} value={reqForm.brand} onChange={(e) => setReqForm({ ...reqForm, brand: e.target.value })} className="px-3 py-2 border rounded-xl" />
-              <input placeholder="SKU (Optional auto)" value={reqForm.sku} onChange={(e) => setReqForm({ ...reqForm, sku: e.target.value })} className="px-3 py-2 border rounded-xl" />
-              <select value={reqForm.categoryId} onChange={(e) => setReqForm({ ...reqForm, categoryId: e.target.value })} className="px-3 py-2 border rounded-xl bg-white">
-                {facets.categories.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
-              </select>
-              <input required type="number" placeholder="MRP (₹) *" value={reqForm.mrpRupees} onChange={(e) => setReqForm({ ...reqForm, mrpRupees: e.target.value })} className="px-3 py-2 border rounded-xl" />
-              <input required type="number" placeholder={isHindi ? 'बिक्री मूल्य (₹) *' : 'Selling Price (₹) *'} value={reqForm.sellingRupees} onChange={(e) => setReqForm({ ...reqForm, sellingRupees: e.target.value })} className="px-3 py-2 border rounded-xl" />
-            </div>
-            <Button type="submit" disabled={!canManage}>
-              {isHindi ? 'एडमिन को अनुरोध भेजें' : 'Submit for Admin Master Review'}
-            </Button>
-          </form>
-        </Card>
+            onSubmitForm={async (form, submitForApproval) => {
+              if (!canManage) {
+                onError(isHindi ? 'अनुमति अस्वीकृत' : 'Permission denied');
+                return;
+              }
+              const payload = buildExpandedProductPayload(form, submitForApproval, 'shopkeeper');
+              if (editingProductId) {
+                const res = await api.put(`/retailer/catalogue/my-products/${editingProductId}`, payload);
+                await onSaved(res.data?.message || (isHindi ? 'उत्पाद सफलतापूर्वक अपडेट किया गया' : 'Store product updated'));
+                return;
+              }
+              if (mode === 'adopt' && chosenMaster) {
+                const res = await api.post('/retailer/catalogue/my-products', {
+                  ...payload,
+                  masterProductId: chosenMaster._id,
+                });
+                await onSaved(res.data?.message || (isHindi ? 'उत्पाद स्टोर में जोड़ा गया' : 'Product added to store'));
+                return;
+              }
+              const res = await api.post('/shopkeeper/product-requests', {
+                name: payload.name,
+                nameHi: payload.nameHi,
+                brand: payload.brand,
+                sku: payload.sku || `REQ-${Date.now().toString(36).toUpperCase()}`,
+                barcode: payload.barcode,
+                categoryId: payload.categoryId || metadata.categories[0]?._id,
+                subcategoryId: payload.subcategoryId,
+                unit: payload.unit,
+                packSize: payload.packSize,
+                suggestedMrpPaise: payload.mrpPaise,
+                sellerPricePaise: payload.sellingPricePaise,
+                wholesalePricePaise: payload.wholesalePricePaise,
+                initialStock: payload.initialStock,
+                lowStockThreshold: payload.lowStockThreshold,
+                moq: payload.moq,
+                maxOrderQty: payload.maxOrderQty,
+                submitForApproval,
+                description: payload.description,
+                images: payload.images,
+                variants: payload.variants,
+                listingMetadata: payload,
+              });
+              await onSaved(
+                res.data?.message ||
+                  (submitForApproval
+                    ? isHindi
+                      ? 'उत्पाद जोड़ा गया और एडमिन स्वीकृति हेतु भेजा गया!'
+                      : 'Product added & submitted for Admin approval!'
+                    : isHindi
+                    ? 'उत्पाद ड्राफ्ट के रूप में आपके स्टोर में सहेजा गया!'
+                    : 'Product saved as draft in your store!')
+              );
+            }}
+          />
+        </div>
       )}
     </div>
   );

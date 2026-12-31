@@ -27,6 +27,12 @@ import { notificationService } from '../../services/notifications.js';
 import { generateRef } from '../../utils/crypto.js';
 import { AppError, asyncHandler, ok } from '../../utils/errors.js';
 import { resolveApprovedWholesalerActor } from './wholesalerAuthHelper.js';
+import {
+  checkProductIdentityAvailability,
+  expandedListingFieldsSchema,
+  extractExpandedListingFields,
+  syncWholesaleQuantitySlabs,
+} from '../../services/productListingHelper.js';
 
 const router = Router();
 
@@ -84,7 +90,7 @@ function validateImageUrls(images: string[], maxImages: number): string[] {
     if (/^(blob:|data:|file:)/i.test(url)) {
       throw new AppError(400, 'Temporary local browser URLs are not permitted. Upload images via the storage uploader.', 'INVALID_IMAGE_URL', { field: 'images' });
     }
-    if (!/^(\/uploads\/|\/images\/|https?:\/\/)/i.test(url)) {
+    if (!/^(\/uploads\/|\/images\/|\/api\/cms\/media\/|https?:\/\/)/i.test(url)) {
       throw new AppError(400, `Unsupported image URL reference: ${url}`, 'INVALID_IMAGE_URL', { field: 'images' });
     }
     if (!cleaned.includes(url)) cleaned.push(url);
@@ -358,6 +364,23 @@ router.get(
       },
       productSettings: settings,
     });
+  })
+);
+
+router.get(
+  '/validate-identity',
+  authenticate,
+  requireRole('wholesaler'),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const actor = await resolveApprovedWholesalerActor(req, 'view');
+    const result = await checkProductIdentityAvailability({
+      sellerId: actor.wholesaler._id,
+      title: req.query.title ? String(req.query.title) : undefined,
+      sku: req.query.sku ? String(req.query.sku) : undefined,
+      barcode: req.query.barcode ? String(req.query.barcode) : undefined,
+      excludeProductId: req.query.excludeProductId ? String(req.query.excludeProductId) : undefined,
+    });
+    return ok(res, result);
   })
 );
 
@@ -663,6 +686,12 @@ const productVariantInputSchema = z.object({
   unit: z.enum(VALID_PRODUCT_UNITS).default('pack'),
   packSize: z.string().trim().min(1).max(60),
   packagingType: z.string().trim().optional(),
+  colour: z.string().trim().max(60).optional(),
+  size: z.string().trim().max(60).optional(),
+  dimensions: z.string().trim().max(80).optional(),
+  weight: z.string().trim().max(60).optional(),
+  netQuantity: z.string().trim().max(60).optional(),
+  packQty: z.number().int().min(1).optional(),
   attributes: z.record(z.string()).optional(),
   mrpPaise: z.number().int().positive(),
   wholesalePricePaise: z.number().int().positive(),
@@ -673,6 +702,9 @@ const productVariantInputSchema = z.object({
   manufacturingDate: z.string().optional().or(z.literal('')),
   expiryDate: z.string().optional().or(z.literal('')),
   imageUrl: z.string().optional(),
+  additionalImages: z.array(z.string()).optional(),
+  deliveryEligible: z.boolean().optional(),
+  returnEligible: z.boolean().optional(),
   status: z.enum(['active', 'inactive', 'out_of_stock']).default('active'),
 });
 
@@ -719,6 +751,7 @@ const createWholesalerProductSchema = z.object({
   slabs: z
     .array(z.object({ minQty: z.number().int().min(1), maxQty: z.number().int().positive().optional(), pricePaise: z.number().int().positive() }))
     .default([]),
+  ...expandedListingFieldsSchema,
 });
 
 router.post(
@@ -908,6 +941,12 @@ router.post(
         unit: v.unit,
         packSize: v.packSize,
         packagingType: v.packagingType || pkgDoc.name,
+        colour: v.colour,
+        size: v.size,
+        dimensions: v.dimensions,
+        weight: v.weight,
+        netQuantity: v.netQuantity,
+        packQty: v.packQty,
         attributes: v.attributes || {},
         mrpPaise: v.mrpPaise,
         wholesalePricePaise: v.wholesalePricePaise,
@@ -918,6 +957,9 @@ router.post(
         manufacturingDate: v.manufacturingDate ? new Date(v.manufacturingDate) : undefined,
         expiryDate: v.expiryDate ? new Date(v.expiryDate) : undefined,
         imageUrl: v.imageUrl,
+        additionalImages: v.additionalImages || [],
+        deliveryEligible: v.deliveryEligible ?? true,
+        returnEligible: v.returnEligible ?? true,
         status: v.stockQty <= 0 ? 'out_of_stock' : v.status,
       };
     });
@@ -930,8 +972,12 @@ router.post(
     const effectiveInitialStock = sanitizedVariants.length > 0 && req.body.initialStock === 0 ? totalVariantStock : req.body.initialStock;
 
     const slug = `${req.body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`;
+    const expandedWsFields = extractExpandedListingFields(req.body);
+    const mediaSlotsWs = Array.isArray(expandedWsFields.mediaSlots) ? expandedWsFields.mediaSlots : [];
+    delete expandedWsFields.mediaSlots;
 
     const product = await Product.create({
+      ...expandedWsFields,
       masterProductId: master?._id,
       sellerType: 'wholesaler',
       sellerId: w._id,
@@ -947,6 +993,7 @@ router.post(
       sku: finalSku,
       barcode: cleanBarcode || master?.barcode,
       images: orderedImages.length ? orderedImages : master?.images || [],
+      retailerImages: mediaSlotsWs,
       primaryImageUrl: (orderedImages[0] || master?.images?.[0]) ?? undefined,
       unit: req.body.unit as ProductUnit,
       packagingId: pkgDoc._id,
@@ -1034,14 +1081,12 @@ router.post(
     }
 
     if (req.body.slabs?.length) {
-      await QuantityPriceSlab.insertMany(
-        req.body.slabs.map((s: { minQty: number; maxQty?: number; pricePaise: number }) => ({
-          productId: product._id,
-          wholesalerId: w._id,
-          ...s,
-          isActive: true,
-        }))
-      );
+      await syncWholesaleQuantitySlabs({
+        wholesalerId: w._id,
+        productId: product._id,
+        slabs: req.body.slabs,
+        mrpPaise,
+      });
     }
 
     await WholesalePriceHistory.create({
@@ -1503,6 +1548,54 @@ async function handleUpdateWholesalerProduct(req: AuthenticatedRequest, res: Res
     product.expiryTrackingStatus = exp.expiryTrackingStatus;
   }
   if (req.body.batchNo !== undefined) product.batchNo = req.body.batchNo.trim();
+
+  const expandedWsUpdate = extractExpandedListingFields(req.body);
+  if (Array.isArray(expandedWsUpdate.mediaSlots)) {
+    product.retailerImages = expandedWsUpdate.mediaSlots;
+    delete expandedWsUpdate.mediaSlots;
+  }
+  Object.assign(product, expandedWsUpdate);
+
+  if (Array.isArray(req.body.variants) && req.body.variants.length > 0) {
+    product.variants = req.body.variants.map((v: z.infer<typeof productVariantInputSchema>) => ({
+      variantId: v.variantId || generateRef('VAR'),
+      label: v.label,
+      sku: v.sku.trim().toUpperCase(),
+      barcode: validateBarcodeFormat(v.barcode),
+      unit: v.unit,
+      packSize: v.packSize,
+      packagingType: v.packagingType || product.packagingType,
+      colour: v.colour,
+      size: v.size,
+      dimensions: v.dimensions,
+      weight: v.weight,
+      netQuantity: v.netQuantity,
+      packQty: v.packQty,
+      attributes: v.attributes || {},
+      mrpPaise: v.mrpPaise,
+      wholesalePricePaise: v.wholesalePricePaise,
+      moq: v.moq,
+      maxOrderQty: v.maxOrderQty ?? null,
+      stockQty: v.stockQty,
+      batchNo: v.batchNo,
+      manufacturingDate: v.manufacturingDate ? new Date(v.manufacturingDate) : undefined,
+      expiryDate: v.expiryDate ? new Date(v.expiryDate) : undefined,
+      imageUrl: v.imageUrl,
+      additionalImages: v.additionalImages || [],
+      deliveryEligible: v.deliveryEligible ?? true,
+      returnEligible: v.returnEligible ?? true,
+      status: v.stockQty <= 0 ? 'out_of_stock' : v.status,
+    }));
+  }
+
+  if (Array.isArray(req.body.slabs)) {
+    await syncWholesaleQuantitySlabs({
+      wholesalerId: w._id,
+      productId: product._id,
+      slabs: req.body.slabs,
+      mrpPaise: product.mrpPaise,
+    });
+  }
 
   // Enforce Reapproval rule when an approved listing undergoes core identity edits
   const wasApproved = prevApproval === 'approved' || product.moderationStatus === 'approved';

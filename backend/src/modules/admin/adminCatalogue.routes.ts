@@ -1705,7 +1705,21 @@ async function reviewApprovalRequest(
         const dupBar = await MasterProduct.findOne({ barcode: reqDoc.barcode }).lean();
         if (dupBar) throw new AppError(409, `Barcode ${reqDoc.barcode} already belongs to another Master Product`, 'DUPLICATE_BARCODE');
       }
+      const reqMeta = (reqDoc.listingMetadata && typeof reqDoc.listingMetadata === 'object' ? { ...reqDoc.listingMetadata } : {}) as Record<string, any>;
+      delete reqMeta._id;
+      delete reqMeta.costPricePaise;
+      delete reqMeta.complianceDocs;
+      delete reqMeta.slabs;
+      delete reqMeta.status;
+      delete reqMeta.approvalStatus;
+      delete reqMeta.submitForApproval;
+      const normalizedVariants = ((reqDoc.variants as Array<Record<string, any>>) || []).map((v) => ({
+        ...v,
+        sellingPricePaise: v.sellingPricePaise ?? reqDoc.sellerPricePaise ?? v.wholesalePricePaise ?? reqDoc.suggestedMrpPaise,
+        wholesalePricePaise: v.wholesalePricePaise ?? reqDoc.wholesalePricePaise ?? v.sellingPricePaise ?? reqDoc.sellerPricePaise ?? reqDoc.suggestedMrpPaise,
+      }));
       mp = await MasterProduct.create({
+        ...reqMeta,
         name: reqDoc.name,
         nameI18n: { en: reqDoc.name, hi: reqDoc.nameHi || '' },
         slug: `${reqDoc.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`,
@@ -1723,7 +1737,7 @@ async function reviewApprovalRequest(
         taxClass: reqDoc.taxClass || 'GST 5%',
         gstBps: reqDoc.gstBps || 500,
         suggestedMrpPaise: reqDoc.suggestedMrpPaise,
-        variants: reqDoc.variants || [],
+        variants: normalizedVariants,
         visibility: 'public',
         status: 'active',
         approvalStatus: 'approved',
@@ -1772,7 +1786,19 @@ async function reviewApprovalRequest(
         actorName: req.user!.fullName,
       });
     } else {
+      const sellerReqMeta = (reqDoc.listingMetadata && typeof reqDoc.listingMetadata === 'object' ? { ...reqDoc.listingMetadata } : {}) as Record<string, any>;
+      delete sellerReqMeta._id;
+      delete sellerReqMeta.slabs;
+      delete sellerReqMeta.status;
+      delete sellerReqMeta.approvalStatus;
+      delete sellerReqMeta.submitForApproval;
+      const sellerVariants = (((reqDoc.variants as Array<Record<string, any>>) || mp.variants || []) as Array<Record<string, any>>).map((v) => ({
+        ...v,
+        sellingPricePaise: v.sellingPricePaise ?? reqDoc.sellerPricePaise ?? v.wholesalePricePaise ?? reqDoc.suggestedMrpPaise,
+        wholesalePricePaise: v.wholesalePricePaise ?? reqDoc.wholesalePricePaise ?? v.sellingPricePaise ?? reqDoc.sellerPricePaise ?? reqDoc.suggestedMrpPaise,
+      }));
       const prod = await Product.create({
+        ...sellerReqMeta,
         masterProductId: mp._id,
         sellerType: reqDoc.sellerType,
         sellerId: reqDoc.sellerId,
@@ -1792,10 +1818,11 @@ async function reviewApprovalRequest(
         taxClass: mp.taxClass,
         attributes: mp.attributes,
         gstBps: mp.gstBps,
+        variants: sellerVariants,
         // Preserve seller-specific price & MOQ untouched
         mrpPaise: reqDoc.suggestedMrpPaise,
         sellingPricePaise: reqDoc.sellerPricePaise,
-        wholesalePricePaise: reqDoc.wholesalePricePaise,
+        wholesalePricePaise: reqDoc.wholesalePricePaise ?? reqDoc.sellerPricePaise ?? reqDoc.suggestedMrpPaise,
         moq: reqDoc.moq || 1,
         approvalStatus: 'approved',
         approvalRequestId: reqDoc._id,

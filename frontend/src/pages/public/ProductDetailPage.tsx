@@ -278,14 +278,39 @@ export function ProductDetailPage() {
     { label: t('customer:productDetail.sku'), value: displaySku || '—' },
     ...(displayBarcode ? [{ label: isHindi ? 'बारकोड' : 'Barcode', value: displayBarcode }] : []),
     { label: t('customer:marketplace.brand'), value: product.brand },
+    ...(product.modelNumber ? [{ label: isHindi ? 'मॉडल नंबर' : 'Model Number', value: product.modelNumber }] : []),
     { label: t('customer:productDetail.packSize'), value: `${displayPackSize} (${translateUnit(displayUnit, t)})` },
     ...(product.packagingType ? [{ label: isHindi ? 'पैकेजिंग' : 'Packaging', value: product.packagingType }] : []),
     ...(product.hsnCode ? [{ label: 'HSN Code', value: product.hsnCode }] : []),
     ...(product.shelfLife ? [{ label: isHindi ? 'शेल्फ लाइफ' : 'Shelf Life', value: product.shelfLife }] : []),
-    ...(product.manufacturer ? [{ label: isHindi ? 'निर्माता' : 'Manufacturer', value: product.manufacturer }] : []),
-    ...(product.countryOfOrigin ? [{ label: isHindi ? 'मूल देश' : 'Origin', value: product.countryOfOrigin }] : []),
+    ...(product.bestBeforeText ? [{ label: isHindi ? 'बेस्ट बिफोर' : 'Best Before', value: product.bestBeforeText }] : []),
+    ...(product.manufacturerName || product.manufacturer
+      ? [{ label: isHindi ? 'निर्माता' : 'Manufacturer', value: product.manufacturerName || product.manufacturer }]
+      : []),
+    ...(product.packerName ? [{ label: isHindi ? 'पैकर' : 'Packer', value: product.packerName }] : []),
+    ...(product.importerName ? [{ label: isHindi ? 'आयातक' : 'Importer', value: product.importerName }] : []),
+    ...(product.countryOfOrigin ? [{ label: isHindi ? 'मूल देश' : 'Country of Origin', value: product.countryOfOrigin }] : []),
+    ...(product.fssaiLicenseNo ? [{ label: 'FSSAI Lic. No.', value: product.fssaiLicenseNo }] : []),
+    ...(Array.isArray(product.certifications) && product.certifications.length > 0
+      ? [{ label: isHindi ? 'प्रमाणन' : 'Certifications', value: product.certifications.join(', ') }]
+      : []),
+    ...(product.storageTemperature ? [{ label: isHindi ? 'भंडारण तापमान' : 'Storage Temp', value: product.storageTemperature }] : []),
+    ...Object.entries(product.specifications || {}).map(([k, v]) => ({
+      label: k.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase()),
+      value: String(v),
+    })),
     ...Object.entries(product.attributes || {}).map(([k, v]) => ({ label: k, value: String(v) })),
   ];
+
+  const highlightBullets: string[] = [
+    ...(Array.isArray(product.highlights) ? product.highlights : []),
+    ...(Array.isArray(product.keyFeatures) ? product.keyFeatures : []),
+  ].filter(Boolean);
+  const ingredientList: Array<{ name: string; percentageOrQty?: string; description?: string; source?: string }> = Array.isArray(
+    product.ingredients
+  )
+    ? product.ingredients.filter((ing: Record<string, any>) => ing?.name)
+    : [];
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-10">
@@ -480,6 +505,11 @@ export function ProductDetailPage() {
                     : `You save ${formatINR(savingsPaise)} (${discountPct}% off MRP)`}
                 </p>
               )}
+              {product.unitPriceDisplay?.formattedLabel && (
+                <p className="text-[11px] font-bold text-slate-600 mt-0.5">
+                  {product.unitPriceDisplay.formattedLabel}
+                </p>
+              )}
             </div>
 
             <div className="ml-auto text-right">
@@ -601,9 +631,28 @@ export function ProductDetailPage() {
             </div>
           </div>
 
+          {(product.shortDescription || product.shortDescriptionHi) && (
+            <p className="text-sm font-semibold text-slate-800">
+              {isHindi && product.shortDescriptionHi ? product.shortDescriptionHi : product.shortDescription}
+            </p>
+          )}
+
           <p className="text-sm text-slate-600 leading-relaxed">
             {localizeField(product.description, product.descriptionI18n, language)}
           </p>
+
+          {highlightBullets.length > 0 && (
+            <Card className="p-4 space-y-2 bg-slate-50/70">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                {isHindi ? 'प्रमुख विशेषताएँ (About this item)' : 'About This Item & Highlights'}
+              </h3>
+              <ul className="list-disc pl-5 space-y-1 text-xs text-slate-700">
+                {highlightBullets.map((item, idx) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+            </Card>
+          )}
 
           {/* Quantity Stepper + Add to Cart + Buy Now */}
           <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -673,6 +722,93 @@ export function ProductDetailPage() {
               ))}
             </div>
           </Card>
+
+          {(product.aboutThisProduct || product.overview || product.usageInstructions || product.storageInstructions || product.warnings || ingredientList.length > 0 || product.allergenInfo) && (
+            <Card className="p-4 space-y-3 text-xs">
+              {(product.aboutThisProduct || product.overview) && (
+                <div>
+                  <h4 className="font-extrabold uppercase tracking-wider text-slate-500 mb-1">
+                    {isHindi ? 'विस्तृत उत्पाद जानकारी' : 'Product Overview & Narrative'}
+                  </h4>
+                  <p className="text-slate-700 leading-relaxed">{product.aboutThisProduct || product.overview}</p>
+                </div>
+              )}
+
+              {ingredientList.length > 0 && (
+                <div>
+                  <h4 className="font-extrabold uppercase tracking-wider text-slate-500 mb-1.5">
+                    {isHindi ? 'सामग्री और संरचना' : 'Ingredients & Composition'}
+                  </h4>
+                  <div className="grid sm:grid-cols-2 gap-2">
+                    {ingredientList.map((ing, i) => (
+                      <div key={i} className="p-2 rounded-xl bg-slate-50 border border-slate-200">
+                        <div className="font-bold text-slate-900">
+                          {ing.name} {ing.percentageOrQty ? `(${ing.percentageOrQty})` : ''}
+                        </div>
+                        {ing.description && <div className="text-[11px] text-slate-600">{ing.description}</div>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {product.allergenInfo && (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-semibold">
+                  {isHindi ? 'एलर्जी जानकारी: ' : 'Allergen Information: '}
+                  {product.allergenInfo}
+                </div>
+              )}
+
+              {(product.usageInstructions || product.storageInstructions || product.warnings) && (
+                <div className="grid sm:grid-cols-2 gap-2.5 pt-1">
+                  {product.usageInstructions && (
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                      <div className="font-bold text-slate-800">{isHindi ? 'उपयोग निर्देश' : 'Usage Instructions'}</div>
+                      <p className="text-slate-600 mt-0.5">{product.usageInstructions}</p>
+                    </div>
+                  )}
+                  {product.storageInstructions && (
+                    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                      <div className="font-bold text-slate-800">{isHindi ? 'भंडारण निर्देश' : 'Storage Instructions'}</div>
+                      <p className="text-slate-600 mt-0.5">{product.storageInstructions}</p>
+                    </div>
+                  )}
+                  {product.warnings && (
+                    <div className="sm:col-span-2 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800">
+                      <div className="font-bold">{isHindi ? 'चेतावनी / सुरक्षा' : 'Safety & Warnings'}</div>
+                      <p className="mt-0.5">{product.warnings}</p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </Card>
+          )}
+
+          {product.policyDetails && (
+            <Card className="p-4 text-xs space-y-1.5 bg-slate-50/70">
+              <h4 className="font-extrabold uppercase tracking-wider text-slate-500">
+                {isHindi ? 'वापसी और वारंटी नीति' : 'Returns, Replacement & Warranty'}
+              </h4>
+              <div className="flex flex-wrap gap-3 font-semibold text-slate-700">
+                <span>
+                  {product.policyDetails.isReturnable !== false
+                    ? `${isHindi ? 'वापसी योग्य' : 'Returnable'}: ${product.policyDetails.returnWindowHours || 48}h`
+                    : isHindi
+                    ? 'वापसी योग्य नहीं'
+                    : 'Non-Returnable'}
+                </span>
+                {product.policyDetails.replacementAvailable && (
+                  <span>• {isHindi ? 'रिप्लेसमेंट' : 'Replacement'}: {product.policyDetails.replacementWindowHours || 48}h</span>
+                )}
+                {product.policyDetails.warrantyAvailable && product.policyDetails.warrantyDuration && (
+                  <span>
+                    • {isHindi ? 'वारंटी' : 'Warranty'}: {product.policyDetails.warrantyDuration}
+                    {product.policyDetails.warrantyProvider ? ` (${product.policyDetails.warrantyProvider})` : ''}
+                  </span>
+                )}
+              </div>
+            </Card>
+          )}
 
           {/* Retailer Info */}
           {seller && (

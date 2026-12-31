@@ -107,6 +107,49 @@ export interface IMasterProduct extends Document {
   countryOfOrigin?: string;
   productType?: 'b2c' | 'b2b' | 'both' | 'raw_material';
   tags?: string[];
+  searchKeywords?: string[];
+  modelNumber?: string;
+  productClassification?: string;
+  childCategory?: string;
+  manufacturerName?: string;
+  manufacturerAddress?: string;
+  importerName?: string;
+  packerName?: string;
+  collectionSeries?: string;
+  shortDescriptionHi?: string;
+  overview?: string;
+  aboutThisProduct?: string;
+  highlights?: string[];
+  keyFeatures?: string[];
+  benefits?: string[];
+  uniqueSellingPoints?: string[];
+  recommendedUsage?: string;
+  usageInstructions?: string;
+  careInstructions?: string;
+  safetyPrecautions?: string;
+  warnings?: string;
+  targetAudience?: string;
+  suitableAgeGroup?: string;
+  genderSuitability?: string;
+  specialFeatures?: string[];
+  additionalInformation?: string;
+  specifications?: Record<string, string>;
+  ingredients?: Array<{ name: string; percentageOrQty?: string; description?: string; source?: string }>;
+  allergenInfo?: string;
+  materialComposition?: string;
+  chemicalComposition?: string;
+  additives?: string;
+  preservatives?: string;
+  fragranceNotes?: string;
+  dietaryInfo?: string;
+  mediaSlots?: IRetailerProductImage[];
+  instructionVideoUrl?: string;
+  fssaiLicenseNo?: string;
+  legalMetrologyDetails?: string;
+  netQuantityValue?: number;
+  netQuantityUnit?: string;
+  shippingDetails?: Record<string, unknown>;
+  policyDetails?: Record<string, unknown>;
   attributes?: Record<string, string>;
   unit: ProductUnit;
   baseMeasurement?: string;
@@ -180,6 +223,52 @@ const masterProductSchema = new Schema<IMasterProduct>(
     countryOfOrigin: { type: String, default: 'India' },
     productType: { type: String, enum: ['b2c', 'b2b', 'both', 'raw_material'], default: 'both' },
     tags: { type: [String], default: [] },
+    searchKeywords: { type: [String], default: [] },
+    modelNumber: String,
+    productClassification: String,
+    childCategory: String,
+    manufacturerName: String,
+    manufacturerAddress: String,
+    importerName: String,
+    packerName: String,
+    collectionSeries: String,
+    shortDescriptionHi: String,
+    overview: String,
+    aboutThisProduct: String,
+    highlights: { type: [String], default: [] },
+    keyFeatures: { type: [String], default: [] },
+    benefits: { type: [String], default: [] },
+    uniqueSellingPoints: { type: [String], default: [] },
+    recommendedUsage: String,
+    usageInstructions: String,
+    careInstructions: String,
+    safetyPrecautions: String,
+    warnings: String,
+    targetAudience: String,
+    suitableAgeGroup: String,
+    genderSuitability: String,
+    specialFeatures: { type: [String], default: [] },
+    additionalInformation: String,
+    specifications: { type: Schema.Types.Mixed, default: {} },
+    ingredients: {
+      type: [{ name: String, percentageOrQty: String, description: String, source: String }],
+      default: [],
+    },
+    allergenInfo: String,
+    materialComposition: String,
+    chemicalComposition: String,
+    additives: String,
+    preservatives: String,
+    fragranceNotes: String,
+    dietaryInfo: String,
+    mediaSlots: { type: [Schema.Types.Mixed], default: [] },
+    instructionVideoUrl: String,
+    fssaiLicenseNo: String,
+    legalMetrologyDetails: String,
+    netQuantityValue: Number,
+    netQuantityUnit: String,
+    shippingDetails: { type: Schema.Types.Mixed, default: {} },
+    policyDetails: { type: Schema.Types.Mixed, default: {} },
     attributes: { type: Schema.Types.Mixed, default: {} },
     unit: {
       type: String,
@@ -316,6 +405,7 @@ export interface IProductApprovalRequest extends Document {
   attributes?: Record<string, string>;
   images: string[];
   variants?: IMasterProductVariant[];
+  listingMetadata?: Record<string, unknown>;
   status:
     | 'draft'
     | 'submitted'
@@ -370,6 +460,7 @@ const productApprovalRequestSchema = new Schema<IProductApprovalRequest>(
     attributes: { type: Schema.Types.Mixed, default: {} },
     images: { type: [String], default: [] },
     variants: { type: [Schema.Types.Mixed], default: [] },
+    listingMetadata: { type: Schema.Types.Mixed, default: {} },
     status: {
       type: String,
       enum: [
@@ -419,6 +510,12 @@ export interface IProductVariant {
   unit: ProductUnit;
   packSize: string;
   packagingType?: string;
+  colour?: string;
+  size?: string;
+  dimensions?: string;
+  weight?: string;
+  netQuantity?: string;
+  packQty?: number;
   attributes?: Record<string, string>;
   mrpPaise: number;
   sellingPricePaise?: number;
@@ -435,14 +532,39 @@ export interface IProductVariant {
   manufacturingDate?: Date;
   expiryDate?: Date;
   imageUrl?: string;
+  additionalImages?: string[];
+  deliveryEligible?: boolean;
+  returnEligible?: boolean;
   status: 'active' | 'inactive' | 'out_of_stock';
+}
+
+export interface IProductIngredient {
+  name: string;
+  percentageOrQty?: string;
+  description?: string;
+  source?: string;
+}
+
+export interface IProductComplianceDoc {
+  docId: string;
+  label: string;
+  docType: string;
+  fileKey: string;
+  filename?: string;
+  mimeType?: string;
+  uploadedAt?: Date;
 }
 
 export interface IRetailerProductImage {
   id: string;
   url: string;
   fileKey?: string;
+  role?: 'main' | 'front' | 'back' | 'side' | 'packaging' | 'ingredients' | 'label' | 'in_use' | 'gallery';
   caption?: string;
+  filename?: string;
+  mimeType?: string;
+  width?: number;
+  height?: number;
   isPrimary?: boolean;
   sortOrder?: number;
   uploadedAt?: Date;
@@ -538,6 +660,109 @@ export interface IProduct extends Document {
   shelfLifeDays?: number;
   batchNo?: string;
   expiryTrackingStatus?: 'none' | 'active' | 'near_expiry' | 'expired';
+  // Amazon-style expanded identity, specifications, composition, compliance, shipping, policy & B2B fields
+  modelNumber?: string;
+  productClassification?: string;
+  childCategory?: string;
+  manufacturerName?: string;
+  manufacturerAddress?: string;
+  countryOfOrigin?: string;
+  importerName?: string;
+  packerName?: string;
+  collectionSeries?: string;
+  tags?: string[];
+  searchKeywords?: string[];
+  shortDescription?: string;
+  shortDescriptionHi?: string;
+  overview?: string;
+  aboutThisProduct?: string;
+  highlights?: string[];
+  keyFeatures?: string[];
+  benefits?: string[];
+  uniqueSellingPoints?: string[];
+  recommendedUsage?: string;
+  usageInstructions?: string;
+  careInstructions?: string;
+  storageInstructions?: string;
+  safetyPrecautions?: string;
+  warnings?: string;
+  targetAudience?: string;
+  suitableAgeGroup?: string;
+  genderSuitability?: string;
+  specialFeatures?: string[];
+  additionalInformation?: string;
+  specifications?: Record<string, string>;
+  ingredients?: IProductIngredient[];
+  allergenInfo?: string;
+  materialComposition?: string;
+  chemicalComposition?: string;
+  additives?: string;
+  preservatives?: string;
+  fragranceNotes?: string;
+  dietaryInfo?: string;
+  videoUrl?: string;
+  instructionVideoUrl?: string;
+  complianceDocs?: IProductComplianceDoc[];
+  fssaiLicenseNo?: string;
+  certifications?: string[];
+  legalMetrologyDetails?: string;
+  packagingDate?: Date;
+  bestBeforeText?: string;
+  useByDate?: Date;
+  storageTemperature?: string;
+  storageConditions?: string;
+  shelfLife?: string;
+  costPricePaise?: number;
+  netQuantityValue?: number;
+  netQuantityUnit?: string;
+  taxInclusive?: boolean;
+  additionalChargesPaise?: number;
+  gstApplicable?: boolean;
+  invoiceDescription?: string;
+  shippingDetails?: {
+    weightGrams?: number;
+    lengthCm?: number;
+    widthCm?: number;
+    heightCm?: number;
+    numberOfPackages?: number;
+    isFragile?: boolean;
+    specialHandling?: boolean;
+    tempControlled?: boolean;
+    processingTimeHours?: number;
+    deliveryAvailable?: boolean;
+    storePickupAvailable?: boolean;
+    freeDeliveryEligible?: boolean;
+    deliveryRadiusKm?: number;
+    serviceablePincodes?: string[];
+    deliveryAreas?: string[];
+    deliveryFeeNote?: string;
+  };
+  policyDetails?: {
+    isReturnable?: boolean;
+    returnWindowHours?: number;
+    replacementAvailable?: boolean;
+    replacementWindowHours?: number;
+    refundEligible?: boolean;
+    refundConditions?: string;
+    warrantyAvailable?: boolean;
+    warrantyDuration?: string;
+    warrantyProvider?: string;
+    warrantyTerms?: string;
+    returnRestrictions?: string;
+  };
+  b2bDetails?: {
+    unitsPerCase?: number;
+    casesPerCarton?: number;
+    casePricePaise?: number;
+    cartonPricePaise?: number;
+    cartonDimensions?: string;
+    cartonWeightKg?: number;
+    minDispatchQty?: number;
+    warehouseLocation?: string;
+    availableForRetailers?: boolean;
+    creditPurchaseEligible?: boolean;
+    retailerVisibility?: 'all' | 'approved_only' | 'hidden';
+  };
   variants?: IProductVariant[];
   isActive: boolean;
   isFeatured: boolean;
@@ -572,7 +797,16 @@ const productSchema = new Schema<IProduct>(
           id: { type: String, required: true },
           url: { type: String, required: true },
           fileKey: String,
+          role: {
+            type: String,
+            enum: ['main', 'front', 'back', 'side', 'packaging', 'ingredients', 'label', 'in_use', 'gallery'],
+            default: 'gallery',
+          },
           caption: String,
+          filename: String,
+          mimeType: String,
+          width: Number,
+          height: Number,
           isPrimary: { type: Boolean, default: false },
           sortOrder: { type: Number, default: 0 },
           uploadedAt: { type: Date, default: Date.now },
@@ -661,6 +895,90 @@ const productSchema = new Schema<IProduct>(
       enum: ['none', 'active', 'near_expiry', 'expired'],
       default: 'none',
     },
+    modelNumber: { type: String, trim: true },
+    productClassification: { type: String, trim: true },
+    childCategory: { type: String, trim: true },
+    manufacturerName: { type: String, trim: true },
+    manufacturerAddress: { type: String, trim: true },
+    countryOfOrigin: { type: String, trim: true, default: 'India' },
+    importerName: { type: String, trim: true },
+    packerName: { type: String, trim: true },
+    collectionSeries: { type: String, trim: true },
+    tags: { type: [String], default: [] },
+    searchKeywords: { type: [String], default: [] },
+    shortDescription: { type: String, trim: true },
+    shortDescriptionHi: { type: String, trim: true },
+    overview: { type: String, trim: true },
+    aboutThisProduct: { type: String, trim: true },
+    highlights: { type: [String], default: [] },
+    keyFeatures: { type: [String], default: [] },
+    benefits: { type: [String], default: [] },
+    uniqueSellingPoints: { type: [String], default: [] },
+    recommendedUsage: { type: String, trim: true },
+    usageInstructions: { type: String, trim: true },
+    careInstructions: { type: String, trim: true },
+    storageInstructions: { type: String, trim: true },
+    safetyPrecautions: { type: String, trim: true },
+    warnings: { type: String, trim: true },
+    targetAudience: { type: String, trim: true },
+    suitableAgeGroup: { type: String, trim: true },
+    genderSuitability: { type: String, trim: true },
+    specialFeatures: { type: [String], default: [] },
+    additionalInformation: { type: String, trim: true },
+    specifications: { type: Schema.Types.Mixed, default: {} },
+    ingredients: {
+      type: [
+        {
+          name: { type: String, required: true },
+          percentageOrQty: String,
+          description: String,
+          source: String,
+        },
+      ],
+      default: [],
+    },
+    allergenInfo: { type: String, trim: true },
+    materialComposition: { type: String, trim: true },
+    chemicalComposition: { type: String, trim: true },
+    additives: { type: String, trim: true },
+    preservatives: { type: String, trim: true },
+    fragranceNotes: { type: String, trim: true },
+    dietaryInfo: { type: String, trim: true },
+    videoUrl: { type: String, trim: true },
+    instructionVideoUrl: { type: String, trim: true },
+    complianceDocs: {
+      type: [
+        {
+          docId: { type: String, required: true },
+          label: { type: String, required: true },
+          docType: { type: String, required: true },
+          fileKey: { type: String, required: true },
+          filename: String,
+          mimeType: String,
+          uploadedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
+    fssaiLicenseNo: { type: String, trim: true },
+    certifications: { type: [String], default: [] },
+    legalMetrologyDetails: { type: String, trim: true },
+    packagingDate: Date,
+    bestBeforeText: { type: String, trim: true },
+    useByDate: Date,
+    storageTemperature: { type: String, trim: true },
+    storageConditions: { type: String, trim: true },
+    shelfLife: { type: String, trim: true },
+    costPricePaise: { type: Number, min: 0 },
+    netQuantityValue: { type: Number, min: 0.001 },
+    netQuantityUnit: { type: String, trim: true },
+    taxInclusive: { type: Boolean, default: true },
+    additionalChargesPaise: { type: Number, min: 0, default: 0 },
+    gstApplicable: { type: Boolean, default: true },
+    invoiceDescription: { type: String, trim: true },
+    shippingDetails: { type: Schema.Types.Mixed, default: {} },
+    policyDetails: { type: Schema.Types.Mixed, default: {} },
+    b2bDetails: { type: Schema.Types.Mixed, default: {} },
     variants: [
       {
         variantId: { type: String, required: true },
@@ -671,6 +989,12 @@ const productSchema = new Schema<IProduct>(
         unit: { type: String, default: 'pack' },
         packSize: { type: String, default: '1 Unit' },
         packagingType: String,
+        colour: String,
+        size: String,
+        dimensions: String,
+        weight: String,
+        netQuantity: String,
+        packQty: { type: Number, min: 1 },
         attributes: { type: Schema.Types.Mixed, default: {} },
         mrpPaise: { type: Number, required: true, min: 1 },
         sellingPricePaise: { type: Number, min: 1 },
@@ -687,6 +1011,9 @@ const productSchema = new Schema<IProduct>(
         manufacturingDate: Date,
         expiryDate: Date,
         imageUrl: String,
+        additionalImages: { type: [String], default: [] },
+        deliveryEligible: { type: Boolean, default: true },
+        returnEligible: { type: Boolean, default: true },
         status: { type: String, enum: ['active', 'inactive', 'out_of_stock'], default: 'active' },
       },
     ],

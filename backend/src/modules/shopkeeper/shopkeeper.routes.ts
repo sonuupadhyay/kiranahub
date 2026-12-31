@@ -49,6 +49,7 @@ import {
   shopkeeperErpRoutes,
 } from './shopkeeperErp.routes.js';
 import { emitRetailerDashboardEvent } from '../../services/retailerDashboardService.js';
+import { extractExpandedListingFields } from '../../services/productListingHelper.js';
 
 const router = Router();
 
@@ -526,20 +527,49 @@ router.post(
       categoryId: z.string(),
       subcategoryId: z.string().optional(),
       brand: z.string().min(1),
-      unit: z.enum(['piece', 'kg', 'g', 'l', 'ml', 'pack', 'box', 'carton', 'bag', 'dozen', 'bottle', 'packet']).default('pack'),
+      unit: z.enum(['piece', 'kg', 'g', 'mg', 'l', 'ml', 'pack', 'box', 'carton', 'bag', 'dozen', 'bottle', 'packet', 'quintal', 'metric_ton']).default('pack'),
       packSize: z.string().default('1 Pack'),
       packagingType: z.string().default('Pouch'),
       taxClass: z.string().default('GST 5%'),
       gstBps: z.number().int().min(0).max(2800).default(500),
       suggestedMrpPaise: z.number().int().positive(),
       sellerPricePaise: z.number().int().positive(),
+      wholesalePricePaise: z.number().int().positive().optional(),
       initialStock: z.number().int().min(0).default(20),
+      lowStockThreshold: z.number().int().min(0).default(5),
+      moq: z.number().int().min(1).default(1),
+      maxOrderQty: z.number().int().min(1).nullable().optional(),
+      submitForApproval: z.boolean().default(true),
       attributes: z.record(z.string()).default({}),
       images: z.array(z.string()).default([]),
+      variants: z.array(z.record(z.any())).optional(),
+      listingMetadata: z.record(z.any()).optional(),
     })
   ),
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const shop = await getMyApprovedShop(req.user!._id);
+    const normalizedSku = req.body.sku.trim().toUpperCase();
+    const dupProd = await Product.findOne({ sellerType: 'shop', sellerId: shop._id, sku: normalizedSku }).lean();
+    if (dupProd) {
+      throw new AppError(409, `SKU ${normalizedSku} already exists in your store catalogue`, 'DUPLICATE_SKU');
+    }
+
+    const isSubmit = req.body.submitForApproval !== false;
+    const rawMeta = (req.body.listingMetadata && typeof req.body.listingMetadata === 'object' ? req.body.listingMetadata : {}) as Record<string, any>;
+    const normalizedVariants = ((req.body.variants as Array<Record<string, any>>) || []).map((v, idx) => ({
+      ...v,
+      variantId: v.variantId || `VAR-${idx + 1}`,
+      sku: String(v.sku || `${normalizedSku}-V${idx + 1}`).trim().toUpperCase(),
+      label: v.label || v.packSize || req.body.packSize,
+      unit: v.unit || req.body.unit,
+      packSize: v.packSize || req.body.packSize,
+      mrpPaise: v.mrpPaise ?? req.body.suggestedMrpPaise,
+      sellingPricePaise: v.sellingPricePaise ?? req.body.sellerPricePaise,
+      wholesalePricePaise: v.wholesalePricePaise ?? v.sellingPricePaise ?? req.body.wholesalePricePaise ?? req.body.sellerPricePaise,
+      stockQty: v.stockQty ?? req.body.initialStock ?? 0,
+      status: v.status === 'inactive' ? 'inactive' : 'active',
+    }));
+
     const doc = await ProductApprovalRequest.create({
       requestNumber: generateRef('PRQ'),
       requestedBy: req.user!._id,
@@ -548,17 +578,127 @@ router.post(
       sellerId: shop._id,
       sellerName: shop.name,
       ...req.body,
-      sku: req.body.sku.trim().toUpperCase(),
-      history: [{ action: 'SUBMITTED', notes: 'New product request submitted by retailer', actorId: req.user!._id, timestamp: new Date() }],
+      sku: normalizedSku,
+      variants: normalizedVariants,
+      status: isSubmit ? 'pending' : 'draft',
+      history: [
+        {
+          action: isSubmit ? 'SUBMITTED' : 'SAVED_DRAFT',
+          notes: isSubmit ? 'New product request submitted by retailer' : 'New product draft saved by retailer',
+          actorId: req.user!._id,
+          timestamp: new Date(),
+        },
+      ],
     });
+
+    const expanded = extractExpandedListingFields(rawMeta);
+    const mediaSlots = Array.isArray(expanded.mediaSlots) ? expanded.mediaSlots : [];
+    const primarySlotUrl =
+      mediaSlots.find((m: { isPrimary?: boolean }) => m.isPrimary)?.url || mediaSlots[0]?.url || req.body.images?.[0];
+    if (expanded.mediaSlots) delete expanded.mediaSlots;
+
+    const prod = await Product.create({
+      ...expanded,
+      sellerType: 'shop',
+      sellerId: shop._id,
+      categoryId: req.body.categoryId,
+      subcategoryId: req.body.subcategoryId || rawMeta.subcategoryId || undefined,
+      name: req.body.name.trim(),
+      nameI18n: { en: req.body.name.trim(), hi: req.body.nameHi?.trim() || '' },
+      slug: `${req.body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60)}-${Date.now().toString(36)}`,
+      description: req.body.description || rawMeta.description || '',
+      brand: req.body.brand.trim(),
+      sku: normalizedSku,
+      barcode: req.body.barcode?.trim() || undefined,
+      images: req.body.images || [],
+      retailerImages: mediaSlots,
+      primaryImageUrl: primarySlotUrl,
+      unit: req.body.unit,
+      packSize: req.body.packSize,
+      packagingType: req.body.packagingType || rawMeta.packagingType || 'Pouch',
+      hsnCode: rawMeta.hsnCode || undefined,
+      taxClass: req.body.taxClass,
+      gstBps: req.body.gstBps,
+      attributes: req.body.attributes || {},
+      variants: normalizedVariants,
+      mrpPaise: req.body.suggestedMrpPaise,
+      sellingPricePaise: req.body.sellerPricePaise,
+      wholesalePricePaise: req.body.wholesalePricePaise ?? req.body.sellerPricePaise,
+      moq: req.body.moq || 1,
+      maxOrderQty: req.body.maxOrderQty ?? null,
+      hasExpiry: Boolean(rawMeta.hasExpiry || rawMeta.expiryDate),
+      manufacturingDate: rawMeta.manufacturingDate ? new Date(rawMeta.manufacturingDate) : undefined,
+      expiryDate: rawMeta.expiryDate ? new Date(rawMeta.expiryDate) : undefined,
+      shelfLifeDays: rawMeta.shelfLifeDays ? Number(rawMeta.shelfLifeDays) : undefined,
+      batchNo: rawMeta.batchNo || undefined,
+      approvalStatus: isSubmit ? 'pending_approval' : 'draft',
+      approvalRequestId: doc._id,
+      submittedAt: isSubmit ? new Date() : undefined,
+      status: isSubmit ? 'pending_approval' : 'draft',
+      isActive: false,
+      isAvailableForOrder: rawMeta.isAvailableForOrder !== false,
+      moderationStatus: 'pending',
+    });
+
+    const initialStock = Math.max(0, Number(req.body.initialStock || 0));
+    const invDoc = await Inventory.create({
+      sellerType: 'shop',
+      sellerId: shop._id,
+      productId: prod._id,
+      totalStock: initialStock,
+      reservedStock: 0,
+      availableStock: initialStock,
+      lowStockThreshold: Math.max(0, Number(req.body.lowStockThreshold ?? rawMeta.lowStockThreshold ?? 5)),
+      batches: initialStock > 0 ? [{ batchNo: rawMeta.batchNo || generateRef('INIT'), qty: initialStock }] : [],
+    });
+
+    if (initialStock > 0) {
+      await StockMovement.create({
+        inventoryId: invDoc._id,
+        sellerId: shop._id,
+        productId: prod._id,
+        type: 'stock_in',
+        deltaQty: initialStock,
+        previousStock: 0,
+        updatedStock: initialStock,
+        unit: prod.unit,
+        referenceType: 'Product',
+        referenceId: String(prod._id),
+        notes: 'Opening stock recorded on new product creation',
+        createdBy: req.user!._id,
+        approvedByName: req.user!.fullName,
+      });
+    }
+
     await publishDomainEvent({
-      eventType: 'STOCK_UPDATED',
-      aggregateType: 'ProductApprovalRequest',
-      aggregateId: String(doc._id),
-      targetRoles: ['super_admin', 'admin'],
-      payload: { kind: 'PRODUCT_APPROVAL_REQUESTED', requestNumber: doc.requestNumber },
+      eventType: 'retailer-product:added',
+      aggregateType: 'Product',
+      aggregateId: String(prod._id),
+      targetRoles: ['super_admin', 'admin', 'retail_shopkeeper'],
+      targetUserIds: [String(req.user!._id), String(shop.ownerId)],
+      payload: {
+        shopId: String(shop._id),
+        productId: String(prod._id),
+        approvalRequestId: String(doc._id),
+        sku: normalizedSku,
+        status: prod.status,
+      },
     });
-    return ok(res, doc, 'New product request submitted for Admin approval', 201);
+    await emitRetailerDashboardEvent({
+      shopId: shop._id,
+      ownerId: shop.ownerId,
+      eventType: 'STOCK_UPDATED',
+      aggregateType: 'Product',
+      aggregateId: String(prod._id),
+      payload: { kind: 'retailer-product:added', requestNumber: doc.requestNumber },
+    });
+
+    return ok(
+      res,
+      { ...doc.toObject(), productId: prod._id, product: prod },
+      isSubmit ? 'Product added & submitted for Admin approval' : 'Product saved as draft in your store',
+      201
+    );
   })
 );
 
@@ -574,7 +714,7 @@ router.post(
       sku: z.string().min(2).optional(),
       barcode: z.string().optional(),
       images: z.array(z.string()).default([]),
-      unit: z.enum(['piece', 'kg', 'g', 'l', 'ml', 'pack', 'box', 'carton', 'bag', 'dozen', 'bottle', 'packet']).default('pack'),
+      unit: z.enum(['piece', 'kg', 'g', 'mg', 'l', 'ml', 'pack', 'box', 'carton', 'bag', 'dozen', 'bottle', 'packet', 'quintal', 'metric_ton']).default('pack'),
       packSize: z.string().default('1 Pack'),
       packagingType: z.string().optional(),
       mrpPaise: z.number().int().positive().optional(),

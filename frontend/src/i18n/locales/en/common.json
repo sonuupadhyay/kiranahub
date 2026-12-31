@@ -245,5 +245,38 @@
     "regionInfo": "Serving Bhopal (462001–462047), MP • Expandable Pan-India Pincodes",
     "supportContact": "24×7 Merchant & Buyer Desk",
     "copyright": "© {{year}} RashanHub Commerce Pvt. Ltd. All rights reserved."
+  },
+  "productForm": {
+    "steps": {
+      "basic": "Basic Information",
+      "categorySpecs": "Category & Specifications",
+      "media": "Images & Media",
+      "description": "Description & Highlights",
+      "variants": "Variants & Pack Sizes",
+      "pricing": "Pricing & Discounts",
+      "inventory": "Inventory & Stock",
+      "expiry": "Manufacturing & Expiry",
+      "taxCompliance": "Tax & Compliance",
+      "shipping": "Delivery & Shipping",
+      "returns": "Returns & Warranty",
+      "preview": "Customer Preview",
+      "submit": "Save & Submit"
+    },
+    "controls": {
+      "saveDraft": "Save Draft",
+      "saveContinue": "Save & Continue",
+      "previousStep": "Previous Step",
+      "nextStep": "Next Step",
+      "previewProduct": "Preview Product",
+      "submitApproval": "Submit for Approval",
+      "publishProduct": "Save & Publish Listing",
+      "cancel": "Cancel",
+      "confirmSubmit": "Confirm Submission",
+      "suggestTitle": "Suggest Amazon-Style Title",
+      "applySuggestion": "Apply Suggested Title",
+      "unsavedWarning": "You have unsaved product listing changes. Discard and leave?",
+      "duplicateTitleWarning": "A product with this title already exists in your catalog.",
+      "skuUnavailable": "This SKU is already used in your catalog."
+    }
   }
 }

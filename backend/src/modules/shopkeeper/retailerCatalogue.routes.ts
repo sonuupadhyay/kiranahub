@@ -30,6 +30,13 @@ import {
   isRetailerProductCustomerEligible,
   resolveProductDisplayImages,
 } from '../../services/retailerCataloguePricing.js';
+import {
+  checkProductIdentityAvailability,
+  computeUnitPriceDisplay,
+  expandedListingFieldsSchema,
+  extractExpandedListingFields,
+  getUnifiedProductFormMetadata,
+} from '../../services/productListingHelper.js';
 import { generateRef } from '../../utils/crypto.js';
 import { AppError, asyncHandler, ok, parsePagination } from '../../utils/errors.js';
 import { resolveRetailerShopAccess } from './shopkeeperErp.routes.js';
@@ -234,6 +241,13 @@ function enrichRetailerProduct(params: {
         }
       : { totalStock: 0, reservedStock: 0, availableStock: 0, damagedStock: 0, lowStockThreshold: lowThreshold },
     effectivePricing: pricing,
+    unitPriceDisplay: computeUnitPriceDisplay({
+      sellingPricePaise: pricing.effectivePricePaise || Number(product.sellingPricePaise || 0),
+      netQuantityValue: Number(product.netQuantityValue || 0) || undefined,
+      netQuantityUnit: product.netQuantityUnit,
+      packSize: product.packSize,
+      unit: product.unit,
+    }),
     customerEligible: customerEligibility.eligible && availableStock > 0,
     customerEligibilityReason: customerEligibility.reason || (availableStock <= 0 ? 'Out of stock' : null),
     displayState,
@@ -241,31 +255,134 @@ function enrichRetailerProduct(params: {
   };
 }
 
+async function syncPendingRetailerRequestProducts(shopId: Types.ObjectId) {
+  const unlinkedReqs = await ProductApprovalRequest.find({
+    sellerType: 'shop',
+    sellerId: shopId,
+    status: { $in: ['pending', 'pending_review', 'under_review', 'submitted', 'draft'] },
+  }).lean();
+  if (unlinkedReqs.length === 0) return;
+
+  const existingProds = await Product.find({ sellerType: 'shop', sellerId: shopId })
+    .select('approvalRequestId sku')
+    .lean();
+  const linkedReqIds = new Set(existingProds.map((p) => String(p.approvalRequestId || '')).filter(Boolean));
+  const existingSkus = new Set(existingProds.map((p) => String(p.sku || '').toUpperCase()).filter(Boolean));
+
+  for (const r of unlinkedReqs) {
+    if (linkedReqIds.has(String(r._id)) || existingSkus.has(String(r.sku || '').toUpperCase())) continue;
+    const rawMeta = ((r as { listingMetadata?: Record<string, any> }).listingMetadata || {}) as Record<string, any>;
+    const expanded = extractExpandedListingFields(rawMeta);
+    const mediaSlots = Array.isArray(expanded.mediaSlots) ? expanded.mediaSlots : [];
+    const primarySlotUrl =
+      mediaSlots.find((m: { isPrimary?: boolean }) => m.isPrimary)?.url || mediaSlots[0]?.url || r.images?.[0];
+    if (expanded.mediaSlots) delete expanded.mediaSlots;
+
+    const isDraft = r.status === 'draft';
+    const createdProd = await Product.create({
+      ...expanded,
+      sellerType: 'shop',
+      sellerId: shopId,
+      categoryId: r.categoryId,
+      subcategoryId: r.subcategoryId || rawMeta.subcategoryId || undefined,
+      name: r.name,
+      nameI18n: { en: r.name, hi: r.nameHi || '' },
+      slug: `${String(r.name || 'product').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60)}-${Date.now().toString(36)}`,
+      description: r.description || '',
+      brand: r.brand,
+      sku: String(r.sku || '').trim().toUpperCase(),
+      barcode: r.barcode || undefined,
+      images: r.images || [],
+      retailerImages: mediaSlots,
+      primaryImageUrl: primarySlotUrl,
+      unit: r.unit || 'pack',
+      packSize: r.packSize || '1 Pack',
+      packagingType: r.packagingType || 'Pouch',
+      taxClass: r.taxClass || 'GST 5%',
+      gstBps: r.gstBps ?? 500,
+      attributes: r.attributes || {},
+      variants: (r.variants as any[]) || [],
+      mrpPaise: r.suggestedMrpPaise,
+      sellingPricePaise: r.sellerPricePaise,
+      wholesalePricePaise: r.wholesalePricePaise ?? r.sellerPricePaise,
+      moq: r.moq || 1,
+      approvalStatus: isDraft ? 'draft' : 'pending_approval',
+      approvalRequestId: r._id,
+      status: isDraft ? 'draft' : 'pending_approval',
+      isActive: false,
+      moderationStatus: 'pending',
+    });
+    const initStock = Math.max(0, Number(r.initialStock || 0));
+    await Inventory.create({
+      sellerType: 'shop',
+      sellerId: shopId,
+      productId: createdProd._id,
+      totalStock: initStock,
+      reservedStock: 0,
+      availableStock: initStock,
+      lowStockThreshold: Math.max(0, Number(rawMeta.lowStockThreshold ?? 5)),
+    });
+    linkedReqIds.add(String(r._id));
+    existingSkus.add(createdProd.sku);
+  }
+}
+
 export function createRetailerCatalogueRouter() {
   const r = Router();
+
+  r.get(
+    '/form-metadata',
+    asyncHandler(async (req: AuthenticatedRequest, res) => {
+      await resolveRetailerShopAccess(req.user!._id);
+      const meta = await getUnifiedProductFormMetadata({ sellerType: 'shop' });
+      return ok(res, meta);
+    })
+  );
+
+  r.get(
+    '/validate-identity',
+    asyncHandler(async (req: AuthenticatedRequest, res) => {
+      const { shop } = await resolveRetailerShopAccess(req.user!._id);
+      const result = await checkProductIdentityAvailability({
+        sellerId: shop._id,
+        title: req.query.title ? String(req.query.title) : undefined,
+        sku: req.query.sku ? String(req.query.sku) : undefined,
+        barcode: req.query.barcode ? String(req.query.barcode) : undefined,
+        excludeProductId: req.query.excludeProductId ? String(req.query.excludeProductId) : undefined,
+      });
+      return ok(res, result);
+    })
+  );
 
   // 1. Catalogue Overview Statistics & Filter Facets
   r.get(
     '/overview',
     asyncHandler(async (req: AuthenticatedRequest, res) => {
       const { shop, isOwner, roleCode, permissions } = await resolveRetailerShopAccess(req.user!._id);
+      await syncPendingRetailerRequestProducts(shop._id);
       const canManageCatalogue = isOwner || permissions.includes('products.manage');
       const canManagePricing = isOwner || permissions.includes('pricing.manage') || permissions.includes('products.manage');
       const canManagePromos = isOwner || permissions.includes('promotions.manage') || permissions.includes('products.manage');
 
-      const [products, inventories, categories, pendingReqsCount, policy] = await Promise.all([
+      const [products, inventories, categories, pendingReqDocs, policy] = await Promise.all([
         Product.find({ sellerType: 'shop', sellerId: shop._id })
           .populate('masterProductId', 'status isActive visibility images gallery variants suggestedMrpPaise unit')
           .lean(),
         Inventory.find({ sellerType: 'shop', sellerId: shop._id }).lean(),
         Category.find({ isActive: true }).select('name nameI18n slug parentCategoryId').sort({ displayOrder: 1, name: 1 }).lean(),
-        ProductApprovalRequest.countDocuments({
+        ProductApprovalRequest.find({
           sellerType: 'shop',
           sellerId: shop._id,
           status: { $in: ['pending', 'pending_review', 'under_review', 'submitted', 'modification_requested'] },
-        }),
+        })
+          .select('_id')
+          .lean(),
         getCataloguePolicy(),
       ]);
+      const linkedPendingRequestIds = new Set(
+        products.map((p) => String((p as { approvalRequestId?: unknown }).approvalRequestId || '')).filter(Boolean)
+      );
+      const pendingReqsCount = pendingReqDocs.filter((r) => !linkedPendingRequestIds.has(String(r._id))).length;
 
       const invMap = new Map(inventories.map((i) => [String(i.productId), i]));
       const sevenDaysAgo = new Date(Date.now() - 7 * 86400000);
@@ -459,6 +576,7 @@ export function createRetailerCatalogueRouter() {
       const recentOnly = req.query.recentOnly === 'true';
       const sortKey = String(req.query.sort || 'newest');
       const format = req.query.format ? String(req.query.format) : '';
+      await syncPendingRetailerRequestProducts(shop._id);
 
       const filter: Record<string, unknown> = { sellerType: 'shop', sellerId: shop._id };
       if (categoryId && Types.ObjectId.isValid(categoryId)) filter.categoryId = new Types.ObjectId(categoryId);
@@ -654,17 +772,40 @@ export function createRetailerCatalogueRouter() {
               variantId: z.string().optional(),
               label: z.string().min(1).max(80),
               sku: z.string().min(2).max(60).optional(),
+              barcode: z.string().max(32).optional(),
               unit: z.enum(VALID_UNITS).optional(),
               packSize: z.string().min(1).max(60),
+              packagingType: z.string().max(60).optional(),
+              colour: z.string().max(60).optional(),
+              size: z.string().max(60).optional(),
+              dimensions: z.string().max(80).optional(),
+              weight: z.string().max(60).optional(),
+              netQuantity: z.string().max(60).optional(),
+              packQty: z.number().int().min(1).optional(),
               mrpPaise: z.number().int().positive().optional(),
               sellingPricePaise: z.number().int().positive(),
               moq: z.number().int().min(1).default(1),
               maxOrderQty: z.number().int().min(1).nullable().optional(),
+              stockQty: z.number().int().min(0).optional(),
+              imageUrl: z.string().optional(),
+              additionalImages: z.array(z.string()).optional(),
+              deliveryEligible: z.boolean().optional(),
+              returnEligible: z.boolean().optional(),
               isAvailableForOrder: z.boolean().default(true),
               status: z.enum(['active', 'inactive']).default('active'),
             })
           )
           .optional(),
+        hasExpiry: z.boolean().optional(),
+        manufacturingDate: z.string().optional().or(z.literal('')),
+        expiryDate: z.string().optional().or(z.literal('')),
+        shelfLifeDays: z.number().int().min(1).optional(),
+        batchNo: z.string().max(60).optional(),
+        hsnCode: z.string().max(20).optional(),
+        taxClass: z.string().max(80).optional(),
+        gstBps: z.number().int().min(0).max(2800).optional(),
+        attributes: z.record(z.string()).optional(),
+        ...expandedListingFieldsSchema,
         storeDiscount: z
           .object({
             isActive: z.boolean(),
@@ -757,18 +898,27 @@ export function createRetailerCatalogueRouter() {
             masterVariantId: mv?.variantId || mv?.sku || v.masterVariantId,
             label: v.label.trim(),
             sku: (v.sku || mv?.sku || `${master.sku}-V${idx + 1}-${String(shop._id).slice(-4)}`).toUpperCase(),
-            barcode: mv?.barcode,
+            barcode: v.barcode || mv?.barcode,
             unit: vUnit,
             packSize: v.packSize || mv?.packSize || master.packSize,
-            packagingType: mv?.packagingType || master.packagingType,
+            packagingType: v.packagingType || mv?.packagingType || master.packagingType,
+            colour: v.colour,
+            size: v.size,
+            dimensions: v.dimensions,
+            weight: v.weight,
+            netQuantity: v.netQuantity,
+            packQty: v.packQty,
             mrpPaise: vMrp,
             sellingPricePaise: v.sellingPricePaise,
             wholesalePricePaise: v.sellingPricePaise,
             moq: v.moq || 1,
             maxOrderQty: v.maxOrderQty ?? null,
-            stockQty: 0,
+            stockQty: v.stockQty ?? 0,
             isAvailableForOrder: v.isAvailableForOrder !== false,
-            imageUrl: mv?.imageUrl,
+            imageUrl: v.imageUrl || mv?.imageUrl,
+            additionalImages: v.additionalImages || [],
+            deliveryEligible: v.deliveryEligible ?? true,
+            returnEligible: v.returnEligible ?? true,
             status: v.status || 'active',
           });
         }
@@ -808,7 +958,25 @@ export function createRetailerCatalogueRouter() {
         storeDiscountPayload = validateAndBuildDiscount(req.body.storeDiscount, req.body.sellingPricePaise);
       }
 
+      const expandedFields = extractExpandedListingFields(req.body);
+      const mfgDate = req.body.manufacturingDate ? new Date(req.body.manufacturingDate) : undefined;
+      const expDate = req.body.expiryDate ? new Date(req.body.expiryDate) : undefined;
+      if (mfgDate && expDate && expDate.getTime() <= mfgDate.getTime()) {
+        throw new AppError(400, 'Expiry date must be later than manufacturing date', 'EXPIRY_BEFORE_MFG');
+      }
+      const mediaSlotsInput = Array.isArray(expandedFields.mediaSlots) ? expandedFields.mediaSlots : [];
+      const sellerImages =
+        policy?.allowSellerCustomImages !== false && mediaSlotsInput.length > 0
+          ? mediaSlotsInput
+          : [];
+      const resolvedImgs =
+        sellerImages.length > 0
+          ? Array.from(new Set([...sellerImages.map((m: { url: string }) => m.url), ...(master.images || [])]))
+          : master.images || [];
+      const primaryFromSlots = sellerImages.find((m: { isPrimary?: boolean }) => m.isPrimary)?.url || sellerImages[0]?.url;
+
       const product = await Product.create({
+        ...expandedFields,
         masterProductId: master._id,
         sellerType: 'shop',
         sellerId: shop._id,
@@ -825,21 +993,27 @@ export function createRetailerCatalogueRouter() {
         brand: master.brand,
         sku: listingSku,
         barcode: master.barcode,
-        images: master.images || [],
-        primaryImageUrl: master.images?.[0],
+        images: resolvedImgs,
+        retailerImages: sellerImages,
+        primaryImageUrl: primaryFromSlots || resolvedImgs[0],
         unit: chosenUnit,
         packSize: req.body.packSize || master.packSize,
-        packagingType: master.packagingType,
-        taxClass: master.taxClass,
-        hsnCode: master.hsnCode,
-        attributes: master.attributes || {},
-        gstBps: master.gstBps ?? 500,
+        packagingType: req.body.packagingType || master.packagingType,
+        taxClass: req.body.taxClass || master.taxClass,
+        hsnCode: req.body.hsnCode || master.hsnCode,
+        attributes: { ...(master.attributes || {}), ...(req.body.attributes || {}) },
+        gstBps: req.body.gstBps ?? master.gstBps ?? 500,
         mrpPaise: effectiveMrp,
         sellingPricePaise: req.body.sellingPricePaise,
         moq: req.body.moq,
         maxOrderQty: req.body.maxOrderQty,
         isAvailableForOrder: req.body.isAvailableForOrder,
         isFeatured: req.body.isFeatured,
+        hasExpiry: Boolean(req.body.hasExpiry || expDate),
+        manufacturingDate: mfgDate,
+        expiryDate: expDate,
+        shelfLifeDays: req.body.shelfLifeDays,
+        batchNo: req.body.batchNo,
         variants: builtVariants,
         storeDiscount: storeDiscountPayload,
         status: needsApproval ? 'pending_approval' : 'active',
@@ -978,15 +1152,32 @@ export function createRetailerCatalogueRouter() {
       z.object({
         unit: z.enum(VALID_UNITS).optional(),
         packSize: z.string().min(1).max(60).optional(),
+        packagingType: z.string().max(60).optional(),
+        mrpPaise: z.number().int().positive().optional(),
+        sellingPricePaise: z.number().int().positive().optional(),
         moq: z.number().int().min(1).max(100).optional(),
         maxOrderQty: z.number().int().min(1).max(1000).optional(),
         isFeatured: z.boolean().optional(),
-        descriptionOverride: z.string().max(1500).optional(),
+        isAvailableForOrder: z.boolean().optional(),
+        descriptionOverride: z.string().max(5000).optional(),
+        hsnCode: z.string().max(20).optional(),
+        taxClass: z.string().max(80).optional(),
+        gstBps: z.number().int().min(0).max(2800).optional(),
+        hasExpiry: z.boolean().optional(),
+        manufacturingDate: z.string().optional().or(z.literal('')),
+        expiryDate: z.string().optional().or(z.literal('')),
+        shelfLifeDays: z.number().int().min(1).optional(),
+        batchNo: z.string().max(60).optional(),
+        attributes: z.record(z.string()).optional(),
+        ...expandedListingFieldsSchema,
       })
     ),
     asyncHandler(async (req: AuthenticatedRequest, res) => {
       const { shop, roleCode } = await resolveRetailerShopAccess(req.user!._id, 'products.manage');
-      const product = await Product.findOne({ _id: req.params.id, sellerType: 'shop', sellerId: shop._id });
+      const [product, policy] = await Promise.all([
+        Product.findOne({ _id: req.params.id, sellerType: 'shop', sellerId: shop._id }),
+        getCataloguePolicy(),
+      ]);
       if (!product) throw new AppError(404, 'Store product not found', 'NOT_FOUND');
 
       if (req.body.unit) {
@@ -1000,6 +1191,16 @@ export function createRetailerCatalogueRouter() {
         product.unit = req.body.unit;
       }
       if (req.body.packSize !== undefined) product.packSize = req.body.packSize.trim();
+      if (req.body.packagingType !== undefined) product.packagingType = req.body.packagingType.trim();
+      if (req.body.mrpPaise !== undefined && policy?.allowRetailerMrpOverride !== false) {
+        product.mrpPaise = req.body.mrpPaise;
+      }
+      if (req.body.sellingPricePaise !== undefined) {
+        if (req.body.sellingPricePaise > product.mrpPaise) {
+          throw new AppError(400, 'Selling price cannot exceed MRP', 'PRICE_EXCEEDS_MRP');
+        }
+        product.sellingPricePaise = req.body.sellingPricePaise;
+      }
       if (req.body.moq !== undefined) product.moq = req.body.moq;
       if (req.body.maxOrderQty !== undefined) {
         if (req.body.maxOrderQty < product.moq) {
@@ -1008,10 +1209,45 @@ export function createRetailerCatalogueRouter() {
         product.maxOrderQty = req.body.maxOrderQty;
       }
       if (req.body.isFeatured !== undefined) product.isFeatured = req.body.isFeatured;
+      if (req.body.isAvailableForOrder !== undefined) product.isAvailableForOrder = req.body.isAvailableForOrder;
       if (req.body.descriptionOverride !== undefined) {
         product.descriptionOverride = req.body.descriptionOverride.trim();
         if (product.descriptionOverride) product.description = product.descriptionOverride;
       }
+      if (req.body.hsnCode !== undefined) product.hsnCode = req.body.hsnCode.trim();
+      if (req.body.taxClass !== undefined) product.taxClass = req.body.taxClass.trim();
+      if (req.body.gstBps !== undefined) product.gstBps = req.body.gstBps;
+      if (req.body.attributes !== undefined) product.attributes = req.body.attributes;
+
+      const nextMfg = req.body.manufacturingDate !== undefined
+        ? (req.body.manufacturingDate ? new Date(req.body.manufacturingDate) : undefined)
+        : product.manufacturingDate;
+      const nextExp = req.body.expiryDate !== undefined
+        ? (req.body.expiryDate ? new Date(req.body.expiryDate) : undefined)
+        : product.expiryDate;
+      if (nextMfg && nextExp && nextExp.getTime() <= nextMfg.getTime()) {
+        throw new AppError(400, 'Expiry date must be later than manufacturing date', 'EXPIRY_BEFORE_MFG');
+      }
+      if (req.body.hasExpiry !== undefined) product.hasExpiry = req.body.hasExpiry;
+      product.manufacturingDate = nextMfg;
+      product.expiryDate = nextExp;
+      if (req.body.shelfLifeDays !== undefined) product.shelfLifeDays = req.body.shelfLifeDays;
+      if (req.body.batchNo !== undefined) product.batchNo = req.body.batchNo.trim();
+
+      const expanded = extractExpandedListingFields(req.body);
+      if (Array.isArray(expanded.mediaSlots) && policy?.allowSellerCustomImages !== false) {
+        product.retailerImages = expanded.mediaSlots;
+        const master = product.masterProductId ? await MasterProduct.findById(product.masterProductId).lean() : null;
+        const primaryUrl = expanded.mediaSlots.find((m: { isPrimary?: boolean }) => m.isPrimary)?.url || expanded.mediaSlots[0]?.url;
+        if (primaryUrl) product.primaryImageUrl = primaryUrl;
+        product.images = resolveProductDisplayImages({
+          product: product.toObject() as Partial<IProduct>,
+          masterProduct: master as any,
+          allowSellerCustomImages: true,
+        });
+        delete expanded.mediaSlots;
+      }
+      Object.assign(product, expanded);
       await product.save();
 
       await logCatalogueActivity({
